@@ -24,6 +24,7 @@ const tsuSwallowEvent = (e) => { try { e.stopPropagation(); if (e.cancelable) e.
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
+import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -14512,11 +14513,89 @@ function TsuDelScopeDialog({ kindLabel, iso, spanLabel, note, onDay, onAll, onCl
     </div>
   );
 }
+// ★ 2026-11-30 trial667(本部「複数日で作成してたら今回分だけなのか選択なのか、全部に反映させるのか確認してほしい。予定やタスクも同様」)
+//   何日か続くもの・複製で同じものが何日かにあるもの・繰り返しを直すとき、どの日の分を直すかを聞く(計算は lib/evScope.js)。
+//   聞くのは「中身だけ」を直したとき。出す日・繰り返しの決まりを変えたときは、これまでどおりその 1 件を丸ごと直す。
+const TSU_MEMO_SCOPE_KEYS = ['title', 'patientId'];
+const TSU_EV_SCOPE_KEYS = ['title', 'note', 'color', 'start', 'end', 'patientId'];
+const tsuScopeNewId = (pre) => `${pre}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+const tsuScopeSel = (list) => { const sel = {}; (list || []).forEach(o => { (sel[o.id] = sel[o.id] || []).push(o.iso); }); return sel; };
+// 申し送りを直すとき、聞く必要があれば { occ, iso, baseId }。要らなければ null
+const tsuMemoEditScope = (appData, prev, memo, viewDay) => {
+  if (!prev) return null;
+  const _end = (e) => (e.endDate && String(e.endDate) > String(e.date)) ? String(e.endDate) : '';
+  if (String(memo.date) !== String(prev.date) || _end(memo) !== _end(prev)) return null;
+  if (evSameContent({ title: String(memo.title || '').trim().slice(0, TSU_MEMO_MAX), patientId: memo.patientId }, prev, TSU_MEMO_SCOPE_KEYS)) return null;
+  const occ = evScopeOcc(evScopeGroup(tsuMemosOf(appData), prev, TSU_MEMO_SCOPE_KEYS, tsuIsMemo));
+  if (occ.length <= 1) return null;
+  return { occ, baseId: prev.id, iso: (viewDay && occ.some(o => o.id === prev.id && o.iso === viewDay)) ? viewDay : '' };
+};
+// 選んだ日の分だけ申し送りを直す。sel = { 番号: [日] }。直すものが無ければ false
+const tsuMemoSaveScoped = (appData, onSave, memo, sel) => {
+  const list = Array.isArray(appData.scheduleEvents) ? appData.scheduleEvents : [];
+  const me = getActiveRecorderName() || ''; const text = String(memo.title || '').trim().slice(0, TSU_MEMO_MAX);
+  const r = evApplyScope(list, sel, rec => ({ title: text, patientId: memo.patientId ?? '', ...((me && me !== (rec.by || '')) ? { editedBy: me } : {}) }), { mkId: () => tsuScopeNewId('memo'), now: syncNow(), drop: ['spId', 'spAt'] });
+  const touched = [...r.changed, ...r.created]; if (!touched.length) return false;
+  let out = r.list, patients = appData.patients, patChanged = false;
+  // 「支援経過表にも残す」: 直した分のうち、いちばん早い日の申し送りに 1 行だけ付ける(すでに残してあるものには足さない)
+  if (memo.toSupport && memo.patientId !== '' && memo.patientId != null) {
+    const tg = touched.slice().sort(tsuMemoSort).find(e => !e.spId); const p = tg ? (appData.patients || []).find(x => x.id === tg.patientId) : null;
+    if (p) { const pf = p.personalFile || {}; const today = tsuTodayIso(); const spId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const content = tg.date !== today ? `${text}（${tsuMemoDayLabel(tg.date)}の申し送り）` : text;
+      patients = (appData.patients || []).map(x => x.id === p.id ? { ...p, personalFile: { ...pf, supportProgress: [...(Array.isArray(pf.supportProgress) ? pf.supportProgress : []), { id: spId, date: today, staff: tg.by || me, from: '', content, memoId: tg.id }] } } : x);
+      patChanged = true; out = out.map(e => e.id === tg.id ? { ...e, spId, spAt: today } : e); }
+  }
+  // 分けて作った行は新しい番号になる → 直した本人には既読にしておく(tsuMemoSave の新規と同じ)
+  let _nr;
+  if (r.created.length) { try { const _k = (me ? normalizeName(me).trim() : '') || '_'; const _map = appData.noticeReads || {}; const _arr = Array.isArray(_map[_k]) ? _map[_k] : []; const add = r.created.map(e => String(e.id)).filter(id => !_arr.includes(id)); if (add.length) _nr = { ..._map, [_k]: [..._arr, ...add].slice(-1000) }; } catch {} }
+  const n = touched.reduce((a, e) => a + evDaysOf(e).length, 0);
+  onSave({ ...appData, scheduleEvents: out, ...(patChanged ? { patients } : {}), ...(_nr ? { noticeReads: _nr } : {}) }, { manual: true, message: patChanged ? `✓ 申し送り（${n}日分）を更新し、支援経過表にも残しました` : `✓ 申し送り（${n}日分）を更新しました` });
+  return true;
+};
+// 「どの日の分を直すか」を選ぶ小窓(申し送り・予定・タスク共通)。
+//   繰り返しでないもの: occ = [{id, iso}] 直せる日 / cur = 開いた日の印(id@iso・無ければ '') → この日だけ／日を選ぶ／すべて
+//   繰り返し(repeat): この回だけ／この日から先(canFrom)／すべての回
+function TsuEditScopeDialog({ kindLabel, iso, cur, occ, repeat, spanLabel, canFrom, onDay, onPick, onFrom, onAll, onClose }) {
+  const list = Array.isArray(occ) ? occ : []; const keyOf = (o) => `${o.id}@${o.iso}`;
+  const [pick, setPick] = React.useState(false);
+  const [sel, setSel] = React.useState(() => (cur ? { [cur]: true } : {}));
+  const picked = list.filter(o => sel[keyOf(o)]);
+  const btn = { width: '100%', minHeight: 48, fontSize: 16, fontWeight: 'bold', borderRadius: 12, cursor: 'pointer', padding: '0 14px', boxSizing: 'border-box' };
+  const line = { ...btn, background: 'white', border: '1px solid #6ee7b7', color: '#047857' };
+  const fill = { ...btn, background: '#059669', border: '1px solid #059669', color: 'white' };
+  return (
+    <div data-testid="edit-scope" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 140, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: 'white', borderRadius: 16, width: '100%', maxWidth: 400, maxHeight: '100%', overflowY: 'auto', padding: '18px 18px 16px', boxShadow: '0 20px 50px rgba(0,0,0,0.25)', display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left', boxSizing: 'border-box' }}>
+        <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b' }}>{kindLabel}を直します</div>
+        {repeat
+          ? <div style={{ fontSize: 14, color: '#475569', lineHeight: 1.6 }}>この{kindLabel}は <b>{spanLabel}</b> です。どの回を直しますか。</div>
+          : <div style={{ fontSize: 14, color: '#475569', lineHeight: 1.6 }}>同じ{kindLabel}が <b>{list.length}日分</b> あります。どの日の分を直しますか。</div>}
+        {iso && <button type="button" data-testid="edit-scope-day" onClick={onDay} style={line}>{tsuMemoDayLabel(iso)}の{repeat ? '回' : '分'}だけ直す</button>}
+        {repeat && canFrom && <button type="button" data-testid="edit-scope-from" onClick={onFrom} style={line}>{tsuMemoDayLabel(iso)}から先をすべて直す</button>}
+        {!repeat && <button type="button" data-testid="edit-scope-pick" aria-expanded={pick} onClick={() => setPick(v => !v)} style={line}>日を選んで直す</button>}
+        {!repeat && pick && (
+          <div data-testid="edit-scope-list" style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ maxHeight: '32vh', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+              {list.map(o => { const k = keyOf(o); return (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, padding: '0 6px', cursor: 'pointer', fontSize: 16, color: '#1e293b' }}>
+                  <input type="checkbox" data-testid={`edit-scope-pick-${o.iso}`} checked={!!sel[k]} onChange={e => { const v = e.target.checked; setSel(x => ({ ...x, [k]: v })); }} style={{ width: 22, height: 22, accentColor: '#059669', flexShrink: 0 }} />
+                  <span>{tsuMemoDayLabel(o.iso)}{k === cur ? <span style={{ fontSize: 12, color: '#64748b', marginLeft: 6 }}>開いた日</span> : null}</span>
+                </label>); })}
+            </div>
+            <button type="button" data-testid="edit-scope-pick-go" disabled={!picked.length} onClick={() => onPick(picked)} style={{ ...fill, opacity: picked.length ? 1 : 0.45, cursor: picked.length ? 'pointer' : 'default' }}>{picked.length ? `選んだ${picked.length}日分を直す` : '直す日を選んでください'}</button>
+          </div>)}
+        <button type="button" data-testid="edit-scope-all" onClick={onAll} style={pick ? line : fill}>{repeat ? 'すべての回を直す' : `すべての日を直す（${list.length}日分）`}</button>
+        <button type="button" data-testid="edit-scope-cancel" onClick={onClose} style={{ ...btn, background: '#f1f5f9', border: 'none', color: '#475569' }}>やめる</button>
+      </div>
+    </div>
+  );
+}
 function TsuMemoEditor({ appData, onSave, init, onClose }) {
   useTsuBackLock(true);
   const _ph = tsuViewW() < 640; const _touch = tsuTouchDev(); const today = tsuTodayIso();
   const prev = init && init.id ? (appData.scheduleEvents || []).find(e => e.id === init.id) : null;
   const viewDay = (init && init._day) || ''; const [ask, setAsk] = React.useState(false); // ★ trial625: どの日から開いたか(この日だけ消す)
+  const [scope, setScope] = React.useState(null); // ★ trial667: どの日の分を直すかを聞いている間 { occ, iso, baseId, memo }
   // ★ 1130c: 番号は開いたときのもの(init.id)をそのまま持つ(一覧に見つからなくても新しい番号にしない)。カレンダーの入力画面から来たときは、書きかけの題名を引き継ぐ(init.title)
   const [d, setD] = React.useState(() => ({ id: prev ? prev.id : ((init && init.id) || ''), date: (prev && prev.date) || (init && init.date) || today, patientId: (prev && prev.patientId) || (init && init.patientId) || '', title: (prev && prev.title) || String((init && init.title) || '').slice(0, TSU_MEMO_MAX), endDate: (prev && prev.endDate) || (init && init.endDate) || '', toSupport: false }));
   // ★ 2026-10-30(ユーザー要望「退所した方は名前の選択に出さない」): 利用者マスタの「退所済み」(利用終了日を過ぎた・退所/終了)は出さない。直すときに選んであった方だけは残す
@@ -14525,10 +14604,14 @@ function TsuMemoEditor({ appData, onSave, init, onClose }) {
   const field = { width: '100%', fontSize: fs, minHeight: hh, border: '1px solid #cbd5e1', borderRadius: 10, padding: '6px 10px', background: 'white', color: '#1e293b', boxSizing: 'border-box' };
   const lab = { fontSize: 12, fontWeight: 'bold', color: '#64748b', marginBottom: 4 };
   const chip = (on) => ({ minHeight: hh, fontSize: _ph ? 15 : 13, fontWeight: 'bold', borderRadius: 10, padding: '0 12px', cursor: 'pointer', whiteSpace: 'nowrap', border: `1px solid ${on ? '#fb923c' : '#e2e8f0'}`, background: on ? '#fff7ed' : 'white', color: on ? '#c2410c' : '#475569' });
-  const save = () => { const t = String(d.title || '').trim(); if (!t) { alert('申し送りの内容を入力してください'); return; } if (!d.date) { alert('表示する日を選んでください'); return; } if (d.endDate && String(d.endDate) < String(d.date)) { alert('「いつまで」は、表示する日より後の日を選んでください'); return; } tsuMemoSave(appData, onSave, { ...d, title: t, endDate: d.endDate || '', ...((init && init.id) ? { _base: init } : {}) }); onClose(); };
+  const save = () => { const t = String(d.title || '').trim(); if (!t) { alert('申し送りの内容を入力してください'); return; } if (!d.date) { alert('表示する日を選んでください'); return; } if (d.endDate && String(d.endDate) < String(d.date)) { alert('「いつまで」は、表示する日より後の日を選んでください'); return; } const _memo = { ...d, title: t, endDate: d.endDate || '', ...((init && init.id) ? { _base: init } : {}) };
+    const _sc = prev ? tsuMemoEditScope(appData, prev, _memo, viewDay) : null; if (_sc) { setScope({ ..._sc, memo: _memo }); return; } // ★ trial667: 何日分かあるときは、どの日の分を直すかを聞く
+    tsuMemoSave(appData, onSave, _memo); onClose(); };
+  const applyScope = (list) => { const sc = scope; if (!sc) return; setScope(null); if (!tsuMemoSaveScoped(appData, onSave, sc.memo, tsuScopeSel(list))) tsuMemoSave(appData, onSave, sc.memo); onClose(); };
   const del = () => { if (!prev) return; if (viewDay && tsuEvHasDays(prev) && tsuMemoOnDay(prev, viewDay)) { setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${prev.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; tsuMemoDelete(appData, onSave, prev.id); onClose(); };
   return (
     <div data-testid="memo-editor" style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: _ph ? 'stretch' : 'center', justifyContent: 'center', padding: _ph ? 0 : 16 }}>
+      {scope && <TsuEditScopeDialog kindLabel="申し送り" iso={scope.iso} cur={scope.iso ? `${scope.baseId}@${scope.iso}` : ''} occ={scope.occ} onDay={() => applyScope([{ id: scope.baseId, iso: scope.iso }])} onPick={applyScope} onAll={() => applyScope(scope.occ)} onClose={() => setScope(null)} />}
       {ask && prev && <TsuDelScopeDialog kindLabel="申し送り" iso={viewDay} spanLabel={tsuEvSpanLabel(prev)} note={prev.spId ? '支援経過表に残した行はそのまま残ります。' : ''} onDay={() => { setAsk(false); if (!tsuEvApplyWithoutDay(appData, onSave, prev, viewDay)) tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onAll={() => { setAsk(false); tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onClose={() => setAsk(false)} />}
       <div onClick={e => e.stopPropagation()} style={{ background: 'white', width: '100%', maxWidth: _ph ? 'none' : 480, borderRadius: _ph ? 0 : 16, boxShadow: '0 20px 50px rgba(0,0,0,0.25)', padding: _ph ? '14px 16px 20px' : 20, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', maxHeight: '100%', boxSizing: 'border-box', textAlign: 'left' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -14730,6 +14813,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const memosOf = (ds) => (_memoByDate[ds] || []).slice().sort(tsuMemoSort);
   const [memoEd, setMemoEd] = useState(null);
   const [delAsk, setDelAsk] = useState(null); // ★ trial625: {id, iso} 「この日だけ消す／すべて消す」の小窓
+  const [editAsk, setEditAsk] = useState(null); // ★ trial667: 直すときの「どの日の分か」の小窓 { repeat, id, iso, occ, canFrom, kindLabel, spanLabel }
   // ★ 色ラベル(カテゴリ): 色を押すとタイトルが自動で入る。 各種設定不要でここで編集・保存。
   const DEFAULT_SCHED_LABELS = [{color:'#3b82f6',label:'担当者会議'},{color:'#ef4444',label:'契約'},{color:'#10b981',label:'見学'},{color:'#f59e0b',label:'避難訓練'},{color:'#8b5cf6',label:'行事'},{color:'#0ea5e9',label:'その他'}];
   // ★ 固定ラベル(2026-08-28 店舗要望): 担当者会議・契約・見学は必ず使うため先頭3件に固定し、名前変更・削除不可。
@@ -14753,8 +14837,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const patName = (e) => { if (e && e.patientId) { const p=(appData.patients||[]).find(x=>x.id===e.patientId); if(p) return p.name; } return ''; };
   // 開始時刻に分を足して終了時刻を返す (HH:MM)
   const addMin = (t,m) => { if(!t) return ''; const a=String(t).split(':'); if(a.length<2) return ''; let tot=(Number(a[0])||0)*60+(Number(a[1])||0)+m; tot=((tot%1440)+1440)%1440; return `${String(Math.floor(tot/60)).padStart(2,'0')}:${String(tot%60).padStart(2,'0')}`; };
-  const upsert = () => {
+  const upsert = (_scArg) => {
     if (!modal) return;
+    const _sc = (_scArg && _scArg._tsuScope) ? _scArg : null; // ★ trial667: 小窓で選んだあとの呼び出し(ボタンからはクリックの出来事が来るので印で見分ける)
     if (!modal.title || !modal.title.trim()) { alert('予定のタイトルを入力してください'); return; }
     if (!modal.date) { alert('日付を選んでください'); return; }
     if (modal.kind !== 'task' && (!modal.repeat || modal.repeat === 'none') && modal.endDate && String(modal.endDate) < String(modal.date)) { alert('終わりの日は、開始の日より後の日を選んでください'); return; } // ★ 2026-11-07 trial529
@@ -14762,6 +14847,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
+    // ★ trial667: 何日分かある予定・タスク(何日か続く／複製／繰り返し)の中身だけを直したときは、どの日の分かを聞く
+    if (modal.id && !_sc) { const _b = events.find(e => e.id === modal.id); const _q = _b ? evEditAsk(_b, ev, modal._viewDay) : null; if (_q) { setEditAsk(_q); return; } }
+    if (_sc && _sc.mode !== 'all' && applyEvScope(_sc, ev)) { setModal(null); return; }
     const list = modal.id ? events.map(e=>e.id===modal.id?ev:e) : [...events, ev];
     // ★ お知らせ配信: 利用者を選び「お知らせとして配信」ON → その利用者(ご家族)＋担当ケアマネの閲覧画面のお知らせに掲載
     const annId = `schednews_${evId}`;
@@ -14774,6 +14862,35 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     }
     onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], familyPersonalAnnouncements: personalAnns }, { manual:true, message: (ev.patientId&&ev.notify) ? '✓ 予定を保存し、お知らせを配信しました' : (modal.id ? '✓ 予定を更新しました' : '✓ 予定を追加しました') });
     setModal(null);
+  };
+  // ★ trial667: 直すときに聞くかどうか。出す日・繰り返しの決まり・種類・ご家族へのお知らせを変えたときは聞かない(その 1 件を丸ごと直す)
+  const _evStruct = (e) => { const rp = evIsRepeat(e); return JSON.stringify([e.date || '', (!rp && e.kind !== 'task' && e.endDate && String(e.endDate) > String(e.date)) ? String(e.endDate) : '', rp ? e.repeat : '', rp ? Math.max(1, Number(e.repeatEvery) || 1) : 1, rp ? (e.repeatUntil || '') : '', (rp && e.repeat === 'monthly_nth') ? (e.monthlyNthWeeks || []) : [], e.kind === 'task' ? 'task' : '', !!e.notify]); };
+  const evEditAsk = (base, ev, viewDay) => {
+    if (_evStruct(base) !== _evStruct(ev) || evSameContent(ev, base, TSU_EV_SCOPE_KEYS)) return null;
+    const kindLabel = tsuIsTask(base) ? 'タスク' : '予定';
+    if (evIsRepeat(base)) { if (!viewDay || !tsuOccursOn(base, viewDay, appData)) return null; return { repeat: true, id: base.id, iso: viewDay, canFrom: String(viewDay) > String(base.date), kindLabel, spanLabel: tsuEvSpanLabel(base) }; }
+    const occ = evScopeOcc(evScopeGroup(events, base, TSU_EV_SCOPE_KEYS, r => tsuIsTask(r) === tsuIsTask(base)));
+    if (occ.length <= 1) return null;
+    return { repeat: false, id: base.id, occ, iso: (viewDay && occ.some(o => o.id === base.id && o.iso === viewDay)) ? viewDay : '', kindLabel };
+  };
+  // 選んだ分だけ直して保存。分けて作った行は 1 回分の写しと同じ扱い(ご家族へのお知らせは配信しない)。直すものが無ければ false
+  const applyEvScope = (sc, ev) => {
+    const base = events.find(e => e.id === ev.id); if (!base) return false;
+    const patch = {}; TSU_EV_SCOPE_KEYS.forEach(k => { patch[k] = ev[k] === undefined ? '' : ev[k]; });
+    const o = { mkId: () => tsuScopeNewId('ev'), now: syncNow(), extra: { notify: false } };
+    const _d = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${Number(m[1])}月${Number(m[2])}日` : ''; };
+    let list = null, touched = [], msg = '';
+    if (sc.mode === 'one') { const r = evSplitOccurrence(base, sc.iso, patch, o); if (!r) return false; list = events.flatMap(e => e.id === base.id ? [r.base, r.one] : [e]); msg = `✓ ${_d(sc.iso)}の回だけ更新しました`; }
+    else if (sc.mode === 'from') { const r = evSplitFrom(base, sc.iso, patch, o); if (!r) return false; list = events.flatMap(e => e.id === base.id ? [r.base, r.tail] : [e]); msg = `✓ ${_d(sc.iso)}から先を更新しました`; }
+    else if (sc.mode === 'days') { const r = evApplyScope(events, sc.sel, patch, o); const all = [...r.changed, ...r.created]; if (!all.length) return false; list = r.list; touched = r.changed; msg = `✓ ${all.reduce((a, e) => a + evDaysOf(e).length, 0)}日分を更新しました`; }
+    else return false;
+    // ご家族へのお知らせ: 行をそのまま書きかえたものだけ、いまの中身で出し直す(upsert と同じ形)
+    let anns = appData.familyPersonalAnnouncements || []; let annCh = false;
+    touched.forEach(rec => { const annId = `schednews_${rec.id}`; const on = !!(rec.patientId && rec.notify); if (!on && !anns.some(a => a.id === annId)) return; anns = anns.filter(a => a.id !== annId); annCh = true; if (!on) return;
+      const [yy, mm, dd] = String(rec.date).split('-').map(Number); const w = ['日','月','火','水','木','金','土'][new Date(yy, mm - 1, dd).getDay()]; const tstr = rec.start ? `${rec.start}${rec.end ? `〜${rec.end}` : ''}` : '';
+      anns = [{ id: annId, patientId: rec.patientId, title: `【予定】${rec.title}`, body: `${tsuEvMulti(rec) ? tsuEvRangeLabel(rec).replace(/^(\d+)\/(\d+)/, `${mm}月${dd}日(${w})`) : `${mm}月${dd}日(${w})${tstr ? ` ${tstr}` : ''}`}${rec.note ? `\n${rec.note}` : ''}`, date: rec.date, postedAt: new Date().toISOString(), audience: ['family','caremanager','related'], photos: [], _fromSchedule: rec.id }, ...anns]; });
+    onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], ...(annCh ? { familyPersonalAnnouncements: anns } : {}) }, { manual: true, message: msg });
+    return true;
   };
   const del = (id, _o) => {
     if(!(_o && _o.silent) && !window.confirm('この予定を削除しますか？')) return; // ★ trial625: 小窓で「すべて消す」を選んだあとは聞き直さない
@@ -15078,6 +15195,12 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         </div>
       </div>
       {delAsk && (() => { const _b = events.find(x=>x.id===delAsk.id); if (!_b) return null; return <TsuDelScopeDialog kindLabel={tsuIsTask(_b) ? 'タスク' : '予定'} iso={delAsk.iso} spanLabel={tsuEvSpanLabel(_b)} note="" onDay={() => { setDelAsk(null); setEvDetail(null); setModal(null); if (!tsuEvApplyWithoutDay(appData, onSave, _b, delAsk.iso)) del(_b.id, { silent: true }); }} onAll={() => { setDelAsk(null); setEvDetail(null); del(_b.id, { silent: true }); }} onClose={() => setDelAsk(null)} />; })()}{/* ★ trial625 */}
+      {editAsk && <TsuEditScopeDialog kindLabel={editAsk.kindLabel} iso={editAsk.iso} cur={editAsk.iso ? `${editAsk.id}@${editAsk.iso}` : ''} occ={editAsk.occ} repeat={editAsk.repeat} spanLabel={editAsk.spanLabel} canFrom={editAsk.canFrom}
+        onDay={() => { const q = editAsk; setEditAsk(null); upsert(q.repeat ? { _tsuScope: true, mode: 'one', iso: q.iso } : { _tsuScope: true, mode: 'days', sel: { [q.id]: [q.iso] } }); }}
+        onPick={(l) => { setEditAsk(null); upsert({ _tsuScope: true, mode: 'days', sel: tsuScopeSel(l) }); }}
+        onFrom={() => { const q = editAsk; setEditAsk(null); upsert({ _tsuScope: true, mode: 'from', iso: q.iso }); }}
+        onAll={() => { const q = editAsk; setEditAsk(null); upsert(q.repeat ? { _tsuScope: true, mode: 'all' } : { _tsuScope: true, mode: 'days', sel: tsuScopeSel(q.occ) }); }}
+        onClose={() => setEditAsk(null)} />}{/* ★ trial667 */}
       {memoEd && <TsuMemoEditor appData={appData} onSave={onSave} init={memoEd} onClose={()=>setMemoEd(null)} />}
       {/* 予定 追加/編集モーダル */}
       {/* ★ 予定の確認ポップアップ: クリック→内容確認→編集/削除(2026-08-21) */}

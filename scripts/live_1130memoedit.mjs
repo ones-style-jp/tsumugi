@@ -74,7 +74,7 @@ try {
   await A.page.getByTestId('memo-text').fill(`${MARK} 2`); await A.page.getByTestId('memo-end').fill(PLUS2); await A.page.getByTestId('memo-save').click();
   const L2 = await poll(async () => { const x = (await memos(A.page)).filter(m => / 2$/.test(m.t)); return x.length ? x : null; }, 10000, 200);
   const id2 = L2 && L2[0].id; r.a4_saved = !!id2;
-  if (id2) { await A.page.getByTestId(`memo-edit-${id2}`).click(); await A.page.waitForTimeout(400); await A.page.getByTestId('memo-text').fill(`${MARK} 2 すぐ直した`); await A.page.getByTestId('memo-save').click(); }
+  if (id2) { await A.page.getByTestId(`memo-edit-${id2}`).click(); await A.page.waitForTimeout(400); await A.page.getByTestId('memo-text').fill(`${MARK} 2 すぐ直した`); await A.page.getByTestId('memo-save').click(); await A.page.waitForTimeout(500); if (await A.page.getByTestId('edit-scope-all').count()) await A.page.getByTestId('edit-scope-all').click(); /* trial667〜: 何日分かあると聞かれる */ }
   await A.page.waitForTimeout(15000);
   L = await memos(A.page); r.a4_two = L.length === 2 && L.filter(m => /すぐ直した$/.test(m.t) && m.e === PLUS2).length === 1; console.log('④ A after quick edit', show(L));
   await A.page.waitForTimeout(10000);
