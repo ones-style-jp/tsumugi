@@ -1,6 +1,6 @@
 // 2026-11-29 1129b/trial663: 2台のつもり(テスト店舗)— 基本利用日を先の日付から変える予定と、開いたままの別の端末の保存(時計はいじらない)
-//   ① A が検査用の利用者(検守り HHMM)を登録(基本利用日なし) ② B: 同じ方の利用者マスタを開いてオフライン・編集中(基本利用日なしの控え)
-//   ③ A: 基本利用曜日を AM に・適用開始日は来月 15 日 → 曜日と変更履歴(1 行)がクラウドに入る・履歴に「予定」の札
+//   ① A が検査用の利用者(検守り HHMM)を登録し、1 つめの変更を今日から入れる(履歴 1 行) ② B: 同じ方の利用者マスタを開いてオフライン・編集中(履歴 1 行の控え)
+//   ③ A: 基本利用曜日を AM に・適用開始日は来月 15 日 → 曜日と変更履歴(2 行)がクラウドに入る・履歴に「予定」の札
 //   ④ B(古い控え)が利用者マスタを保存してつなぐ → クラウドの曜日も変更履歴も消えない(2 つで 1 組 schedHistTs)・B の留意点は入る
 //   ⑤ A がもう一度保存 → 全部残る
 //   片付け: node scripts/live_cleanup_kenmamori.mjs (検守り の利用者を一括削除)
@@ -48,7 +48,7 @@ const masterSave = async (page) => { await page.locator('.tsu-mhead-btns button:
 const fresh = async (tag, pid) => { const X = await open(tag, 'home'); const p = await poll(() => pat(X.page, pid), 20000); await X.ctx.close(); return p; };
 const setDate = (loc, v) => loc.evaluate((el, v) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
 // 形だけを出す: 基本利用日・変更履歴(日付|曜日|前→後)・組の時刻があるか
-const shape = (p) => p ? { sched: (p.scheduleAmPm || []).map(v => v || '-').join(''), hist: (p.scheduleChangeHistory || []).map(h => `${h.date}|${h.dayIndex}|${h.oldVal || ''}>${h.newVal || ''}`), ts: !!(p._fieldTs && p._fieldTs.scheduleAmPm > 0), memo: JSON.stringify(p).includes('B端末の申し送り') } : null;
+const shape = (p) => p ? { sched: (p.scheduleAmPm || []).map(v => v || '-').join(''), hist: (p.scheduleChangeHistory || []).map(h => `${h.date}|${h.dayIndex}|${h.oldVal || ''}>${h.newVal || ''}`).sort(), ts: !!(p._fieldTs && p._fieldTs.scheduleAmPm > 0), memo: JSON.stringify(p).includes('B端末の申し送り') } : null;
 const nx = (() => { const d = jst(); const y = d.getUTCFullYear(), m = d.getUTCMonth() + 1; return m === 12 ? { y: y + 1, m: 1 } : { y, m: m + 1 }; })(); const NEXT15 = `${nx.y}-${String(nx.m).padStart(2, '0')}-15`;
 
 let PID = null; let ok = false;
@@ -63,7 +63,13 @@ try {
   if (!np) throw new Error('patient not added');
   const s0 = shape(np); r.a_no_sched_at_first = !/[AP]/.test(s0.sched) && s0.hist.length === 0;
   await A.page.waitForTimeout(12000);
-  // ② B(別の端末): 同じ方の利用者マスタを開き、オフラインにして留意点を書く(=基本利用日なしの控えを持ったまま編集中)
+  // ①b A: 2 つめの押せる曜日を PM に・今日から(変更履歴が 1 行ある方にする。履歴が空の方だと、古い端末の空の履歴はクラウドの内容で補われるので、直す前の版でも消えない)
+  await openMaster(A.page, PID); await tab(A.page, 'サービス提供内容');
+  const sel0 = A.page.locator('.tsu-sched7 select:not([disabled])').nth(1); await sel0.scrollIntoViewIfNeeded(); await sel0.selectOption('PM'); await A.page.waitForTimeout(700);
+  const m0 = A.page.locator('div.fixed', { hasText: '基本利用日の変更' }).last(); await m0.locator('button', { hasText: /今日から/ }).click(); await A.page.waitForTimeout(300);
+  await m0.locator('button', { hasText: /^適用する$/ }).click(); await A.page.waitForTimeout(12000);
+  const a0 = shape(await pat(A.page, PID)); r.a_first_change = !!a0 && /P/.test(a0.sched) && a0.hist.length === 1 && a0.hist[0].startsWith(TODAY + '|'); console.log('①b A first change (today)', JSON.stringify(a0));
+  // ② B(別の端末): 同じ方の利用者マスタを開き、オフラインにして留意点を書く(=先の変更が入る前の控えを持ったまま編集中)
   const B = await open('B', 'master');
   r.b_got_patient = !!(await poll(() => pat(B.page, PID), 25000)); console.log('② B got patient', r.b_got_patient);
   await openMaster(B.page, PID); await B.ctx.setOffline(true); await typeRyui(B.page, 'B端末の申し送り');
@@ -75,11 +81,11 @@ try {
   await m.getByTestId('sched-modal-cal').locator('button', { hasText: /^15$/ }).click(); await A.page.waitForTimeout(300);
   r.a_modal_date = (await m.innerText()).includes(NEXT15);
   await m.locator('button', { hasText: /^適用する$/ }).click(); await A.page.waitForTimeout(12000);
-  const a1 = shape(await pat(A.page, PID)); r.a_saved = !!a1 && /A/.test(a1.sched) && a1.hist.length === 1 && a1.hist[0].startsWith(NEXT15 + '|') && a1.hist[0].endsWith('>AM') && a1.ts; console.log('③ A after change', JSON.stringify(a1));
+  const a1 = shape(await pat(A.page, PID)); r.a_saved = !!a1 && /A/.test(a1.sched) && /P/.test(a1.sched) && a1.hist.length === 2 && a1.hist.some(h => h.startsWith(NEXT15 + '|') && h.endsWith('>AM')) && a1.ts; console.log('③ A after change', JSON.stringify(a1));
   // 画面: 変更履歴に「予定」の札
   await openMaster(A.page, PID); await tab(A.page, 'サービス提供内容'); r.a_future_badge = (await A.page.getByTestId('sched-hist-future').count()) === 1;
   const c1 = shape(await fresh('C', PID)); r.c_cloud_has_change = !!c1 && c1.sched === a1.sched && JSON.stringify(c1.hist) === JSON.stringify(a1.hist); console.log('③ C(cloud)', JSON.stringify(c1));
-  // ④ B(基本利用日なしの控えのまま・オフライン)が利用者マスタを保存 → つなぐ → クラウドの基本利用日と変更履歴は消えない(2 つで 1 組)・B の留意点も入る
+  // ④ B(先の変更が入る前の控えのまま・オフライン)が利用者マスタを保存 → つなぐ → クラウドの基本利用日と変更履歴は消えない(2 つで 1 組)・B の留意点も入る
   await masterSave(B.page); await B.ctx.setOffline(false); await B.page.waitForTimeout(35000);
   const d1 = shape(await fresh('D', PID)); r.d_sched_kept = !!d1 && d1.sched === a1.sched; r.d_hist_kept = !!d1 && JSON.stringify(d1.hist) === JSON.stringify(a1.hist); r.d_b_edit_in_cloud = !!d1 && d1.memo; console.log('④ D(cloud after B)', JSON.stringify(d1));
   const b1 = shape(await pat(B.page, PID)); r.b_caught_up = !!b1 && b1.sched === a1.sched && JSON.stringify(b1.hist) === JSON.stringify(a1.hist); r.b_kept_own_edit = !!b1 && b1.memo; console.log('④ B after sync', JSON.stringify(b1));
