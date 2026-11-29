@@ -118,7 +118,7 @@ try {
     await md.getByTestId('hist-from').evaluate((el, v) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, TODAY);
     await md.getByTestId('hist-to').evaluate((el) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, ''); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
     await md.locator('button:visible', { hasText: /^(保存|更新|保存する)$/ }).last().click(); await A.page.waitForTimeout(12000);
-    const a4 = ins(await pat(A.page, PID)); r.a_hist_edited_only = !!a4 && a4.v === '要介護1' && a4.hist.length === 1 && a4.hist[0] === `要介護2|${TODAY}`; console.log('⑦ A after history edit', JSON.stringify(a4));
+    const a4 = ins(await pat(A.page, PID)); /* 1129a/trial660 からは、開始日をきょう以前に直すとその場で切り替わる(tsumugi-due-recheck)。前の版は開き直すまで要介護1 のまま → どちらも可 */ r.a_hist_edited_only = !!a4 && a4.hist.length === 1 && a4.hist[0] === `要介護2|${TODAY}` && (a4.v === '要介護1' || (a4.v === '要介護2' && a4.from === TODAY)); console.log('⑦ A after history edit', JSON.stringify(a4));
     await openMaster(A.page, null);
     const a5 = await poll(async () => { const p = ins(await pat(A.page, PID)); return p && p.v === '要介護2' ? p : null; }, 90000, 4000);
     r.a_due_applied = !!a5 && a5.from === TODAY; console.log('⑦ A after reopen', JSON.stringify(a5 || ins(await pat(A.page, PID))));
