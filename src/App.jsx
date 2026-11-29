@@ -16040,14 +16040,8 @@ function FamilyAdminView({ appData, onSave }) {
           <option value="all">全て</option><option value="news">お知らせ</option><option value="photos">写真・PDF</option>
         </select>
         {!_faPhone && <input type="search" value={historyFilter.q} onChange={e=>setHistoryFilter(f=>({...f,q:e.target.value}))} placeholder="キーワード（タイトル・本文）" className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none min-w-[180px] flex-1"/>}
-        <select value={historyFilter.year} onChange={e=>setHistoryFilter(f=>({...f,year:e.target.value,month:''}))} className={_hfSel}>
-          <option value="">全期間</option>
-          {histYears.map(y => <option key={y} value={y}>{y}年</option>)}
-        </select>
-        <select value={historyFilter.month} onChange={e=>setHistoryFilter(f=>({...f,month:e.target.value}))} className={`${_hfSel} disabled:opacity-50`} disabled={!historyFilter.year}>
-          <option value="">全月</option>
-          {Array.from({length:12},(_,i)=>i+1).map(m => <option key={m} value={String(m)}>{m}月</option>)}
-        </select>
+        <TsuGridPick value={String(historyFilter.year ?? '')} onChange={v=>setHistoryFilter(f=>({...f,year:String(v ?? ''),month:''}))} options={[{ value: '', label: '全期間', wide: true }, ...histYears.map(y => ({ value: String(y), label: `${y}年` }))]} cols={3} cellW={84} title="年" testid="hist-year" className={_hfSel}/>
+        <TsuGridPick value={String(historyFilter.month ?? '')} onChange={v=>setHistoryFilter(f=>({...f,month:String(v ?? '')}))} options={[{ value: '', label: '全月', wide: true }, ...Array.from({length:12},(_,i)=>({ value: String(i+1), label: `${i+1}月` }))]} cols={6} cellW={56} title="月" testid="hist-month" className={`${_hfSel} disabled:opacity-50`} disabled={!historyFilter.year}/>
         {!_faPhone && <span className="ml-auto text-xs text-slate-500">該当 {filteredHistory.length}件</span>}
       </div>
       {_faPhone && (
@@ -18229,9 +18223,7 @@ function CmDocsModal({ patient, storeId, byName, onSaved, onClose }) {
             <div style={{ fontSize: 11, fontWeight: 'bold', color: '#64748b', marginBottom: 6 }}>保険証の内容（入力すると事業所の利用者マスタに自動反映）</div>
             <div style={{ marginBottom: 8 }}>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 'bold', color: '#64748b', marginBottom: 3 }}>介護度</label>
-              <select value={mCareLevel} onChange={(e) => setMCareLevel(e.target.value)} style={{ width: '100%', maxWidth: 220, fontSize: 14, fontWeight: 'bold', padding: '7px 8px', border: '1px solid #cbd5e1', borderRadius: 8, background: 'white' }}>
-                <option value="">未選択</option>{['事業対象者','要支援1','要支援2','要介護1','要介護2','要介護3','要介護4','要介護5'].map(v => <option key={v} value={v}>{v}</option>)}
-              </select>
+              <TsuGridPick value={mCareLevel} onChange={(v) => setMCareLevel(String(v ?? ''))} options={TSU_CARE_LEVEL_OPTS} block cols={3} cellW={92} title="介護度" testid="care-level-pick-m" style={{ width: '100%', maxWidth: 220, fontSize: 14, fontWeight: 'bold', padding: '7px 8px', border: '1px solid #cbd5e1', borderRadius: 8, background: 'white' }}/>
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 'bold', color: '#64748b', marginBottom: 3 }}>認定有効期間</label>
@@ -43426,16 +43418,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
               <label className="block text-xs font-bold text-slate-600 mb-1">待ち合わせ場所</label>
               <PickupPlaceField value={pt.pickupPlace||''} hiddenId="tp-edit-place" className="mb-3" />
               <label className="block text-xs font-bold text-slate-600 mb-1">乗車にかかる時間（分）＝車を停めてから乗せ終わるまで</label>
-              <select defaultValue={String(pt.pickupMinutes||'')} id="tp-edit-min" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white">
-                <option value="">未設定（1分として計算）</option>
-                {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-                <option value="walk">徒歩（車を使わない・運行表は徒歩欄へ）</option>
-              </select>
+              <TsuGridPickU defaultValue={String(pt.pickupMinutes||'')} id="tp-edit-min" testid="tp-edit-min-pick" block cols={5} cellW={60} title="乗車にかかる時間（分）" options={tsuMinOpts('未設定（1分として計算）', true, pt.pickupMinutes)} className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white"/>
               <label className="block text-xs font-bold text-slate-600 mb-1">降車にかかる時間（分・送り）＝車を停めてから降ろし終わるまで</label>
-              <select defaultValue={String(pt.dropMinutes ?? '')} id="tp-edit-dmin" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white">
-                <option value="">お迎えと同じ</option>
-                {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-              </select>
+              <TsuGridPickU defaultValue={String(pt.dropMinutes ?? '')} id="tp-edit-dmin" testid="tp-edit-dmin-pick" block cols={5} cellW={60} title="降車にかかる時間（分・送り）" options={tsuMinOpts('お迎えと同じ', false, pt.dropMinutes)} className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white"/>
               <label className="block text-xs font-bold text-slate-600 mb-1">送迎時の連絡先</label>
               <div className="mb-4"><PickupCallField patient={pt} value={editCall || { callTo: pt.pickupCallTo || '', name: pt.pickupCallName || '', phone: pt.pickupCallPhone || '' }} onChange={setEditCall} /></div>
               <div className="flex justify-end gap-2">
@@ -44507,12 +44492,16 @@ function warekiLabel(iso) {
 // ★ 2026-11-27 trial658(ユーザー「認定有効期間の数字のプルダウンは、一覧の外でスクロールすると消えてしまう」): 元号・年・月・日を選ぶ欄。
 //   ブラウザのプルダウン(select)は、後ろの画面が動くと閉じる決まり → 候補を body に固定位置で描く(1109b の決まり: 枠の overflow で切れない・後ろは少し暗くして動かさない)。
 //   数字はます目で全部いちどに見せる(一覧の中を送らなくてよい)。今の選択は太字＋チェック・1 ます 44px・スマホ(幅640未満)は下からの紙・外側か × か Esc で閉じる
-function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '選ぶ', placeholder = '', testid = 'tsu-grid', className, disabled }) {
+//   ★ 2026-11-29 trial661: ほかのプルダウンにも使う(ユーザー「一覧の中を送らなくても全部見える形は、ほかでも使うところがあると思う」)。
+//     選択肢に wide:true → その 1 つだけ横いっぱい(「未設定」「徒歩」など、ます目に入らない長い文字)。block → 欄の幅いっぱいのボタン(文字は左・矢印は右端)
+function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '選ぶ', placeholder = '', testid = 'tsu-grid', className, disabled, block = false, style }) {
   const [open, setOpen] = React.useState(false);
   const [rect, setRect] = React.useState(null);
   const btnRef = React.useRef(null);
   const sv = String(value ?? '');
-  const list = Array.isArray(options) ? options : [];
+  const _list0 = Array.isArray(options) ? options : [];
+  // 一覧に無い値が入っているとき(前に入れた値など)は、その値も候補の最後に出す(開いて閉じただけで消さない)
+  const list = (sv && !_list0.some(x => String(x.value) === sv)) ? [..._list0, { value: sv, label: sv }] : _list0;
   const cur = list.find(x => String(x.value) === sv) || null;
   const close = React.useCallback(() => setOpen(false), []);
   useTsuBackEntry(open, close); // スマホの「戻る」でまずこの一覧を閉じる
@@ -44530,7 +44519,8 @@ function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '
     let vw = 1024, vh = 768; try { vw = window.innerWidth; vh = window.innerHeight; } catch {}
     phone = vw < 640;
     nc = Math.max(1, Math.min(cols, Math.floor((vw - 32) / (cellW + 4))));
-    const need = Math.min(vh - 16, 46 + Math.ceil(list.length / nc) * 48 + 14);
+    const _nWide = list.filter(x => x && x.wide).length;
+    const need = Math.min(vh - 16, 46 + (_nWide + Math.ceil((list.length - _nWide) / nc)) * 48 + 14);
     if (phone) pos = { left: 0, right: 0, bottom: 0, maxHeight: '85%' };
     else if (!rect) pos = { left: 8, top: 8, width: Math.min(nc * (cellW + 4) + 20, vw - 16), maxHeight: vh - 16 };
     else {
@@ -44544,8 +44534,8 @@ function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '
   }
   return (<>
     <button ref={btnRef} type="button" data-testid={testid} data-value={sv} disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={openIt} className={className}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 3, cursor: disabled ? 'default' : 'pointer' }}>
-      <span style={{ whiteSpace: 'nowrap', minWidth: '1.2em', textAlign: 'right' }}>{cur ? cur.label : placeholder}</span>
+      style={{ ...(style || {}), display: block ? 'flex' : 'inline-flex', alignItems: 'center', gap: 3, cursor: disabled ? 'default' : 'pointer', ...(block ? { justifyContent: 'space-between', textAlign: 'left' } : {}) }}>
+      <span style={block ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : { whiteSpace: 'nowrap', minWidth: '1.2em', textAlign: 'right' }}>{cur ? cur.label : placeholder}</span>
       <ChevronDown size={12} className="shrink-0 text-slate-400" aria-hidden="true"/>
     </button>
     {open && ReactDOM.createPortal((<>
@@ -44558,7 +44548,7 @@ function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '
         <div role="listbox" aria-label={title} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-2.5" style={{ display: 'grid', gridTemplateColumns: `repeat(${nc}, minmax(0, 1fr))`, gap: 4, alignContent: 'start' }}>
           {list.map(x => { const on = String(x.value ?? '') === sv; return (
             <button key={String(x.value)} type="button" role="option" aria-selected={on} data-testid={`${testid}-opt`} data-value={String(x.value ?? '')} onClick={() => pick(x.value)}
-              className={`relative flex items-center justify-center rounded-lg bg-white text-[16px] hover:bg-slate-100 active:bg-slate-200 ${on ? 'font-extrabold text-emerald-800 border-2 border-emerald-600' : 'font-bold text-slate-800 border border-slate-200'}`} style={{ minHeight: 44 }}>
+              className={`relative flex items-center justify-center rounded-lg bg-white text-[16px] hover:bg-slate-100 active:bg-slate-200 ${on ? 'font-extrabold text-emerald-800 border-2 border-emerald-600' : 'font-bold text-slate-800 border border-slate-200'}`} style={{ minHeight: 44, ...(x.wide ? { gridColumn: '1 / -1', fontSize: 14, padding: '2px 8px', lineHeight: 1.35 } : {}) }}>
               {on ? <span aria-hidden="true" className="absolute text-emerald-700" style={{ left: 3, top: 0, fontSize: 10, lineHeight: '14px' }}>✓</span> : null}{x.label}
             </button>); })}
         </div>
@@ -44566,6 +44556,14 @@ function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '
     </>), document.body)}
   </>);
 }
+// ★ 2026-11-29 trial661: 小窓の「保存」が id から値を読む作りの欄で使う包み(見えない input に今の値を持たせる)
+function TsuGridPickU({ id, defaultValue, ...rest }) {
+  const [v, setV] = React.useState(String(defaultValue ?? ''));
+  return (<><input type="hidden" id={id} value={v} readOnly/><TsuGridPick {...rest} value={v} onChange={x => setV(String(x ?? ''))}/></>);
+}
+// 乗車/降車にかかる時間(分)・介護度 の選択肢
+const tsuMinOpts = (blankLabel, walk, cur) => [{ value: '', label: blankLabel, wide: true }, ...Array.from({ length: 15 }, (_, i) => ({ value: String(i + 1), label: `${i + 1}分` })), ...(/^\d+$/.test(String(cur ?? '')) && Number(cur) > 15 ? [{ value: String(cur), label: `${Number(cur)}分` }] : []), ...(walk ? [{ value: 'walk', label: '徒歩（車を使わない・運行表は徒歩欄へ）', wide: true }] : [])];
+const TSU_CARE_LEVEL_OPTS = [{ value: '', label: '未選択', wide: true }, ...['事業対象者','要支援1','要支援2','要介護1','要介護2','要介護3','要介護4','要介護5'].map(v => ({ value: v, label: v }))];
 function WarekiDateInput({ value, onChange, disabled }) {
   const w = isoToWareki(value);
   // 年の候補: 令和はことしの 10 年先まで・平成 31・昭和 64(今の値がそれより先ならそこまで)
@@ -47207,19 +47205,12 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1">乗車にかかる時間（分）</label>
-                          <select disabled={isOff} value={String(localPatient.pickupMinutes || '')} onChange={e=>updateLP('pickupMinutes', e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60">
-                            <option value="">未設定（1分として計算）</option>
-                            {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-                            <option value="walk">徒歩（車を使わない・運行表は徒歩欄へ）</option>
-                          </select>
+                          <TsuGridPick disabled={isOff} testid="pm-pick-min" block cols={5} cellW={60} title="乗車にかかる時間（分）" options={tsuMinOpts('未設定（1分として計算）', true, localPatient.pickupMinutes)} value={String(localPatient.pickupMinutes || '')} onChange={v=>updateLP('pickupMinutes', String(v ?? ''))} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"/>
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1">降車にかかる時間（分・送り）</label>
                           {/* ★ 2026-10-23(ユーザー要望): お迎えは車・送りは下まで(玄関まで)など、所要時間をお迎えと送りで別々に。空=お迎えと同じ */}
-                          <select disabled={isOff} data-testid="pm-drop-min" value={String(localPatient.dropMinutes ?? '')} onChange={e=>updateLP('dropMinutes', e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60">
-                            <option value="">お迎えと同じ</option>
-                            {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-                          </select>
+                          <TsuGridPick disabled={isOff} testid="pm-drop-min" block cols={5} cellW={60} title="降車にかかる時間（分・送り）" options={tsuMinOpts('お迎えと同じ', false, localPatient.dropMinutes)} value={String(localPatient.dropMinutes ?? '')} onChange={v=>updateLP('dropMinutes', String(v ?? ''))} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"/>
                         </div>
                         <div className="sm:col-span-2 min-w-0">
                           <label className="block text-xs font-bold text-slate-600 mb-1">送迎時の連絡先</label>
@@ -48874,10 +48865,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
             {!careLevelModal.isCostBurden && (
               <div className="mb-3">
                 <label className="block text-sm font-bold text-slate-600 mb-1.5">新しい{careLevelModal.isCostBurden?'負担割合':'介護度'}</label>
-                <select value={careLevelModal.newValue} onChange={e=>setCareLevelModal({...careLevelModal,newValue:e.target.value})}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none focus:border-blue-400">
-                  <option value="">未選択</option>{['事業対象者','要支援1','要支援2','要介護1','要介護2','要介護3','要介護4','要介護5'].map(v=><option key={v} value={v}>{v}</option>)}
-                </select>
+                <TsuGridPick value={careLevelModal.newValue} onChange={v=>setCareLevelModal({...careLevelModal,newValue:String(v ?? '')})} options={TSU_CARE_LEVEL_OPTS} block cols={3} cellW={92} title="新しい介護度" testid="care-level-pick"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none focus:border-blue-400"/>
               </div>
             )}
             {careLevelModal.isCostBurden && (
@@ -64243,9 +64232,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                         <div className="tsu-hint-row"><TsuHint>認定開始日が先の日付なら「変更予定」になり、開始日までは今の介護度のままです。</TsuHint></div>
                         <div>
                           <label className="block text-[11px] font-bold text-slate-500 mb-0.5">介護度</label>
-                          <select value={d.careLevel} onChange={e=>upd({careLevel:e.target.value})} style={{maxWidth:200}} className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none">
-                            <option value="">未選択</option>{['事業対象者','要支援1','要支援2','要介護1','要介護2','要介護3','要介護4','要介護5'].map(v=><option key={v} value={v}>{v}</option>)}
-                          </select>
+                          <TsuGridPick value={d.careLevel} onChange={v=>upd({careLevel:String(v ?? '')})} options={TSU_CARE_LEVEL_OPTS} block cols={3} cellW={92} title="介護度" testid="ins-care-level" style={{maxWidth:200}} className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none"/>
                         </div>
                         <div>
                           <label className="block text-[11px] font-bold text-slate-500 mb-0.5">認定有効期間</label>

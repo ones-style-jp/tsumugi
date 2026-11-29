@@ -74,7 +74,10 @@ try {
   await A.page.waitForTimeout(10000);
   // ② A: 利用者マスタ → 個人ファイルで編集 → 要介護1・前の認定有効期間(もう切れている)を入れて保存
   await openMaster(A.page, PID); await openPF(A.page);
-  await sec(A.page).locator('select').first().selectOption('要介護1'); await A.page.waitForTimeout(300);
+  // trial661: 介護度は選ぶ欄(ます目)。安定版はブラウザのプルダウンのまま
+  if (await sec(A.page).locator('[data-testid="ins-care-level"]').count()) { await sec(A.page).locator('[data-testid="ins-care-level"]').click(); await A.page.waitForTimeout(250); await A.page.locator('[data-testid="ins-care-level-opt"][data-value="要介護1"]').click(); }
+  else await sec(A.page).locator('select').first().selectOption('要介護1');
+  await A.page.waitForTimeout(300);
   await setWk(A.page, 0, ...wk(OLD_FROM)); await sec(A.page).locator('button', { hasText: /^1年$/ }).click(); await A.page.waitForTimeout(300); await pfSave(A.page);
   const a1 = ins(await pat(A.page, PID)); r.a_first_saved = !!a1 && a1.v === '要介護1' && a1.from === OLD_FROM && !!a1.to && a1.to < M1; console.log('② A first', JSON.stringify(a1));
   await closePF(A.page); await A.page.waitForTimeout(12000);
