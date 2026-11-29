@@ -746,3 +746,52 @@ describe('applyDueInsurance: 担当ケアマネの変更予定(1129a)', () => {
     const ps = [{ id: 1 }]; expect(applyDueInsurance(ps, '2026/11/27').patients).toBe(ps);
   });
 });
+
+// ★ 2026-11-30 trial666: 名刺の写真は「写真置き場にある方」を採る
+import { cmCardsPreferStored, cmCardsInline } from './logic.js';
+describe('cmCardsPreferStored(名刺の置き場所)', () => {
+  const B64 = 'data:image/jpeg;base64,AAAA';
+  const inl = (id) => ({ id, data: B64, name: 'a.jpg', type: 'image/jpeg', uploadedAt: '2026年11月1日' });
+  const sto = (id, path) => ({ id, storagePath: path, name: 'a.jpg', type: 'image/jpeg', uploadedAt: '2026年11月1日' });
+  it('同じ名刺が片方は写真置き場にあるとき、写真そのものを捨てて置き場所を採る', () => {
+    const mine = [{ office: 'A事業所', name: '担当A', phone: '03-0000-0000', businessCard: [inl(1.5), inl(2.25)] }];
+    const other = [{ office: 'A事業所', name: '担当A', businessCard: [sto(1.5, 'misc/cm/aa.jpg')] }];
+    const r = cmCardsPreferStored(mine, other);
+    expect(r).not.toBe(mine);
+    expect(r[0].businessCard[0]).toEqual(sto(1.5, 'misc/cm/aa.jpg'));
+    expect(r[0].businessCard[0].data).toBeUndefined();
+    expect(r[0].businessCard[1]).toBe(mine[0].businessCard[1]); // まだ移っていない名刺はそのまま
+    expect(r[0].phone).toBe('03-0000-0000');
+  });
+  it('担当者の名前が変わっていても、名刺の番号で見分ける', () => {
+    const mine = [{ office: 'A事業所', name: '担当A 改', businessCard: [inl(7)] }];
+    const other = [{ office: 'A事業所', name: '担当A', businessCard: [sto(7, 'misc/cm/bb.jpg')] }];
+    expect(cmCardsPreferStored(mine, other)[0].businessCard[0].storagePath).toBe('misc/cm/bb.jpg');
+  });
+  it('こちらで消した名刺は戻さない・こちらで足した名刺は残す', () => {
+    const mine = [{ office: 'A事業所', name: '担当A', businessCard: [inl(3)] }];
+    const other = [{ office: 'A事業所', name: '担当A', businessCard: [sto(1, 'misc/cm/aa.jpg'), sto(2, 'misc/cm/bb.jpg')] }];
+    const r = cmCardsPreferStored(mine, other);
+    expect(r).toBe(mine); expect(r[0].businessCard.length).toBe(1);
+  });
+  it('こちらがすでに写真置き場のときは変えない(相手が別の置き場所でも)', () => {
+    const mine = [{ office: 'A事業所', name: '担当A', businessCard: [sto(1, 'misc/cm/mine.jpg')] }];
+    const other = [{ office: 'A事業所', name: '担当A', businessCard: [sto(1, 'misc/cm/other.jpg')] }];
+    expect(cmCardsPreferStored(mine, other)).toBe(mine);
+    const other2 = [{ office: 'A事業所', name: '担当A', businessCard: [inl(1)] }];
+    expect(cmCardsPreferStored(mine, other2)).toBe(mine);
+  });
+  it('変えるものが無い・一覧でないときはそのまま返す', () => {
+    const mine = [{ office: 'A事業所', name: '担当A', businessCard: [inl(1)] }, { office: 'A事業所', name: '担当B' }, null];
+    expect(cmCardsPreferStored(mine, [])).toBe(mine);
+    expect(cmCardsPreferStored(mine, undefined)).toBe(mine);
+    expect(cmCardsPreferStored(undefined, mine)).toBeUndefined();
+    expect(cmCardsPreferStored(mine, [{ office: 'A事業所', name: '担当B', businessCard: [sto(9, 'misc/cm/zz.jpg')] }, null])).toBe(mine);
+  });
+  it('cmCardsInline は写真そのものが入っている名刺だけを並べる', () => {
+    const list = [{ name: '担当A', businessCard: [inl(1), sto(2, 'misc/cm/aa.jpg'), { id: 3, data: '' }, { data: B64 }] }, { name: '担当B' }, null, { name: '担当C', businessCard: [inl(4)] }];
+    expect(cmCardsInline(list).map(b => b.id)).toEqual([1, 4]);
+    expect(cmCardsInline(null)).toEqual([]);
+  });
+});
+

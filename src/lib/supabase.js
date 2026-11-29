@@ -1,7 +1,7 @@
 // Supabase クライアント (Phase 1: 家族認証のみ)
 // 環境変数が設定されていない場合は null を返し、呼び出し側で localStorage フォールバック
 import { createClient } from '@supabase/supabase-js';
-import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer } from './logic.js';
+import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer, cmCardsPreferStored } from './logic.js';
 import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
 
 const url = import.meta.env.VITE_SUPABASE_URL || '';
@@ -1537,6 +1537,9 @@ export async function supabaseMergeAndSyncStateForStore(storeId, localData, opts
           //   ケアマネ本人の登録や自動補完でクラウドに入ったメールが、古い端末の保存で消えないようにする(画面での変更・削除も時刻を刻む)。
           unionBy('careManagers', o => (o && (o.office != null || o.name != null)) ? `cm|${String(o.office||'').trim()}|${String(o.name||'').trim()}` : null,
             (l, c) => { const lt = Number(l && l._emailTs) || 0, ct = Number(c && c._emailTs) || 0; return ct > lt ? { ...l, email: (c && c.email) || '', _emailTs: ct } : l; });
+          // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 名刺の写真を写真置き場へ移したあと、移す前の内容を持ったままの端末が保存しても、
+          //   写真そのもの(base64)を店舗データへ戻さない。同じ名刺(id)がクラウドでは写真置き場にあるなら、そちらを採る(消す・足すには触れない)。
+          if (Array.isArray(out.careManagers)) out.careManagers = cmCardsPreferStored(out.careManagers, cs.careManagers);
           merged.systemSettings = out;
         }
       }

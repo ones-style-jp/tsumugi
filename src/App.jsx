@@ -23,7 +23,7 @@ const tsuSwallowEvent = (e) => { try { e.stopPropagation(); if (e.cancelable) e.
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
-import { tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
+import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -23958,6 +23958,9 @@ export default function App() {
                   [...lo.cmOffices, ...co.cmOffices].forEach(o => { const t = Number(o && o._kanaTs) || 0; if (!t) return; const e = _best.get(_nk(o)); if (!e || t > e.t) _best.set(_nk(o), { t, kana: (o && o.kana) || '' }); });
                   if (_best.size) out.cmOffices = out.cmOffices.map(o => { const e = _best.get(_nk(o)); return (e && e.t > (Number(o && o._kanaTs) || 0)) ? { ...o, kana: e.kana, _kanaTs: e.t } : o; });
                 }
+                // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 名刺の写真は、どちらの名簿を採っても「写真置き場にある方」を残す(push 側 supabase.js と同じ決まり)。
+                //   写真置き場へ移したあと、移す前の内容(写真そのもの)を持った端末の名簿が勝っても、写真そのものを店舗データへ戻さない。名刺を消す・足すには触れない。
+                if (_k === 'systemSettings' && Array.isArray(out.careManagers)) out.careManagers = cmCardsPreferStored(cmCardsPreferStored(out.careManagers, co.careManagers), lo.careManagers);
                 // ★ 2026-09-15 第3段(扇橋ループ対策): キーの並び順だけが違う「偽差分」で保持→再pushが
                 //   無限に往復していたため、キーをソートした安定比較で判定する(値が同じなら差分なし)
                 const _stb = (x) => JSON.stringify((function f(v){ if (Array.isArray(v)) return v.map(f); if (v && typeof v === 'object') { const r = {}; Object.keys(v).sort().forEach(k2 => { r[k2] = f(v[k2]); }); return r; } return v; })(x));
@@ -26097,6 +26100,62 @@ export default function App() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSupabaseEnabled, staffSession?.storeId, appData]);
+
+  // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 店舗データの中に入っている名刺の写真(1 枚 100〜250KB・扇橋店で合計 約 600KB)を、写真置き場へ移す。
+  //   ・試験版のあいだはテスト店舗だけ(tsuCmCardStorageOn)。店舗のデータを読み終えてから、起動ごとに 1 回。
+  //   ・写真を置くのに時間がかかるので、書きかえるのは「そのときの最新の店舗データ」(appDataRef)。直前に最新を取り込む。店舗が変わっていたら何もしない。
+  //   ・書きかえるのは名刺の置き場所だけ(cmCardsPreferStored)。名刺を消す・足す・担当者のほかの項目には触れない。
+  //   ・ほかの端末が先に移していた名刺は、自分が置いた写真を使わないので消す(まだどこにも書いていない置き場所なので消してよい)。
+  const cmCardMigRef = React.useRef('');
+  useEffect(() => {
+    const sid = staffSession?.storeId;
+    if (!isSupabaseEnabled || !sid || !tsuCmCardStorageOn(sid)) return;
+    if (dataLoadedForStoreRef.current !== sid || appData._sbStoreId !== sid || appData._bootCache) return;
+    if (cmCardMigRef.current === sid) return;
+    if (!cmCardsInline(appData.systemSettings?.careManagers).length) return;
+    cmCardMigRef.current = sid;
+    const _alive = () => { const a = appDataRef.current; return !!a && a._sbStoreId === sid && !a._bootCache && dataLoadedForStoreRef.current === sid; };
+    const _wait = (ms) => new Promise(r => setTimeout(r, ms));
+    (async () => {
+      let n = 0, left = 0, dropped = 0;
+      try {
+        await _wait(8000 + Math.floor(Math.random() * 20000)); // 起動直後の読み込みと重ねない・2 台が同時に始めない
+        for (let round = 0; round < 10 && _alive(); round++) {
+          const todo = cmCardsInline(appDataRef.current.systemSettings?.careManagers).slice(0, 20);
+          if (!todo.length) break;
+          const moved = [];
+          for (const b of todo) {
+            if (!_alive()) break;
+            if (!cmCardsInline(appDataRef.current.systemSettings?.careManagers).some(x => String(x.id) === String(b.id))) continue; // もう移っている・消えている
+            const blob = dataUrlToBlob(b.data); if (!blob) { left++; continue; }
+            const isImg = /^image\//.test(blob.type || '');
+            const st = await supabaseUploadFile(blob, { name: isImg ? '' : (b.name || ''), contentType: blob.type, prefix: TSU_CM_CARD_PREFIX });
+            if (st && st.path) moved.push({ id: b.id, storagePath: st.path, type: b.type || blob.type, _data: isImg ? b.data : '' }); else left++;
+          }
+          if (!moved.length) break;
+          const _dropAll = () => { moved.forEach(m => { try { supabaseDeleteFile(m.storagePath).catch(() => {}); } catch {} }); dropped += moved.length; };
+          if (!_alive()) { _dropAll(); break; }
+          try { if (_pullNowRef.current) { await Promise.race([Promise.resolve().then(() => _pullNowRef.current()), _wait(10000)]); await _wait(300); } } catch {}
+          if (!_alive()) { _dropAll(); break; }
+          const cur = appDataRef.current; const list = (cur.systemSettings && cur.systemSettings.careManagers) || [];
+          const next = cmCardsPreferStored(list, [{ businessCard: moved.map(m => ({ id: m.id, storagePath: m.storagePath, type: m.type })) }]);
+          let usedText = ''; try { usedText = JSON.stringify(next); } catch {}
+          let used = 0;
+          moved.forEach(m => {
+            if (next !== list && tsuStoragePathInUse(usedText, m.storagePath)) { used++; if (m._data) _signedUrlCache.set(m.storagePath, { url: m._data, t: Date.now() }); }
+            else { dropped++; try { supabaseDeleteFile(m.storagePath).catch(() => {}); } catch {} }
+          });
+          if (!used) continue;
+          n += used;
+          const save = _noticeSaveRef.current || handleSaveToCloud;
+          save({ ...cur, systemSettings: { ...(cur.systemSettings || {}), careManagers: next } }, { silent: true });
+          await _wait(4000); // 保存が流れるのを待ってから次の組へ
+        }
+      } catch (e) { console.warn('[cm-card-move] failed', e && e.message || e); }
+      try { syncLog('cm-card-move', { n, left, dropped }); } catch {}
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSupabaseEnabled, staffSession?.storeId, appData._sbStoreId, appData._bootCache, appData.systemSettings?.careManagers]);
 
   // ★ ゴミ箱の自動完全削除: 削除から7日を過ぎた個人ファイルを Storage ごと完全削除 (起動時1回)
   const trashPurgedRef = React.useRef(false);
@@ -47088,10 +47147,9 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                       </div>
                       <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap gap-2">
                         {cards.map((img,ii)=>(
-                          <img key={img.id||ii} src={img.data} alt={img.name}
-                            onClick={()=>tsumugiOpenImage(img.data)}
+                          <TsuCmCard key={img.id||ii} file={img}
                             className="rounded-lg border border-slate-200 cursor-pointer"
-                            style={{objectFit:'contain',background:'#fff',display:'block',maxHeight:160,maxWidth:'calc(50% - 4px)'}}/>
+                            style={{objectFit:'contain',background:'#fff',display:'block',maxHeight:160,maxWidth:'calc(50% - 4px)',minHeight:60,minWidth:60}}/>
                         ))}
                       </div>
                     </div>
@@ -52023,9 +52081,16 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 //   他の写真と同じく縮小(長辺1600px・JPEG)してから保存する。PDFはそのまま
                                 // ★ 2026-11-26 trial640: 名刺も向きの確認・切り抜きを通す
                                 (async()=>{ const _rot = await tsumugiAskRotations(files); if (!_rot) { e.target.value=''; return; }
+                                // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 写真は写真置き場へ置き、店舗データには置き場所だけを書く(試験版のあいだはテスト店舗だけ)。
+                                //   置けなかったとき(通信など)は今までどおり店舗データの中へ入れる(次に開いたときに自動で写真置き場へ移す)
+                                const _toStorage = tsuCmCardStorageOn(appData && appData._sbStoreId);
                                 files.forEach(f=>{
-                                  processUploadFile(f, 1600, 0.7, _rot.get(f) || 0).then(res=>{
-                                    cur.push({id:Date.now()+Math.random(),data:res.dataUrl,name:f.name,type:res.contentType||f.type||'image/jpeg',uploadedAt:today});
+                                  processUploadFile(f, 1600, 0.7, _rot.get(f) || 0).then(async res=>{
+                                    const _card = {id:Date.now()+Math.random(),name:f.name,type:res.contentType||f.type||'image/jpeg',uploadedAt:today};
+                                    let _st = null;
+                                    if (_toStorage && res.blob) { try { _st = await supabaseUploadFile(res.blob, { name: _card.type === 'image/jpeg' ? 'card.jpg' : f.name, contentType: _card.type, prefix: TSU_CM_CARD_PREFIX }); } catch { _st = null; } }
+                                    if (_st && _st.path) { cur.push({..._card, storagePath:_st.path}); if (res.dataUrl && /^image\//.test(_card.type)) _signedUrlCache.set(_st.path, { url: res.dataUrl, t: Date.now() }); }
+                                    else cur.push({..._card, data:res.dataUrl});
                                     loaded++;
                                     if(loaded===files.length) {
                                       const newPersons=[...cmPersons];
@@ -52145,12 +52210,11 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             <div className="mt-2 flex flex-wrap gap-1.5 pl-1">
                               {cards.map((img,ii)=>(
                                 <div key={img.id||ii} className="relative">
-                                  <img src={img.data} alt={img.name}
-                                    onClick={()=>tsumugiOpenImage(img.data)}
+                                  <TsuCmCard file={img}
                                     className="rounded border border-slate-200 cursor-pointer"
-                                    style={{height:60,width:'auto',background:'#fff'}}/>
+                                    style={{height:60,width:'auto',minWidth:40,background:'#fff'}}/>
                                   <button type="button"
-                                    onClick={()=>{const newCards=cards.filter(x=>x.id!==img.id); const newPersons=[...cmPersons]; newPersons[origIdx]={...newPersons[origIdx], businessCard:newCards}; persistCm(null, newPersons, '名刺を削除しました');}}
+                                    onClick={()=>{const newCards=cards.filter(x=>x.id!==img.id); const newPersons=[...cmPersons]; newPersons[origIdx]={...newPersons[origIdx], businessCard:newCards}; persistCm(null, newPersons, '名刺を削除しました'); /* ★ trial668: 写真置き場のファイルは消さない(担当者の名簿は「端末が勝つ」ので、消す前の内容を持った端末の保存で名刺が戻ることがある。そのとき写真が無いと読み込めなくなる) */}}
                                     style={{position:'absolute',top:-4,right:-4,background:'#ef4444',color:'white',border:'none',borderRadius:'50%',width:18,height:18,fontSize:10,fontWeight:'bold',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>✕</button>
                                 </div>
                               ))}
@@ -63527,6 +63591,34 @@ function StoredImage({ file, alt, className, style, onClick }) {
     </div>
   );
   return src ? <img src={src} alt={alt||''} className={className} style={style} onClick={onClick} onError={() => setBad(src)}/> : <div className={className} style={{background:'#f1f5f9',...(style||{})}} onClick={onClick}/>;
+}
+// ★ 2026-11-30 trial668(店舗データを軽くする 段 1): ケアマネ担当者の名刺の写真。前は店舗データの中に写真そのもの(data)が入っていた → 写真置き場(storagePath)へ。
+//   読む側(この部品・同期のマージ cmCardsPreferStored)は、どの店舗でも両方の形を読める。
+//   書く側(新しい名刺を写真置き場へ置く・前の名刺を移す)は、試験版のあいだはテスト店舗だけ(TSU_CM_CARD_STORES)。
+//   全店へ広げるときは、安定版と試験版の両方に同時に入れて minVersion を上げる(読めない版の端末では名刺が出なくなるため)。
+const TSU_CM_CARD_STORES = ['store_test'];
+const TSU_CM_CARD_PREFIX = 'misc/cm';
+const tsuCmCardStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId && TSU_CM_CARD_STORES.includes(String(storeId));
+// 名刺を押したとき: 写真は画面に収まるビューア・PDF は別の画面
+const tsuOpenCmCard = async (file) => {
+  if (!file) return;
+  let url = '';
+  if (file.storagePath && isSupabaseEnabled) {
+    const c = _signedUrlCache.get(file.storagePath);
+    if (c && c.url && (Date.now() - c.t) < 10 * 60 * 1000) url = c.url;
+    if (!url) { try { url = (await supabaseGetSignedUrl(file.storagePath)) || supabaseGetPublicUrl(file.storagePath) || ''; } catch { url = ''; } if (url) _signedUrlCache.set(file.storagePath, { url, t: Date.now() }); }
+  }
+  if (!url) url = file.data || file.url || '';
+  if (!url) { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: '名刺を読み込めませんでした。通信状態をご確認ください' } })); } catch {} return; }
+  const isPdf = (((file.type) || '') + '').includes('pdf') || /\.pdf(\?|$)/i.test(file.name || file.storagePath || '');
+  if (isPdf) {
+    try { if (/^data:/.test(url)) { const bl = dataUrlToBlob(url); if (bl) url = URL.createObjectURL(bl); } window.open(url, '_blank', 'noopener'); } catch {}
+    return;
+  }
+  tsumugiOpenImage(url, file.name || '');
+};
+function TsuCmCard({ file, className, style }) {
+  return <StoredImage file={file} alt={(file && file.name) || ''} className={className} style={style} onClick={() => tsuOpenCmCard(file)} />;
 }
 // 開く/ダウンロード リンク (署名URL対応)
 function StoredFileLink({ file, className, children }) {
