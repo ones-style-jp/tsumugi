@@ -561,15 +561,65 @@ const _dueOne = (p, valKey, fromKey, toKey, histKey, today, floor) => {
   hist.forEach(h => { if (h && _dueIso(h.from) && h.from <= today && h.from > curFrom && String(h.value == null ? '' : h.value).trim() && (!latest || h.from > latest.from)) latest = h; });
   if (!latest) return null;
   if (String(latest.value) !== String(p[valKey] == null ? '' : p[valKey])) {
-    // 値が変わる分。終了日は履歴に無ければ、すでに入っている終了日を空でつぶさない(これまでと同じ)
-    return { [valKey]: latest.value, [fromKey]: latest.from, [toKey]: latest.to || p[toKey] || '' };
+    // 値が変わる分。終了日は履歴に無ければ、すでに入っている終了日を空でつぶさない(これまでと同じ)。
+    // ★ 2026-11-29 1129a: ただし、すでに入っている終了日が新しい開始日より前(=前の期間の終了日)なら空にする(「11/1〜7/31」のような逆さまの期間を作らない)
+    const keepTo = (_dueIso(String(p[toKey] || '')) && p[toKey] >= latest.from) ? p[toKey] : '';
+    return { [valKey]: latest.value, [fromKey]: latest.from, [toKey]: (_dueIso(latest.to) && latest.to >= latest.from) ? latest.to : keepTo };
   }
   const curTo = String(p[toKey] || '');
   if (latest.from < floor) return null;
   if (!_dueIso(curTo) || curTo >= latest.from) return null;
   return { [fromKey]: latest.from, [toKey]: (_dueIso(latest.to) && latest.to >= latest.from) ? latest.to : '' };
 };
-export function applyDueInsurance(patients, today, days) {
+// ★ 2026-11-29 1129a/trial660(ユーザー「前もって入れた分がその日に切り替わらないのは、ケアマネ情報などほかでも同じことが言える。確認を」):
+//   担当ケアマネの変更予定(cmHistory の、開始日が先の行)は、開始日が来ても 1 度も切り替わっていなかった。
+//   これまでの決まりは「終了日の無い行のうち、いちばん新しい開始日より後の行」を探していたが、予定の行そのものが終了日の無い行なので、
+//   自分より後の行を探すことになり、いつも見つからなかった。
+//   新しい決まり: 開始日が来ている行のうち、いちばん新しい開始日の行(=いまの担当のはずの行)が、利用者マスタの担当と違うときに移す。
+//   配信のときに昔の履歴でいまの担当を書き換えないよう、次のときは移さない:
+//     ① その行の開始日が 90 日より前  ② その行に終了日が入っていて、もう過ぎている(終わった担当)
+//     ③ 利用者マスタの担当を、その開始日の当日以降に誰かが直している(項目の時刻 _fieldTs.cmOffice / cmName。開始日より後に決めた内容を優先)
+//   移すときは、FAX・電話の控えも新しい事業所・担当者のものにする(名簿に無ければ空=書類は名簿から引く。前の事業所の FAX 番号を残さない)。
+//   終了日の無い前の担当の行は、開始日の前日で閉じる(画面の「担当を変更」で当日に変えたときと同じ)。
+const _dueJstDay = (ms) => { try { return new Date(Number(ms) + 9 * 3600000).toISOString().slice(0, 10); } catch { return ''; } };
+const _dueDayBefore = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+const _dueStr = (v) => String(v == null ? '' : v);
+// 担当が変わったときの FAX・電話の控え(「担当を変更」の画面と自動の切り替えで同じ決まり)。ctx = { careManagers, cmOffices }(各種設定の名簿)
+export const cmContactPatch = (p, office, name, ctx) => {
+  const offs = (ctx && Array.isArray(ctx.cmOffices)) ? ctx.cmOffices : [], cms = (ctx && Array.isArray(ctx.careManagers)) ? ctx.careManagers : [];
+  const out = {};
+  const offChanged = _dueStr(p && p.cmOffice).trim() !== _dueStr(office).trim();
+  const whoChanged = offChanged || _dueStr(p && p.cmName).trim() !== _dueStr(name).trim();
+  if (offChanged) {
+    const o = offs.find(x => x && _dueStr(x.name).trim() === _dueStr(office).trim());
+    out.cmFax = _dueStr(o && o.fax);
+    if (p && p.cmOfficePhone) out.cmOfficePhone = '';
+  }
+  if (whoChanged) {
+    const c = cms.find(x => x && _dueStr(x.office).trim() === _dueStr(office).trim() && _dueStr(x.name).trim() === _dueStr(name).trim());
+    out.cmPhone = _dueStr(c && (c.phoneDirect || c.phone)); // 直通があれば直通(ケアマネのアカウント登録と同じ決まり)
+  }
+  return out;
+};
+const _dueCm = (p, today, floor, ctx) => {
+  const hist = Array.isArray(p.cmHistory) ? p.cmHistory : [];
+  if (!hist.length) return null;
+  let latest = null;
+  hist.forEach(h => { if (h && _dueIso(h.from) && h.from <= today && _dueStr(h.office).trim() && (!latest || h.from >= latest.from)) latest = h; });
+  if (!latest) return null;
+  if (latest.to && (!_dueIso(latest.to) || latest.to < today)) return null; // ② 終わった担当(終了日の形が崩れている行も触らない)
+  const office = _dueStr(latest.office), name = _dueStr(latest.name);
+  const _nsp = (v) => _dueStr(v).replace(/[\s\u3000]+/g, '');
+  if (_nsp(office) === _nsp(p.cmOffice) && _nsp(name) === _nsp(p.cmName)) return null; // 空白(姓と名の間・全角/半角)だけの違いは同じ担当として何もしない
+  if (latest.from < floor) return null; // ①
+  const ft = (p._fieldTs && typeof p._fieldTs === 'object') ? p._fieldTs : {};
+  const ts = Math.max(Number(ft.cmOffice) || 0, Number(ft.cmName) || 0);
+  if (ts && _dueJstDay(ts) >= latest.from) return null; // ③
+  const prevDay = _dueDayBefore(latest.from);
+  const nextHist = hist.map(h => (h && h !== latest && !h.to && (!h.from || (_dueIso(h.from) && h.from < latest.from))) ? { ...h, to: (_dueIso(h.from) && h.from > prevDay) ? h.from : prevDay } : h);
+  return { cmOffice: office, cmName: name, ...cmContactPatch(p, office, name, ctx), cmHistory: nextHist };
+};
+export function applyDueInsurance(patients, today, days, ctx) {
   const list = Array.isArray(patients) ? patients : [];
   if (!_dueIso(today)) return { patients: list, changed: false, n: 0 };
   const floor = _dueFloor(today, Number.isFinite(days) ? days : DUE_RENEWAL_DAYS);
@@ -579,12 +629,7 @@ export function applyDueInsurance(patients, today, days) {
     let patch = null;
     const a = _dueOne(p, 'careLevel', 'careLevelFrom', 'careLevelTo', 'careLevelHistory', today, floor); if (a) patch = { ...(patch || {}), ...a };
     const b = _dueOne(p, 'costBurden', 'costBurdenFrom', 'costBurdenTo', 'costBurdenHistory', today, floor); if (b) patch = { ...(patch || {}), ...b };
-    // 担当ケアマネの予定(これまでと同じ決まり: 終了日の無い行のうちいちばん新しい開始日より後で、開始日が来た分)
-    if (Array.isArray(p.cmHistory) && p.cmHistory.length) {
-      let curFrom = ''; p.cmHistory.forEach(h => { if (h && !h.to && String(h.from || '') > curFrom) curFrom = String(h.from || ''); });
-      let latest = null; p.cmHistory.forEach(h => { if (h && _dueIso(h.from) && h.from <= today && h.from > curFrom && (!latest || h.from > latest.from)) latest = h; });
-      if (latest && (latest.office !== p.cmOffice || latest.name !== p.cmName)) patch = { ...(patch || {}), cmOffice: latest.office, cmName: latest.name };
-    }
+    const c = _dueCm(p, today, floor, ctx); if (c) patch = { ...(patch || {}), ...c };
     if (!patch) return p;
     n++; return { ...p, ...patch };
   });

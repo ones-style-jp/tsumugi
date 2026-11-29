@@ -671,11 +671,75 @@ describe('applyDueInsurance(開始日が来た予定を利用者マスタへ移�
     const badH = { id: 4, careLevel: '要介護1', careLevelFrom: '2025-10-22', careLevelTo: '2026-10-31', careLevelHistory: [{ value: '要介護2', from: '令和8年11月1日' }, null, { value: '', from: '2026-11-01' }] };
     expect(applyDueInsurance([old, noTo, bad, badH], T).changed).toBe(false);
   });
-  it('負担割合も同じ決まり。担当ケアマネの予定はこれまでどおり', () => {
-    const p = { id: 1, costBurden: '90%', costBurdenFrom: '2025-08-01', costBurdenTo: '2026-07-31', costBurdenHistory: [{ value: '80%', from: '2026-11-01', to: null }],
-      cmOffice: 'A事業所', cmName: '担当A', cmHistory: [{ office: 'A事業所', name: '担当A', from: '2025-04-01' }, { office: 'B事業所', name: '担当B', from: '2026-11-20', to: '2099-01-01' }] };
+  it('負担割合も同じ決まり。前の期間の終了日は、新しい開始日より前なら残さない(1129a)', () => {
+    const p = { id: 1, costBurden: '90%', costBurdenFrom: '2025-08-01', costBurdenTo: '2026-07-31', costBurdenHistory: [{ value: '80%', from: '2026-11-01', to: null }] };
     const r = applyDueInsurance([p], T);
-    expect(r.patients[0]).toMatchObject({ costBurden: '80%', costBurdenFrom: '2026-11-01', costBurdenTo: '2026-07-31', cmOffice: 'B事業所', cmName: '担当B' });
+    expect(r.patients[0]).toMatchObject({ costBurden: '80%', costBurdenFrom: '2026-11-01', costBurdenTo: '' });
+    const q = { id: 2, costBurden: '90%', costBurdenFrom: '2025-08-01', costBurdenTo: '2027-07-31', costBurdenHistory: [{ value: '80%', from: '2026-11-01', to: null }] };
+    expect(applyDueInsurance([q], T).patients[0]).toMatchObject({ costBurden: '80%', costBurdenFrom: '2026-11-01', costBurdenTo: '2027-07-31' });
+  });
+});
+
+import { cmContactPatch } from './logic.js';
+describe('applyDueInsurance: 担当ケアマネの変更予定(1129a)', () => {
+  const T = '2026-12-01';
+  const ctx = { cmOffices: [{ name: 'A事業所', fax: '03-0000-0001' }, { name: 'B事業所', fax: '03-0000-0002' }, { name: 'C事業所' }], careManagers: [{ office: 'B事業所', name: '担当B', phone: '03-0000-1002' }, { office: 'A事業所', name: '担当A', phone: '03-0000-1001' }] };
+  const base = { id: 1, cmOffice: 'A事業所', cmName: '担当A', cmFax: '03-0000-0001', cmPhone: '03-0000-1001', cmOfficePhone: '03-0000-9001' };
+  it('画面の「担当を変更」で前もって入れた行(終了日なし)は、開始日が来たら移す。FAX・電話は新しい事業所のもの・前の行は前日で閉じる', () => {
+    const p = { ...base, cmHistory: [{ office: 'A事業所', name: '担当A', from: '2025-04-01', to: null, note: '' }, { office: 'B事業所', name: '担当B', from: '2026-12-01', to: null, note: '担当変更' }] };
+    expect(applyDueInsurance([p], '2026-11-30', 90, ctx).changed).toBe(false); // 前の日はまだ
+    const r = applyDueInsurance([p], T, 90, ctx);
+    expect(r.changed).toBe(true);
+    expect(r.patients[0]).toMatchObject({ cmOffice: 'B事業所', cmName: '担当B', cmFax: '03-0000-0002', cmPhone: '03-0000-1002', cmOfficePhone: '' });
+    expect(r.patients[0].cmHistory).toEqual([{ office: 'A事業所', name: '担当A', from: '2025-04-01', to: '2026-11-30', note: '' }, { office: 'B事業所', name: '担当B', from: '2026-12-01', to: null, note: '担当変更' }]);
+    expect(applyDueInsurance(r.patients, T, 90, ctx).changed).toBe(false); // 2 回目は何もしない
+  });
+  it('空白だけの違い(姓と名の間が全角・空白なし)は同じ担当として何もしない', () => {
+    const p = { ...base, cmName: '担当 A', cmHistory: [{ office: 'A事業所', name: '担当\u3000A', from: '2026-11-20', to: null, note: '' }] };
+    expect(applyDueInsurance([p], T, 90, ctx).changed).toBe(false);
+    const q = { ...base, cmName: '担当 A', cmHistory: [{ office: 'A事業所', name: '担当A', from: '2026-11-20', to: null, note: '' }] };
+    expect(applyDueInsurance([q], T, 90, ctx).changed).toBe(false);
+  });
+  it('担当者の電話は、名簿に直通があれば直通', () => {
+    const c2 = { ...ctx, careManagers: [{ office: 'B事業所', name: '担当B', phone: '03-0000-1002', phoneDirect: '03-0000-1999' }] };
+    const p = { ...base, cmHistory: [{ office: 'A事業所', name: '担当A', from: '2025-04-01', to: null }, { office: 'B事業所', name: '担当B', from: '2026-12-01', to: null }] };
+    expect(applyDueInsurance([p], T, 90, c2).patients[0].cmPhone).toBe('03-0000-1999');
+  });
+  it('履歴が予定の 1 行だけ(前の担当の行が無い)でも移す。名簿に無い事業所は FAX・電話の控えを空にする(前の事業所の番号を残さない)', () => {
+    const p = { ...base, cmHistory: [{ office: 'C事業所', name: '担当C', from: '2026-11-15', to: null }] };
+    const r = applyDueInsurance([p], T, 90, ctx);
+    expect(r.patients[0]).toMatchObject({ cmOffice: 'C事業所', cmName: '担当C', cmFax: '', cmPhone: '' });
+    const noCtx = applyDueInsurance([p], T);
+    expect(noCtx.patients[0]).toMatchObject({ cmOffice: 'C事業所', cmName: '担当C', cmFax: '', cmPhone: '' });
+  });
+  it('同じ事業所で担当者だけ変わるときは FAX の控えを残す', () => {
+    const p = { ...base, cmHistory: [{ office: 'A事業所', name: '担当Z', from: '2026-12-01', to: null }] };
+    const r = applyDueInsurance([p], T, 90, ctx);
+    expect(r.patients[0]).toMatchObject({ cmOffice: 'A事業所', cmName: '担当Z', cmFax: '03-0000-0001', cmPhone: '', cmOfficePhone: '03-0000-9001' });
+  });
+  it('移さない: まだ先・90 日より前の行・終わった担当・担当を開始日の当日以降に直している・いまと同じ', () => {
+    const future = { ...base, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-12-02', to: null }] };
+    const old = { ...base, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-08-01', to: null }] };
+    const ended = { ...base, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-11-01', to: '2026-11-20' }] };
+    const badTo = { ...base, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-11-01', to: '11/20' }] };
+    const after = { ...base, _fieldTs: { cmOffice: Date.UTC(2026, 10, 30, 15, 30) }, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-12-01', to: null }] }; // 日本時間 12/1 0:30 に担当を直した
+    const same = { ...base, cmHistory: [{ office: 'A事業所', name: '担当A', from: '2026-11-10', to: null }] };
+    const noOffice = { ...base, cmHistory: [{ office: '', name: '担当B', from: '2026-11-10', to: null }, null, { office: 'B事業所', name: '担当B', from: '令和8年11月1日' }] };
+    expect(applyDueInsurance([future, old, ended, badTo, after, same, noOffice], T, 90, ctx).changed).toBe(false);
+  });
+  it('担当を直したのが開始日より前なら移す(予定を入れたあとに名簿の名前を直した など)', () => {
+    const p = { ...base, _fieldTs: { cmOffice: Date.UTC(2026, 10, 30, 14, 59), cmName: Date.UTC(2026, 10, 1) }, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-12-01', to: null }] }; // 日本時間 11/30 23:59
+    expect(applyDueInsurance([p], T, 90, ctx).patients[0]).toMatchObject({ cmOffice: 'B事業所', cmName: '担当B' });
+  });
+  it('開始日が来ている行が 2 つあれば新しい方。その先の予定の行は触らない', () => {
+    const p = { ...base, cmHistory: [{ office: 'B事業所', name: '担当B', from: '2026-11-01', to: null }, { office: 'C事業所', name: '担当C', from: '2026-11-20', to: null }, { office: 'A事業所', name: '担当A', from: '2027-01-01', to: null }] };
+    const r = applyDueInsurance([p], T, 90, ctx);
+    expect(r.patients[0]).toMatchObject({ cmOffice: 'C事業所', cmName: '担当C' });
+    expect(r.patients[0].cmHistory.map(h => h.to)).toEqual(['2026-11-19', null, null]);
+  });
+  it('cmContactPatch: 変わらないときは何も返さない', () => {
+    expect(cmContactPatch(base, 'A事業所', '担当A', ctx)).toEqual({});
+    expect(cmContactPatch(base, 'B事業所', '担当B', ctx)).toEqual({ cmFax: '03-0000-0002', cmOfficePhone: '', cmPhone: '03-0000-1002' });
   });
   it('一覧でない・今日の形が違うときは何もしない', () => {
     expect(applyDueInsurance(null, T)).toEqual({ patients: [], changed: false, n: 0 });
