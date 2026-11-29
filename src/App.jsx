@@ -24,7 +24,7 @@ const tsuSwallowEvent = (e) => { try { e.stopPropagation(); if (e.cancelable) e.
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
-import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
+import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
   supabaseCreateInvite,
@@ -449,7 +449,7 @@ ${body}</body></html>`;
       if (include.tickets) {
         setProgress('提供記録をエクスポート中...');
         const facility = tsumugiFacilityInfo(appData);
-        const exerciseItems = effExerciseItems(appData.systemSettings);
+        const _exLatestAll = effExerciseItemsLatest(appData.systemSettings);
         const dowJp = ['日','月','火','水','木','金','土'];
         const moodLabel = { excellent:'🤩', good:'😊', normal:'😐', bad:'😞', terrible:'😫' };
         const dir = root.folder('02_提供記録');
@@ -474,13 +474,14 @@ ${body}</body></html>`;
           for (const { y: tY, m: tM } of months) {
             processed++;
             setProgress(`提供記録 ${processed}/${totalCount}: ${pat.name} ${tY}年${tM}月...`);
+            const exerciseItems = getExerciseItemsForDate(appData.systemSettings, `${tY}-${String(tM).padStart(2,'0')}-01`, tY) || _exLatestAll; // ★ trial663: その月の項目
             // 全日リストを生成 (TicketView と同じロジック)
             const dayRecords = generateMonthlySchedule([pat], tY, tM, appData.monthlyShifts, appData.ticketRecords || [], appData.holidays, (appData.systemSettings?.facilityInfo?.closedDays||[0])).sort((a,b) => a.dayNum - b.dayNum);
             if (dayRecords.length === 0) continue;
             // 通所曜日テキスト
-            const schedText = (pat.scheduleAmPm||[]).map((v,i) => v?`${dowJp[i]}(${v})`:'').filter(Boolean).join(' ');
-            const hasAM = (pat.scheduleAmPm||[]).some(s => s === 'AM' || s === '1日');
-            const hasPM = (pat.scheduleAmPm||[]).some(s => s === 'PM' || s === '1日');
+            const schedText = tsuSchedMonthEnd(pat, tY, tM).map((v,i) => v?`${dowJp[i]}(${v})`:'').filter(Boolean).join(' ');
+            const hasAM = tsuSchedMonthEnd(pat, tY, tM).some(s => s === 'AM' || s === '1日');
+            const hasPM = tsuSchedMonthEnd(pat, tY, tM).some(s => s === 'PM' || s === '1日');
             const jisshiTime = (hasAM && hasPM) ? `${facility.serviceTimeAM||'—'}／${facility.serviceTimePM||'—'}` : hasPM ? (facility.serviceTimePM||'—') : (facility.serviceTimeAM||'—');
             // 8件ずつページ分割
             const PER_PAGE = 8;
@@ -3215,7 +3216,7 @@ const normalizeRecordMonth = (dateStr, currentYear) => {
 
 // その日付に有効だった予定運動メニュー項目を返す (時系列バージョニング)
 const getExerciseItemsForDate = (systemSettings, dateStr, currentYear) => {
-  const current = effExerciseItems(systemSettings);
+  const current = effExerciseItemsLatest(systemSettings);
   const history = systemSettings?.exerciseItemsHistory || [];
   if (!history.length) return current;
   const ymd = normalizeRecordMonth(dateStr, currentYear);
@@ -3233,7 +3234,7 @@ const getExerciseItemsForDate = (systemSettings, dateStr, currentYear) => {
 //   設定の不具合で exerciseItems が空([])で上書きされると、|| では []がtruthyのため既定に落ちず、
 //   利用者マスタの基準値・提供記録の運動列が全員分「消えた」ように見えていた。
 //   利用者側のデータ(plannedExercises等)は残っているため、既定項目の表示で基準値も復活する。
-const effExerciseItems = (systemSettings) => {
+const effExerciseItemsLatest = (systemSettings) => {
   const v = systemSettings && systemSettings.exerciseItems;
   if (Array.isArray(v) && v.length) return v;
   // ★ 全項目を意図的に削除した店舗(exerciseItemsCleared)は空のまま尊重(勝手に復活させない)
@@ -3246,6 +3247,44 @@ const effExerciseItems = (systemSettings) => {
     for (let i = sorted.length - 1; i >= 0; i--) { const it = sorted[i] && sorted[i].items; if (Array.isArray(it) && it.length) return it; }
   }
   return appSettings.exerciseItems;
+};
+// ★ 2026-11-29 trial663(ユーザー「運動項目も 1月・2月から変わる所が多い」): 項目を足す・消すときの「適用開始月」を先の月にすると、
+//   exerciseItems はその場で新しい項目になり、前の項目は exerciseItemsHistory に { effectiveTo: 前の月, items } で残る。
+//   画面が exerciseItems をそのまま読んでいたので、提供記録入力・連絡帳・個人の画面は その月が来る前から新しい項目になっていた(月別の提供記録だけ守っていた)。
+//   → effExerciseItems(ss, 日付) は「まだ始まっていない変更(effectiveTo が今月以降の控え)」があるときだけ、その日の月の項目を返す。日付なしは今日。
+//   これまでに済んだ変更(過去の控え)は見ない=過去の日の画面は今までどおり いちばん新しい項目。
+//   いちばん新しい項目そのものが要る所(各種設定の編集・利用者マスタの基準値の欄・変更の記録)は effExerciseItemsLatest。
+const tsuExPendingHist = (systemSettings, todayIso) => {
+  const hist = systemSettings && systemSettings.exerciseItemsHistory;
+  if (!Array.isArray(hist) || !hist.length) return [];
+  const ymNow = String(todayIso || tsuTodayIso()).slice(0, 7);
+  return hist.filter(h => h && /^\d{4}-\d{2}$/.test(String(h.effectiveTo || '')) && h.effectiveTo >= ymNow && Array.isArray(h.items) && h.items.length)
+    .sort((a, b) => String(a.effectiveTo).localeCompare(String(b.effectiveTo)));
+};
+const effExerciseItems = (systemSettings, onIso, todayIso) => {
+  const latest = effExerciseItemsLatest(systemSettings);
+  const pend = tsuExPendingHist(systemSettings, todayIso);
+  if (!pend.length) return latest;
+  const m = String(onIso || '').match(/^(\d{4})-(\d{2})/);
+  const ym = m ? `${m[1]}-${m[2]}` : String(todayIso || tsuTodayIso()).slice(0, 7);
+  for (const h of pend) { if (ym <= h.effectiveTo) return h.items; }
+  return latest;
+};
+// 項目を足す・消すときの控えの作り方(各種設定)。先の月からの変更を入れたあとで、それより前の月からの変更を入れても混ざらないように、
+//   その月をまたぐ控えを 2 つに割り、その月以降の控えにも同じ変更(足す・消す)を入れる
+const tsuExHistOnChange = (hist, curItems, applyFrom, mutate) => {
+  const list = Array.isArray(hist) ? hist.filter(Boolean) : [];
+  const mm = String(applyFrom || '').match(/^(\d{4})-(\d{2})$/); if (!mm) return list;
+  const d = new Date(Number(mm[1]), Number(mm[2]) - 2, 1); const prevMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const later = list.filter(h => h.effectiveTo && h.effectiveTo >= applyFrom).sort((a, b) => String(a.effectiveTo).localeCompare(String(b.effectiveTo)));
+  let out = [...list];
+  const hasPrev = list.some(h => h.effectiveTo === prevMonth);
+  if (!later.length) { if (!hasPrev) out.push({ effectiveTo: prevMonth, items: [...(curItems || [])] }); }
+  else {
+    if (!hasPrev) out.push({ effectiveTo: prevMonth, items: [...(later[0].items || [])] });
+    out = out.map(h => (h.effectiveTo && h.effectiveTo >= applyFrom) ? { ...h, items: mutate([...(h.items || [])]) } : h);
+  }
+  return out.sort((a, b) => String(a.effectiveTo || '').localeCompare(String(b.effectiveTo || '')));
 };
 
 const appSettings = {
@@ -11093,7 +11132,7 @@ const getNextVisitInfo = (patient, currentDateStr, monthlyShifts, appData) => {
 
 // ★ 指定曜日のお迎え時間(2026-08-17): 登録済み送迎時間(曜日)→施設提供時間から自動(開始10分前・時のみ)→既定。
 //   次回「日付」を手修正した場合に、時間を自動候補日(別曜日)ではなく表示中の日付の曜日で出すために使う。
-const getPickupTimeForDow = (patient, dow, appData) => {
+const getPickupTimeForDow = (patient, dow, appData, onIso) => {
   if (patient == null || dow == null) return '';
   const _regT = (patient.pickupType === 'fixed' || patient.pickupType === 'partial') ? (patient.pickupTimes?.[dow] || '') : '';
   if (String(_regT).includes(':')) {
@@ -11104,7 +11143,7 @@ const getPickupTimeForDow = (patient, dow, appData) => {
   }
   if (_regT) return String(_regT);
   if (patient.pickupType === 'flexible') return '　時　分';
-  const base = patient.scheduleAmPm?.[dow] || '';
+  const base = (onIso ? getScheduleOnDate(patient, onIso) : tsuSchedNow(patient))[dow] || ''; // ★ trial663: その日(分からなければ今日)の基本利用日
   const ampm = base === 'PM' ? 'PM' : 'AM';   // 1日/AM/未設定はAM扱い
   const _fi = appData?.systemSettings?.facilityInfo || {};
   const raw = ampm === 'AM' ? (_fi.serviceTimeAM || '') : (_fi.serviceTimePM || '');
@@ -11390,6 +11429,13 @@ const getScheduleOnDate = (patient, dateStr) => {
     .forEach(h => { sched[h.dayIndex] = h.oldVal || ''; });
   return sched;
 };
+// ★ 2026-11-29 trial663(ユーザー「1月・2月から変わる所が多いので早急に」): 基本利用日を先の日付から変える予定を入れると、
+//   利用者の scheduleAmPm はその場で新しい値になる(変更前は履歴 scheduleChangeHistory の oldVal)。
+//   画面が scheduleAmPm をそのまま読むと、変更の日が来る前から新しい曜日・時間帯で出てしまう。
+//   → 「今日」を見る画面は tsuSchedNow、月ごとの書類は tsuSchedMonthEnd、日付のある画面は getScheduleOnDate で読む。
+//   scheduleAmPm をそのまま読んでよいのは 利用者マスタの登録欄・CSV・変更の記録 だけ。
+const tsuSchedNow = (patient) => getScheduleOnDate(patient, tsuTodayIso());
+const tsuSchedMonthEnd = (patient, y, m) => getScheduleOnDate(patient, `${y}-${String(m).padStart(2, '0')}-${String(new Date(Number(y), Number(m), 0).getDate()).padStart(2, '0')}`);
 
 // ★ 2026-10-01(ユーザー要望「曜日を減らした・退所した後に、その日の記録が残骸にならないように」):
 //   提供記録入力の保存は、その日に来る予定の全員分の記録(中身が空の「出席」)を作る(来所の印として実績等で使うため必要)。
@@ -13175,24 +13221,33 @@ function RosterView({ appData, onSave }) {
   const staffRows = React.useMemo(()=>{
     const out=[]; const seen=new Set();
     const add=(name, role, id)=>{ const nm=(name||'').trim(); if(!nm) return; if(nm==='管理局'||id==='hq_viewer') return; const key=`${normalizeName(nm)}|${role||''}`; if(seen.has(key)) return; seen.add(key); out.push({ key, name:nm, role:role||'' }); };
-    (appData.storeMembers||[]).forEach(m=>add(m.name, m.roleLabel, m.id));
-    (appData.diarySettings?.staff||[]).forEach(s=>add(s.name, s.role, s.id));
+    // ★ 2026-11-29 trial663: 行の鍵は「氏名|役職」。役職を変えると鍵が変わり、入れてあった勤務が行ごと見えなくなっていた(先の日からの変更でも その場で)。
+    //   → 役職は その月の末日のもの。同じ人の前の(先の)役職の鍵に入っている勤務は alt で読み、書くときは今の鍵へ寄せる
+    const _stf = appData.diarySettings?.staff || []; const _mEnd = `${ym}-${String(new Date(Y, M, 0).getDate()).padStart(2,'0')}`;
+    const _hist = new Map(); // 氏名 → { all: その人が持ったことのある役職, cur: この月の役職 }
+    _stf.forEach(st => { const nm = normalizeName((st && st.name || '').trim()); if (!nm) return; const h = _hist.get(nm) || { all: new Set(), cur: new Set() }; (Array.isArray(st._roles) ? st._roles : []).forEach(x => { if (x) h.all.add(x.role || ''); }); h.all.add(st.role || ''); h.cur.add(tsuStaffRoleOn(st, _mEnd).role || ''); _hist.set(nm, h); });
+    (appData.storeMembers||[]).forEach(m=>{ const h = _hist.get(normalizeName((m && m.name || '').trim())); const lab = (m && m.roleLabel) || ''; if (h && h.all.has(lab) && !h.cur.has(lab)) return; add(m.name, m.roleLabel, m.id); });
+    _stf.forEach(st=>add(st.name, tsuStaffRoleOn(st, _mEnd).role, st.id));
+    out.forEach(r => { const nmk = normalizeName(r.name); const h = _hist.get(nmk); r.alt = h ? [...h.all].filter(x => !h.cur.has(x)).map(x => `${nmk}|${x}`).filter(k => k !== r.key && !seen.has(k)) : []; });
     const roleOrder={'管理者':0,'生活相談員':1,'機能訓練指導員':2,'看護師':3,'介護職員':4};
     return out.sort((a,b)=>((roleOrder[a.role]??9)-(roleOrder[b.role]??9))||a.name.localeCompare(b.name,'ja'));
-  }, [appData.storeMembers, appData.diarySettings]);
+  }, [appData.storeMembers, appData.diarySettings, ym]); // eslint-disable-line react-hooks/exhaustive-deps
   const monthData = (appData.workSchedule||{})[ym] || {};
-  const cellVal = (staffKey, day) => (monthData[staffKey]||{})[String(day)] || '';
+  const _altOf = (staffKey) => ((staffRows.find(r => r.key === staffKey) || {}).alt) || [];
+  const _rowData = (staffKey) => { const alt = _altOf(staffKey); if (!alt.length) return monthData[staffKey] || {}; const o = {}; alt.forEach(k => Object.assign(o, monthData[k] || {})); return Object.assign(o, monthData[staffKey] || {}); };
+  const cellVal = (staffKey, day) => _rowData(staffKey)[String(day)] || '';
   const setCell = (staffKey, day, code) => {
     const cur = appData.workSchedule || {};
     const month = { ...(cur[ym]||{}) };
     const staff = { ...(month[staffKey]||{}) };
     if (!code) delete staff[String(day)]; else staff[String(day)] = code;
     month[staffKey] = staff;
+    _altOf(staffKey).forEach(k => { if (month[k] && month[k][String(day)] != null) { const o = { ...month[k] }; delete o[String(day)]; month[k] = o; } }); // ★ trial663: 前の役職の鍵に残っている同じ日は消す(消したのに出てくるのを防ぐ)
     onSave({ ...appData, workSchedule: { ...cur, [ym]: month } }, {});
   };
   // 職員ごとの月間集計
   const totals = (staffKey) => {
-    const sm = monthData[staffKey]||{}; let work=0, off=0, paid=0;
+    const sm = _rowData(staffKey); let work=0, off=0, paid=0;
     days.forEach(d=>{ const m=_rosterMeta(sm[String(d)]); if(!m) return; if(m.code==='休') off++; else if(m.code==='有') paid++; else if(m.code!=='欠') work+=(m.work||0); });
     return { work, off, paid };
   };
@@ -13354,8 +13409,36 @@ const DIARY_SUB_CUTOFF = '2026-10-15';
 //   担当職員(diarySettings.staff)に「いつから(_from)・いつまで(_to)」と役職の履歴(_roles=[{until, role, role2}]: その日まで有効だった前の役職)を持たせ、
 //   日誌・送迎表は「その日の名簿」で見る。削除は _to を付けるだけ(過去の日誌には残る)。役職の変更は日付つき(前の日までは前の役職)
 const tsuStaffActiveOn = (st, iso) => { if (!st) return false; const d = iso || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`; return (!st._from || st._from <= d) && (!st._to || st._to >= d); };
-const tsuStaffRoleOn = (st, iso) => { const h = Array.isArray(st && st._roles) ? st._roles.filter(x => x && x.until && (!iso || x.until >= iso)).sort((a, b) => String(a.until).localeCompare(String(b.until))) : []; return h.length ? { role: h[0].role || '', role2: h[0].role2 || '' } : { role: (st && st.role) || '', role2: (st && st.role2) || '' }; };
+const tsuStaffRoleOn = (st, iso0) => { const iso = iso0 || tsuTodayIso(); /* ★ trial663: 日付なしは今日(前は いちばん古い役職を返していた) */ const h = Array.isArray(st && st._roles) ? st._roles.filter(x => x && x.until && (!iso || x.until >= iso)).sort((a, b) => String(a.until).localeCompare(String(b.until))) : []; return h.length ? { role: h[0].role || '', role2: h[0].role2 || '' } : { role: (st && st.role) || '', role2: (st && st.role2) || '' }; };
 const tsuStaffAsOf = (arr, iso) => (arr || []).filter(st => st && tsuStaffActiveOn(st, iso)).map(st => { const r = tsuStaffRoleOn(st, iso); return (r.role === (st.role || '') && r.role2 === (st.role2 || '')) ? st : { ...st, role: r.role, role2: r.role2 }; });
+// ★ 2026-11-29 trial663(ユーザー「スタッフの役職も 1月・2月から変わる所が多い」): 役職の変更を先の日付で入れると st.role はその場で新しい役職になる(前の役職は _roles に「その日まで」で残る)。
+//   日誌・送迎表は tsuStaffAsOf でその日の役職を見ていたが、各種設定の並び・スタッフ切替・勤務表・計画書の候補などは st.role をそのまま読み、その日が来る前から新しい役職になっていた。
+//   → 「今の役職」は必ず tsuStaffRoleOn(st)(日付なし=今日)で読む。st.role を直接読むのは「最後に決まっている役職」が要るときだけ。
+const tsuDayShift = (iso, n) => { const d = new Date(String(iso) + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// 役職の区切り(古い順)。最後の 1 つ(until が空)が st.role
+const _tsuStaffSegs = (st) => { const s0 = st || {}; const hist = (Array.isArray(s0._roles) ? s0._roles : []).filter(x => x && x.until).map(x => ({ until: String(x.until), role: x.role || '', role2: x.role2 || '' })).sort((a, b) => a.until.localeCompare(b.until)); return [...hist, { until: '', role: s0.role || '', role2: s0.role2 || '' }]; };
+const _tsuStaffFromSegs = (st, segs) => { const norm = segs.map(g => (g.role2 && g.role2 === g.role) ? { ...g, role2: '' } : g); const merged = []; norm.forEach(g => { const pz = merged[merged.length - 1]; if (pz && pz.role === g.role && pz.role2 === g.role2) merged[merged.length - 1] = g; else merged.push(g); });
+  const last = merged[merged.length - 1]; const roles = merged.slice(0, -1).map(g => ({ until: g.until, role: g.role, role2: g.role2 })); const next = { ...(st || {}), role: last.role, role2: last.role2 }; if (roles.length) next._roles = roles; else delete next._roles; return next; };
+// iso の日から field(role / role2)を newVal にする。その日をふくむ区切りを 2 つに割る(前の日までは前の役職)。
+//   先に入っている変更(もっと先の日の変更)は消さない: 同じ項目を先の日で変えてあれば そこから先はそのまま、変えていなければ 今回の値を先まで通す。
+//   その日がすでに newVal なら null(前は、先の日の変更のあとで手前の日の変更を入れると、先の日の役職が「前の役職」として控えに入り、履歴が壊れた)
+const tsuStaffRoleChange = (st, field, newVal, iso) => { const nv = newVal || ''; const until = tsuDayShift(iso, -1); const segs = _tsuStaffSegs(st);
+  const idx = segs.findIndex(g => !g.until || g.until >= iso); const oldVal = segs[idx][field] || ''; if (oldVal === nv) return null;
+  const out = []; let carry = true;
+  segs.forEach((g, i) => { if (i < idx) { out.push(g); return; }
+    if (i === idx) { const pu = i > 0 ? segs[i - 1].until : ''; if (!pu || pu < until) out.push({ ...g, until }); out.push({ ...g, [field]: nv }); return; }
+    if (carry && (g[field] || '') === oldVal) out.push({ ...g, [field]: nv }); else { carry = false; out.push(g); } });
+  return _tsuStaffFromSegs(st, out); };
+// まだ始まっていない役職の変更(今日より先の日から)
+const tsuStaffRolePending = (st, todayIso) => { const t = todayIso || tsuTodayIso(); const segs = _tsuStaffSegs(st); const out = []; segs.forEach((g, i) => { if (i === 0) return; const from = tsuDayShift(segs[i - 1].until, 1); if (from > t) out.push({ from, role: g.role, role2: g.role2 }); }); return out; };
+// from の日からの変更を取り消す(前の役職がそのまま続く)
+const tsuStaffRoleCancel = (st, fromIso) => { const segs = _tsuStaffSegs(st); const i = segs.findIndex((g, k) => k > 0 && tsuDayShift(segs[k - 1].until, 1) === fromIso); if (i < 1) return st; return _tsuStaffFromSegs(st, [...segs.slice(0, i - 1), { ...segs[i - 1], until: segs[i].until }, ...segs.slice(i + 1)]); };
+// スタッフ切替(storeMembers)の役職の札を、担当職員の「その日の役職」に読み替える。
+//   札が その人の前の役職(または先の役職)のままのとき、同じ人が 2 行になったり、勤務表の行が分かれたりするのを防ぐ。同じ名前で その役職の人が今いるなら そのまま
+const tsuMemberRoleNow = (m, staff, iso) => { const nm = normalizeName((m && m.name) || '').trim(); const lab = (m && m.roleLabel) || ''; if (!nm) return lab;
+  const same = (staff || []).filter(x => x && !x._tempHelp && normalizeName(x.name || '').trim() === nm && tsuStaffActiveOn(x, iso)); if (!same.length) return lab;
+  if (same.some(x => (tsuStaffRoleOn(x, iso).role || '') === lab)) return lab;
+  const hit = same.find(x => (x.role || '') === lab || (Array.isArray(x._roles) ? x._roles : []).some(h => h && (h.role || '') === lab)); return hit ? (tsuStaffRoleOn(hit, iso).role || '') : lab; };
 const diarySubKey = (id, role) => `${id}@sub:${role}`;
 // ★ 2026-11-10 trial554(ユーザー「CSV取込の評価者が『LIFE移行取込』になっている。設定の看護師か機能訓練指導員が入るように。できなければ空白。既存も全部直して」):
 //   LIFE系の記録(ADL評価・生活機能チェック)の既定の評価者 = その日の名簿の 機能訓練指導員 → 看護師 → 空
@@ -13738,7 +13821,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             // ★ 2026-10-23(ユーザー指摘「分析(稼働)は83%なのにホームは75%」): 分析(稼働)の periodCapStats と同じ数え方(利用期間内の記録・年月一致・その日まで・出席/振替/臨時・1日利用=2コマ)
             const ymNow = `${yy}-${String(mm+1).padStart(2,'0')}`; const pmAll = new Map((appData.patients||[]).map(p => [p.id, p]));
             const recsM = (appData.ticketRecords||[]).filter(r => { if (!r || !recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return false; const mM = String(r.date||'').match(/(\d+)月/); if (!mM) return false; const mo = parseInt(mM[1]); const matched = r.year ? (`${r.year}-${String(mo).padStart(2,'0')}` === ymNow) : (mo === mm+1); if (!matched) return false; const dm = String(r.date).match(/(\d+)月(\d+)日/); return !(dm && parseInt(dm[2]) > lastDay); });
-            const used = recsM.reduce((a, r) => { if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return a; if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return a + (r.furikaeAmpm === '1日' ? 2 : 1); const p = pmAll.get(r.patientId); const dm = String(r.date||'').match(/(\d+)月(\d+)日/); if (p && dm && r.year) { const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2])); if (!isNaN(d.getTime())) { const ap = p.scheduleAmPm?.[d.getDay()] || ''; return a + (ap === '1日' ? 2 : 1); } } return a + 1; }, 0);
+            const used = recsM.reduce((a, r) => { if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return a; if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return a + (r.furikaeAmpm === '1日' ? 2 : 1); const p = pmAll.get(r.patientId); const dm = String(r.date||'').match(/(\d+)月(\d+)日/); if (p && dm && r.year) { const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2])); if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return a + (ap === '1日' ? 2 : 1); } } return a + 1; }, 0);
             return { slots, used, rate: slots ? Math.round(used / (cap * slots) * 100) : 0 }; };
           const _rc = _rateOf(now.getFullYear(), now.getMonth(), now.getDate()); const slots = _rc.slots; const rate = _rc.rate;
           const _pm = now.getMonth() === 0 ? { y: now.getFullYear() - 1, m: 11 } : { y: now.getFullYear(), m: now.getMonth() - 1 }; const _rp = _rateOf(_pm.y, _pm.m, new Date(_pm.y, _pm.m + 1, 0).getDate());
@@ -15624,7 +15707,7 @@ function FamilyAdminView({ appData, onSave }) {
   const dayLabels = ['日','月','火','水','木','金','土'];
   const matchedByFilter = patients.filter(p => {
     if (patientFilter.days.length === 0) return true;
-    const sched = p.scheduleAmPm || ['','','','','','',''];
+    const sched = tsuSchedNow(p); // ★ trial663: 今日の基本利用日
     return patientFilter.days.some(d => {
       const v = sched[d] || '';
       if (!patientFilter.ampm) return v !== '';
@@ -15931,14 +16014,8 @@ function FamilyAdminView({ appData, onSave }) {
           <option value="all">全て</option><option value="news">お知らせ</option><option value="photos">写真・PDF</option>
         </select>
         {!_faPhone && <input type="search" value={historyFilter.q} onChange={e=>setHistoryFilter(f=>({...f,q:e.target.value}))} placeholder="キーワード（タイトル・本文）" className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none min-w-[180px] flex-1"/>}
-        <select value={historyFilter.year} onChange={e=>setHistoryFilter(f=>({...f,year:e.target.value,month:''}))} className={_hfSel}>
-          <option value="">全期間</option>
-          {histYears.map(y => <option key={y} value={y}>{y}年</option>)}
-        </select>
-        <select value={historyFilter.month} onChange={e=>setHistoryFilter(f=>({...f,month:e.target.value}))} className={`${_hfSel} disabled:opacity-50`} disabled={!historyFilter.year}>
-          <option value="">全月</option>
-          {Array.from({length:12},(_,i)=>i+1).map(m => <option key={m} value={String(m)}>{m}月</option>)}
-        </select>
+        <TsuGridPick value={String(historyFilter.year ?? '')} onChange={v=>setHistoryFilter(f=>({...f,year:String(v ?? ''),month:''}))} options={[{ value: '', label: '全期間', wide: true }, ...histYears.map(y => ({ value: String(y), label: `${y}年` }))]} cols={3} cellW={84} title="年" testid="hist-year" className={_hfSel}/>
+        <TsuGridPick value={String(historyFilter.month ?? '')} onChange={v=>setHistoryFilter(f=>({...f,month:String(v ?? '')}))} options={[{ value: '', label: '全月', wide: true }, ...Array.from({length:12},(_,i)=>({ value: String(i+1), label: `${i+1}月` }))]} cols={6} cellW={56} title="月" testid="hist-month" className={`${_hfSel} disabled:opacity-50`} disabled={!historyFilter.year}/>
         {!_faPhone && <span className="ml-auto text-xs text-slate-500">該当 {filteredHistory.length}件</span>}
       </div>
       {_faPhone && (
@@ -17511,10 +17588,8 @@ function FamilyView() {
                             familyPhoneMobile: patchedPatient.familyPhoneMobile,
                             familyEmail: patchedPatient.familyEmail,
                             emergencyContacts: patchedPatient.emergencyContacts || [],
-                            cmOffice: patchedPatient.cmOffice,
-                            cmName: patchedPatient.cmName,
-                            cmPhone: patchedPatient.cmPhone,
-                            cmFax: patchedPatient.cmFax,
+                            // ★ 2026-11-29 trial663: 担当ケアマネの項目は、この登録で変わったものだけ送る(ご家族の登録で、端末に残っていた前の担当ケアマネを送り返さない)
+                            ...pickChangedKeys(patchedPatient, (latest.patients||[]).find(p => p.id === invite.patientId), ['cmOffice','cmName','cmPhone','cmFax']),
                             relatedParties: patchedPatient.relatedParties || [],
                             docUpdates: patchedPatient.docUpdates,
                           }, isCaremanager ? { cmOffices: nextCmOffices, careManagers: nextCareManagers } : undefined);
@@ -19323,9 +19398,8 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                         docUpdates: updatedPatient.docUpdates,
                       } : (loggedAcc?.kind === 'caremanager') ? {
                         // ケアマネ: 担当ケアマネ情報を更新。 emergencyContacts は掃除済みを送り、マージ側でもケアマネを除去
-                        cmName: updatedPatient.cmName,
-                        cmOffice: updatedPatient.cmOffice,
-                        cmPhone: updatedPatient.cmPhone,
+                        // ★ 2026-11-29 trial663: 変わった項目だけ送る
+                        ...pickChangedKeys(updatedPatient, patient, ['cmName','cmOffice','cmPhone']),
                         emergencyContacts: updatedPatient.emergencyContacts,
                         docUpdates: updatedPatient.docUpdates,
                       } : {
@@ -21576,20 +21650,24 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
         });
         if (!found) members = [...members, { id: now, name: ho.newMemberName, roleLabel: '管理者', isAdmin: true, _savedAt: now }];
         // 日誌の担当職員の役職も、前の日までの役職を履歴に残して変える(trial519 の _roles)
-        const ds = data.diarySettings || {}; const _oldN = new Set((ho.oldMemberNames || []).map(x => normalizeName(x || '').trim()));
+        let _staffCh = false; const ds = data.diarySettings || {}; const _oldN = new Set((ho.oldMemberNames || []).map(x => normalizeName(x || '').trim()));
         const staff = (ds.staff || []).map(st => {
           if (!st || !st.name) return st; const n = normalizeName(st.name).trim(); let role = null;
           if (_nn && n === _nn) role = '管理者'; else if (_oldN.has(n) && (st.role === '管理者')) role = ho.oldNewRole || '介護職員';
-          if (!role || role === st.role) return st;
-          return { ...st, role, _roles: [...(Array.isArray(st._roles) ? st._roles : []), { until: yIso, role: st.role || '', role2: st.role2 || '' }] };
+          if (!role) return st;
+          // ★ 2026-11-29 trial663: 役職の履歴は共通の部品で作る(先の日付の役職の変更が入っていても壊さない)。変わった行があれば項目時刻も刻む
+          const _nx = tsuStaffRoleChange(st, 'role', role, today); if (!_nx) return st;
+          _staffCh = true; return _nx;
         });
         delete nextAuth.passwordHash; delete nextAuth.resetCodeHash; delete nextAuth.resetCodeExp;
         nextAuth.handover = { ...ho, status: 'approved', approvedAt: now }; nextAuth.setAt = now;
-        await supabaseMergeAndSyncStateForStore(storeId, { ...data, storeMembers: members, diarySettings: { ...ds, staff }, systemSettings: { ...ss, adminAuth: nextAuth, adminDelegate: null } });
+        // ★ 2026-11-29 trial663: 項目時刻を刻む。刻まないと、開いたままの店舗の端末が次に取り込んだとき「時刻が同じ=端末の内容」となり、承認が前の内容で書き戻されることがあった
+        const _hoTs = syncNow();
+        await supabaseMergeAndSyncStateForStore(storeId, { ...data, storeMembers: members, diarySettings: { ...ds, staff, ...(_staffCh ? { _fieldTs: { ...(ds._fieldTs || {}), staff: _hoTs } } : {}) }, systemSettings: { ...ss, adminAuth: nextAuth, adminDelegate: null, _fieldTs: { ...(ss._fieldTs || {}), adminAuth: _hoTs, adminDelegate: _hoTs } } });
         alert(`「${storeName}」の管理者を「${ho.newMemberName}」に交代しました。\n店舗側には「承認しました」と表示され、新しい管理者がご自身を選ぶと管理者パスワードを設定できます。\n変更管理台帳に「いつ・どの店舗・誰から誰へ」を記録してください。`);
       } else {
         nextAuth.handover = { ...ho, status: 'rejected', reason: String(reason || '').slice(0, 200), decidedAt: now }; nextAuth.setAt = now;
-        await supabaseMergeAndSyncStateForStore(storeId, { ...data, systemSettings: { ...ss, adminAuth: nextAuth } });
+        await supabaseMergeAndSyncStateForStore(storeId, { ...data, systemSettings: { ...ss, adminAuth: nextAuth, _fieldTs: { ...(ss._fieldTs || {}), adminAuth: syncNow() } } });
       }
       setStoreHandover(prev => { const n = { ...prev }; delete n[storeId]; return n; });
     } catch (e) { alert('処理に失敗しました: ' + (e?.message || '')); }
@@ -21604,7 +21682,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
       const data = row?.data || {};
       const auth = data.systemSettings?.adminAuth || {};
       const newAuth = { ...auth }; delete newAuth.passwordHash; delete newAuth.resetCodeHash; delete newAuth.resetCodeExp;
-      await supabaseMergeAndSyncStateForStore(storeId, { ...data, systemSettings: { ...(data.systemSettings||{}), adminAuth: newAuth } });
+      await supabaseMergeAndSyncStateForStore(storeId, { ...data, systemSettings: { ...(data.systemSettings||{}), adminAuth: newAuth, _fieldTs: { ...((data.systemSettings||{})._fieldTs || {}), adminAuth: syncNow() } } }); // ★ trial663: 項目時刻も刻む
       alert(`「${storeName}」の管理者パスワードをリセットしました。\n店舗側で次に「管理者」を選ぶと、新しいパスワードの設定画面が出ます。`);
     } catch(e){ alert('リセットに失敗しました: ' + (e?.message||'')); }
     setAddonBusy(null);
@@ -24876,9 +24954,10 @@ export default function App() {
     const out = [];
     // ★ つむぎ管理局(確認用ログイン=hq_viewer)はメンバーに出さない
     const _isHq = (o) => o && (o.id==='hq_viewer' || o.id==='ds_sync_hq_viewer' || o._syncedFromMemberId==='hq_viewer' || (o.name==='管理局' && (o.roleLabel==='管理者'||o.role==='管理者')));
-    (appData.storeMembers||[]).forEach(m => { if(!m||!m.name||!m.name.trim()||_isHq(m)) return; const k=mk(m.name,m.roleLabel); if(seen.has(k))return; seen.add(k); out.push({ id:m.id, name:m.name, lastName:m.lastName, firstName:m.firstName, roleLabel:m.roleLabel||'', isAdmin: m.isAdmin||m.roleLabel==='管理者' }); });
+    const _stf = appData.diarySettings?.staff || []; const _tdM = tsuTodayIso(); // ★ trial663: 役職は今日のもの(先の日からの変更は その日から)
+    (appData.storeMembers||[]).forEach(m => { if(!m||!m.name||!m.name.trim()||_isHq(m)) return; const _rl = tsuMemberRoleNow(m, _stf, _tdM); const k=mk(m.name,_rl); if(seen.has(k))return; seen.add(k); out.push({ id:m.id, name:m.name, lastName:m.lastName, firstName:m.firstName, roleLabel:_rl||'', isAdmin: m.isAdmin||_rl==='管理者' }); });
     // ★ 1日ヘルプ(日誌で追加)はスタッフ切替に出さない(2026-09-03)
-    (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; const k=mk(s.name,s.role); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:s.role||'', isAdmin: s.role==='管理者' }); });
+    (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; const _rn = tsuStaffRoleOn(s, _tdM).role || ''; const k=mk(s.name,_rn); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:_rn, isAdmin: _rn==='管理者' }); });
     return out;
   }, [appData.storeMembers, appData.diarySettings?.staff]);
   // ★ 2026-10-19 段階4(従業員ごとのログイン):
@@ -25121,7 +25200,7 @@ export default function App() {
             if (cat === 'fitnessRecords' && key === 'values') { const vo = (o || {}).values || {}, vn = (n || {}).values || {}; new Set([...Object.keys(vo), ...Object.keys(vn)]).forEach(id => { if (String(vo[id] ?? '') !== String(vn[id] ?? '')) out.push((fitItems.find(x => x && x.id === id) || {}).name || id); }); return; }
             const lb = (cat === 'patients' ? _alPtLbl[key] : cat === 'dailyLogs' ? _alDlLbl[key] : _alKkLbl[key]) || _alCmLbl[key]; if (lb) out.push(lb); else extra++; });
           const u = Array.from(new Set(out)); return { names: u, extra }; };
-        const _alRecDiff = (o, n) => { const parts = []; const _exs = effExerciseItems((newData && newData.systemSettings) || prev.systemSettings); const exN = (id) => ((_exs || []).find(x => x && x.id === id) || {}).name || String(id);
+        const _alRecDiff = (o, n) => { const parts = []; const _exs = effExerciseItemsLatest((newData && newData.systemSettings) || prev.systemSettings); const exN = (id) => ((_exs || []).find(x => x && x.id === id) || {}).name || String(id);
           const keys = new Set([...Object.keys(o || {}), ...Object.keys(n || {})]);
           keys.forEach(key => {
             if (key === 'exercises') { const eo = (o && o.exercises) || {}, en = (n && n.exercises) || {}; new Set([...Object.keys(eo), ...Object.keys(en)]).forEach(id => { if (String(eo[id] ?? '') !== String(en[id] ?? '')) parts.push(`${exN(id)} ${_alV(eo[id])}→${_alV(en[id])}`); }); return; }
@@ -25202,7 +25281,7 @@ export default function App() {
         // ★ フィールド単位保護対象(基本利用日/送迎/緊急連絡先/介護度等)は、変更された項目だけ _fieldTs に刻む。
         //   これで別項目を編集して _savedAt 全体が更新されても、触っていない項目は古い端末で巻き戻らない。
         // ★ 2026-10-29: 建物名・部屋番号(addressBuilding/addressRoom)も項目別に(部屋番号を空にして建物名へ移したのが、古い端末の値で戻らないように・supabase.js の PATIENT_FIELDLEVEL と同じ)
-        const _PT_FL = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','careLevelHistory','costBurdenHistory','addressBuilding','addressRoom','emergencyContacts','familyName','familyLastName','familyFirstName','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail', ...PATIENT_TEXT_FL]; // ★ 2026-10-29: 電話・住所・メール・既往歴など基本情報の文字の項目も(消して保存しても前の値で戻らないように)
+        const _PT_FL = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','scheduleChangeHistory','relatedParties','careLevelHistory','costBurdenHistory','addressBuilding','addressRoom','emergencyContacts','familyName','familyLastName','familyFirstName','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail', ...PATIENT_TEXT_FL]; // ★ 2026-10-29: 電話・住所・メール・既往歴など基本情報の文字の項目も(消して保存しても前の値で戻らないように)
         const stamped = newData.patients.map(p => {
           if (!p || p.id == null) return p;
           const old = prevMap.get(String(p.id));
@@ -25211,7 +25290,7 @@ export default function App() {
           const _now = syncNow();
           const _fts = { ...(p._fieldTs || {}) };
           // ★ 2026-10-29: 「無し」と「空の文字」は同じとみなす(画面が無い項目を空の文字で書いただけのときに時刻を刻むと、ほかの端末で入れたばかりの値に勝ってしまうため)
-          const _emp = v => v === undefined || v === null || v === '';
+          const _emp = v => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0); // ★ trial663: 空の一覧も「無し」と同じ
           _PT_FL.forEach(k => { const a = p[k], b = old ? old[k] : undefined; if (_emp(a) && _emp(b)) return; let ch; try { ch = JSON.stringify(a) !== JSON.stringify(b); } catch { ch = true; } if (ch) _fts[k] = _now; });
           // ★ personalFile は入れ子(保険証メタ/フェイスシート/担当者会議/アセスメント等)。 変更されたサブキーを
           //   pf:<key> で項目別に刻む。 これで別項目を触った端末が他店のpersonalFile更新を巻き戻さない。
@@ -27490,7 +27569,7 @@ function TsuBulkExerciseModal({ rows, items, baselineOf, onApply, onClose }) {
 }
 function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate, setSelectedDate, dirtyRef, saveFnRef, sharedAmpm, setSharedAmpm, showTip, hideTip, isSidebarOpen, setIsSidebarOpen, deviceName }) {
   const [bulkExOpen, setBulkExOpen] = useState(false); // ★ 2026-10-20: 運動を一括で○
-  const _exW = exColWidthFor(effExerciseItems(appData.systemSettings)); // ★ 運動列の共通幅(2026-10-05)
+  const _exW = exColWidthFor(effExerciseItems(appData.systemSettings, selectedDate)); // ★ 運動列の共通幅(2026-10-05)
   // ★ 2026-10-08(ユーザー要望「個別運動の項目名・基準値が通常画面で見切れる。少しだけ列を広げてもよい」): 運動列の幅は運動メニューの
   //   名前だけで決めており、個別運動で選ぶ種目の名前(長いものが多い)は見ていなかった。個別運動の列だけ、種目名が約10.5pxの字で
   //   1行に収まる幅まで広げる(運動列より最大24pxまで)。
@@ -28191,7 +28270,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const _iconMode = (_vwBar >= 600 && _vwBar < 1320) ? 's' : ''; /* 帯の幅(サイドバーを除く)が1320px未満なら短い文字(今までの文字は約1300px要る。MacBook 14＋サイドバー=約1254px) */
   const _iconBar = !!_iconMode;
   const _ib = (Icon, txt) => _iconMode === 's' ? txt : <span className="inline-flex items-center gap-1"><Icon size={15} strokeWidth={2.4}/>{txt}</span>;
-  const _kinouList = Array.from(new Set((appData.diarySettings?.staff || []).filter(st => st && st.name && !st._tempHelp && (st.role === '機能訓練指導員' || st.role2 === '機能訓練指導員')).map(st => String(st.name).trim()).filter(Boolean)));
+  const _kinouList = Array.from(new Set(tsuStaffAsOf(appData.diarySettings?.staff || [], selectedDate).filter(st => st && st.name && !st._tempHelp && (st.role === '機能訓練指導員' || st.role2 === '機能訓練指導員')).map(st => String(st.name).trim()).filter(Boolean)));
   // ★ 2026-10-23(ユーザー要望): 短い文字のときの指導員名は姓だけ(同じ姓がいれば 姓(名の1文字))。値(保存される名前)はフルネームのまま
   const _kinouShort = (n) => { const parts = String(n || '').trim().split(/[\s\u3000]+/); const sei = parts[0] || String(n || ''); const dup = _kinouList.filter(x => String(x).trim().split(/[\s\u3000]+/)[0] === sei).length > 1; return (dup && parts[1]) ? `${sei}(${parts[1][0]})` : sei; };
   // ★ 2026-09-29 ユーザー指示: 上部の値は画面の state ではなく各行(kinouStaff_AM/PM)から求める(他画面から戻っても・AM/PMを切り替えても正しく出る)。
@@ -28383,7 +28462,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   // ★ 直前スナップショットとの差分を「氏名＋変更した項目名」で返す。
   const _snapChanges = (newerRecs, olderRecs) => {
     const om = {}; (olderRecs||[]).forEach(r=>{ if(r) om[r.patientId]=r; });
-    const _exItems = (effExerciseItems(appData.systemSettings));
+    const _exItems = (effExerciseItems(appData.systemSettings, selectedDate));
     const _exName = (id) => (_exItems.find(x=>x.id===id)?.name) || String(id);
     const LBL = { status:'状態', massage:'介護整体', tokki:'特記', kibunArrival:'通所時の体調', kibunDeparture:'帰宅時の体調',
       temp_AM:'体温', temp_PM:'体温', bpUpSt_AM:'開始血圧', bpDnSt_AM:'開始血圧', bpUpSt_PM:'開始血圧', bpDnSt_PM:'開始血圧',
@@ -28559,7 +28638,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
 
     // srcDow: 振替元の曜日（AMかPMかの判定に使う）
     const srcDow = srcD.getDay();
-    const srcBase = (appData.patients||[]).find(p=>p.id===id)?.scheduleAmPm?.[srcDow] || '';
+    const srcBase = getScheduleOnDate((appData.patients||[]).find(p=>p.id===id), _isoOf(srcD))[srcDow] || ''; // ★ trial663: その日の基本利用日
     const srcIsAM = srcBase==='AM'||srcBase==='1日';
     const srcIsPM = srcBase==='PM'||srcBase==='1日';
 
@@ -28567,7 +28646,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       const y = dateObj.getFullYear(), m = String(dateObj.getMonth()+1).padStart(2,'0'), dN = dateObj.getDate();
       const mk = `${y}-${m}`;
       const dow = dateObj.getDay();
-      const base = (appData.patients||[]).find(p=>p.id===patientId)?.scheduleAmPm?.[dow] || '';
+      const base = getScheduleOnDate((appData.patients||[]).find(p=>p.id===patientId), _isoOf(dateObj))[dow] || ''; // ★ trial663
       // forceAM/PM が指定された場合はそれを使用（振替先で曜日が異なる場合）
       const isAM = forceAM !== undefined ? forceAM : (base==='AM'||base==='1日');
       const isPM = forcePM !== undefined ? forcePM : (base==='PM'||base==='1日');
@@ -28796,7 +28875,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     if (!reopen && keypad.isOpen && keypad.recordId === recordId && keypad.field === field) { _checkVitalRange(keypad.field, keypad.value); setKeypad(prev => ({ ...prev, isOpen: false })); _rvClearSel(); return; }
     { const _oc = window.__tsuKpOutsideClose; const _ev = window.event; if (!reopen && _oc && _oc.key === `${recordId}-${field}` && _ev && _ev.target === _oc.el && Date.now() - _oc.t < 1500) { window.__tsuKpOutsideClose = null; _rvClearSel(); return; } }
     kpConfirmRef.current = false; // 新しいセルを開いたら未確定に
-    const isEx = !!(effExerciseItems(appData.systemSettings)).find(i => i.id === field);
+    const isEx = !!(effExerciseItems(appData.systemSettings, selectedDate)).find(i => i.id === field);
     // ★ openedValue=開いた時点の値(2026-08-11): 「既に○が入っているセルを開いた時だけ」基準値を
     //   透かし表示するための判定に使う(○を入力した直後は透かしを出さない)。
     setKeypad({ isOpen: true, recordId, field, value: currentValue || "", openedValue: currentValue || "", isFirstInput: !currentValue, mode: isEx ? 'exercise' : 'record' });
@@ -28826,7 +28905,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     // ★ 運動セル: ○/×/－が入った状態で数字を打ったら記号を自動で消して数値だけにする(2026-08-11)。
     //   従来は「○3」のように連結され、記号を一度消してから入力し直す必要があった。
     {
-      const _exItm0 = (effExerciseItems(appData.systemSettings)).find(i => i.id === keypad.field);
+      const _exItm0 = (effExerciseItems(appData.systemSettings, selectedDate)).find(i => i.id === keypad.field);
       if (_exItm0 && /^[○×〇\-－ー]+[\d.]/.test(formatted)) formatted = formatted.replace(/^[○×〇\-－ー]+/, '');
     }
     // ★ 血圧 統合フィールド (bpSt_combo_AM/PM, bpEn_combo_AM/PM): 「上/下」を split して両フィールドに保存
@@ -28845,7 +28924,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     setKeypad(prev => ({ ...prev, value: formatted, isFirstInput: false }));
     // ★ 運動メニュー項目: keypad で「3」確定 → 内部値も「3分」として保存 (defaultUnit を本体に含める)
     //   既存値で末尾が既に単位なら二重付与しない。 空のときは付けない。
-    const _exItems = (effExerciseItems(appData.systemSettings));
+    const _exItems = (effExerciseItems(appData.systemSettings, selectedDate));
     const _exItm = _exItems.find(i => i.id === keypad.field);
     if (_exItm && _exItm.type === 'individual') {
       // ★ 個別運動: オブジェクト構造 {itemId,value} を保持して value のみ更新 (テンキー対応)
@@ -28878,7 +28957,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     const _srcArr = (filterMode === 'single') ? localPatients : localTicketRecords;
     const rec = (_srcArr || []).find(x => x.id === recordId); if (!rec) return 'x';
     const master = (appData.patients || []).find(pt => pt.id === rec.patientId || pt.id === rec.id || pt.name === rec.name) || {};
-    const item = (effExerciseItems(appData.systemSettings)).find(i => i.id === field); if (!item) return 'x';
+    const item = (effExerciseItems(appData.systemSettings, selectedDate)).find(i => i.id === field); if (!item) return 'x';
     if (item.type === 'individual') {
       const cur = (rec.exercises && typeof rec.exercises[field] === 'object') ? rec.exercises[field] : { itemId: '' };
       const effItemId = tsuIndEffId(cur, master, field, appData.systemSettings);
@@ -28892,7 +28971,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const _isCircleMark = (v) => /^[○◯〇]$/.test(String(v || '').trim());
   const _circleBlocked = (recordId, field, v) => {
     if (!_isCircleMark(v)) return false;
-    const item = (effExerciseItems(appData.systemSettings)).find(i => i.id === field);
+    const item = (effExerciseItems(appData.systemSettings, selectedDate)).find(i => i.id === field);
     if (!item || item.type === 'toggle') return false;
     // ★ 2026-10-05(ユーザー指示): 基準値が「ー」「×」(=ふだん行わない運動)も、数値が無い扱い。○は数字の入った基準値があるときだけ
     const _bl = _exBaselineOf(recordId, field);
@@ -28934,7 +29013,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     const _ampm = timeFilter || 'AM';
     // ★ 血圧は統合フィールド bpSt_combo / bpEn_combo で巡回
     const baseFields = [`temp_${_ampm}`, `bpSt_combo_${_ampm}`, `plSt_${_ampm}`, `bpEn_combo_${_ampm}`, `plEn_${_ampm}`].filter(f => _showEn || !(f.startsWith('bpEn') || f.startsWith('plEn')));
-    const exFields = (effExerciseItems(appData.systemSettings)).filter(item => item.useKeypad).map(item => item.id);
+    const exFields = (effExerciseItems(appData.systemSettings, selectedDate)).filter(item => item.useKeypad).map(item => item.id);
     const allFields = [...baseFields, ...exFields];
     let currentArray = filterMode === 'single' ? localPatients : localTicketRecords;
     const currentIndex = currentArray.findIndex(p => p.id === keypad.recordId);
@@ -29727,7 +29806,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       {recOrderOpen && <RecordOrderModal rows={_recOrderRows} label={_recOrderLabel} onSave={saveRecordOrder} onReset={_recOrderOn ? resetRecordOrder : null} onClose={() => setRecOrderOpen(false)}/>}
       {bulkExOpen && ReactDOM.createPortal(<TsuBulkExerciseModal
                 rows={(displayRecords || []).filter(r => ['出席', '臨時', '振替'].includes(r.status || '出席'))}
-                items={effExerciseItems(appData.systemSettings).filter(it => it.type !== 'individual')}
+                items={effExerciseItems(appData.systemSettings, selectedDate).filter(it => it.type !== 'individual')}
                 baselineOf={_exBaselineOf}
                 onClose={() => setBulkExOpen(false)}
                 onApply={(cells) => { let n = 0; Object.entries(cells).forEach(([k, v]) => { const i = k.lastIndexOf('|'); const rid = k.slice(0, i), fld = k.slice(i + 1); const r = (displayRecords || []).find(x => String(x.id) === rid); if (!r) return; updateExercise(r.id, fld, v === 'o' ? '○' : '×'); n++; }); setBulkExOpen(false); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `${n}件を入れました。内容を確かめて「保存」を押してください` } })); } catch {} }}
@@ -29779,7 +29858,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                       <col style={{width:'58px'}}/>{/* 体温 */}
                       <col style={{width:'120px'}}/>{/* 開始 血圧+脈 */}
                       {_showEn && <col style={{width:'120px'}}/>}{/* 終了 血圧+脈 */}
-                      {(effExerciseItems(appData.systemSettings)).map(item => <col key={item.id} style={{width:`${_colWOf(item)}px`}}/>)}
+                      {(effExerciseItems(appData.systemSettings, selectedDate)).map(item => <col key={item.id} style={{width:`${_colWOf(item)}px`}}/>)}
                       <col style={{width:'62px'}}/>{/* 介護整体 */}
                       <col style={{width:'260px'}}/>{/* 特記 */}
                     </colgroup>
@@ -29791,7 +29870,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                         <th className="px-1 py-2 font-bold text-center border border-slate-700 whitespace-nowrap">体温</th>
                         <th className="px-1 py-2 font-bold text-center border border-slate-700 whitespace-nowrap">開始 血圧/脈</th>
                         {_showEn && <th className="px-1 py-2 font-bold text-center border border-slate-700 whitespace-nowrap">{secondBpLabel(appData)} 血圧/脈</th>}
-                        {(effExerciseItems(appData.systemSettings)).map(item => (
+                        {(effExerciseItems(appData.systemSettings, selectedDate)).map(item => (
                           <th key={item.id} className={`px-0.5 py-2 font-bold text-center border text-[11px] leading-tight ${item.type==='individual' ? 'bg-emerald-800 text-emerald-50 border-emerald-700' : 'border-slate-700'}`} style={{maxWidth:_exW,whiteSpace:'normal',wordBreak:'break-all'}}>{item.name}</th>
                         ))}
                         <th className="px-1 py-2 font-bold text-center border border-slate-700 whitespace-nowrap text-xs">介護整体</th>
@@ -29828,7 +29907,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                             <td className="px-1 py-2 text-center border border-slate-300 font-bold text-slate-800">{rec?.temp||''}</td>
                             <td className="px-1 py-2 text-center border border-slate-300 font-bold whitespace-nowrap">{bpCell(rec?.bpUpSt, rec?.bpDnSt, rec?.plSt)}</td>
                             <td className="px-1 py-2 text-center border border-slate-300 font-bold whitespace-nowrap">{bpCell(rec?.bpUpEn, rec?.bpDnEn, rec?.plEn)}</td>
-                            {(effExerciseItems(appData.systemSettings)).map(item => {
+                            {(effExerciseItems(appData.systemSettings, selectedDate)).map(item => {
                               let v = rec?.exercises ? rec.exercises[item.id] : '';
                               if (v == null) v = '';
                               if (typeof v === 'object') v = '';
@@ -29866,7 +29945,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             const isPause = !!getPauseReasonOnDate(masterData, selectedDate)
               || (getPatientDisplayStatus(masterData) === '休止' && !(masterData.pauseHistory||[]).length);
             const config = getStatusConfig(p.status);
-            const exItems = effExerciseItems(appData.systemSettings);
+            const exItems = effExerciseItems(appData.systemSettings, selectedDate);
             const tf = (timeFilter==='AM'||timeFilter==='PM') ? timeFilter : 'AM';
             const dis = isAbsent||isReadOnly||isPause;
             const vT = p[`temp_${tf}`]||'';
@@ -30100,7 +30179,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             <col style={{width:'60px'}} />{/* 体温 */}
             <col style={{width:'145px'}} />{/* 開始 血圧 + 脈 (75+60+gap) */}
             {_showEn && <col style={{width:'145px'}} />}{/* 終了 血圧 + 脈 ★ 列を隠すときは col も外す(2026-09-29: 列ズレで①の列が広がっていた) */}
-            {(effExerciseItems(appData.systemSettings)).map(item => (
+            {(effExerciseItems(appData.systemSettings, selectedDate)).map(item => (
               <col key={item.id} style={{width:`${_colWOf(item)}px`}} />/* 運動列は同じ幅(最大84px・名前が短い店舗は全列そろって細く 2026-10-05)。個別運動は種目名に合わせて少しだけ広い(2026-10-08) */
             ))}
             <col style={{width:'60px'}} />
@@ -30117,7 +30196,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               {/* ★ 2026-10-20(ユーザー要望): 「開始 血圧」は血圧の欄の真上、「脈」は脈の欄の真上に(マスの中と同じ幅・左寄せでそろえる) */}
               <th className="px-1 py-3 font-bold border border-slate-700 whitespace-nowrap sticky top-0 z-40 bg-slate-800" data-testid="rv-th-bpst"><div className="flex items-center gap-1"><span style={{width:78,textAlign:'center'}}>開始 血圧</span><span style={{width:55,marginLeft:4,textAlign:'center'}}>脈</span></div></th>
               {_showEn && <th className="px-1 py-3 font-bold border border-slate-700 whitespace-nowrap sticky top-0 z-40 bg-slate-800" data-testid="rv-th-bpen"><div className="flex items-center gap-1"><span style={{width:78,textAlign:'center'}}>{secondBpLabel(appData)} 血圧</span><span style={{width:55,marginLeft:4,textAlign:'center'}}>脈</span></div></th>}
-              {(effExerciseItems(appData.systemSettings)).map((item) => (
+              {(effExerciseItems(appData.systemSettings, selectedDate)).map((item) => (
                 <th key={item.id} className={`px-1 py-2 font-medium text-center border leading-tight sticky top-0 z-40 text-xs ${item.type==='individual' ? 'bg-emerald-800 text-emerald-50 border-emerald-700' : 'bg-slate-800 border-slate-700 text-white'}`} style={{maxWidth:_exW,whiteSpace:'normal',wordBreak:'break-all'}}>
                   {item.name}
                 </th>
@@ -30333,7 +30412,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   </td>
                   )}
 
-                  {(effExerciseItems(appData.systemSettings)).map((item) => {
+                  {(effExerciseItems(appData.systemSettings, selectedDate)).map((item) => {
                     // type='individual' の場合はプルダウン+入力の特殊セル
                     if (item.type === 'individual') {
                       const pid = p.patientId || p.id;
@@ -30692,7 +30771,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         if (!p) return null;
         const masterData = (appData.patients||[]).find(pt => pt.id === p.patientId || pt.id === p.id || pt.name === p.name) || {};
         const plannedEx = getPlannedExercisesForDate(masterData, selectedDate) || {};
-        const exItems = effExerciseItems(appData.systemSettings);
+        const exItems = effExerciseItems(appData.systemSettings, selectedDate);
         const isReadOnly = !isEditMode;
         const isAbsent = p.status === '欠席' || p.status === '休業' || p.status === '休止'; // ★ 2026-11-22 1122a: 記録が休止なら欠席と同じく数値は入れない(特記だけ)
         const isPause = !!getPauseReasonOnDate(masterData, selectedDate) || (getPatientDisplayStatus(masterData) === '休止' && !(masterData.pauseHistory||[]).length);
@@ -34705,12 +34784,15 @@ function ClassRosterView({ appData, onSave, onShowPrintPreview }) {
   const lv = (p) => { const i = order.indexOf(String(p.careLevel || '')); return i < 0 ? 99 : i; };
   const short = (c) => String(c || '').replace('要支援', '支援').replace('要介護', '介護').replace('事業対象者', '事業');
   const pats = (appData.patients || []).filter(p => (isPatientListable(p) && !tsuNotStarted(p, appData)) && (p.status || '利用中') !== '退所');
-  const isPaused = (p) => { try { return !!getPauseReasonOnDate(p, todayIso) || (p.status === '休止' && !(p.pauseHistory || []).length); } catch { return false; } };
+  // ★ trial663: いつの時点の在籍かを選べる(最初は今日)。基本利用日を先の日付から変える予定は、その日が来るまで前のまま。先の日を選ぶと変更後の並びを先に見られる
+  const [crAsOfRaw, setCrAsOf] = useState('');
+  const crAsOf = /^\d{4}-\d{2}-\d{2}$/.test(crAsOfRaw) ? crAsOfRaw : todayIso;
+  const isPaused = (p) => { try { return !!getPauseReasonOnDate(p, crAsOf) || (crAsOf === todayIso && p.status === '休止' && !(p.pauseHistory || []).length); } catch { return false; } };
   const ss = appData.systemSettings || {};
   const wait = ss.classRosterWait || {};
   const custom = ss.classRosterOrder || {}; // ★ 枠ごとの手動の並び(ドラッグ)。無い方は介護度→NO順で後ろに
   const members = (dow, sl) => {
-    const base = pats.filter(p => { const v = (p.scheduleAmPm || [])[dow]; return v === sl || v === '1日'; }).sort((a, b) => (lv(a) - lv(b)) || (Number(a.id) - Number(b.id)));
+    const base = pats.filter(p => { const v = getScheduleOnDate(p, crAsOf)[dow]; return v === sl || v === '1日'; }).sort((a, b) => (lv(a) - lv(b)) || (Number(a.id) - Number(b.id)));
     const ord = custom[`${dow}_${sl}`]; if (!Array.isArray(ord) || !ord.length) return base;
     const idx = new Map(ord.map((id, i) => [String(id), i]));
     return [...base].sort((a, b) => { const ia = idx.has(String(a.id)) ? idx.get(String(a.id)) : 1e9, ib = idx.has(String(b.id)) ? idx.get(String(b.id)) : 1e9; return ia - ib || (lv(a) - lv(b)) || (Number(a.id) - Number(b.id)); });
@@ -34849,7 +34931,7 @@ function ClassRosterView({ appData, onSave, onShowPrintPreview }) {
     </table>
     );
   };
-  const doPrint = () => { if (onShowPrintPreview) onShowPrintPreview(`クラス在籍表_${todayIso}`, 'A4 landscape', 'print-content-classroster'); else window.print(); };
+  const doPrint = () => { if (onShowPrintPreview) onShowPrintPreview(`クラス在籍表_${crAsOf}`, 'A4 landscape', 'print-content-classroster'); else window.print(); };
   return (
     <div className="h-full flex flex-col bg-slate-50">
       {/* ★ 2026-10-08(ユーザー要望: スマホで上部が3段→2段): スマホは題名(画面の題名と重複)を出さず、1段目=定員・休止の見本 / 2段目=人数・ダウンロード */}
@@ -34859,6 +34941,7 @@ function ClassRosterView({ appData, onSave, onShowPrintPreview }) {
         <span className="tsu-cr-cap text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg px-2 py-1">定員 {cap}名（＋予備1枠）</span>
         <div className="tsu-cr-desc text-[11px] text-slate-500 hidden sm:block">「⋮」をドラッグで並べ替え（基本は介護度順）。曜日の変更は利用者マスタで。</div>
         <span className="tsu-cr-legend text-[11px] text-slate-500 flex items-center gap-1" data-testid="cr-legend"><CrPauseMark />＝休止中の方</span>
+        <label className="tsu-cr-asof text-[11px] text-slate-600 flex items-center gap-1 whitespace-nowrap">いつの時点<input type="date" data-testid="cr-asof" value={crAsOf} onChange={e => setCrAsOf(e.target.value)} className="h-8 px-1.5 border border-slate-300 rounded-lg text-xs bg-white" />{crAsOf !== todayIso && <button type="button" data-testid="cr-asof-today" onClick={() => setCrAsOf('')} className="h-8 px-2 rounded-lg border border-emerald-600 text-emerald-700 font-bold bg-white">今日に戻す</button>}</label>
         <div className="tsu-cr-right ml-auto flex items-center gap-2">
           <span className="text-[11px] text-slate-600 whitespace-nowrap hidden sm:inline">午前 {total('AM')}名 ／ 午後 {total('PM')}名</span>
           <button type="button" data-testid="cr-print" onClick={doPrint} className="bg-slate-900 hover:bg-black text-white px-3 sm:px-4 py-2 rounded-xl font-bold text-sm whitespace-nowrap">ダウンロード</button>
@@ -35547,7 +35630,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
   // 通所曜日ラベル取得
   const getScheduleDays = (patient) => {
     if (!patient?.scheduleAmPm) return '';
-    return patient.scheduleAmPm.map((v,i) => v ? DOW_LABELS[i] : null).filter(Boolean).join('・');
+    return tsuSchedNow(patient).map((v,i) => v ? DOW_LABELS[i] : null).filter(Boolean).join('・'); // ★ trial663: 今日の基本利用日
   };
 
   // ★ 定員ベース稼働率(2026-08-31 店舗要望): 稼働率 = 延べ利用コマ数 ÷ (定員 × 営業コマ数)。
@@ -36624,12 +36707,14 @@ function buildAllPeriodTicketHtml(appData, patient) {
   });
   const months = [...monthSet].map(k=>{const [y,m]=k.split('-').map(Number);return {y,m};}).sort((a,b)=>(a.y-b.y)||(a.m-b.m));
   if (months.length === 0) return null;
-  const schedText = (patient.scheduleAmPm||[]).map((v,i) => v?`${dowJp[i]}(${v})`:'').filter(Boolean).join(' ');
-  const hasAM = (patient.scheduleAmPm||[]).some(s => s === 'AM' || s === '1日');
-  const hasPM = (patient.scheduleAmPm||[]).some(s => s === 'PM' || s === '1日');
-  const jisshiTime = (hasAM && hasPM) ? `${facility.serviceTimeAM||'—'}／${facility.serviceTimePM||'—'}` : hasPM ? (facility.serviceTimePM||'—') : (facility.serviceTimeAM||'—');
   let allPages = '';
   months.forEach(({y:tY, m:tM}) => {
+    // ★ trial663: 通所曜日・実施時間は その月の基本利用日で(今の値で全部の月を書いていた)
+    const _schM = tsuSchedMonthEnd(patient, tY, tM);
+    const schedText = _schM.map((v,i) => v?`${dowJp[i]}(${v})`:'').filter(Boolean).join(' ');
+    const hasAM = _schM.some(s => s === 'AM' || s === '1日');
+    const hasPM = _schM.some(s => s === 'PM' || s === '1日');
+    const jisshiTime = (hasAM && hasPM) ? `${facility.serviceTimeAM||'—'}／${facility.serviceTimePM||'—'}` : hasPM ? (facility.serviceTimePM||'—') : (facility.serviceTimeAM||'—');
     const exerciseItems = getExerciseItemsForDate(appData.systemSettings, `${tY}-${String(tM).padStart(2,'0')}-01`, tY) || [];
     const _kOnP = appData.systemSettings?.kibunDisabled !== true; // ★ 体調OFFなら印刷にも体調列を出さない(2026-09-29)
     const dayRecords = generateMonthlySchedule([patient], tY, tM, appData.monthlyShifts, appData.ticketRecords || [], appData.holidays, closedDays).sort((a,b)=>a.dayNum-b.dayNum);
@@ -36788,9 +36873,9 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
   });
   const pages = []; for (let i = 0; i < records.length; i += PER_PAGE) pages.push(records.slice(i, i + PER_PAGE));
   if (pages.length === 0) pages.push([]);
-  const getDefTime = (p) => { if (!p?.scheduleAmPm) return fi.serviceTimeAM||""; const h=p.scheduleAmPm; if(h.some(s=>s==='1日')||(h.some(s=>s==='AM')&&h.some(s=>s==='PM'))) return fi.serviceTimeFullDay||""; if(h.some(s=>s==='PM')) return fi.serviceTimePM||""; return fi.serviceTimeAM||""; };
+  const getDefTime = (p) => { if (!p?.scheduleAmPm) return fi.serviceTimeAM||""; const h=tsuSchedMonthEnd(p, tY, tM); if(h.some(s=>s==='1日')||(h.some(s=>s==='AM')&&h.some(s=>s==='PM'))) return fi.serviceTimeFullDay||""; if(h.some(s=>s==='PM')) return fi.serviceTimePM||""; return fi.serviceTimeAM||""; };
   const defTime = getDefTime(sp);
-  const getSchedText = (p) => { if(!p?.scheduleAmPm) return ''; const dn=['日','月','火','水','木','金','土']; return p.scheduleAmPm.map((v,i)=>v?`${dn[i]}(${v})`:'').filter(Boolean).join('　'); };
+  const getSchedText = (p) => { if(!p?.scheduleAmPm) return ''; const dn=['日','月','火','水','木','金','土']; return tsuSchedMonthEnd(p, tY, tM).map((v,i)=>v?`${dn[i]}(${v})`:'').filter(Boolean).join('　'); };
   if (!sp) return <div className="p-8 text-center text-slate-500 font-bold">利用者データなし</div>;
   // ★ その月(tY/tM)に有効だった運動項目で描画 (項目を変えても過去月は当時の項目構成のまま=列ズレ/エラー防止)
   const ex = getExerciseItemsForDate(appData.systemSettings, `${tY}-${String(tM).padStart(2,'0')}-01`, tY) || effExerciseItems(appData.systemSettings);
@@ -36918,7 +37003,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
               </div>
               <div className="text-[10px] text-slate-600 text-right leading-tight">
                 <div style={{fontSize:12}}>提供責任者: <b>{fi.serviceResponsible||'ー'}　　実施時間:</b> <b>{(()=>{
-                  const h=sp?.scheduleAmPm||[];
+                  const h=sp?tsuSchedMonthEnd(sp, tY, tM):[];
                   const hasAM=h.some(s=>s==='AM'||s==='1日');
                   const hasPM=h.some(s=>s==='PM'||s==='1日');
                   if(hasAM&&hasPM) return `${fi.serviceTimeAM||'ー'}／${fi.serviceTimePM||'ー'}`;
@@ -37731,7 +37816,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                   const _dm = String(_dispDate || '').match(/(\d+)月(\d+)日/);
                   if (_dm && p) {
                       const _y = r.year || new Date(selectedDate).getFullYear();
-                      _dispTime = getPickupTimeForDow(p, new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay(), appData) || info.time;
+                      _dispTime = getPickupTimeForDow(p, new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay(), appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info.time;
                   } else _dispTime = info.time;
               }
               return { nextDateOverride: _dispDate, nextTimeOverride: _dispTime };
@@ -37809,7 +37894,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     if (_dm) {
       const _y = r.year || new Date(selectedDate).getFullYear();
       const _dow = new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay();
-      if (_fullTime(getPickupTimeForDow(patient, _dow, appData) || info.time || '')) return false;
+      if (_fullTime(getPickupTimeForDow(patient, _dow, appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info.time || '')) return false;
     } else if (_fullTime(info.time)) return false;
     return true;                                       // 自動計算でも完全な時刻(時+分)が出ない
   };
@@ -38543,7 +38628,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                             const _y = new Date().getFullYear();
                             const _cand = new Date(_y, +m-1, +d); const _td = new Date(); _td.setHours(0,0,0,0);
                             const _tgt = _cand < _td ? new Date(_y+1, +m-1, +d) : _cand;
-                            const _t = getPickupTimeForDow(_rp, _tgt.getDay(), appData);
+                            const _t = getPickupTimeForDow(_rp, _tgt.getDay(), appData, _isoOf(_tgt));
                             if (_t) { patch.nextTimeOverride = _t; _ovBaseRef.current[r.id] = { ...(_ovBaseRef.current[r.id]||{}), nextTimeOverride: _t }; }
                           }
                         }
@@ -38915,7 +39000,7 @@ const tsuCbNextDisplay = (record, patient, selectedDate, appData) => {
           if (_dm) {
               const _y = record.year || new Date(selectedDate).getFullYear();
               const _dow = new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay();
-              nextTimeDisplay = getPickupTimeForDow(patient, _dow, appData) || info2.time || "　時　分";
+              nextTimeDisplay = getPickupTimeForDow(patient, _dow, appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info2.time || "　時　分";
           } else {
               nextTimeDisplay = info2.time || "　時　分";
           }
@@ -39006,7 +39091,7 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
   // ★ 提供記録連動 + 単位表示の準備
   //    exerciseItemMap: id → item を引ける map (appData) と name fallback 用 index
   //    ★ name は normalize('NFKC') で半角/全角カナを統一して比較 (「①ﾊﾞｲｸ」=「①バイク」)
-  const _exItems = effExerciseItems(appData?.systemSettings);
+  const _exItems = effExerciseItems(appData?.systemSettings, selectedDate); // ★ trial663: その日の項目
   const _normalizeName = (s) => (s || '').normalize('NFKC');
   const exerciseItemMap = React.useMemo(() => {
     const m = {};
@@ -40454,9 +40539,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       // ★ 2026-09-12b: マスタのお迎え時間は「基本の時間帯と一致する時だけ」初期値に使う。
       //   午後へ振替した方に午前の8時が出るのを防ぐ(振替・帯違いは空欄=手入力かルート自動で決める)
       const _tOk = base === sl || (base === '1日' && sl === 'AM');
-      const _tRaw = (_tOk && !furikae) ? (getPickupTimeForDow(p, dow, appData) || '') : '';
+      const _tRaw = (_tOk && !furikae) ? (getPickupTimeForDow(p, dow, appData, iso) || '') : '';
       // ★ 2026-09-12k: マスタで「徒歩」の方は最初から徒歩枠へ(車に混ざらない)
-      const _isWalk = /徒歩/.test(String(getPickupTimeForDow(p, dow, appData) || '')) || /徒歩/.test(String(p.pickupTimes?.[dow] || '')) || String(p.pickupMinutes||'') === 'walk'; // ★ 2026-09-28: 乗車時間「徒歩」も徒歩欄へ
+      const _isWalk = /徒歩/.test(String(getPickupTimeForDow(p, dow, appData, iso) || '')) || /徒歩/.test(String(p.pickupTimes?.[dow] || '')) || String(p.pickupMinutes||'') === 'walk'; // ★ 2026-09-28: 乗車時間「徒歩」も徒歩欄へ
       const _cbT = ((((appData.transportPlans || {})[`${iso}_${sl}`] || {})._cbT || {})[p.id]) || ''; // ★ 2026-10-26: 連絡帳で入れた次回の時間があればそれを初期値に
       out.push({ pid: p.id, name: p.name, furikae, rinji, walk: _isWalk, time: _isWalk ? '' : (_cbT || _tRaw), ...(_pausedNow ? { paused: true } : {}) });
     });
@@ -43207,16 +43292,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
               <label className="block text-xs font-bold text-slate-600 mb-1">待ち合わせ場所</label>
               <PickupPlaceField value={pt.pickupPlace||''} hiddenId="tp-edit-place" className="mb-3" />
               <label className="block text-xs font-bold text-slate-600 mb-1">乗車にかかる時間（分）＝車を停めてから乗せ終わるまで</label>
-              <select defaultValue={String(pt.pickupMinutes||'')} id="tp-edit-min" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white">
-                <option value="">未設定（1分として計算）</option>
-                {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-                <option value="walk">徒歩（車を使わない・運行表は徒歩欄へ）</option>
-              </select>
+              <TsuGridPickU defaultValue={String(pt.pickupMinutes||'')} id="tp-edit-min" testid="tp-edit-min-pick" block cols={5} cellW={60} title="乗車にかかる時間（分）" options={tsuMinOpts('未設定（1分として計算）', true, pt.pickupMinutes)} className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white"/>
               <label className="block text-xs font-bold text-slate-600 mb-1">降車にかかる時間（分・送り）＝車を停めてから降ろし終わるまで</label>
-              <select defaultValue={String(pt.dropMinutes ?? '')} id="tp-edit-dmin" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white">
-                <option value="">お迎えと同じ</option>
-                {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-              </select>
+              <TsuGridPickU defaultValue={String(pt.dropMinutes ?? '')} id="tp-edit-dmin" testid="tp-edit-dmin-pick" block cols={5} cellW={60} title="降車にかかる時間（分・送り）" options={tsuMinOpts('お迎えと同じ', false, pt.dropMinutes)} className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-3 bg-white"/>
               <label className="block text-xs font-bold text-slate-600 mb-1">送迎時の連絡先</label>
               <div className="mb-4"><PickupCallField patient={pt} value={editCall || { callTo: pt.pickupCallTo || '', name: pt.pickupCallName || '', phone: pt.pickupCallPhone || '' }} onChange={setEditCall} /></div>
               <div className="flex justify-end gap-2">
@@ -43667,7 +43745,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
   // ★ 2026-10-06(ユーザー要望): 検索中は 当月/来月/その他 の区切りに関係なく全員から探す(当月以外の人も出る)
   const _fitSearching = !!tsuSearchNorm(nameSearch);
   const _fitDow = selectedDate ? new Date(selectedDate + (String(selectedDate).length === 10 ? 'T00:00:00' : '')).getDay() : new Date().getDay();
-  const _fitSlotOk = (p) => { if (!fitAmpm) return true; const sch = (p.scheduleAmPm || [])[_fitDow] || ''; return sch === fitAmpm || sch === '1日'; };
+  const _fitSlotOk = (p) => { if (!fitAmpm) return true; const sch = (selectedDate ? getScheduleOnDate(p, String(selectedDate).slice(0, 10)) : tsuSchedNow(p))[_fitDow] || ''; return sch === fitAmpm || sch === '1日'; };
   const filtered = allPats.filter(p => {
     if (_fitSearching) return tsuSearchHit(nameSearch, p.name, p.kana);
     if (!_fitSlotOk(p)) return false;
@@ -44285,40 +44363,117 @@ function warekiLabel(iso) {
   const w = isoToWareki(iso);
   return w ? `${w.era}${w.ey}年${w.m}月${w.day}日` : '';
 }
+// ★ 2026-11-27 trial658(ユーザー「認定有効期間の数字のプルダウンは、一覧の外でスクロールすると消えてしまう」): 元号・年・月・日を選ぶ欄。
+//   ブラウザのプルダウン(select)は、後ろの画面が動くと閉じる決まり → 候補を body に固定位置で描く(1109b の決まり: 枠の overflow で切れない・後ろは少し暗くして動かさない)。
+//   数字はます目で全部いちどに見せる(一覧の中を送らなくてよい)。今の選択は太字＋チェック・1 ます 44px・スマホ(幅640未満)は下からの紙・外側か × か Esc で閉じる
+//   ★ 2026-11-29 trial661: ほかのプルダウンにも使う(ユーザー「一覧の中を送らなくても全部見える形は、ほかでも使うところがあると思う」)。
+//     選択肢に wide:true → その 1 つだけ横いっぱい(「未設定」「徒歩」など、ます目に入らない長い文字)。block → 欄の幅いっぱいのボタン(文字は左・矢印は右端)
+function TsuGridPick({ value, options, onChange, cols = 7, cellW = 44, title = '選ぶ', placeholder = '', testid = 'tsu-grid', className, disabled, block = false, style }) {
+  const [open, setOpen] = React.useState(false);
+  const [rect, setRect] = React.useState(null);
+  const btnRef = React.useRef(null);
+  const sv = String(value ?? '');
+  const _list0 = Array.isArray(options) ? options : [];
+  // 一覧に無い値が入っているとき(前に入れた値など)は、その値も候補の最後に出す(開いて閉じただけで消さない)
+  const list = (sv && !_list0.some(x => String(x.value) === sv)) ? [..._list0, { value: sv, label: sv }] : _list0;
+  const cur = list.find(x => String(x.value) === sv) || null;
+  const close = React.useCallback(() => setOpen(false), []);
+  useTsuBackEntry(open, close); // スマホの「戻る」でまずこの一覧を閉じる
+  React.useEffect(() => {
+    if (!open) return;
+    // 後ろの小窓(個人ファイルなど)が Esc で閉じないよう、先に受けて止める
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, close]);
+  const openIt = () => { if (disabled) return; try { setRect(btnRef.current ? btnRef.current.getBoundingClientRect() : null); } catch { setRect(null); } setOpen(true); };
+  const pick = (v) => { close(); if (String(v ?? '') !== sv) onChange(v); };
+  let phone = false, pos = {}, nc = cols;
+  if (open) {
+    let vw = 1024, vh = 768; try { vw = window.innerWidth; vh = window.innerHeight; } catch {}
+    phone = vw < 640;
+    nc = Math.max(1, Math.min(cols, Math.floor((vw - 32) / (cellW + 4))));
+    const _nWide = list.filter(x => x && x.wide).length;
+    const need = Math.min(vh - 16, 46 + (_nWide + Math.ceil((list.length - _nWide) / nc)) * 48 + 14);
+    if (phone) pos = { left: 0, right: 0, bottom: 0, maxHeight: '85%' };
+    else if (!rect) pos = { left: 8, top: 8, width: Math.min(nc * (cellW + 4) + 20, vw - 16), maxHeight: vh - 16 };
+    else {
+      const w = Math.min(Math.max(nc * (cellW + 4) + 20, 150), vw - 16); const left = Math.max(8, Math.min(rect.left, vw - w - 8));
+      const below = vh - rect.bottom - 12, above = rect.top - 12;
+      // 欄の下→上の順に、入る側へ。どちらにも入らなければ、入るところまで上へずらして重ねる
+      if (below >= need) pos = { left, top: rect.bottom + 4, width: w, maxHeight: below };
+      else if (above >= need) pos = { left, bottom: vh - rect.top + 4, width: w, maxHeight: above };
+      else { const top = Math.max(8, vh - 8 - need); pos = { left, top, width: w, maxHeight: vh - 8 - top }; }
+    }
+  }
+  return (<>
+    <button ref={btnRef} type="button" data-testid={testid} data-value={sv} disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={openIt} className={className}
+      style={{ ...(style || {}), display: block ? 'flex' : 'inline-flex', alignItems: 'center', gap: 3, cursor: disabled ? 'default' : 'pointer', ...(block ? { justifyContent: 'space-between', textAlign: 'left' } : {}) }}>
+      <span style={block ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : { whiteSpace: 'nowrap', minWidth: '1.2em', textAlign: 'right' }}>{cur ? cur.label : placeholder}</span>
+      <ChevronDown size={12} className="shrink-0 text-slate-400" aria-hidden="true"/>
+    </button>
+    {open && ReactDOM.createPortal((<>
+      <div className="fixed inset-0 bg-slate-900/25" style={{ zIndex: 2000060 }} onClick={close} aria-hidden="true"/>
+      <div data-testid={`${testid}-pop`} role="dialog" aria-label={title} className={`fixed bg-white border border-slate-300 shadow-2xl flex flex-col overflow-hidden ${phone ? 'rounded-t-2xl' : 'rounded-xl'}`} style={{ zIndex: 2000061, ...pos, ...(phone ? { paddingBottom: 'env(safe-area-inset-bottom)' } : {}) }}>
+        <div className="flex items-center gap-2 pl-3 pr-1 shrink-0">
+          <div className="flex-1 min-w-0 text-[13px] font-bold text-slate-600 truncate">{title}</div>
+          <button type="button" onClick={close} aria-label="閉じる" data-testid={`${testid}-close`} className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 rounded-full hover:bg-slate-100"><X size={18} aria-hidden="true"/></button>
+        </div>
+        <div role="listbox" aria-label={title} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-2.5" style={{ display: 'grid', gridTemplateColumns: `repeat(${nc}, minmax(0, 1fr))`, gap: 4, alignContent: 'start' }}>
+          {list.map(x => { const on = String(x.value ?? '') === sv; return (
+            <button key={String(x.value)} type="button" role="option" aria-selected={on} data-testid={`${testid}-opt`} data-value={String(x.value ?? '')} onClick={() => pick(x.value)}
+              className={`relative flex items-center justify-center rounded-lg bg-white text-[16px] hover:bg-slate-100 active:bg-slate-200 ${on ? 'font-extrabold text-emerald-800 border-2 border-emerald-600' : 'font-bold text-slate-800 border border-slate-200'}`} style={{ minHeight: 44, ...(x.wide ? { gridColumn: '1 / -1', fontSize: 14, padding: '2px 8px', lineHeight: 1.35 } : {}) }}>
+              {on ? <span aria-hidden="true" className="absolute text-emerald-700" style={{ left: 3, top: 0, fontSize: 10, lineHeight: '14px' }}>✓</span> : null}{x.label}
+            </button>); })}
+        </div>
+      </div>
+    </>), document.body)}
+  </>);
+}
+// ★ 2026-11-29 trial661: 小窓の「保存」が id から値を読む作りの欄で使う包み(見えない input に今の値を持たせる)
+function TsuGridPickU({ id, defaultValue, ...rest }) {
+  const [v, setV] = React.useState(String(defaultValue ?? ''));
+  return (<><input type="hidden" id={id} value={v} readOnly/><TsuGridPick {...rest} value={v} onChange={x => setV(String(x ?? ''))}/></>);
+}
+// 乗車/降車にかかる時間(分)・介護度 の選択肢
+const tsuMinOpts = (blankLabel, walk, cur) => [{ value: '', label: blankLabel, wide: true }, ...Array.from({ length: 15 }, (_, i) => ({ value: String(i + 1), label: `${i + 1}分` })), ...(/^\d+$/.test(String(cur ?? '')) && Number(cur) > 15 ? [{ value: String(cur), label: `${Number(cur)}分` }] : []), ...(walk ? [{ value: 'walk', label: '徒歩（車を使わない・運行表は徒歩欄へ）', wide: true }] : [])];
 function WarekiDateInput({ value, onChange, disabled }) {
   const w = isoToWareki(value);
+  // ★ 2026-11-29 trial663: 年・月・日がそろうまでは保存しない。前は 年だけ選ぶと「今月の 1 日」が勝手に入り、そのまま保存できてしまった。
+  //   途中の選択は下書き(draft)に持ち、3 つそろったところで 1 回だけ onChange。入っている日付を空に戻す「消す」も付けた
+  const [draft, setDraft] = React.useState(null);
+  React.useEffect(() => { setDraft(null); }, [value]);
+  const cur = draft || w || {};
+  // 年の候補: 令和はことしの 10 年先まで・平成 31・昭和 64(今の値がそれより先ならそこまで)
+  const _eraNow = cur.era || '令和';
+  const _yMax = Math.max(_eraNow === '令和' ? new Date().getFullYear() - 2018 + 10 : _eraNow === '平成' ? 31 : 64, Number(cur.ey) || 0);
+  const _nums = (n) => Array.from({ length: n }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
   const setPart = (patch) => {
-    const cur = w || { era: '令和', ey: new Date().getFullYear() - 2018, m: new Date().getMonth() + 1, day: 1 };
-    const next = { ...cur, ...patch };
+    const next = { era: _eraNow, ey: cur.ey || '', m: cur.m || '', day: cur.day || '', ...patch };
+    if (!next.ey || !next.m || !next.day) { setDraft(next); return; }
     const eraDef = WK_ERAS.find(e => e.name === next.era) || WK_ERAS[0];
     const year = eraDef.base + Number(next.ey || 1);
     const dim = new Date(year, Number(next.m), 0).getDate();
     const day = Math.min(Number(next.day || 1), dim);
     const iso = `${year}-${String(Number(next.m)).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
-    onChange(iso);
+    setDraft(null);
+    if (iso !== value) onChange(iso);
   };
   const selCls = "px-1.5 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:bg-slate-100";
   return (
     <span className="inline-flex flex-col gap-1">
       <span className="inline-flex items-center gap-1 flex-wrap">
         {/* 和暦プルダウン (和暦のみ) */}
-        <select value={w?.era||'令和'} disabled={disabled} onChange={e=>setPart({era:e.target.value})} className={selCls}>
-          {WK_ERAS.map(e=><option key={e.name} value={e.name}>{e.name}</option>)}
-        </select>
-        <select value={w?.ey||''} disabled={disabled} onChange={e=>setPart({ey:e.target.value})} className={selCls}>
-          <option value="">年</option>{Array.from({length:64},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}</option>)}
-        </select>
+        <TsuGridPick value={_eraNow} disabled={disabled} onChange={v=>setPart({era:v})} options={WK_ERAS.map(e=>({value:e.name,label:e.name}))} cols={1} cellW={110} title="元号" testid="wk-era" className={selCls}/>
+        <TsuGridPick value={cur.ey||''} disabled={disabled} onChange={v=>setPart({ey:v})} options={_nums(_yMax)} cols={8} title={`${_eraNow} 何年`} placeholder="年" testid="wk-y" className={selCls}/>
         <span className="text-[11px] text-slate-500">年</span>
-        <select value={w?.m||''} disabled={disabled} onChange={e=>setPart({m:e.target.value})} className={selCls}>
-          <option value="">月</option>{Array.from({length:12},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}</option>)}
-        </select>
+        <TsuGridPick value={cur.m||''} disabled={disabled} onChange={v=>setPart({m:v})} options={_nums(12)} cols={6} title="月" placeholder="月" testid="wk-m" className={selCls}/>
         <span className="text-[11px] text-slate-500">月</span>
-        <select value={w?.day||''} disabled={disabled} onChange={e=>setPart({day:e.target.value})} className={selCls}>
-          <option value="">日</option>{Array.from({length:31},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}</option>)}
-        </select>
+        <TsuGridPick value={cur.day||''} disabled={disabled} onChange={v=>setPart({day:v})} options={_nums(31)} cols={7} title="日" placeholder="日" testid="wk-d" className={selCls}/>
         <span className="text-[11px] text-slate-500">日</span>
+        {!disabled && (value || draft) ? <button type="button" data-testid="wk-clear" onClick={() => { setDraft(null); if (value) onChange(''); }} className="ml-1 px-2 text-[12px] font-bold text-slate-600 underline rounded hover:bg-slate-100" style={{ minHeight: 32 }}>消す</button> : null}
       </span>
-      {w && <span className="text-[11px] font-bold text-blue-700">{warekiLabel(value)}</span>}
+      {draft ? <span data-testid="wk-draft-note" className="text-[11px] font-bold text-orange-700">年・月・日をすべて選ぶと入ります</span> : (w && <span className="text-[11px] font-bold text-blue-700">{warekiLabel(value)}</span>)}
     </span>
   );
 }
@@ -45124,7 +45279,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     // ★ 2026-11-27 1128a/trial657: この画面では直さない項目(介護度・認定有効期間・負担割合・その変更履歴=個人ファイルで直す)は、保存の直後でも編集中でも最新に合わせる
     //   (これまでは、編集中や保存の直後に個人ファイルで保険証を入れると、この画面の表示も、あとで保存する中身も前のままだった)
     if (p) setLocalPatient(lp => { if (!lp || lp.id !== p.id) return lp; let ch = false; const n = { ...lp };
-      [...TSU_INS_FIELDS, ...TSU_CM_FIELDS].forEach(k => { if (JSON.stringify(n[k] ?? null) !== JSON.stringify(p[k] ?? null)) { n[k] = p[k]; ch = true; } }); return ch ? n : lp; }); // ★ 1129a/trial660: 担当ケアマネも
+      [...TSU_INS_FIELDS, ...TSU_CM_FIELDS, 'scheduleAmPm', 'scheduleChangeHistory'].forEach(k => { if (JSON.stringify(n[k] ?? null) !== JSON.stringify(p[k] ?? null)) { n[k] = p[k]; ch = true; } }); return ch ? n : lp; }); // ★ 1129a/trial660: 担当ケアマネも
     if (Date.now() - (_justSavedMasterRef.current || 0) < 6000) return;
     lastLoadedPatientSigRef.current = _remotePatientSig;
     if (dirtyRef?.current) return; // 編集中は上書きしない
@@ -45450,7 +45605,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const dd = new Date(fd);
     // ★ 履歴の from は「選んだ日付」。 提供記録入力のグレー数値は当日から反映、月別提供記録の設定数値は月初判定なので翌月から反映される。
     const effFrom = fd;
-    const exItems = effExerciseItems(appData.systemSettings);
+    const exItems = effExerciseItemsLatest(appData.systemSettings);
     const indItems = appData.systemSettings?.individualExerciseItems || [];
     const nameOf = (k) => (exItems.find(i=>i.id===k)?.name) || k;
     const indNameOf = (k) => (indItems.find(i=>i.id===k)?.name) || k;
@@ -45463,6 +45618,9 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     pKeys.forEach(k => { const a=(prevV[k]==null?'':String(prevV[k])).trim(); const b=(newV[k]==null?'':String(newV[k])).trim(); if(a===b)return; planDiff=true; if(!a&&b)diffs.push(`${nameOf(k)} ${b} を追加`); else if(a&&!b)diffs.push(`${nameOf(k)} を中止`); else diffs.push(`${nameOf(k)} ${a}→${b}に変更`); });
     if (planDiff) {
       let hist = (prevHistory && prevHistory.length) ? prevHistory.slice() : [{ from: '1900-01', values: prevPlanned }];
+      { // ★ trial663: いちばん新しい期間は「利用者マスタの今の値」で出していた(10/29)。次の期間を足すと その期間は控えで出るので、控えを今の値にそろえてから足す
+        const _nf = (f) => (String(f).length === 7 ? `${f}-01` : String(f)); let _li = -1; hist.forEach((h, i) => { if (h && (_li < 0 || _nf(h.from) >= _nf(hist[_li].from))) _li = i; });
+        if (_li >= 0 && _nf(hist[_li].from) < effFrom) hist[_li] = { ...hist[_li], values: prevPlanned || {} }; }
       hist = hist.filter(h => String(h.from) !== effFrom);
       hist.push({ from: effFrom, values: newV });
       hist.sort((a,b) => String(a.from).localeCompare(String(b.from)));
@@ -45477,6 +45635,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     iKeys.forEach(k => { const a=prevIndMap[k]||''; const b=newIndMap[k]||''; if(a===b)return; indDiff=true; if(!a&&b)diffs.push(`${indNameOf(k)} ${b} を追加`); else if(a&&!b)diffs.push(`${indNameOf(k)} を中止`); else diffs.push(`${indNameOf(k)} ${a}→${b}に変更`); });
     if (indDiff) {
       let ihist = (prevIndHistory && prevIndHistory.length) ? prevIndHistory.slice() : [{ from: '1900-01', values: (Array.isArray(prevIndividual)?prevIndividual:[]) }];
+      { const _nf = (f) => (String(f).length === 7 ? `${f}-01` : String(f)); let _li = -1; ihist.forEach((h, i) => { if (h && (_li < 0 || _nf(h.from) >= _nf(ihist[_li].from))) _li = i; });
+        if (_li >= 0 && _nf(ihist[_li].from) < effFrom) ihist[_li] = { ...ihist[_li], values: (Array.isArray(prevIndividual) ? prevIndividual : []) }; } // ★ trial663
       ihist = ihist.filter(h => String(h.from) !== effFrom);
       ihist.push({ from: effFrom, values: newIndArr });
       ihist.sort((a,b) => String(a.from).localeCompare(String(b.from)));
@@ -45774,7 +45934,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     if (nameSearchQuery && !tsuSearchHit(nameSearchQuery, p.name, p.kana)) return false;
     // ★ 基本利用日(曜日×AM/PM)絞り込み(2026-08-31 店舗要望)。1日利用の方はAM/PMどちらの選択でも該当
     if (masterDowFilter.length) {
-      const ok = masterDowFilter.some(t => { const [d, slot] = t.split('_'); const v = (p.scheduleAmPm||[])[+d]; return v && (v === slot || v === '1日'); });
+      const ok = masterDowFilter.some(t => { const [d, slot] = t.split('_'); const v = tsuSchedNow(p)[+d]; return v && (v === slot || v === '1日'); });
       if (!ok) return false;
     }
     if (activeKanaFilter !== 'all') return getRowFromKana(p.kana) === activeKanaFilter;
@@ -45797,7 +45957,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       // ★ 基本利用日順(2026-08-31 店舗要望): 月曜起点で最初の利用曜日が早い順。同じ曜日は AM→1日→PM。
       //   基本利用日未設定の方は末尾。同順は名前(かな)順。
       const _mon = [1,2,3,4,5,6,0];
-      const _sk = (p) => { const s = _mon.map((di,ord)=>{ const v=(p.scheduleAmPm||[])[di]; return v?String(ord)+(v==='AM'?'0':v==='1日'?'1':'2'):''; }).join(''); return s || '9'; };
+      const _sk = (p) => { const _sn = tsuSchedNow(p); const s = _mon.map((di,ord)=>{ const v=_sn[di]; return v?String(ord)+(v==='AM'?'0':v==='1日'?'1':'2'):''; }).join(''); return s || '9'; };
       const ka = _sk(a), kb = _sk(b);
       r = ka < kb ? -1 : ka > kb ? 1 : (a.kana||a.name||'').localeCompare(b.kana||b.name||'', 'ja');
     }
@@ -46186,16 +46346,16 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const destDow = dN[destDateObj.getDay()];
     // ★ 2026-10-21: 同じ日の振替。同じ時間帯・その日の基本が1日の方はできない
     const _sdM = srcDateObj.getFullYear() === destDateObj.getFullYear() && srcDateObj.getMonth() === destDateObj.getMonth() && srcDateObj.getDate() === destDateObj.getDate();
-    if (_sdM && (srcAmpm === destAmpm || (localPatient.scheduleAmPm?.[srcDateObj.getDay()] || '') === '1日' || (srcAmpm !== 'AM' && srcAmpm !== 'PM') || (destAmpm !== 'AM' && destAmpm !== 'PM'))) { alert('同じ日の振替は、午前の方は午後へ、午後の方は午前へだけできます。'); return; }
+    if (_sdM && (srcAmpm === destAmpm || (getScheduleOnDate(localPatient, _isoOf(srcDateObj))[srcDateObj.getDay()] || '') === '1日' || (srcAmpm !== 'AM' && srcAmpm !== 'PM') || (destAmpm !== 'AM' && destAmpm !== 'PM'))) { alert('同じ日の振替は、午前の方は午後へ、午後の方は午前へだけできます。'); return; }
     // 振替先のシフトを設定（destDateObj が表示中の月なら）
     if (destDateObj.getFullYear() === currentMonth.getFullYear() && destDateObj.getMonth() === currentMonth.getMonth()) {
-      const destBase = localPatient.scheduleAmPm?.[destDateObj.getDay()] || '';
+      const destBase = getScheduleOnDate(localPatient, _isoOf(destDateObj))[destDateObj.getDay()] || ''; // ★ trial663
       const destIsBase = destBase === '1日' || destBase === destAmpm;
       ns = saveSh(localPatient.id, destDay, destAmpm, `振(${srcMonth}/${srcDay})`, destIsBase, ns);
     }
     // 振替元を欠席に（srcDateObj が表示中の月なら）
     if (srcDateObj.getFullYear() === currentMonth.getFullYear() && srcDateObj.getMonth() === currentMonth.getMonth()) {
-      const srcBase = localPatient.scheduleAmPm?.[srcDateObj.getDay()] || '';
+      const srcBase = getScheduleOnDate(localPatient, _isoOf(srcDateObj))[srcDateObj.getDay()] || ''; // ★ trial663
       const srcIsBase = srcBase === '1日' || srcBase === srcAmpm;
       ns = saveSh(localPatient.id, srcDay, srcAmpm, '欠席', srcIsBase, ns);
     }
@@ -46230,7 +46390,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
   };
   const skipFuri = () => {
     const dO = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), furikaeModal.day);
-    const base = localPatient.scheduleAmPm?.[dO.getDay()] || "";
+    const base = getScheduleOnDate(localPatient, _isoOf(dO))[dO.getDay()] || ""; // ★ trial663
     const ib = base === "1日" || base === furikaeModal.ampm;
     const ns2 = saveSh(localPatient.id, furikaeModal.day, furikaeModal.ampm, ib ? "休業" : "〇", ib);
     setPendingShifts(ns2);
@@ -46347,7 +46507,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               masterSort === 'bday' && p.birthDate ? <span className="text-[10px] font-bold text-yellow-700 bg-yellow-50 border border-yellow-200 rounded px-1 self-start mt-0.5">誕生 {tsuDateObj(p.birthDate).getMonth()+1}/{tsuDateObj(p.birthDate).getDate()}</span> :
               masterSort === 'insurance' && p.careLevelTo && isPatientListable(p) ? <span className="text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded px-1 self-start mt-0.5">更新 {p.careLevelTo.replace(/-/g,'/')}</span> :
               masterSort === 'age' && _age !== null ? <span className="text-[10px] font-bold text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 self-start mt-0.5">{_age} 歳</span> :
-              (masterSort === 'schedule' || masterDowFilter.length > 0) ? (() => { const _mon=[1,2,3,4,5,6,0]; const _dw='日月火水木金土'; const t=_mon.map(di=>{ const v=(p.scheduleAmPm||[])[di]; return v?_dw[di]+(v==='1日'?'':v):''; }).filter(Boolean).join('・'); return t ? <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded px-1 self-start mt-0.5">{t}</span> : <span className="text-[10px] font-bold text-slate-400 bg-slate-50 border border-slate-200 rounded px-1 self-start mt-0.5">利用日未設定</span>; })() :
+              (masterSort === 'schedule' || masterDowFilter.length > 0) ? (() => { const _mon=[1,2,3,4,5,6,0]; const _dw='日月火水木金土'; const _sn=tsuSchedNow(p); const t=_mon.map(di=>{ const v=_sn[di]; return v?_dw[di]+(v==='1日'?'':v):''; }).filter(Boolean).join('・'); return t ? <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded px-1 self-start mt-0.5">{t}</span> : <span className="text-[10px] font-bold text-slate-400 bg-slate-50 border border-slate-200 rounded px-1 self-start mt-0.5">利用日未設定</span>; })() :
               null;
             return (<button key={p.id} onClick={() => {
               // ★ 未保存変更がある場合のみ 3 択ポップアップ (保存/破棄/キャンセル)
@@ -46859,7 +47019,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   return (<div className="mt-2 border border-slate-200 rounded-xl bg-slate-50 px-3 py-2">
                     <div className="text-[11px] font-bold text-slate-500 mb-1">基本利用曜日の変更履歴（最新5件）　間違えた変更は「削除」で、今の設定のまま過去の表示を直せます</div>
                     {hs.map((h,i)=>(<div key={`${h.date}_${h.dayIndex}_${i}`} className="flex items-center justify-between gap-2 text-xs py-1 border-t border-slate-200 first:border-t-0">
-                      <span className="text-slate-700"><span className="tabular-nums text-slate-500 mr-2">{h.date}〜</span>{h.label || `${dN[h.dayIndex]}曜日 ${h.oldVal||'無'}→${h.newVal||'無'}`}</span>
+                      <span className="text-slate-700"><span className="tabular-nums text-slate-500 mr-2">{h.date}〜</span>{h.label || `${dN[h.dayIndex]}曜日 ${h.oldVal||'無'}→${h.newVal||'無'}`}{String(h.date || '') > tsuTodayIso() && <span data-testid="sched-hist-future" className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold text-orange-700 bg-orange-50 border border-orange-200">予定（この日から。それまでは前のまま）</span>}</span>
                       {!isOff && <button onClick={()=>removeSchedHistory(h)} className="whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md text-[11px] font-bold text-red-600 bg-white border border-red-200 hover:bg-red-50 active:scale-95">削除</button>}
                     </div>))}
                   </div>);
@@ -46930,19 +47090,12 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1">乗車にかかる時間（分）</label>
-                          <select disabled={isOff} value={String(localPatient.pickupMinutes || '')} onChange={e=>updateLP('pickupMinutes', e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60">
-                            <option value="">未設定（1分として計算）</option>
-                            {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-                            <option value="walk">徒歩（車を使わない・運行表は徒歩欄へ）</option>
-                          </select>
+                          <TsuGridPick disabled={isOff} testid="pm-pick-min" block cols={5} cellW={60} title="乗車にかかる時間（分）" options={tsuMinOpts('未設定（1分として計算）', true, localPatient.pickupMinutes)} value={String(localPatient.pickupMinutes || '')} onChange={v=>updateLP('pickupMinutes', String(v ?? ''))} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"/>
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1">降車にかかる時間（分・送り）</label>
                           {/* ★ 2026-10-23(ユーザー要望): お迎えは車・送りは下まで(玄関まで)など、所要時間をお迎えと送りで別々に。空=お迎えと同じ */}
-                          <select disabled={isOff} data-testid="pm-drop-min" value={String(localPatient.dropMinutes ?? '')} onChange={e=>updateLP('dropMinutes', e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60">
-                            <option value="">お迎えと同じ</option>
-                            {Array.from({length:15},(_,i)=>i+1).map(v=><option key={v} value={v}>{v}分</option>)}
-                          </select>
+                          <TsuGridPick disabled={isOff} testid="pm-drop-min" block cols={5} cellW={60} title="降車にかかる時間（分・送り）" options={tsuMinOpts('お迎えと同じ', false, localPatient.dropMinutes)} value={String(localPatient.dropMinutes ?? '')} onChange={v=>updateLP('dropMinutes', String(v ?? ''))} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"/>
                         </div>
                         <div className="sm:col-span-2 min-w-0">
                           <label className="block text-xs font-bold text-slate-600 mb-1">送迎時の連絡先</label>
@@ -46966,7 +47119,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   基準値の入れ方: <b>数値</b>（例: 10分・20回）＝その方がふだん行う量。<b>「ー」＝この運動は行わない（運動なし）</b>。提供記録の「運動を一括で○」でも○は付きません。<br/>
                   提供記録では <b>○</b>＝基準値どおり実施／<b>×</b>＝基準値はあるが、その日は行わなかった／<b>ー</b>＝運動なし（基準値が「ー」）です。
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">{(effExerciseItems(appData.systemSettings)).filter(item => item.type !== 'individual').map(item => { const isActive = keypad.isOpen && keypad.exerciseId === item.id; return (<div key={item.id} className={`p-2.5 rounded-xl border ${isActive ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-300' : 'bg-slate-50 border-slate-200'}`}><label className="block text-[12px] font-bold text-slate-500 mb-1 text-center leading-tight" style={{wordBreak:'break-all'}}>{item.name}{(item.defaultUnit || item.defaultUnit2) && item.type !== 'individual' && <span className="text-[9px] text-slate-400 font-normal ml-1 whitespace-nowrap">({[item.defaultUnit, item.defaultUnit2].filter(Boolean).join('/')})</span>}</label><input type="text" inputMode="text" readOnly={_mKeypadOn} disabled={isOff} value={(localPatient.plannedExercises && localPatient.plannedExercises[item.id]) || ""}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">{(effExerciseItemsLatest(appData.systemSettings)).filter(item => item.type !== 'individual').map(item => { const isActive = keypad.isOpen && keypad.exerciseId === item.id; return (<div key={item.id} className={`p-2.5 rounded-xl border ${isActive ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-300' : 'bg-slate-50 border-slate-200'}`}><label className="block text-[12px] font-bold text-slate-500 mb-1 text-center leading-tight" style={{wordBreak:'break-all'}}>{item.name}{(item.defaultUnit || item.defaultUnit2) && item.type !== 'individual' && <span className="text-[9px] text-slate-400 font-normal ml-1 whitespace-nowrap">({[item.defaultUnit, item.defaultUnit2].filter(Boolean).join('/')})</span>}</label><input type="text" inputMode="text" readOnly={_mKeypadOn} disabled={isOff} value={(localPatient.plannedExercises && localPatient.plannedExercises[item.id]) || ""}
                 onClick={() => { if (!isOff && _mKeypadOn) setKeypad({ isOpen: true, field: 'plannedExercise', exerciseId: item.id, value: (localPatient.plannedExercises && localPatient.plannedExercises[item.id]) || "", isFirstInput: true, mode: 'exercise' }); }}
                 onChange={_mKeypadOn ? undefined : (e)=>updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [item.id]: e.target.value })}
                 onBlur={_mKeypadOn ? undefined : (e)=>{ let v=(e.target.value||'').trim(); if(v && item.defaultUnit && /[0-9０-９]/.test(v) && !v.endsWith(item.defaultUnit)) updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [item.id]: `${v}${item.defaultUnit}` }); }}
@@ -47020,7 +47173,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     </div>
                     {/* ★ 個別運動スロットの既定: 提供記録の「個別運動①②③」で、最初からこの運動が選ばれた状態にする */}
                     {(() => {
-                      const slots = (effExerciseItems(appData.systemSettings)).filter(it => it.type === 'individual');
+                      const slots = (effExerciseItemsLatest(appData.systemSettings)).filter(it => it.type === 'individual');
                       if (slots.length === 0) return null;
                       const enabledMenu = indItems.filter(it => patIndEx.some(x => x.itemId === it.id));
                       // ★ 2026-10-13: 表示も保存も「詰め・重複なし」の形(tsuIndSlotDefaults)。削除済みの運動は自動で外れ、後ろのスロットが前へ詰まる
@@ -47137,11 +47290,11 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
         </>) : (<div className="hidden md:flex h-full items-center justify-center text-slate-400 font-bold">左から利用者を選択してください</div>)}
       </div>
       <DigitalKeypad isOpen={keypad.isOpen} anchorKey={`${keypad.recordId}-${keypad.field}`} value={keypad.value} isFirstInput={keypad.isFirstInput} mode={keypad.mode}
-        unitSep={(()=>{ const _src = keypad.field==='individualDefault' ? (appData.systemSettings?.individualExerciseItems||[]) : (effExerciseItems(appData.systemSettings)); const _it=_src.find(e => e.id === keypad.exerciseId); return (_it&&_it.unitSep)||''; })()}
+        unitSep={(()=>{ const _src = keypad.field==='individualDefault' ? (appData.systemSettings?.individualExerciseItems||[]) : (effExerciseItemsLatest(appData.systemSettings)); const _it=_src.find(e => e.id === keypad.exerciseId); return (_it&&_it.unitSep)||''; })()}
         onClose={() => {
         // ★ 運動メニューの入力を閉じる時、単位(1〜2単位)を自動付与 (例: 10 → 10分 / 5×10 → 5kg×10回)
         if (keypad.field === 'plannedExercise' && localPatient) {
-          const _it = (effExerciseItems(appData.systemSettings)).find(e => e.id === keypad.exerciseId);
+          const _it = (effExerciseItemsLatest(appData.systemSettings)).find(e => e.id === keypad.exerciseId);
           const _raw = String(keypad.value ?? '').trim();
           const _fin = applyExUnits(_raw, _it);
           if (_fin !== _raw) updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [keypad.exerciseId]: _fin });
@@ -49132,7 +49285,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               {isFwd ? (
                 <>
                   {(() => { // ★ 2026-10-21(ユーザー要望): 同じ日のもう一方の時間帯へ(その日の基本が1日の方は出さない)
-                    const _dO = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), furikaeModal.day); const _b = localPatient.scheduleAmPm?.[_dO.getDay()] || '';
+                    const _dO = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), furikaeModal.day); const _b = getScheduleOnDate(localPatient, _isoOf(_dO))[_dO.getDay()] || '';
                     if (_b === '1日' || (furikaeModal.ampm !== 'AM' && furikaeModal.ampm !== 'PM')) return null;
                     const _iso = `${_dO.getFullYear()}-${String(_dO.getMonth()+1).padStart(2,'0')}-${String(_dO.getDate()).padStart(2,'0')}`; const _dst = furikaeModal.ampm === 'AM' ? 'PM' : 'AM';
                     const _on = furikaeModal.fromDate === _iso && furikaeModal.furikaeAmpm === _dst;
@@ -49657,7 +49810,7 @@ function tsuBuildDemoStore(appData, opts = {}) {
     });
   });
   // ---- 運動の項目 ----
-  let exItems = (effExerciseItems(ss0) || []).map(x => ({ ...x }));
+  let exItems = (effExerciseItemsLatest(ss0) || []).map(x => ({ ...x }));
   let indItems = Array.isArray(ss0.individualExerciseItems) ? ss0.individualExerciseItems.map(x => ({ ...x })) : [];
   const ss = { ...ss0 };
   const DEMO_IND = [['ie_demo_ball', 'ボール挟み', '回', ''], ['ie_demo_knee', '膝伸ばし（枕）', '秒', 'セット'], ['ie_demo_stand', '立ち上がり練習', '回', ''], ['ie_demo_toe', 'つま先上げ', '回', ''], ['ie_demo_towel', 'タオルギャザー', '回', '']];
@@ -49928,7 +50081,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   const canAdmin = adminUnlocked || _verifiedNow || !_hasAnyAdmin || isMemberAdmin(_recNow, appData.systemSettings) || (!!isSuperAdmin && !!_recNow && _recNow.id === 'hq_viewer');
   const [showSettingsAdminGate, setShowSettingsAdminGate] = useState(false);
   const settingsSaveAdminAuth = (auth) => { onSave({ ...appData, systemSettings:{ ...(appData.systemSettings||{}), adminAuth:{ ...(appData.systemSettings?.adminAuth||{}), ...auth, setAt: Date.now() } } }); };
-  const [exerciseItems, _setExerciseItemsSync] = useState(effExerciseItems(appData.systemSettings));
+  const [exerciseItems, _setExerciseItemsSync] = useState(effExerciseItemsLatest(appData.systemSettings));
   const [newExItem, setNewExItem] = useState({ name: '', defaultUnit: '', defaultUnit2: '' });
   // 個別運動メニュー (利用者ごとに自由に組み合わせる項目: 平行棒・屋外歩行・体操 等)
   const [individualExerciseItems, _setIndividualExerciseItemsSync] = useState(appData.systemSettings?.individualExerciseItems || [
@@ -50243,7 +50396,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     setCmOffices(s.cmOffices || []);
     setCmPersons(s.careManagers || []);
     // ★ クラウド同期由来の反映は生セッター(_set*Sync)を使う: dirty を立てない(ユーザー編集と区別)
-    _setExerciseItemsSync(effExerciseItems(s));
+    _setExerciseItemsSync(effExerciseItemsLatest(s));
     _setExerciseItemsHistorySync(s.exerciseItemsHistory || []);
     _setExerciseQuickButtonsSync(s.exerciseQuickButtons || ['分','回','kg']);
     if (Array.isArray(s.individualExerciseItems)) _setIndividualExerciseItemsSync(s.individualExerciseItems);
@@ -50256,7 +50409,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       massageInput: (s.massageTypes || []).join('、'),
       onyokuInput: (s.onyokuTypes || []).join('、'),
       massageStaffInput: (s.massageStaff || appSettings.massageStaff).join('、'),
-      exerciseItems: effExerciseItems(s),
+      exerciseItems: effExerciseItemsLatest(s),
       exerciseItemsHistory: s.exerciseItemsHistory || [],
       individualExerciseItems: Array.isArray(s.individualExerciseItems) ? s.individualExerciseItems : undefined,
       cmOffices: s.cmOffices || [],
@@ -50379,7 +50532,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     //   事業所管理者名を優先。 未設定なら日誌の管理者名を採用。 決めた管理者を3箇所すべてに反映する。
     let _staff = [...(diarySettings.staff||[])];
     const _fiMgr = (_facilityInfo.manager||'').trim();
-    const _diaryAdmin = _staff.find(s=>s.role==='管理者' && s.name && s.name.trim());
+    const _diaryAdmin = _staff.find(s=>tsuStaffRoleOn(s).role==='管理者' && s.name && s.name.trim()); // ★ trial663: 今日の役職
     // ★ 管理者名の真実はスタッフ切替/日誌の「管理者」。 事業所情報の管理者名は表示専用(自動連動)。
     const _smAdmin = (appData.storeMembers||[]).find(m => m && m.isAdmin && m.name && m.name.trim());
     const _adminName = ((_smAdmin?.name) || (_diaryAdmin?.name) || _fiMgr || '').trim();
@@ -50388,7 +50541,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       // ★ サービス提供責任者: 未設定なら管理者を既定にする(後から自由に変更可)
       if (!String(_facilityInfo.serviceResponsible||'').trim()) { const _pp2=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, serviceResponsible: _adminName, serviceResponsibleLast: _pp2[0]||_adminName, serviceResponsibleFirst: _pp2.slice(1).join(' ') }; }
       // 日誌: 管理者名の在籍者を「管理者」に(他は変更しない)
-      if (!_staff.some(s=>_nm(s.name)===_nm(_adminName) && s.role==='管理者')) {
+      if (!_staff.some(s=>_nm(s.name)===_nm(_adminName) && (s.role==='管理者' || tsuStaffRoleOn(s).role==='管理者'))) { // ★ trial663: 今日 管理者なら そのまま(先の日からの変更を消さない)
         _staff = _staff.map(s => _nm(s.name)===_nm(_adminName) ? { ...s, role:'管理者' } : s);
       }
     }
@@ -50397,9 +50550,14 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     diarySettings = { ...diarySettings, staff: _staff };
     // ★ 担当職員(diarySettings.staff)を master としてスタッフ切替(storeMembers)を同期。
     //   担当職員から削除した人はスタッフ切替からも消え、残った人は維持(相互反映・重複は集約)。
-    const _staffKeys = new Set((diarySettings.staff||[]).filter(s=>s&&s.name&&s.name.trim()&&tsuStaffActiveOn(s)).map(s => `${normalizeName(s.name||'').trim()}|${s.role||''}`)); // ★ trial519: 在籍中だけ
-    let _syncedStoreMembers = (appData.storeMembers||[]).filter(m => m && m.name && _staffKeys.has(`${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`))
-      .map(m => { const ds = (diarySettings.staff||[]).find(x => x && normalizeName(x.name||'').trim()===normalizeName(m.name||'').trim() && (x.role||'')===(m.roleLabel||'')); return ds ? { ...m, role2: ds.role2||'', quals: (ds.quals||[]).filter(Boolean) } : m; }); // ★ 副役職・資格をスタッフ切替にも反映(2026-09-27)
+    // ★ trial663: 今日の役職で照らす(前は st.role=最後に決まっている役職。先の日からの変更を入れた日に、スタッフ切替の行が消えて作り直されていた)。
+    //   役職の変わる日が来たあとは、行を消さずに札だけ書き替える(行の番号を残す)
+    const _tdS = tsuTodayIso();
+    const _staffKeys = new Set((diarySettings.staff||[]).filter(s=>s&&s.name&&s.name.trim()&&tsuStaffActiveOn(s)).map(s => `${normalizeName(s.name||'').trim()}|${tsuStaffRoleOn(s, _tdS).role||''}`)); // ★ trial519: 在籍中だけ
+    const _smKeyHave = new Set((appData.storeMembers||[]).filter(m => m && m.name).map(m => `${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`));
+    let _syncedStoreMembers = (appData.storeMembers||[]).map(m => { if (!m || !m.name) return m; const rl = tsuMemberRoleNow(m, diarySettings.staff, _tdS); if (rl === (m.roleLabel||'')) return m; const k2 = `${normalizeName(m.name||'').trim()}|${rl}`; if (_smKeyHave.has(k2)) return m; _smKeyHave.add(k2); return { ...m, roleLabel: rl, _savedAt: Date.now() }; })
+      .filter(m => m && m.name && _staffKeys.has(`${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`))
+      .map(m => { const ds = (diarySettings.staff||[]).find(x => x && normalizeName(x.name||'').trim()===normalizeName(m.name||'').trim() && (tsuStaffRoleOn(x, _tdS).role||'')===(m.roleLabel||'')); const _r = ds && tsuStaffRoleOn(ds, _tdS); return ds ? { ...m, role2: _r.role2||'', quals: (ds.quals||[]).filter(Boolean) } : m; }); // ★ 副役職・資格をスタッフ切替にも反映(2026-09-27)
     // ★ 管理者はスタッフ切替(storeMembers)にも「管理者」として確実に反映
     if (_adminName) {
       const _dsAdm = _staff.find(x => x && _nm(x.name)===_nm(_adminName) && x.role==='管理者') || _staff.find(x => x && _nm(x.name)===_nm(_adminName));
@@ -51077,6 +51235,8 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 <label className="text-xs font-bold text-amber-800">この変更の適用開始月:</label>
                 <input type="month" value={exerciseApplyFrom} onChange={e=>setExerciseApplyFrom(e.target.value)} className="px-3 py-1.5 bg-white border border-amber-300 rounded-lg text-sm font-bold outline-none"/>
                 <span className="text-[10px] text-amber-700">この月以降の新規記録に反映 (過去記録は変更前の項目で表示)</span>
+                {(() => { const _pn = tsuExPendingHist({ exerciseItemsHistory }); if (!_pn.length) return null; const _nx = (e) => { const [y, m] = String(e).split('-').map(Number); const d = new Date(y, m, 1); return `${d.getFullYear()}年${d.getMonth() + 1}月`; };
+                  return <div data-testid="ex-pending-note" className="w-full text-xs font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5">まだ始まっていない変更があります（{_pn.map(h => `${_nx(h.effectiveTo)}から`).join('・')}）。下の一覧は変更後の項目です。提供記録入力・連絡帳などは、その月が来るまで前の項目のままです。</div>; })()}
               </div>
               <p className="text-xs text-slate-400 mb-2">{exDnd.hint}</p>
               <div className="space-y-2 mb-3">
@@ -51115,14 +51275,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     </select>
                     <button type="button" onClick={() => {
                       if (!window.confirm(`「${item.name}」を ${exerciseApplyFrom} 以降の項目から削除します。よろしいですか？\n(過去の記録は元の項目のまま残ります)`)) return;
-                      setExerciseItemsHistory(prev => {
-                        const newH = [...prev];
-                        if (!newH.some(h => h.effectiveTo && h.effectiveTo >= exerciseApplyFrom)) {
-                          const prevMonth = (() => { const [y,m] = exerciseApplyFrom.split('-').map(Number); const d = new Date(y, m-2, 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; })();
-                          newH.push({ effectiveTo: prevMonth, items: [...exerciseItems] });
-                        }
-                        return newH.sort((a,b)=>(a.effectiveTo||'').localeCompare(b.effectiveTo||''));
-                      });
+                      setExerciseItemsHistory(prev => tsuExHistOnChange(prev, exerciseItems, exerciseApplyFrom, (its) => its.filter(x => !(x && x.id === item.id)))); // ★ trial663
                       setExerciseItems(exerciseItems.filter((_,j)=>j!==i));
                     }} className="text-slate-300 hover:text-red-500 p-1 rounded"><Trash2 size={14}/></button>
                   </div>
@@ -51151,16 +51304,10 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     alert(`「${newExItem.name.trim()}」 という項目はすでに存在します。\n別の名前にするか、 既存項目の単位を編集してください。`);
                     return;
                   }
-                  setExerciseItemsHistory(prev => {
-                    const newH = [...prev];
-                    if (!newH.some(h => h.effectiveTo && h.effectiveTo >= exerciseApplyFrom)) {
-                      const prevMonth = (() => { const [y,m] = exerciseApplyFrom.split('-').map(Number); const d = new Date(y, m-2, 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; })();
-                      newH.push({ effectiveTo: prevMonth, items: [...exerciseItems] });
-                    }
-                    return newH.sort((a,b)=>(a.effectiveTo||'').localeCompare(b.effectiveTo||''));
-                  });
                   const id = 'ex_' + Date.now();
-                  setExerciseItems(prev=>[...prev, {id, name:newExItem.name.trim(), type:'text', useKeypad:true, defaultUnit:newExItem.defaultUnit||'', defaultUnit2:newExItem.defaultUnit2||''}]);
+                  const _newIt = {id, name:newExItem.name.trim(), type:'text', useKeypad:true, defaultUnit:newExItem.defaultUnit||'', defaultUnit2:newExItem.defaultUnit2||''};
+                  setExerciseItemsHistory(prev => tsuExHistOnChange(prev, exerciseItems, exerciseApplyFrom, (its) => [...its, { ..._newIt }])); // ★ trial663
+                  setExerciseItems(prev=>[...prev, _newIt]);
                   setNewExItem({name:'', defaultUnit:'', defaultUnit2:''});
                 }} className="px-4 py-2 bg-slate-800 text-white rounded-xl font-bold text-sm active:scale-95 flex items-center"><Plus size={15} className="mr-1"/>項目追加</button>
               </div>
@@ -52608,11 +52755,16 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
   // ★ 2026-11-04 trial519(江古田店の事故): 削除は「いつまで」を付けるだけ・役職の変更は日付つき(前の日までは前の役職)
   const _todayIsoS = tpIsoOf(new Date());
   const _retireStaff = (i) => { const st = dsRef.current.staff[i] || {}; const d = window.prompt(`「${st.name || '（名前なし）'}」はいつまで在籍ですか？（最後の勤務日・例 ${_todayIsoS}）\nその日までの日誌・送迎表にはそのまま残り、翌日から担当の一覧に出なくなります。`, _todayIsoS); if (d == null) return; const iso = dateIsoAny(d); if (!iso) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); return; } onBlurStaff(i, '_to', iso); setRenderKey(k=>k+1); };
-  const _changeStaffRole = (i, field, newVal) => { const st = dsRef.current.staff[i] || {}; if ((st[field] || '') === (newVal || '')) return;
+  const _changeStaffRole = (i, field, newVal) => { const st = dsRef.current.staff[i] || {};
     const d = window.prompt(`いつから${field === 'role' ? '役職' : '副の役職'}を「${newVal || 'なし'}」にしますか？（例 ${_todayIsoS}）\n前の日までの日誌・送迎表は今までの役職のままです。`, _todayIsoS); if (d == null) { setRenderKey(k=>k+1); return; }
     const iso = dateIsoAny(d); if (!iso) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); setRenderKey(k=>k+1); return; }
-    const pv = new Date(iso + 'T00:00:00'); pv.setDate(pv.getDate() - 1); const until = tpIsoOf(pv);
-    _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = { ...st, [field]: newVal, _roles: [...(st._roles || []), { until, role: st.role || '', role2: st.role2 || '' }] }; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
+    // ★ trial663: 管理者の交代は前もって入れない(ログインの権限が動くので「管理者の交代」の申請で。先の日付で入れると、その日のあとに管理者が 2 人になっていた)
+    if (iso > _todayIsoS && field === 'role' && (newVal === '管理者' || _tsuStaffSegs(st).some(g => g.role === '管理者' && (!g.until || g.until >= iso)))) { alert('管理者の交代は、前もって入れることができません。\nその日になってから、各種設定の「ログイン・管理者」にある「管理者の交代」から申請してください。'); setRenderKey(k=>k+1); return; }
+    const nx = tsuStaffRoleChange(st, field, newVal, iso); // ★ trial663: その日をふくむ区切りを割る(先に入っている変更を壊さない)
+    if (!nx) { const sg = _tsuStaffSegs(st); const k0 = sg.findIndex(g => !g.until || g.until >= iso); const k1 = sg.findIndex((g, j) => j > k0 && (g[field] || '') !== (newVal || '')); const fromN = k1 > 0 ? tsuDayShift(sg[k1 - 1].until, 1) : '';
+      alert(`${iso} の時点で、すでに「${newVal || 'なし'}」です。` + (fromN ? `\n${fromN} から「${sg[k1][field] || 'なし'}」に変わっています。` + (fromN > _todayIsoS ? 'その変更をやめるときは、名前の下の「取り消す」を押してください。' : `「${newVal || 'なし'}」に戻すときは、日付を ${fromN} か、それより後にしてください。`) : '')); setRenderKey(k=>k+1); return; }
+    _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = nx; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
+  const _cancelStaffRole = (i, from) => { const st = dsRef.current.staff[i] || {}; if (!window.confirm(`「${st.name || '（名前なし）'}」の ${from} からの役職の変更を取り消します。よろしいですか？`)) return; _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = tsuStaffRoleCancel(st, from); dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
   const _staffRoleList = () => [...STAFF_BASE_ROLES, ...((dsRef.current.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))];
   const onBlurCar = (i, field, val) => { const _cur = (dsRef.current.cars||[])[i] || {}; if (field === 'name' ? (val === tsuCarName(_cur) && !String(_cur.type||'').trim()) : String(_cur[field] ?? '') === String(val ?? '')) return; _markEd('cars'); const a=[...dsRef.current.cars]; a[i]={...a[i],[field]:val, ...(field === 'name' ? { type: '' } : {})}; dsRef.current={...dsRef.current,cars:a}; _md(); }; // ★ 2026-10-15: 名前を直したら古い車種は消す
   const onBlurSched = (ap, i, field, val) => { const k=`schedule${ap}`; _markEd(k); const a=[...(dsRef.current[k]||[])]; a[i]={...a[i],[field]:val}; dsRef.current={...dsRef.current,[k]:a}; _md(); };
@@ -52626,20 +52778,20 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
           {/* ★ 役職ごとのグループ表示(2026-09-29 ユーザー指示): 枠の「○○を追加」で追加すると役職は自動、副の役職だけ選ぶ */}
           {(() => {
             const seen = new Set();
-            const _rows = ds.staff.filter((s) => { if (s._tempHelp) return false; if (s._to && s._to < _todayIsoS) return false; /* ★ trial519: 在籍の終わった方は下の「過去の職員」へ */ const key = `${(s.role||'')}__${normalizeName(s.name||'').trim()}`; if (seen.has(key)) return false; seen.add(key); return true; }).map((s) => ({s, i: ds.staff.indexOf(s)}));
+            const _rows = ds.staff.filter((s) => { if (s._tempHelp) return false; if (s._to && s._to < _todayIsoS) return false; /* ★ trial519: 在籍の終わった方は下の「過去の職員」へ */ const key = `${(tsuStaffRoleOn(s, _todayIsoS).role||'')}__${normalizeName(s.name||'').trim()}`; if (seen.has(key)) return false; seen.add(key); return true; }).map((s) => ({s, i: ds.staff.indexOf(s), rn: tsuStaffRoleOn(s, _todayIsoS)})); // ★ trial663: 枠は今日の役職(rn)。先の日からの変更は「予定」の札で見せる
             const _past = ds.staff.map((s, i) => ({ s, i })).filter(({ s }) => s && !s._tempHelp && s._to && s._to < _todayIsoS);
             const _roles = [...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))];
-            const _other = _rows.filter(x => !_roles.includes(x.s.role||''));
+            const _other = _rows.filter(x => !_roles.includes(x.rn.role||''));
             const _addStaff = (role) => { const existingStaff = dsRef.current.staff || []; mutate({...dsRef.current,staff:[...existingStaff,{id:`ds${Date.now()}`,role,name:'',_from:_todayIsoS}]}); }; // ★ trial519: いつから=今日(前の日の日誌には出ない)
             return (<>
               {_roles.map(role => (
                 <div key={role} className="rounded-xl border border-slate-200 bg-slate-50/60 p-2" data-testid={`staff-group-${role}`}>
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-sm font-bold text-slate-700">{role}<span className="ml-2 text-[11px] font-normal text-slate-400">{_rows.filter(x=>(x.s.role||'')===role).length}名</span></span>
+                    <span className="text-sm font-bold text-slate-700">{role}<span className="ml-2 text-[11px] font-normal text-slate-400">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
                     <button type="button" onClick={()=>_addStaff(role)} className="text-xs font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1"><Plus size={13}/>{role}を追加</button>
                   </div>
                   <div className="space-y-2">
-                    {_rows.filter(x=>(x.s.role||'')===role).map(({s, i}) => (
+                    {_rows.filter(x=>(x.rn.role||'')===role).map(({s, i, rn}) => (
                 <div key={s.id} className="bg-white border border-slate-200 rounded-xl p-2">
                 {/* ★ 2026-09-28 ユーザー指示: 役職 ｜ 氏名 ｜ 資格(右側) を縦線で区切って1行に */}
                 {/* ★ 2026-10-08(ユーザー要望: スマホで「資格」の見出しだけ別の行になり見づらい): スマホは 1行目=役職・副の役職 / 2行目=氏名 / 3行目=資格1・資格2(×は右上) */}
@@ -52669,9 +52821,9 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
                     placeholder="名"
                     className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
                   </div>
-                  <select value={s.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" className="w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
+                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" className="w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
                     <option value="">副の役職: なし</option>
-                    {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==s.role).map(r=><option key={r} value={r}>副: {r}</option>)}
+                    {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
                   </select>
                   <div className="flex items-center gap-1.5 min-w-0 flex-1" style={{flexBasis:'260px'}}>
                   {[0,1].map(qi => { const opts = staffQualOptions(s.role, s.role2, ds.customQuals); const cur = (s.quals||[])[qi] || ''; const other = (s.quals||[])[qi===0?1:0] || ''; return (
@@ -52692,8 +52844,11 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
                     </span>
                     <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-slate-600 outline-none">
                       <option value="">役職を変える…</option>
-                      {_staffRoleList().filter(r=>r!==s.role).map(r=><option key={r} value={r}>→ {r}</option>)}
+                      {_staffRoleList().filter(r=>r!==rn.role).map(r=><option key={r} value={r}>→ {r}</option>)}
                     </select>
+                    {tsuStaffRolePending(s, _todayIsoS).map(pc => (
+                      <span key={pc.from} data-testid={`staff-role-pending-${s.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold whitespace-nowrap">予定: {pc.from.replace(/-/g, '/')} から {pc.role || '（役職なし）'}{pc.role2 ? `（副: ${pc.role2}）` : ''}
+                        <button type="button" data-testid={`staff-role-pending-cancel-${s.id}`} onClick={()=>_cancelStaffRole(i, pc.from)} className="ml-1 underline font-normal text-orange-800">取り消す</button></span>))}
                   </div>
                 </div>
                 </div>
@@ -52968,8 +53123,8 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
           //   先週の行→利用者ID→今週の行 に対応付け直す(出欠が変わっても本人の車に付く)。
           //   driver(運転者)・carTimes(車別の時間)は利用者非依存なのでそのままコピー。
           const _rankG = (st)=>st==='出席'?0:(st==='振替'||st==='臨時')?1:st==='欠席'?2:st==='休止'?3:st==='休業'?4:5;
-          const _matchG = (r,p,dw)=>{ if(ampm==='1日')return true; if(r.status==='振替'||r.status==='臨時'){ const fa=r.furikaeAmpm; if(fa)return fa===ampm||fa==='1日'; if(typeof r.tokki==='string'){ if(r.tokki.includes('1日分振替'))return true; if(ampm==='AM'&&r.tokki.includes('AM分振替'))return true; if(ampm==='PM'&&r.tokki.includes('PM分振替'))return true; } const slot=p.scheduleAmPm?.[dw]||''; if(['AM','PM','1日'].includes(slot))return [ampm,'1日'].includes(slot); return ampm==='AM'; } return [ampm,'1日'].includes(p.scheduleAmPm?.[dw]); };
-          const _pidsForDate=(dStr,dw,iso)=>{ const rec=(appData.ticketRecords||[]).filter(r=>r.date===dStr).filter(r=>{const p=(appData.patients||[]).find(pp=>pp.id===r.patientId);if(!p)return false;return _matchG(r,p,dw);}).map(r=>({pid:r.patientId,status:r.status})); const recPids=new Set(rec.map(r=>r.pid)); const extra=(appData.patients||[]).filter(p=>{ if(recPids.has(p.id))return false; if(iso && !isPatientActiveOnDate(p, iso))return false; if(getPatientDisplayStatus&&getPatientDisplayStatus(p)!=='利用中')return false; const slot=(iso?(getScheduleOnDate(p,iso)||[]):(p.scheduleAmPm||[]))[dw]||''; if(ampm==='1日')return ['AM','PM','1日'].includes(slot); return slot===ampm||slot==='1日'; }).map(p=>({pid:p.id,status:'出席'})); return [...new Set([...rec,...extra].sort((a,b)=>_rankG(a.status)-_rankG(b.status)).map(x=>x.pid))]; }; /* ★ Setで利用者ID重複排除(振替の重複記録で送迎が二重に出ないように) */
+          const _matchG = (r,p,dw,iso)=>{ const _sg = iso ? getScheduleOnDate(p, iso) : tsuSchedNow(p); if(ampm==='1日')return true; if(r.status==='振替'||r.status==='臨時'){ const fa=r.furikaeAmpm; if(fa)return fa===ampm||fa==='1日'; if(typeof r.tokki==='string'){ if(r.tokki.includes('1日分振替'))return true; if(ampm==='AM'&&r.tokki.includes('AM分振替'))return true; if(ampm==='PM'&&r.tokki.includes('PM分振替'))return true; } const slot=_sg[dw]||''; if(['AM','PM','1日'].includes(slot))return [ampm,'1日'].includes(slot); return ampm==='AM'; } return [ampm,'1日'].includes(_sg[dw]); };
+          const _pidsForDate=(dStr,dw,iso)=>{ const rec=(appData.ticketRecords||[]).filter(r=>r.date===dStr).filter(r=>{const p=(appData.patients||[]).find(pp=>pp.id===r.patientId);if(!p)return false;return _matchG(r,p,dw,iso);}).map(r=>({pid:r.patientId,status:r.status})); const recPids=new Set(rec.map(r=>r.pid)); const extra=(appData.patients||[]).filter(p=>{ if(recPids.has(p.id))return false; if(iso && !isPatientActiveOnDate(p, iso))return false; if(getPatientDisplayStatus&&getPatientDisplayStatus(p)!=='利用中')return false; const slot=(iso?(getScheduleOnDate(p,iso)||[]):tsuSchedNow(p))[dw]||''; if(ampm==='1日')return ['AM','PM','1日'].includes(slot); return slot===ampm||slot==='1日'; }).map(p=>({pid:p.id,status:'出席'})); return [...new Set([...rec,...extra].sort((a,b)=>_rankG(a.status)-_rankG(b.status)).map(x=>x.pid))]; }; /* ★ Setで利用者ID重複排除(振替の重複記録で送迎が二重に出ないように) */
           const _curDow = new Date(selectedDate).getDay();
           const curPids = _pidsForDate(dateStr, _curDow, selectedDate);
           const prevPids = _pidsForDate(`${_d.getMonth()+1}月${_d.getDate()}日`, _d.getDay(), prevKey.slice(0,10));
@@ -53140,7 +53295,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
     if (pendingStaff) {
       next.diarySettings = { ..._baseDs, staff: pendingStaff };
       // ★ スタッフ切替(storeMembers)も担当職員に合わせて同期(削除の相互反映)
-      const _sk = new Set((pendingStaff||[]).filter(s=>s&&s.name&&s.name.trim()).map(s=>`${normalizeName(s.name||'').trim()}|${s.role||''}`));
+      const _sk = new Set((pendingStaff||[]).filter(s=>s&&s.name&&s.name.trim()).flatMap(s=>[`${normalizeName(s.name||'').trim()}|${s.role||''}`, `${normalizeName(s.name||'').trim()}|${tsuStaffRoleOn(s).role||''}`])); // ★ trial663: 今日の役職の札も残す(先の日からの変更で行が消えていた)
       next.storeMembers = (appData.storeMembers||[]).filter(m => m && m.name && _sk.has(`${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`));
     }
     // ★ manual:true でトースト表示
@@ -54622,7 +54777,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
         const groups = [['管理者', managers], ['生活相談員', seikatsu], ['機能訓練指導員', kinou], ['看護師', kangoFu], ['介護職員', kaigo]].filter(([, l]) => l.filter(x => x.name).length);
         const _anySt = Object.keys(_st).some(k => _st[k]);
         const recSeen = new Set();
-        const recList = ds.staff.filter(x => x.name && _staffOk(x) && (!_anySt || _st[x.id] || _rc[x.id])).filter(x => { const k = normalizeName(x.name).trim(); if (recSeen.has(k)) return false; recSeen.add(k); return true; });
+        const recList = _dsAsOf.filter(x => x.name && _staffOk(x) && (!_anySt || _st[x.id] || _rc[x.id])).filter(x => { const k = normalizeName(x.name).trim(); if (recSeen.has(k)) return false; recSeen.add(k); return true; });
         // ★ 2026-10-20(ユーザー要望「文字が大きく入力はしやすいが、どこに何があるか見づらい」): まとまりごとに枠と見出しの帯・役割は左の列にそろえる・
         //   ボタンは高さ44pxのまま文字14px・選んだ人は薄い青＋青い枠＋青いチェック(濃い塗りつぶしをやめて名前を読みやすく)
         const chip = (on, label, onClick, key, tid) => (<button key={key} type="button" data-testid={tid} aria-pressed={on} onClick={onClick} className={`min-h-[44px] px-2.5 rounded-lg border text-[14px] font-bold flex items-center gap-1.5 ${on ? 'bg-blue-50 border-blue-500 text-blue-900 ring-1 ring-blue-500' : 'bg-white border-slate-300 text-slate-700'}`}><span className={`inline-flex w-5 h-5 shrink-0 rounded border-2 items-center justify-center text-[11px] ${on ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-300'}`}>{on ? '✓' : ''}</span>{label}</button>);
@@ -54661,7 +54816,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
                 {ds.cars.map(car => {
                   const ct = (log.carTimes || {})[car.id] || {};
                   const _drv = log.driver || {};
-                  const cand = (prefix) => { const seen = new Set(); return ds.staff.filter(x => x.name && _staffOk(x) && (!_anySt || _st[x.id] || _drv[prefix + x.id])).filter(x => { const k = normalizeName(x.name).trim(); if (seen.has(k)) return false; seen.add(k); return true; }); };
+                  const cand = (prefix) => { const seen = new Set(); return _dsAsOf.filter(x => x.name && _staffOk(x) && (!_anySt || _st[x.id] || _drv[prefix + x.id])).filter(x => { const k = normalizeName(x.name).trim(); if (seen.has(k)) return false; seen.add(k); return true; }); };
                   const side = (kind) => {
                     const isPick = kind === 'pick';
                     const prefix = (isPick ? 'a_' : 'd_') + car.id + '_';
@@ -54865,8 +55020,9 @@ const kkPresetsOf = (ss) => { const o = (ss && ss.kkPresets && typeof ss.kkPrese
 const tsuCoverStaffList = (appData) => { const seen = new Set(); return tsuStaffAsOf((appData && appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).filter(s => s && s.name && String(s.name).trim() && !s._tempHelp).filter(s => { const k = `${normalizeName(s.name).trim()}::${s.role || ''}`; if (seen.has(k)) return false; seen.add(k); return true; }); };
 const TSU_MGR_OTHER = '__other'; // 送付状の担当「その他(名前と職種を入力)」
 const tsuStaffList = (appData) => { const out = []; const seen = new Set(); const add = (name, role, id) => { const nm = String(name||'').trim(); if (!nm || nm === '管理局' || id === 'hq_viewer') return; const k = `${nm}|${role||''}`; if (seen.has(k)) return; seen.add(k); out.push({ name: nm, role: role || '' }); };
-  (appData?.storeMembers||[]).forEach(m => { if (m && !m._preview) { add(m.name, m.roleLabel, m.id); if (m.role2) add(m.name, m.role2, m.id); } });
-  (appData?.diarySettings?.staff||[]).forEach(st => { if (st && !st._tempHelp) { add(st.name, st.role, st.id); if (st.role2) add(st.name, st.role2, st.id); } });
+  const _stf = appData?.diarySettings?.staff || []; const _td = tsuTodayIso(); // ★ trial663: 役職は今日のもの
+  (appData?.storeMembers||[]).forEach(m => { if (m && !m._preview) { const _rl = tsuMemberRoleNow(m, _stf, _td); add(m.name, _rl, m.id); if (m.role2 && _rl === (m.roleLabel||'')) add(m.name, m.role2, m.id); } });
+  _stf.forEach(st => { if (st && !st._tempHelp) { const _r = tsuStaffRoleOn(st, _td); add(st.name, _r.role, st.id); if (_r.role2) add(st.name, _r.role2, st.id); } });
   const order = { '管理者':0, '機能訓練指導員':1, '生活相談員':2, '看護師':3, '介護職員':4 }; return out.sort((a,b) => ((order[a.role]??9)-(order[b.role]??9)) || a.name.localeCompare(b.name,'ja')); };
 // 役職ごとの optgroup つき select(value=氏名)。onPick(name, role)
 function KKStaffSelect({ staff, value, role, onPick, placeholder, className }) {
@@ -59771,8 +59927,8 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   const dowStr = ['日','月','火','水','木','金','土'];
   // ★ 利用曜日は月曜起点で統一(表示・並び替えとも月→日の順)
   const _dowMonOrder = [1,2,3,4,5,6,0];
-  const getSchedule = (p) => _dowMonOrder.map(i=>(p.scheduleAmPm||[])[i]?dowStr[i]:'').filter(Boolean).join('');
-  const _schedKey = (p) => { const s = _dowMonOrder.map((di,ord)=>(p.scheduleAmPm||[])[di]?String(ord):'').join(''); return s || '9'; };
+  const getSchedule = (p) => { const _sn = tsuSchedNow(p); return _dowMonOrder.map(i=>_sn[i]?dowStr[i]:'').filter(Boolean).join(''); }; // ★ trial663: 今日の基本利用日
+  const _schedKey = (p) => { const _sn = tsuSchedNow(p); const s = _dowMonOrder.map((di,ord)=>_sn[di]?String(ord):'').join(''); return s || '9'; };
   const isBdayMonth = (p) => { if(!p.birthDate) return false; return tsuDateObj(p.birthDate).getMonth()+1 === new Date().getMonth()+1; };
   const sortPats = (arr) => [...arr].sort((a,b)=>{
     let c = 0;
@@ -59784,7 +59940,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     return monitorSortDir==='desc' ? -c : c;
   });
   const filterBySearch = (p) => tsuSearchHit(searchQuery, p.name, p.kana);
-  const filterByDow = (p) => monitorDowFilter.length===0 || monitorDowFilter.some(i => (p.scheduleAmPm||[])[i]);
+  const filterByDow = (p) => { if (monitorDowFilter.length===0) return true; const _sn = tsuSchedNow(p); return monitorDowFilter.some(i => _sn[i]); };
   const filterByStatus = (p) => monitorStatusFilter==='all' ? true
     : monitorStatusFilter==='unentered' ? !_monTextOf(p.id)
     : !_monConfOf(p.id);

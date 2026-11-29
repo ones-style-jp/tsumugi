@@ -60,7 +60,7 @@ export default async function handler(req, res) {
     // ★ 2026-11-27 1128a: 版を見て書く(読んでから書くまでのあいだの端末の保存を、古い内容で上書きしない)。書く直前の最新の内容に足す
     const _exp = Date.now() + 15 * 60 * 1000;
     try {
-      const u = await casUpdateStoreData(supa, storeId, (d) => { const s2 = d.systemSettings || {}; return { ...d, systemSettings: { ...s2, adminAuth: { ...(s2.adminAuth || {}), resetCodeHash: sha256(code), resetCodeExp: _exp } } }; });
+      const u = await casUpdateStoreData(supa, storeId, (d) => { const s2 = d.systemSettings || {}; return { ...d, systemSettings: { ...s2, adminAuth: { ...(s2.adminAuth || {}), resetCodeHash: sha256(code), resetCodeExp: _exp }, _fieldTs: { ...(s2._fieldTs || {}), adminAuth: Date.now() } } }; }); // ★ trial663: 項目時刻も刻む(開いたままの店舗の端末の保存で、送った確認コードが消えないように)
       if (!u.ok) throw new Error(u.reason || 'conflict');
     } catch (e) {
       return res.status(500).json({ error: 'リセット情報の保存に失敗しました', detail: String(e.message||e) });
@@ -99,7 +99,7 @@ export default async function handler(req, res) {
     // ★ 2026-11-27 1128a: 版を見て書く(上と同じ)。コードの照合は上で済み・書く直前の最新の内容のパスワードだけを替える
     const _setAt = Date.now();
     try {
-      const u = await casUpdateStoreData(supa, storeId, (d) => { const s2 = d.systemSettings || {}; const newAuth = { ...(s2.adminAuth || {}), passwordHash: newPasswordHash, setAt: _setAt }; delete newAuth.resetCodeHash; delete newAuth.resetCodeExp; return { ...d, systemSettings: { ...s2, adminAuth: newAuth } }; });
+      const u = await casUpdateStoreData(supa, storeId, (d) => { const s2 = d.systemSettings || {}; const newAuth = { ...(s2.adminAuth || {}), passwordHash: newPasswordHash, setAt: _setAt }; delete newAuth.resetCodeHash; delete newAuth.resetCodeExp; return { ...d, systemSettings: { ...s2, adminAuth: newAuth, _fieldTs: { ...(s2._fieldTs || {}), adminAuth: Date.now() } } }; }); // ★ trial663: 項目時刻も刻む(新しいパスワードが前のものに戻らないように)
       if (!u.ok) throw new Error(u.reason || 'conflict');
     } catch (e) {
       return res.status(500).json({ error: 'パスワードの保存に失敗しました', detail: String(e.message||e) });

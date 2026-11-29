@@ -185,3 +185,68 @@ describe('patientTakeNewerCloud(取り込みで手元を残すとき・クラウ
     ['careLevel', 'careLevelFrom', 'careLevelTo', 'costBurden', 'costBurdenFrom', 'costBurdenTo', 'scheduleAmPm', 'cmOffice', 'familyPhone', 'phone', 'ryui'].forEach(k => expect(PATIENT_FIELDLEVEL_KEYS).toContain(k));
   });
 });
+
+// 2026-11-29 trial663: 同期の穴(基本利用日と変更履歴の組・個人ファイルの中・利用状態・ポータルの時刻)
+import { schedHistTs, pickChangedKeys } from './portalLogic.js';
+describe('trial663 基本利用日と変更履歴は組で新しい方(schedHistTs・patientTakeNewerCloud)', () => {
+  it('組の時刻は 2 つの項目時刻の大きい方', () => {
+    expect(schedHistTs({ scheduleAmPm: 5, scheduleChangeHistory: 9 })).toBe(9);
+    expect(schedHistTs({ scheduleAmPm: 5 })).toBe(5); expect(schedHistTs(undefined)).toBe(0);
+  });
+  const hist = [{ date: '2027-01-04', dayIndex: 1, oldVal: 'AM', newVal: '', label: '月曜日 AM→無' }];
+  it('クラウドの組が新しければ 曜日も履歴もクラウドの値(履歴だけ・曜日だけにならない)', () => {
+    const lp = { id: 1, _savedAt: 300, ryui: 'x', scheduleAmPm: ['', 'AM', '', '', '', '', ''], _fieldTs: { ryui: 300, scheduleAmPm: 50 } };
+    const cp = { id: 1, _savedAt: 200, scheduleAmPm: ['', '', '', '', '', '', ''], scheduleChangeHistory: hist, _fieldTs: { scheduleAmPm: 200, scheduleChangeHistory: 200 } };
+    const o = patientTakeNewerCloud(lp, cp);
+    expect(o.scheduleAmPm[1]).toBe(''); expect(o.scheduleChangeHistory).toEqual(hist); expect(o.ryui).toBe('x');
+    expect(o._fieldTs).toMatchObject({ scheduleAmPm: 200, scheduleChangeHistory: 200, ryui: 300 });
+  });
+  it('履歴だけ新しいクラウド(履歴の行を消した)でも組で採る・手元の組が新しければ手元のまま', () => {
+    const lp = { id: 1, _savedAt: 300, scheduleAmPm: ['', 'AM', '', '', '', '', ''], scheduleChangeHistory: hist, _fieldTs: { scheduleAmPm: 100, scheduleChangeHistory: 100 } };
+    const cp = { id: 1, _savedAt: 200, scheduleAmPm: ['', 'PM', '', '', '', '', ''], _fieldTs: { scheduleAmPm: 90, scheduleChangeHistory: 150 } };
+    const o = patientTakeNewerCloud(lp, cp);
+    expect(o.scheduleAmPm[1]).toBe('PM'); expect('scheduleChangeHistory' in o).toBe(false);
+    expect(o._fieldTs).toMatchObject({ scheduleAmPm: 100, scheduleChangeHistory: 150 });
+    // 手元の組が新しい → そのまま
+    const cp2 = { ...cp, _fieldTs: { scheduleAmPm: 99, scheduleChangeHistory: 99 } };
+    expect(patientTakeNewerCloud(lp, cp2)).toBe(lp);
+  });
+  it('個人ファイルの中の項目(pf:)と利用状態も、クラウドの方が新しいものだけクラウドの値・アセスメントは触らない', () => {
+    const lp = { id: 1, _savedAt: 300, status: '利用中', statusUpdatedAt: 10, personalFile: { faceSheet: { a: 1 }, meetings: [{ id: 'm1' }], assessment: { text: '手元' } }, _fieldTs: { 'pf:faceSheet': 10, 'pf:meetings': 80 } };
+    const cp = { id: 1, _savedAt: 200, status: '休止', statusUpdatedAt: 20, pauseHistory: [{ from: '2026-12-01' }], personalFile: { faceSheet: { a: 2 }, meetings: [], assessment: { text: 'クラウド' } }, _fieldTs: { 'pf:faceSheet': 50, 'pf:meetings': 40, 'pf:assessment': 999 } };
+    const o = patientTakeNewerCloud(lp, cp);
+    expect(o.personalFile.faceSheet).toEqual({ a: 2 }); expect(o.personalFile.meetings).toEqual([{ id: 'm1' }]); expect(o.personalFile.assessment.text).toBe('手元');
+    expect(o._fieldTs['pf:faceSheet']).toBe(50); expect(o._fieldTs['pf:meetings']).toBe(80);
+    expect([o.status, o.statusUpdatedAt]).toEqual(['休止', 20]); expect(o.pauseHistory).toEqual([{ from: '2026-12-01' }]);
+    expect(lp.personalFile.faceSheet).toEqual({ a: 1 }); // 元は変えない
+  });
+});
+describe('trial663 ポータルの保存の項目時刻', () => {
+  it('pickChangedKeys: 変わった項目だけ', () => {
+    expect(pickChangedKeys({ cmOffice: 'A', cmName: '担当 乙', cmPhone: '' }, { cmOffice: 'A', cmName: '担当 甲' }, ['cmOffice', 'cmName', 'cmPhone', 'cmFax'])).toEqual({ cmName: '担当 乙' });
+    expect(pickChangedKeys(null, null, ['cmOffice'])).toEqual({});
+  });
+  it('担当ケアマネの項目は値が変わったものだけ時刻を刻む(同じ値を送っても刻まない)', () => {
+    const c = { patients: [{ id: 1, name: '見本 太郎', cmOffice: 'A事業所', cmName: '担当 甲', _fieldTs: { cmOffice: 5, cmName: 5 } }] };
+    const n = portalMergePatientFromFamily(c, '1', { cmOffice: 'A事業所', cmName: '担当 甲', docUpdates: [] });
+    expect(n.patients[0]._fieldTs).toEqual({ cmOffice: 5, cmName: 5 });
+    const n2 = portalMergePatientFromFamily(c, '1', { cmOffice: 'A事業所', cmName: '担当 乙', docUpdates: [] });
+    expect(n2.patients[0].cmName).toBe('担当 乙'); expect(n2.patients[0]._fieldTs.cmOffice).toBe(5); expect(n2.patients[0]._fieldTs.cmName).toBeGreaterThan(5);
+  });
+  it('関係者が増えたら項目時刻を刻む・同じ人は増えない(刻まない)', () => {
+    const c = { patients: [{ id: 1, name: '見本 太郎', relatedParties: [{ name: '担当 丙', office: 'B事業所' }] }] };
+    const n = portalMergePatientFromFamily(c, '1', { relatedParties: [{ name: '担当 丙', office: 'B事業所' }, { name: '担当 丁', office: 'B事業所' }] });
+    expect(n.patients[0].relatedParties.length).toBe(2); expect(n.patients[0]._fieldTs.relatedParties).toBeGreaterThan(0);
+    const n2 = portalMergePatientFromFamily(c, '1', { relatedParties: [{ name: '担当 丙', office: 'B事業所' }] });
+    expect(n2.patients[0].relatedParties.length).toBe(1); expect(n2.patients[0]._fieldTs).toBe(undefined);
+    expect(PATIENT_FIELDLEVEL_KEYS).toContain('relatedParties');
+  });
+  it('ケアマネのフェイスシートの保存は pf:faceSheet と pf:faceSheetHistory に時刻を刻む(既往歴は変わったときだけ)', () => {
+    const c = { patients: [{ id: 1, name: '見本 太郎', kiou: '高血圧', docUpdates: [], _fieldTs: { kiou: 3, phone: 4 } }] };
+    const n = portalMergeFaceSheetFromCM(c, '1', { kiou: '高血圧', memo: 'x' }, { updatedBy: '担当 甲', source: 'caremanager' }, '2026-11-29T00:00:00Z', 'du_663');
+    const ft = n.patients[0]._fieldTs;
+    expect(ft['pf:faceSheet']).toBeGreaterThan(0); expect(ft['pf:faceSheetHistory']).toBe(ft['pf:faceSheet']); expect(ft.kiou).toBe(3); expect(ft.phone).toBe(4);
+    const n2 = portalMergeFaceSheetFromCM(c, '1', { kiou: '糖尿病' }, {}, '2026-11-29T00:00:00Z', 'du_664');
+    expect(n2.patients[0]._fieldTs.kiou).toBeGreaterThan(3);
+  });
+});

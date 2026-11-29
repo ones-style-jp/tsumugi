@@ -8,7 +8,7 @@ const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] 
 let fails = 0; const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); if (!c) fails++; };
 const b = await chromium.launch();
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const now = new Date(); const dow = now.getDay(); const today = iso(now);
+const now = new Date(); if (now.getDay() === 0) now.setDate(now.getDate() + 1); /* 日曜は送迎表に出ない → 次の月曜で見る */ const dow = now.getDay(); const today = iso(now);
 const ctx = await b.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); const page = await ctx.newPage();
 page.on('dialog', d => d.accept()); page.on('pageerror', e => { console.log('PAGEERROR', e.message.slice(0, 200)); fails++; });
 await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(700);

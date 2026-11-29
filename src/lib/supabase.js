@@ -2,7 +2,7 @@
 // 環境変数が設定されていない場合は null を返し、呼び出し側で localStorage フォールバック
 import { createClient } from '@supabase/supabase-js';
 import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer } from './logic.js';
-import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
+import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
 
 const url = import.meta.env.VITE_SUPABASE_URL || '';
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -1265,6 +1265,13 @@ export async function supabaseMergeAndSyncStateForStore(storeId, localData, opts
       if (k === '_deletedEC') { if (_ecm._deletedEC.length) out[k] = _ecm._deletedEC; return; }
       // ★ フィールド単位保護対象 かつ どちらかに _fieldTs があれば、その項目だけ新しい方を採用(生ローカル/雲を参照)。
       //   これで「別項目を編集した古い端末」が基本利用日/送迎/緊急連絡先を巻き戻さない。 時刻が無い項目は従来処理へ。
+      // ★ 2026-11-29 trial663: 基本利用日と その変更履歴は 2 つで 1 組(portalLogic.schedHistTs)。組の時刻が新しい側から 2 つとも採る。
+      //   これまでは 曜日=項目の時刻・履歴=利用者を最後に保存した側 と別々に決めていたので、ほかの項目を直した別の端末の保存で
+      //   「先の日付の変更」の履歴だけが消え、変更の日が来る前から新しい曜日で動くことがあった。時刻が同じ・どちらにも無いときは従来どおり
+      if (k === 'scheduleAmPm' || k === 'scheduleChangeHistory') {
+        const _l = schedHistTs(_lFts), _c = schedHistTs(_cFts);
+        if (_l !== _c) { const _v = (_l > _c) ? lpArg[k] : cpArg[k]; if (_v === undefined) delete out[k]; else out[k] = _v; return; }
+      }
       if (PATIENT_FIELDLEVEL.has(k)) {
         const _lft = Number(_lFts[k]) || 0, _cft = Number(_cFts[k]) || 0;
         if (_lft || _cft) { out[k] = (_lft >= _cft) ? lpArg[k] : cpArg[k]; return; }
@@ -2100,7 +2107,7 @@ export async function supabaseSetStoreAdminAuth(storeId, authPatch) {
     const _setAt = Date.now();
     const res = await supabaseCasUpdate(storeId, (cloud) => {
       const data = cloud || {};
-      const nextSettings = { ...(data.systemSettings || {}), adminAuth: { ...(data.systemSettings?.adminAuth || {}), ...(authPatch || {}), setAt: _setAt } };
+      const nextSettings = { ...(data.systemSettings || {}), adminAuth: { ...(data.systemSettings?.adminAuth || {}), ...(authPatch || {}), setAt: _setAt }, _fieldTs: { ...((data.systemSettings && data.systemSettings._fieldTs) || {}), adminAuth: syncNow() } }; // ★ trial663: 項目時刻も刻む(開いたままのほかの端末の保存で前の内容に戻らないように)
       return { ...data, systemSettings: nextSettings };
     });
     return !!(res && res.ok);

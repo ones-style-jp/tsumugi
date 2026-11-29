@@ -44,21 +44,28 @@ const drivers = async (iso) => { await page.evaluate((iso) => sessionStorage.set
   const head = page.locator(`[data-testid^="tp-carhead-${iso}-AM-"]`).first(); if (!(await head.count())) return null; await head.click(); await page.waitForTimeout(400);
   // ★ 2026-11-09 trial531: 候補は選ぶ欄でなく、そのまま並んだ名前のボタン(tp-driver-<車>-opt)
   const opts = page.locator(`[data-testid^="tp-carmenu-${iso}-AM-"] [data-testid$="-opt"]`); if (!(await opts.count())) return null; return await opts.evaluateAll(els => els.map(e => e.dataset.name || e.textContent)); };
-const dr3 = await drivers(isoOf(d3)), drT = await drivers(isoOf(today));
+const dT = new Date(today); if (dT.getDay() === 0) dT.setDate(dT.getDate() + 1); /* 日曜は送迎表に列が無いので あすの月曜で見る */
+const dr3 = await drivers(isoOf(d3)), drT = await drivers(isoOf(dT));
 if (!dr3) console.log('dr3 null'); r.driver_past_has_S1 = !!dr3 && dr3.some(x => /検 相談一/.test(x)); r.driver_today_no_S1 = !!drT && !drT.some(x => /検 相談一/.test(x)) && drT.some(x => /検 相談二/.test(x));
 // 各種設定: × → 日付 → いつまで → 過去の職員
-page.on('dialog', d => d.type() === 'prompt' ? d.accept(isoOf(d2)) : d.accept());
+const dlg = { iso: isoOf(d2), msgs: [] }; page.on('dialog', d => { dlg.msgs.push(d.message()); return d.type() === 'prompt' ? d.accept(dlg.iso) : d.accept(); });
 await page.evaluate(() => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'settings', pid: null, t: Date.now() }))); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2000);
 const tab = page.locator('button:visible', { hasText: /^日誌$/ }); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(800); } // PC は左の縦の項目(見えているボタン)
 r.settings_has_S3 = (await page.getByTestId('staff-retire-stS3').count()) === 1 && (await page.getByTestId('staff-past').count()) === 1 && (await page.getByTestId('staff-past-stS1').count()) === 1;
 await page.getByTestId('staff-retire-stS3').click(); await page.waitForTimeout(800);
 r.retire_moves_to_past = (await page.getByTestId('staff-past-stS3').count()) === 1 && (await page.getByTestId('staff-retire-stS3').count()) === 0;
-const chg = page.getByTestId('staff-role-change-stS2'); if (await chg.count()) { await chg.selectOption('介護職員'); await page.waitForTimeout(800); }
+// ★ 2026-11-29 trial663: 役職の変更は「その日をふくむ区切りを割る」形に変わった。
+//   ① すでに その役職だった日(d2 は介護職員)を選ぶと、変えずに「すでに…いつから…に変わっています」と伝える  ② 今日から別の役職にすると、前の役職の控えが残る
+const chg = page.getByTestId('staff-role-change-stS2');
+if (await chg.count()) { dlg.msgs.length = 0; await chg.selectOption('介護職員'); await page.waitForTimeout(800); }
+r.role_same_day_told = dlg.msgs.some(m => /すでに「介護職員」/.test(m) && /から「生活相談員」に変わっています/.test(m));
+if (await chg.count()) { dlg.iso = isoOf(today); await chg.selectOption('機能訓練指導員'); await page.waitForTimeout(800); dlg.iso = isoOf(d2); }
 // 各種設定は「保存」を押して確定
 const sv = page.locator('button:visible', { hasText: /^保存$/ }); if (await sv.count()) { await sv.first().click(); await page.waitForTimeout(1200); }
-const saved = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); return (d.diarySettings.staff || []).map(s => ({ id: s.id, role: s.role, _to: s._to, roles: (s._roles || []).length })); });
+const saved = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); return (d.diarySettings.staff || []).map(s => ({ id: s.id, role: s.role, _to: s._to, roles: (s._roles || []).length, hist: (s._roles || []).map(h => h.until + ':' + h.role) })); });
 const s2 = saved.find(x => x.id === 'stS2'), s3 = saved.find(x => x.id === 'stS3');
-r.role_change_history = !!s2 && s2.role === '介護職員' && s2.roles === 2; r.retire_saved = !!s3 && s3._to === isoOf(d2);
+const _yest = new Date(today); _yest.setDate(_yest.getDate() - 1); // d2 がきのうなら 生活相談員の期間は 0 日なので控えに残らない(月曜は d2 が土曜なので 日曜 1 日ぶんが残る)
+r.role_change_history = !!s2 && s2.role === '機能訓練指導員' && s2.hist.includes(isoOf(d2) + ':介護職員') && (isoOf(d2) === isoOf(_yest) ? s2.roles === 1 : (s2.roles === 2 && s2.hist.includes(isoOf(_yest) + ':生活相談員'))); r.retire_saved = !!s3 && s3._to === isoOf(d2);
 await page.screenshot({ path: '/tmp/chk_1104staffdates_settings.png', fullPage: false }).catch(() => {});
 await b.close();
 const ok = Object.values(r).every(v => v === true); console.log(r, ok ? 'PASS' : 'FAIL'); process.exit(ok ? 0 : 1);

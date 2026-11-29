@@ -72,7 +72,7 @@ export default async function handler(req, res) {
       const s2 = d.systemSettings || {}; const cur = { ...(s2.familyPwResets || {}) };
       Object.keys(cur).forEach(k => { if (!cur[k] || Date.now() > Number(cur[k].exp)) delete cur[k]; }); // 期限切れは掃除
       if (_mine) cur[_id] = _mine; else delete cur[_id]; // このアカウントの分だけ替える(同じときに届いた別の方のコードを消さない)
-      return { ...d, systemSettings: { ...s2, familyPwResets: cur } };
+      return { ...d, systemSettings: { ...s2, familyPwResets: cur, _fieldTs: { ...(s2._fieldTs || {}), familyPwResets: Date.now() } } }; // ★ trial663: 項目時刻も刻む(開いたままの店舗の端末の保存で、再設定の受付が消えないように)
     });
     if (!u.ok) throw new Error(u.reason || 'conflict');
   };
