@@ -8,7 +8,8 @@
 //   ⑥ A: 1 人目の名刺を ✕ で消す(試験版の保存)→ クラウドも置き場所の方に戻る
 //   ⑦ 片付け: 検査用の担当者・事業所を消す(新しい端末でも消えていること)。写真置き場に小さな検査用の絵が 2 枚ほど残る(だれの名簿にも付いていない)
 //   画面に出すのは検査用の行だけ(お店の事業所・担当者の名前は出さない)
-//   node scripts/live_1130cmcard.mjs [--cleanup-only]   (LIVE_URL=試験版 / LIVE_STABLE_URL=安定版)
+//   --many=25: 安定版で 1 人に名刺を 25 枚(店舗データの中)→ 試験版の端末が 20 枚 + 5 枚の 2 回に分けて全部移すこと(枚数の多いお店の予行)
+//   node scripts/live_1130cmcard.mjs [--cleanup-only] [--many=25]   (LIVE_URL=試験版 / LIVE_STABLE_URL=安定版)
 import { chromium } from 'playwright';
 const BASE = (process.env.LIVE_URL || 'https://tsumugi-git-trial-ones-style.vercel.app').replace(/\/$/, '');
 const STABLE = (process.env.LIVE_STABLE_URL || 'https://tsumugi.ones-style.co.jp').replace(/\/$/, '');
@@ -45,7 +46,7 @@ const resume = async (page, view) => { await page.evaluate((v) => sessionStorage
 const poll = async (fn, ms, step = 3000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await new Promise(z => setTimeout(z, step)); } };
 const rowBtn = async (page, name, title) => { const idx = await page.evaluate(({ name, title }) => { const bs = [...document.querySelectorAll(`button[title="${title}"]`)].filter(b => b.offsetParent); return bs.findIndex(b => { const row = b.parentElement; return row && (row.innerText || '').split('\n')[0].trim() === name; }); }, { name, title }); if (idx < 0) return false; await page.locator(`button[title="${title}"]:visible`).nth(idx).click(); await page.waitForTimeout(700); return true; };
 const addOffice = async (page, name) => { await page.locator('button:visible', { hasText: /事業所を追加/ }).first().click(); await page.waitForTimeout(500); await page.getByTestId('cm-office-name-new').fill(name); await page.waitForTimeout(200); await page.locator('button:visible', { hasText: /^追加$/ }).last().click(); await page.waitForTimeout(2500); };
-const CLEAN_ONLY = process.argv.includes('--cleanup-only');
+const CLEAN_ONLY = process.argv.includes('--cleanup-only'); const MANY = Number(((process.argv.find(a => a.startsWith('--many=')) || '').split('=')[1]) || 0);
 const TAG = new Date().toTimeString().slice(0, 5).replace(':', '');
 const MARK = /^検査用.*\(消してよい\)$/; const X = `検査用め${TAG}(消してよい)`; const P1 = `検査 いち${TAG}`, P2 = `検査 に${TAG}`;
 const offs = (page) => page.evaluate(() => { try { const d = JSON.parse(localStorage.getItem('daycareAppData_v3') || '{}'); return ((d.systemSettings || {}).cmOffices || []).map(o => ({ name: o.name })); } catch { return []; } });
@@ -64,9 +65,9 @@ const addPerson = async (page, office, sei, mei) => { await page.locator('button
   await page.locator(`[data-testid="cm-new-office-opt"][data-value="${office}"]`).first().click(); await page.waitForTimeout(400);
   await page.getByPlaceholder('姓 例: 鈴木').last().fill(sei); await page.getByPlaceholder('名 例: 一郎').last().fill(mei); await page.waitForTimeout(300);
   await page.locator('button:visible', { hasText: /^追加$/ }).last().click(); await page.waitForTimeout(2500); };
-const addCard = async (page, name) => { if (!(await mark(page, name))) return false; await page.locator('[data-live-row] input[type="file"]').setInputFiles({ name: 'kensa.png', mimeType: 'image/png', buffer: png });
+const addCard = async (page, name, n = 1) => { if (!(await mark(page, name))) return false; await page.locator('[data-live-row] input[type="file"]').setInputFiles(Array.from({ length: n }, (_, i) => ({ name: n > 1 ? `kensa${i + 1}.png` : 'kensa.png', mimeType: 'image/png', buffer: png })));
   for (let i = 0; i < 8; i++) { if (await page.getByTestId('tsu-rotate').count()) { await page.locator('[data-testid="tsu-rotate"] button', { hasText: /登録|保存/ }).last().click(); break; } await page.waitForTimeout(500); }
-  await page.waitForTimeout(6000); return true; };
+  await page.waitForTimeout(6000 + n * 300); return true; };
 const editPhone = async (page, name, tel) => { if (!(await mark(page, name))) return false; await page.locator('[data-live-row] button[title="編集"]').click(); await page.waitForTimeout(800);
   const t = page.locator('input[inputmode="tel"]:visible').first(); await t.fill(tel); await t.press('Tab'); await page.waitForTimeout(200); await page.locator('button:visible', { hasText: /^更新$/ }).last().click(); await page.waitForTimeout(3000); return true; };
 const cardImg = async (page, name, ms = 20000) => { const t0 = Date.now(); for (;;) { const v = (await mark(page, name)) ? await page.locator('[data-live-row] img').first().evaluate(e => ({ ok: e.complete && e.naturalWidth > 0, http: /^https?:/.test(e.src), data: e.src.startsWith('data:') })).catch(() => null) : null; if ((v && v.ok) || Date.now() - t0 > ms) return v; await page.waitForTimeout(1500); } };
@@ -85,6 +86,24 @@ try {
   info.before = await sizes(A.page); console.log('store before:', JSON.stringify(info.before));
   // テスト店舗に前からある「店舗データの中の名刺」は、A を開いた時点で自動で移る → 終わるのを待つ
   if (info.before && info.before.inlineCards > 0) { const mv = await poll(async () => (await slog(A.page, 120)).filter(x => /cm-card-move/.test(x)).pop() || null, 120000, 4000); console.log('existing cards moved:', mv); await A.page.waitForTimeout(8000); info.afterFirstMove = await sizes(A.page); console.log('store after first move:', JSON.stringify(info.afterFirstMove)); r.z_existing_moved = !!mv && !!info.afterFirstMove && info.afterFirstMove.inlineCards === 0; await resume(A.page, 'cmmaster'); }
+  if (MANY) {
+    // 枚数の多いお店の予行: 安定版で 1 人に MANY 枚 → 試験版の端末が全部移す
+    await addOffice(A.page, X); made = true; await addPerson(A.page, X, '検査', 'いち' + TAG); r.m1_person_added = !!(await cm(A.page, P1));
+    await A.page.waitForTimeout(10000); await A.ctx.setOffline(true);
+    const Sd = await open('S', 'cmmaster', STABLE); r.m2_stable_got_person = !!(await poll(async () => !!(await cm(Sd.page, P1)), 60000)); await resume(Sd.page, 'cmmaster');
+    r.m3_stable_cards_added = await addCard(Sd.page, P1, MANY); const s1 = await poll(async () => { const c = await cm(Sd.page, P1); return c && c.cards.length === MANY ? c : null; }, 60000);
+    r.m4_stable_all_inline = !!s1 && s1.cards.every(x => x.inline && !x.sp); info.inlineKb = s1 ? Math.round(s1.cards.reduce((a, x) => a + x.len, 0) / 1024) : null; console.log('S cards', s1 && s1.cards.length, 'inline KB', info.inlineKb);
+    await Sd.page.waitForTimeout(15000); console.log('S log:\n  ' + await pushes(Sd.page, 4)); await Sd.ctx.close();
+    await A.ctx.setOffline(false); await resume(A.page, 'cmmaster'); info.beforeMove = await poll(async () => { const z = await sizes(A.page); return z && z.inlineCards === MANY ? z : null; }, 30000, 700); console.log('A before move:', JSON.stringify(info.beforeMove)); r.m5_a_got_inline = !!info.beforeMove; // 取り込みが済むまで待つ(移し始めるのは 8 秒より後)
+    const done = await poll(async () => { const c = await cm(A.page, P1); return c && c.cards.length === MANY && c.cards.every(x => x.sp.startsWith('misc/cm/') && !x.inline) ? c : null; }, 240000, 4000);
+    r.m6_all_moved = !!done; await A.page.waitForTimeout(12000); console.log('A log:\n  ' + (await slog(A.page, 200)).filter(x => /cm-card|push-ok|blocked/.test(x)).slice(-8).join('\n  '));
+    r.m7_paths_unique = !!done && new Set(done.cards.map(x => x.sp)).size === MANY; info.afterMove = await sizes(A.page); console.log('A after move:', JSON.stringify(info.afterMove));
+    const mvLog = (await slog(A.page, 200)).filter(x => /cm-card-move/.test(x)).pop() || ''; r.m8_log_counts = new RegExp('"n":' + MANY + ',"left":0,"dropped":0').test(mvLog); console.log('move log:', mvLog);
+    const C = await open('C', 'cmmaster', STABLE); const c1 = await cm(C.page, P1); r.m9_cloud_all_paths = !!c1 && c1.cards.length === MANY && c1.cards.every(x => x.sp.startsWith('misc/cm/') && !x.inline && x.len === 0); info.cloudAfter = await sizes(C.page); console.log('cloud after:', JSON.stringify(info.cloudAfter)); await C.ctx.close();
+    await resume(A.page, 'cmmaster'); await mark(A.page, P1); await A.page.waitForTimeout(8000); await mark(A.page, P1);
+    const imgs = await A.page.locator('[data-live-row] img').evaluateAll(es => ({ n: es.length, ok: es.filter(e => e.complete && e.naturalWidth > 0).length })); r.m10_all_shown_after_reload = imgs.n === MANY && imgs.ok === MANY; console.log('A imgs', JSON.stringify(imgs));
+    throw { skipMain: true };
+  }
   // ① A: 検査用の事業所・担当者 2 名・1 人目に名刺
   await addOffice(A.page, X); made = true; await addPerson(A.page, X, '検査', 'いち' + TAG); await addPerson(A.page, X, '検査', 'に' + TAG);
   r.a1_persons_added = !!(await cm(A.page, P1)) && !!(await cm(A.page, P2));
@@ -136,7 +155,7 @@ try {
   // 新しい端末(安定版 = クラウドをそのまま受け取る)で見る
   const C = await open('C', 'home', STABLE); const c1 = await cm(C.page, P1), c2 = await cm(C.page, P2); console.log('⑥ cloud(new device)', JSON.stringify({ c1, c2 }));
   r.c1_cloud_path_and_phone = stored(c2) && c2.ph === '03-0000-0002'; r.c2_cloud_card_deleted = !!c1 && c1.cards.length === 0; info.after = await sizes(C.page); console.log('store after:', JSON.stringify(info.after)); await C.ctx.close();
-} catch (e) { console.log('ERROR', String(e && e.stack || e).slice(0, 700)); r.no_error = false; }
+} catch (e) { if (!(e && e.skipMain)) { console.log('ERROR', String(e && e.stack || e).slice(0, 700)); r.no_error = false; } }
 finally { if (made) { try { await A.ctx.setOffline(false); r.y_cleanup_local = await cleanup(A.page); await A.page.waitForTimeout(12000); const n = await cloudLeft('C2'); r.y_cleanup_cloud = n === 0; console.log('cleanup left in cloud:', n); } catch (e) { console.log('CLEANUP ERROR', String(e && e.message || e).slice(0, 300)); r.y_cleanup_local = false; } } }
 console.log('INFO', JSON.stringify(info));
 const bad = Object.entries(r).filter(([, v]) => v !== true); console.log(JSON.stringify(r, null, 1)); console.log(bad.length ? 'NG ' + bad.map(x => x[0]).join(',') : 'ALL OK ' + Object.keys(r).length);
