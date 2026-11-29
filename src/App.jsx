@@ -14363,8 +14363,15 @@ const tsuMemoIndex = (appData, iso) => { const arr = appData?.scheduleEvents; if
   if (!c[iso]) { const mp = new Map(); arr.forEach(e => { if (tsuIsMemo(e) && tsuMemoOnDay(e, iso) && e.patientId !== '' && e.patientId != null) { const L = mp.get(e.patientId) || []; L.push(e); mp.set(e.patientId, L); } }); mp.forEach(L => L.sort(tsuMemoSort)); c[iso] = mp; } return c[iso]; };
 const tsuMemoSave = (appData, onSave, memo) => {
   const list = Array.isArray(appData.scheduleEvents) ? appData.scheduleEvents : [];
-  const prev = memo.id ? list.find(e => e.id === memo.id) : null;
-  const id = prev ? prev.id : `memo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  // ★ 2026-11-30 1130c(本部「確定した後に編集すると新しい申し送りが作成されてしまう」): 直すときは必ず元の番号のまま書く。
+  //   これまでは、保存の瞬間に元の行が一覧に見つからないと(取り込みの途中など)新しい番号を作っていた = 2 件に増えうる。
+  //   見つからないときも、編集を開いたときの内容(_base)を元にして同じ番号で書く。新しい番号を作るのは「書く」(番号なし)のときだけ
+  const found = memo.id ? list.find(e => e.id === memo.id) : null;
+  //   ただし、開いている間にほかの端末で消されていたとき(削除の印がある)は、同じ番号では書けない(削除の印が勝って消える)ので、これまでどおり新しい申し送りとして書く
+  const _dead = !found && !!memo.id && !!(((appData.deletedIds || {}).scheduleEvents || {})[String(memo.id)]);
+  const _mb = (!found && !_dead && memo.id && memo._base && memo._base.id === memo.id) ? memo._base : null;
+  const prev = found || (_mb ? (() => { const r = { ..._mb }; delete r._day; return r; })() : null);
+  const id = prev ? prev.id : ((memo.id && !_dead) ? memo.id : `memo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const me = getActiveRecorderName() || ''; const nowIso = new Date().toISOString();
   const text = String(memo.title || '').trim().slice(0, TSU_MEMO_MAX);
   const ev = { ...(prev || {}), id, kind: 'memo', color: TSU_MEMO_COLOR, date: memo.date, title: text, patientId: memo.patientId ?? '', by: prev ? (prev.by || '') : me, at: prev ? (prev.at || nowIso) : nowIso, _savedAt: syncNow() };
@@ -14381,7 +14388,7 @@ const tsuMemoSave = (appData, onSave, memo) => {
   // ★ 2026-11-24 trial627(重さ対策 第2弾): 書いた本人の既読(noticeReads)をこの保存に同梱する。これまではホームに出た 1.2 秒後に既読の無音保存がもう 1 回走り(計 2 回の書き込み)、他の端末が 2 回取り込んでいた
   let _nr;
   if (!prev) { try { const _k = (me ? normalizeName(me).trim() : '') || '_'; const _map = appData.noticeReads || {}; const _arr = Array.isArray(_map[_k]) ? _map[_k] : []; if (!_arr.includes(String(id))) _nr = { ..._map, [_k]: [..._arr, String(id)].slice(-1000) }; } catch {} }
-  onSave({ ...appData, scheduleEvents: prev ? list.map(e => e.id === id ? ev : e) : [...list, ev], ...(patChanged ? { patients } : {}), ...(_nr ? { noticeReads: _nr } : {}) },
+  onSave({ ...appData, scheduleEvents: found ? list.map(e => e.id === id ? ev : e) : [...list.filter(e => e.id !== id), ev], ...(patChanged ? { patients } : {}), ...(_nr ? { noticeReads: _nr } : {}) },
     { manual: true, message: patChanged ? '✓ 申し送りを保存し、支援経過表にも残しました' : (prev ? '✓ 申し送りを更新しました' : '✓ 申し送りを保存しました') });
   return ev;
 };
@@ -14510,21 +14517,22 @@ function TsuMemoEditor({ appData, onSave, init, onClose }) {
   const _ph = tsuViewW() < 640; const _touch = tsuTouchDev(); const today = tsuTodayIso();
   const prev = init && init.id ? (appData.scheduleEvents || []).find(e => e.id === init.id) : null;
   const viewDay = (init && init._day) || ''; const [ask, setAsk] = React.useState(false); // ★ trial625: どの日から開いたか(この日だけ消す)
-  const [d, setD] = React.useState(() => ({ id: prev ? prev.id : '', date: (prev && prev.date) || (init && init.date) || today, patientId: (prev && prev.patientId) || (init && init.patientId) || '', title: (prev && prev.title) || '', endDate: (prev && prev.endDate) || (init && init.endDate) || '', toSupport: false }));
+  // ★ 1130c: 番号は開いたときのもの(init.id)をそのまま持つ(一覧に見つからなくても新しい番号にしない)。カレンダーの入力画面から来たときは、書きかけの題名を引き継ぐ(init.title)
+  const [d, setD] = React.useState(() => ({ id: prev ? prev.id : ((init && init.id) || ''), date: (prev && prev.date) || (init && init.date) || today, patientId: (prev && prev.patientId) || (init && init.patientId) || '', title: (prev && prev.title) || String((init && init.title) || '').slice(0, TSU_MEMO_MAX), endDate: (prev && prev.endDate) || (init && init.endDate) || '', toSupport: false }));
   // ★ 2026-10-30(ユーザー要望「退所した方は名前の選択に出さない」): 利用者マスタの「退所済み」(利用終了日を過ぎた・退所/終了)は出さない。直すときに選んであった方だけは残す
   const pts = React.useMemo(() => (appData.patients || []).filter(p => String(p.name || '').trim() && (isPatientListable(p) || (prev && prev.patientId !== '' && prev.patientId != null && p.id === prev.patientId))).slice().sort((a, b) => String(a.kana || a.name || '').localeCompare(String(b.kana || b.name || ''), 'ja')), [appData.patients]);
   const fs = (_ph || _touch) ? 16 : 14; const hh = _ph ? 44 : _touch ? 40 : 38; // ★ 指で使う端末は16px(iPhone/iPad は16px未満の欄で拡大される)
   const field = { width: '100%', fontSize: fs, minHeight: hh, border: '1px solid #cbd5e1', borderRadius: 10, padding: '6px 10px', background: 'white', color: '#1e293b', boxSizing: 'border-box' };
   const lab = { fontSize: 12, fontWeight: 'bold', color: '#64748b', marginBottom: 4 };
   const chip = (on) => ({ minHeight: hh, fontSize: _ph ? 15 : 13, fontWeight: 'bold', borderRadius: 10, padding: '0 12px', cursor: 'pointer', whiteSpace: 'nowrap', border: `1px solid ${on ? '#fb923c' : '#e2e8f0'}`, background: on ? '#fff7ed' : 'white', color: on ? '#c2410c' : '#475569' });
-  const save = () => { const t = String(d.title || '').trim(); if (!t) { alert('申し送りの内容を入力してください'); return; } if (!d.date) { alert('表示する日を選んでください'); return; } if (d.endDate && String(d.endDate) < String(d.date)) { alert('「いつまで」は、表示する日より後の日を選んでください'); return; } tsuMemoSave(appData, onSave, { ...d, title: t, endDate: d.endDate || '' }); onClose(); };
+  const save = () => { const t = String(d.title || '').trim(); if (!t) { alert('申し送りの内容を入力してください'); return; } if (!d.date) { alert('表示する日を選んでください'); return; } if (d.endDate && String(d.endDate) < String(d.date)) { alert('「いつまで」は、表示する日より後の日を選んでください'); return; } tsuMemoSave(appData, onSave, { ...d, title: t, endDate: d.endDate || '', ...((init && init.id) ? { _base: init } : {}) }); onClose(); };
   const del = () => { if (!prev) return; if (viewDay && tsuEvHasDays(prev) && tsuMemoOnDay(prev, viewDay)) { setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${prev.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; tsuMemoDelete(appData, onSave, prev.id); onClose(); };
   return (
     <div data-testid="memo-editor" style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: _ph ? 'stretch' : 'center', justifyContent: 'center', padding: _ph ? 0 : 16 }}>
       {ask && prev && <TsuDelScopeDialog kindLabel="申し送り" iso={viewDay} spanLabel={tsuEvSpanLabel(prev)} note={prev.spId ? '支援経過表に残した行はそのまま残ります。' : ''} onDay={() => { setAsk(false); if (!tsuEvApplyWithoutDay(appData, onSave, prev, viewDay)) tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onAll={() => { setAsk(false); tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onClose={() => setAsk(false)} />}
       <div onClick={e => e.stopPropagation()} style={{ background: 'white', width: '100%', maxWidth: _ph ? 'none' : 480, borderRadius: _ph ? 0 : 16, boxShadow: '0 20px 50px rgba(0,0,0,0.25)', padding: _ph ? '14px 16px 20px' : 20, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', maxHeight: '100%', boxSizing: 'border-box', textAlign: 'left' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#9a3412', flex: 1 }}>{prev ? '申し送りを編集' : '申し送りを書く'}</div>
+          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#9a3412', flex: 1 }}>{(prev || d.id) ? '申し送りを編集' : '申し送りを書く'}</div>
           <button type="button" onClick={onClose} aria-label="閉じる" style={{ width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: '#64748b', borderRadius: 22, cursor: 'pointer' }}><X size={20} /></button>
         </div>
         <div>
@@ -15135,7 +15143,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
               <button type="button" aria-label="閉じる" data-testid="sch-modal-close" onClick={()=>setModal(null)} style={{width:42,height:42,borderRadius:21,border:'1px solid #e2e8f0',background:'white',fontSize:22,lineHeight:1,color:'#334155',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
               <div style={{flex:1,display:'flex',background:'#e2e5ea',borderRadius:21,padding:3,minWidth:0}}>
-                {[['', '予定'], ['task', 'タスク'], ['memo', '申し送り']].map(([k, l]) => { const on = (modal.kind || '') === k; return <button key={l} type="button" data-testid={`sch-kind-${k || 'event'}`} onClick={()=>{ if (k === 'memo') { setMemoEd({ date: modal.date || selDay, endDate: modal.endDate || '' }); setModal(null); return; } /* ★ trial574: 申し送りは申し送りの入力画面へ(同じ日・終わりの日を引き継ぐ) */ setModal(m=>({ ...m, kind: k || undefined, ...(k === 'task' ? { end: '', notify: false, endDate: '', _allDay: undefined } : {}) })); }} style={{flex:1,minWidth:0,padding:'8px 6px',borderRadius:18,border:on?`2px solid ${k==='task'?TSU_TASK_COLOR:k==='memo'?TSU_MEMO_COLOR:'#6366f1'}`:'2px solid transparent',background:on?'white':'transparent',color:on?'#1e293b':'#64748b',fontWeight:'bold',fontSize:15,cursor:'pointer',boxShadow:on?'0 1px 3px rgba(0,0,0,0.12)':'none',whiteSpace:'nowrap'}}>{l}</button>; })}
+                {/* ★ 1130c: 予定・タスクを直しているとき(番号あり)は「申し送り」を出さない。押すと元の予定を残したまま、空の新しい申し送りの入力画面が開いていた(= 編集のつもりで新しい申し送りができる) */}
+                {[['', '予定'], ['task', 'タスク'], ['memo', '申し送り']].filter(([k]) => !(k === 'memo' && modal.id)).map(([k, l]) => { const on = (modal.kind || '') === k; return <button key={l} type="button" data-testid={`sch-kind-${k || 'event'}`} onClick={()=>{ if (k === 'memo') { setMemoEd({ date: modal.date || selDay, endDate: modal.endDate || '', title: modal.title || '' }); setModal(null); return; } /* ★ trial574: 申し送りは申し送りの入力画面へ(同じ日・終わりの日を引き継ぐ) */ setModal(m=>({ ...m, kind: k || undefined, ...(k === 'task' ? { end: '', notify: false, endDate: '', _allDay: undefined } : {}) })); }} style={{flex:1,minWidth:0,padding:'8px 6px',borderRadius:18,border:on?`2px solid ${k==='task'?TSU_TASK_COLOR:k==='memo'?TSU_MEMO_COLOR:'#6366f1'}`:'2px solid transparent',background:on?'white':'transparent',color:on?'#1e293b':'#64748b',fontWeight:'bold',fontSize:15,cursor:'pointer',boxShadow:on?'0 1px 3px rgba(0,0,0,0.12)':'none',whiteSpace:'nowrap'}}>{l}</button>; })}
               </div>
               <button data-testid="sch-modal-save" onClick={upsert} style={{whiteSpace:'nowrap',background:'#6366f1',border:'none',color:'white',borderRadius:21,padding:'10px 20px',fontWeight:'bold',fontSize:15,cursor:'pointer',flexShrink:0,minHeight:42}}>保存</button>
             </div>
