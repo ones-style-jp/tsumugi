@@ -272,7 +272,7 @@ export default async function handler(req, res) {
             if (d) {
               const ss = d.systemSettings || {};
               const patient = (d.patients || []).find(p => p && String(p.id) === String(inv.patient_id)) || null;
-              context = { store_id: inv.store_id, systemSettings: { cmOffices: ss.cmOffices || [], careManagers: (ss.careManagers || []).map(c => { const { email, _emailTs, ...r } = c || {}; return r; }), facilityInfo: ss.facilityInfo || null }, patient };
+              context = { store_id: inv.store_id, systemSettings: { cmOffices: ss.cmOffices || [], careManagers: (ss.careManagers || []).map(c => { const { email, _emailTs, businessCard, ...r } = c || {}; return r; }), facilityInfo: ss.facilityInfo || null }, patient };
             }
           }
         } catch {}
