@@ -13,7 +13,14 @@ export const PATIENT_TEXT_FL = ['phone','phoneMobile','email','zipCode','address
 
 // ★ 2026-11-28 1128a/trial659: 利用者の「項目ごとに新しい方を残す」項目の一覧(supabase.js の保存のときの付き合わせ PATIENT_FIELDLEVEL と、下の patientTakeNewerCloud で共通)
 export const FAMILY_CONTACT_FL = ['familyName','familyLastName','familyFirstName','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail'];
-export const PATIENT_FIELDLEVEL_KEYS = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','addressBuilding','addressRoom', ...FAMILY_CONTACT_FL, ...PATIENT_TEXT_FL];
+export const PATIENT_FIELDLEVEL_KEYS = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','relatedParties','addressBuilding','addressRoom', ...FAMILY_CONTACT_FL, ...PATIENT_TEXT_FL];
+// ★ 2026-11-29 trial663: 基本利用日(scheduleAmPm)と その変更履歴(scheduleChangeHistory)は 2 つで 1 組。
+//   先の日付の変更を入れると scheduleAmPm は「最後に決まっている曜日」になり、今日の曜日は履歴から読み戻す(getScheduleOnDate)。
+//   片方だけ別の端末の内容になると(曜日は新しいのに履歴が無い など)、変更の日が来る前から新しい曜日で動いてしまう。
+//   → 組の時刻(2 つの項目時刻の大きい方)が新しい側から 2 つとも採る。supabase.js(保存のときの付き合わせ)と下の patientTakeNewerCloud で共通
+export const schedHistTs = (fts) => Math.max(Number(fts && fts.scheduleChangeHistory) || 0, Number(fts && fts.scheduleAmPm) || 0);
+// next と base で値が違う項目だけを取り出す(ポータルから送る内容を「自分が変えた項目だけ」にする。変えていない項目を古い手元の値で送り返さない)
+export const pickChangedKeys = (next, base, keys) => { const o = {}; (keys || []).forEach(k => { const a = (next || {})[k], b = (base || {})[k]; if (String(a ?? '') !== String(b ?? '')) o[k] = a; }); return o; };
 // ★ 2026-11-28 1128a/trial659(テスト店舗の 2 台の確認で見つけた): 取り込みは「手元の利用者の方が新しく保存されている(_savedAt)」と、その方を手元のまま丸ごと残す。
 //   でも保存のときの付き合わせは項目ごと(_fieldTs)なので、ほかの端末が直した認定有効期間などは、クラウドには正しく残るのに、この端末の画面だけ前の内容のままになっていた
 //   (保存のあとは取り直さない決まり trial624 なので、ほかの端末が次に何か保存するまで直らない)。
@@ -24,9 +31,25 @@ export function patientTakeNewerCloud(lp, cp) {
   const lf = (lp._fieldTs && typeof lp._fieldTs === 'object') ? lp._fieldTs : {};
   const cf = (cp._fieldTs && typeof cp._fieldTs === 'object') ? cp._fieldTs : {};
   let out = null, ft = null;
-  const take = (k, v) => { if (!out) { out = { ...lp }; ft = { ...lf }; } if (v === undefined) delete out[k]; else out[k] = v; ft[k] = Number(cf[k]); };
-  PATIENT_FIELDLEVEL_KEYS.forEach(k => { if (k === 'emergencyContacts') return; if ((Number(cf[k]) || 0) > (Number(lf[k]) || 0)) take(k, cp[k]); });
+  const _mk = () => { if (!out) { out = { ...lp }; ft = { ...lf }; } };
+  const take = (k, v) => { _mk(); if (v === undefined) delete out[k]; else out[k] = v; ft[k] = Number(cf[k]); };
+  PATIENT_FIELDLEVEL_KEYS.forEach(k => { if (k === 'emergencyContacts' || k === 'scheduleAmPm') return; if ((Number(cf[k]) || 0) > (Number(lf[k]) || 0)) take(k, cp[k]); });
   ['careLevelHistory', 'costBurdenHistory'].forEach(k => { if ((Number(cf[k]) || 0) > (Number(lf[k]) || 0)) take(k, histDedup(Array.isArray(cp[k]) ? cp[k] : [])); });
+  // ★ 2026-11-29 trial663: 基本利用日と変更履歴は組で(schedHistTs)。クラウドの組が新しければ 2 つともクラウドの値
+  if (schedHistTs(cf) > schedHistTs(lf)) {
+    _mk();
+    ['scheduleAmPm', 'scheduleChangeHistory'].forEach(k => { if (cp[k] === undefined) delete out[k]; else out[k] = cp[k]; const t = Math.max(Number(cf[k]) || 0, Number(lf[k]) || 0); if (t) ft[k] = t; });
+  }
+  // ★ 2026-11-29 trial663: 個人ファイルの中の項目(pf:フェイスシート・担当者会議 など)も、クラウドの方が新しいものはクラウドの値に(保存のときの付き合わせと同じ結果)。
+  //   これまでは、ケアマネがポータルで直したフェイスシートが、利用者を直したばかりの端末の画面には出なかった。アセスメント(assessment)は別の決まりなので触らない
+  { const cpf = (cp.personalFile && typeof cp.personalFile === 'object') ? cp.personalFile : {};
+    Object.keys(cf).forEach(fk => { if (fk.indexOf('pf:') !== 0 || fk === 'pf:assessment') return; if (!((Number(cf[fk]) || 0) > (Number(lf[fk]) || 0))) return;
+      _mk(); const sub = fk.slice(3); const npf = { ...((out.personalFile && typeof out.personalFile === 'object') ? out.personalFile : {}) };
+      if (cpf[sub] === undefined) delete npf[sub]; else npf[sub] = cpf[sub]; out.personalFile = npf; ft[fk] = Number(cf[fk]); }); }
+  // ★ 2026-11-29 trial663: 利用状態(利用中・休止・終了)と休止の履歴も、決めた時刻(statusUpdatedAt)がクラウドの方が新しければクラウドの値に
+  if ((Number(cp.statusUpdatedAt) || 0) > (Number(lp.statusUpdatedAt) || 0)) {
+    _mk(); ['status', 'pauseHistory', 'statusUpdatedAt'].forEach(k => { if (cp[k] === undefined) delete out[k]; else out[k] = cp[k]; });
+  }
   if (!out) return lp;
   out._fieldTs = ft;
   return out;
@@ -133,14 +156,14 @@ export function portalMergePatientFromFamily(cloud, patientId, patientPatch, ext
         });
       }
       // relatedParties (その他関係者) も配列マージ (同名+同事業所は重複防止)
-      let mergedRelated = p.relatedParties || [];
+      let mergedRelated = p.relatedParties || []; let _rpAdded = false;
       if (patientPatch.relatedParties) {
         (patientPatch.relatedParties || []).forEach(c => {
           const dup = mergedRelated.some(ex =>
             (ex.name||'').trim() === (c.name||'').trim() &&
             (ex.office||'').trim() === (c.office||'').trim()
           );
-          if (!dup) mergedRelated = [...mergedRelated, c];
+          if (!dup) { mergedRelated = [...mergedRelated, c]; _rpAdded = true; }
         });
       }
       // ★ 代表家族(familyName 等)の扱い:
@@ -195,7 +218,9 @@ export function portalMergePatientFromFamily(cloud, patientId, patientPatch, ext
       // ★ 担当ケアマネ系(cm*)の更新は項目時刻を刻む(2026-09-03): 刻印なしだと項目別マージ側で
       //   スタッフ端末の古い刻印に負け、ケアマネ本人の更新が巻き戻るため。
       let _cmTs = _pfTs;
-      { const _cmKeys = ['cmName','cmOffice','cmPhone','cmFax'].filter(k => filteredPatch[k] !== undefined);
+      // ★ 2026-11-29 trial663: 値が変わった項目だけ刻む。変わっていないのに刻むと、ご家族の登録のたびに担当ケアマネの時刻が新しくなり、
+      //   前もって入れた「担当ケアマネの変更」がその日に切り替わらなくなる(切り替えは「そのあと手で直していないこと」を時刻で見ている)
+      { const _cmKeys = ['cmName','cmOffice','cmPhone','cmFax'].filter(k => filteredPatch[k] !== undefined && String(filteredPatch[k]) !== String(p[k] ?? ''));
         if (_cmKeys.length) { _cmTs = { ...(p._fieldTs || {}), ...(_cmTs || {}) }; const _tnow = Date.now(); _cmKeys.forEach(k => { _cmTs[k] = _tnow; }); } }
       // ★ 2026-10-29: 基本情報(電話・住所・既往歴など)と介護度も、値が変わった項目だけ時刻を刻む(変わっていない項目は刻まない=事業所で直したばかりの値に勝たない)
       { const _txKeys = [...PATIENT_TEXT_FL, 'careLevel'].filter(k => filteredPatch[k] !== undefined && JSON.stringify(filteredPatch[k]) !== JSON.stringify(p[k]));
@@ -206,6 +231,8 @@ export function portalMergePatientFromFamily(cloud, patientId, patientPatch, ext
       { let _ecCh; try { _ecCh = JSON.stringify(mergedContacts2) !== JSON.stringify(p.emergencyContacts || []); } catch { _ecCh = true; }
         const _famKeys = FAMILY_PRIMARY.filter(k => filteredPatch[k] !== undefined && String(filteredPatch[k]) !== String(p[k] ?? ''));
         if (_ecCh || _famKeys.length) { _cmTs = { ...(p._fieldTs || {}), ...(_cmTs || {}) }; const _tnow = Date.now(); if (_ecCh) _cmTs.emergencyContacts = _tnow; _famKeys.forEach(k => { _cmTs[k] = _tnow; }); } }
+      // ★ 2026-11-29 trial663: 関係者(その他の関係者)が増えたときも項目時刻を刻む(刻まないと、まだ取り込んでいない店舗の端末の保存で消える)
+      if (_rpAdded) { _cmTs = { ...(p._fieldTs || {}), ...(_cmTs || {}) }; _cmTs.relatedParties = Date.now(); }
       return { ...p, ...filteredPatch, emergencyContacts: mergedContacts2, relatedParties: mergedRelated, docUpdates: mergedDocUpdates, personalFile: mergedPersonalFile, ...(_cmTs ? { _fieldTs: _cmTs } : {}) };
     });
     // ★ ケアマネ事業所/担当者マスタ (systemSettings) も、家族(関係者)登録で増えた分を統合 (重複は追加しない)
@@ -272,8 +299,11 @@ export function portalMergeFaceSheetFromCM(cloud, patientId, faceSheet, meta, _n
         const docUpdates = [...log, { id: _duId, at: _now, by: (meta.source === 'family' ? 'family' : 'caremanager'), byName: newFs.updatedBy, items: (Array.isArray(meta.items) && meta.items.length ? meta.items : ['フェイスシート']), ...(_ch.length ? { changes: _ch } : {}), readOffice: false, readCm: true }].slice(-200);
         // ★ F1: フェイスシートの既往歴(kiou)を患者トップにもミラー(計画書/CSV/帳票が参照する source of truth)
         // ★ 2026-10-29: 既往歴が変わったときは項目時刻も刻む(事業所の端末の古い既往歴で戻らないように・PATIENT_TEXT_FL)
-        const _kiou = (newFs.kiou ?? p.kiou ?? ''); const _kiouTs = (String(_kiou) !== String(p.kiou ?? '')) ? { _fieldTs: { ...(p._fieldTs || {}), kiou: Date.now() } } : {};
-        return { ...p, kiou: _kiou, ..._kiouTs, docUpdates, personalFile: { ...pf, faceSheet: newFs, faceSheetHistory: hist } };
+        // ★ 2026-11-29 trial663: フェイスシートと その履歴にも項目時刻を刻む(pf:faceSheet / pf:faceSheetHistory)。
+        //   刻んでいなかったので、ケアマネが直す前から開いていた店舗の端末が何か保存すると、端末側の前のフェイスシートに戻ることがあった
+        const _kiou = (newFs.kiou ?? p.kiou ?? ''); const _tsNow = Date.now();
+        const _fsTs = { ...(p._fieldTs || {}), 'pf:faceSheet': _tsNow, 'pf:faceSheetHistory': _tsNow, ...((String(_kiou) !== String(p.kiou ?? '')) ? { kiou: _tsNow } : {}) };
+        return { ...p, kiou: _kiou, _fieldTs: _fsTs, docUpdates, personalFile: { ...pf, faceSheet: newFs, faceSheetHistory: hist } };
       });
       if (!matched || already) return null;
       return { ...currentData, patients };

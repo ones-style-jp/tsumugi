@@ -78,11 +78,12 @@ const val = (page, tid) => page.locator(`[data-testid="${tid}"]:visible`).first(
 { const { page, ids, ctx } = await boot(PC, { v: 'master', p: 0 });
   await page.locator('button:visible', { hasText: '個人ファイルで編集' }).first().click(); await page.waitForTimeout(1200);
   const sec = page.locator('div.mt-3', { hasText: '保険証の内容（選んで' }).last();
-  ok('B1 個人ファイルの介護度は選ぶ欄', await sec.locator('[data-testid="ins-care-level"]').count() === 1);
-  let v = await val(page, 'ins-care-level'); ok('B2 今の介護度(要介護1)が出ている', v.v === '要介護1' && v.t === '要介護1', v);
-  await openPick(page, 'ins-care-level'); const i = await popInfo(page, 'ins-care-level');
-  ok('B3 候補 9 個(未選択・事業対象者・要支援1〜要介護5)が全部いちどに見える', !!i && i.n === 9 && i.noScroll && i.allVisible && i.inView && i.sel[0] === '要介護1', i);
-  await page.locator('[data-testid="ins-care-level-opt"][data-value="要介護3"]').click(); await page.waitForTimeout(300);
+  // ★ trial662: 介護度はます目にしない(前の一覧のまま・ユーザー「介護1、介護2…がます目だと逆に見づらい」)
+  const csel = sec.locator('select').first();
+  ok('B1 個人ファイルの介護度は前の一覧(ます目ではない)', await sec.locator('[data-testid="ins-care-level"]').count() === 0 && await csel.count() === 1);
+  ok('B2 今の介護度(要介護1)が出ている', await csel.inputValue() === '要介護1');
+  ok('B3 候補 9 個(未選択・事業対象者・要支援1〜要介護5)', await csel.locator('option').count() === 9, await csel.locator('option').count());
+  await csel.selectOption('要介護3'); await page.waitForTimeout(300);
   await sec.locator('button', { hasText: /^保存$/ }).first().click(); await page.waitForTimeout(1200);
   const p = await pat(page, ids[0]); ok('B4 要介護3 を選んで保存すると利用者に入る', p.careLevel === '要介護3', p.careLevel);
   await ctx.close(); }
