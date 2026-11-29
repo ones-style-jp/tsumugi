@@ -406,7 +406,9 @@ export function portalSliceState(cloud, pids) {
   const ss = cloud.systemSettings || {};
   const settings = {};
   PORTAL_SETTINGS_KEYS.forEach(k => { if (ss[k] !== undefined) settings[k] = ss[k]; });
-  if (Array.isArray(settings.careManagers)) settings.careManagers = settings.careManagers.map(c => { const { _emailTs, ...r } = c || {}; return r; });
+  // ★ 2026-11-30 1130b/trial665: 担当者の名簿は「事業所と担当者を選ぶ」ためだけに使う。名刺の写真(businessCard・店舗データの中に写真そのものが入っている)と
+  //   メールは画面で使っていないのに、店舗の担当者 全員ぶんをご家族・ケアマネの端末へ毎回送っていた(扇橋店で約 600 KB)。渡さない。
+  if (Array.isArray(settings.careManagers)) settings.careManagers = settings.careManagers.map(c => { const { _emailTs, email, businessCard, ...r } = c || {}; return r; });
   return {
     patients: (cloud.patients || []).filter(p => p && allow.has(String(p.id))),
     systemSettings: settings,

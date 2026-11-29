@@ -8,7 +8,7 @@ const cloud = () => ({
     { id: 2, name: '見本 次郎', docUpdates: [] },
     { id: 3, name: '見本 三郎' },
   ],
-  systemSettings: { facilityInfo: { name: 'テスト店' }, cmOffices: [{ name: 'A事業所' }], careManagers: [{ office: 'A事業所', name: '担当 甲', email: 'x@example.com', _emailTs: 1 }], policies: { family: { version: '2' } }, adminAuth: { hash: 'SECRET' }, members: [{ name: '職員' }] },
+  systemSettings: { facilityInfo: { name: 'テスト店' }, cmOffices: [{ name: 'A事業所' }], careManagers: [{ office: 'A事業所', name: '担当 甲', kana: 'タントウ コウ', phone: '03-0000-0000', email: 'x@example.com', _emailTs: 1, businessCard: [{ id: 1, data: 'data:image/jpeg;base64,AAAA', name: 'card.jpg' }] }], policies: { family: { version: '2' } }, adminAuth: { hash: 'SECRET' }, members: [{ name: '職員' }] },
   familyAnnouncements: [{ id: 'a1', text: '全体' }],
   familyPersonalAnnouncements: [{ id: 'p1', patientId: 1, text: '1だけ' }, { id: 'p2', patientId: 2, text: '2だけ' }],
   familyPhotos: [{ id: 'f1', patientId: 2 }, { id: 'f2', patientId: 3 }],
@@ -26,6 +26,10 @@ describe('portalSliceState: その利用者の分だけ', () => {
     expect(Object.keys(s.systemSettings).sort()).toEqual(PORTAL_SETTINGS_KEYS.filter(k => k !== 'x').sort());
     expect(s.systemSettings.adminAuth).toBeUndefined(); expect(s.systemSettings.members).toBeUndefined();
     expect(s.systemSettings.careManagers[0]._emailTs).toBeUndefined();
+    // ★ 1130b/trial665: 名刺の写真とメールは渡さない。選ぶのに使う 事業所・名前・ふりがな・電話は残す
+    expect(s.systemSettings.careManagers[0].businessCard).toBeUndefined(); expect(s.systemSettings.careManagers[0].email).toBeUndefined();
+    expect(JSON.stringify(s)).not.toContain('data:image');
+    expect(s.systemSettings.careManagers[0]).toEqual({ office: 'A事業所', name: '担当 甲', kana: 'タントウ コウ', phone: '03-0000-0000' });
     expect(s.ticketRecords).toBeUndefined();
   });
   it('複数の利用者(切替先)をまとめて', () => {
@@ -248,5 +252,30 @@ describe('trial663 ポータルの保存の項目時刻', () => {
     expect(ft['pf:faceSheet']).toBeGreaterThan(0); expect(ft['pf:faceSheetHistory']).toBe(ft['pf:faceSheet']); expect(ft.kiou).toBe(3); expect(ft.phone).toBe(4);
     const n2 = portalMergeFaceSheetFromCM(c, '1', { kiou: '糖尿病' }, {}, '2026-11-29T00:00:00Z', 'du_664');
     expect(n2.patients[0]._fieldTs.kiou).toBeGreaterThan(3);
+  });
+});
+
+// ★ 2026-11-30 1130b/trial665: ポータルへ渡す担当者の名簿から名刺の写真とメールを外した。
+//   ポータルは「メールなし・名刺なし」の名簿を持つことになるが、登録のときの書き込みは サーバーが自分の店舗データに足すだけなので、
+//   店舗に入っている名刺とメールは変わらない(端末の名簿で置き換えない)ことを確かめる。
+describe('ポータルの名簿に名刺とメールが無くても、店舗の名刺とメールは変わらない', () => {
+  it('すでにメールのある担当者: 登録で送られたメールで上書きしない・名刺は残る', () => {
+    const sliced = portalSliceState(cloud(), ['1']).systemSettings.careManagers; // ポータルが持つ名簿(メール・名刺なし)
+    const fromPortal = sliced.map(c => ({ ...c, email: 'other@example.com', _emailTs: 99 }));
+    const n = portalMergePatientFromFamily(cloud(), '1', {}, { careManagers: fromPortal, cmOffices: [{ name: 'A事業所' }] });
+    const cm = n.systemSettings.careManagers;
+    expect(cm.length).toBe(1);
+    expect(cm[0].email).toBe('x@example.com');
+    expect(cm[0].businessCard.length).toBe(1); expect(cm[0].businessCard[0].data).toContain('data:image');
+  });
+  it('メールが空の担当者: 登録のメールが入る・名刺は残る。新しい担当者は足される', () => {
+    const c0 = cloud(); c0.systemSettings.careManagers[0].email = ''; delete c0.systemSettings.careManagers[0]._emailTs;
+    const sliced = portalSliceState(c0, ['1']).systemSettings.careManagers;
+    const fromPortal = [...sliced.map(c => ({ ...c, email: 'kou@example.com', _emailTs: 99 })), { office: 'A事業所', name: '担当 乙', email: 'otsu@example.com', _emailTs: 99 }];
+    const n = portalMergePatientFromFamily(c0, '1', {}, { careManagers: fromPortal });
+    const cm = n.systemSettings.careManagers;
+    expect(cm.map(c => c.name)).toEqual(['担当 甲', '担当 乙']);
+    expect(cm[0].email).toBe('kou@example.com'); expect(cm[0].businessCard.length).toBe(1);
+    expect(cm[1].email).toBe('otsu@example.com');
   });
 });
