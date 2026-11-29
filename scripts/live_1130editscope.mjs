@@ -33,7 +33,7 @@ const open = async (tag, view) => {
   console.log(tag, 'screen:', (await page.locator('body').innerText()).slice(0, 60).replace(/\n/g, ' / '));
   return { ctx, page }; };
 
-const TAG = new Date().toTimeString().slice(0, 8).replace(/:/g, ''); const MARK = `検査用 ${TAG}`;
+const TAG = new Date().toTimeString().slice(0, 8).replace(/:/g, ''); const CLEAN = !!process.env.CLEAN_ONLY; const MARK = CLEAN ? '検査用 ' : `検査用 ${TAG}`; // CLEAN_ONLY=1 = 前の回の残りを片付けるだけ
 const jst = () => new Date(Date.now() + 9 * 3600 * 1000); const iso = (d) => d.toISOString().slice(0, 10);
 const TODAY = iso(jst()); const PLUS1 = iso(new Date(jst().getTime() + 86400000)); const PLUS2 = iso(new Date(jst().getTime() + 2 * 86400000));
 const slog = (page, n = 40) => page.evaluate((n) => { try { return JSON.parse(localStorage.getItem('tsumugiSyncLog') || '[]').slice(-n).map(x => `${x.t} ${x.ev}`); } catch { return []; } }, n);
@@ -47,6 +47,7 @@ const by = (L, re) => L.find(x => re.test(x.t));
 let ok = false; let A = null, B = null, C = null;
 try {
   A = await open('A', 'dashboard');
+  if (CLEAN) throw new Error('clean only');
   // ① A: 3 日続く申し送り
   await A.page.getByTestId('home-memo-add').click(); await A.page.waitForTimeout(500);
   await A.page.getByTestId('memo-text').fill(`${MARK} 連続`); await A.page.getByTestId('memo-end').fill(PLUS2); await A.page.getByTestId('memo-save').click();
@@ -109,9 +110,9 @@ try { if (A) { await A.page.reload({ waitUntil: 'networkidle' }); await A.page.w
   for (let i = 0; i < 8; i++) { const L = await memos(A.page); if (!L.length) break; const m = L[0]; const bt = A.page.getByTestId(`memo-rdel-${m.id}`); if (!(await bt.count())) { await A.page.getByTestId('home-memos-upcoming').click().catch(() => {}); await A.page.waitForTimeout(500); } if (await bt.count()) { await bt.first().click(); await A.page.waitForTimeout(600); const all = A.page.getByTestId('del-scope-all'); if (await all.count()) { await all.first().click(); } await A.page.waitForTimeout(5000); } else break; }
   await A.page.waitForTimeout(4000); } } catch (e) { console.log('CLEANUP(memo) ERR', String(e && e.message || e).slice(0, 200)); }
 try { if (!C) C = await open('C2', 'schedule'); else { await C.page.reload({ waitUntil: 'networkidle' }); await C.page.waitForTimeout(6000); }
-  for (let i = 0; i < 6; i++) { const L = await evts(C.page); if (!L.length) break; const chip = C.page.locator(`[title^="${MARK}"]`).first(); if (!(await chip.count())) break; await chip.click(); await C.page.waitForTimeout(500); await C.page.locator('button:visible', { hasText: /^削除$/ }).last().click(); await C.page.waitForTimeout(600); const all = C.page.getByTestId('del-scope-all'); if (await all.count()) { await all.first().click(); } await C.page.waitForTimeout(5000); }
+  for (let i = 0; i < 6; i++) { const L = await evts(C.page); if (!L.length) break; let chip = C.page.locator(`[title^="${MARK}"]`).first(); if (!(await chip.count())) { await C.page.getByTestId('sch-next-month').click().catch(() => {}); await C.page.waitForTimeout(800); chip = C.page.locator(`[title^="${MARK}"]`).first(); } if (!(await chip.count())) break; await chip.click(); await C.page.waitForTimeout(500); await C.page.locator('button:visible', { hasText: /^削除$/ }).last().click(); await C.page.waitForTimeout(600); const all = C.page.getByTestId('del-scope-all'); if (await all.count()) { await all.first().click(); } await C.page.waitForTimeout(5000); }
   await C.page.waitForTimeout(6000); const F = await fresh('F4'); r.cleanup = F.length === 0; console.log('⑥ cleanup left', F.length, show(F)); } catch (e) { console.log('CLEANUP(event) ERR', String(e && e.message || e).slice(0, 200)); }
 console.log(JSON.stringify(r, null, 1));
 const bad = Object.entries(r).filter(([, v]) => v !== true).map(([k]) => k);
-console.log(ok && !bad.length ? 'ALL OK' : 'NG: ' + bad.join(', '));
+console.log(CLEAN ? (r.cleanup ? 'CLEAN OK' : 'CLEAN NG') : (ok && !bad.length ? 'ALL OK' : 'NG: ' + bad.join(', ')));
 await b.close();
