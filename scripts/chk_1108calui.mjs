@@ -21,7 +21,7 @@ const mk = async (phone) => { const ctx = await b.newContext(phone ? { viewport:
 const evs = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).scheduleEvents || []));
 // ---- PC ----
 const page = await mk(false);
-await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click(); await page.waitForTimeout(400);
+await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click(); await page.waitForTimeout(400);
 const has = async (id) => (await page.getByTestId(id).count()) === 1;
 r.parts = (await has('sch-modal-close')) && (await has('sch-kind-event')) && (await has('sch-kind-task')) && (await has('sch-modal-save')) && (await has('sch-start-date')) && (await has('sch-start-time')) && (await has('sch-end-date')) && (await has('sch-end-time')) && (await has('sch-allday')) && (await has('sch-repeat'));
 r.alldayOff = (await page.getByTestId('sch-allday').getAttribute('aria-checked')) === 'false';
@@ -34,7 +34,7 @@ await page.getByTestId('sch-modal-save').click(); await page.waitForTimeout(700)
 let e1 = (await evs(page)).find(e => e.title === '入力画面の見本');
 r.savedTimes = !!e1 && e1.date === today && e1.start === '10:00' && e1.end === '11:00' && !e1.endDate && e1._allDay === undefined;
 // ③ 終日
-await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click(); await page.waitForTimeout(300);
+await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click(); await page.waitForTimeout(300);
 await page.locator('input[placeholder^="タイトル"]').fill('終日の見本'); await page.getByTestId('sch-start-date').fill(today);
 await page.getByTestId('sch-allday').click(); await page.waitForTimeout(150);
 r.alldayHidesTime = (await page.getByTestId('sch-start-time').count()) === 0 && (await page.getByTestId('sch-end-time').count()) === 0 && (await page.getByTestId('sch-allday').getAttribute('aria-checked')) === 'true';
@@ -56,7 +56,7 @@ r.closed = (await page.getByTestId('sch-modal').count()) === 0;
 await page.context().close();
 // ---- スマホ ----
 const ph = await mk(true);
-await ph.locator('button:visible', { hasText: /^予定を追加$/ }).first().click().catch(async () => { await ph.getByTestId('sch-task-add').click(); }); await ph.waitForTimeout(500);
+await ph.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click().catch(async () => { await ph.getByTestId('sch-task-add').click(); }); await ph.waitForTimeout(500);
 const box = await ph.getByTestId('sch-modal').boundingBox();
 r.phoneSheet = !!box && Math.abs((box.y + box.height) - 932) < 3 && box.width >= 428;
 r.phoneTapSize = await ph.getByTestId('sch-modal-save').evaluate(el => el.getBoundingClientRect().height >= 40);

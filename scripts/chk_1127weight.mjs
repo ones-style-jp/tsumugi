@@ -38,7 +38,7 @@ ok('A5 読み込み直しのあいだ「新しい版を読み込んでいます�
 ok('A6 印(tsumugiUpdateSplash)は 1 回で消える', sp.flag === null);
 ok('A7 プログラムの受信は実際に待たせた', delayed >= 1, delayed);
 await page.waitForFunction(() => !document.querySelector('[data-tsu-splash="1"]'), null, { timeout: 20000 }); await page.waitForTimeout(1500);
-ok('A8 立ち上がったら案内の画面は消え、見ていた画面(カレンダー)へ戻る', await page.locator('button:visible', { hasText: /^予定を追加$/ }).count() > 0);
+ok('A8 立ち上がったら案内の画面は消え、見ていた画面(カレンダー)へ戻る', await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).count() > 0);
 { const r = await page.evaluate(() => JSON.parse(localStorage.getItem('tsumugiPerfSum') || 'null'));
   ok('A9 読み込み直しの受信時間が記録に入る(js が 2 秒以上)', r && r.boot && r.boot.js >= 2000 && r.boots >= 2, r && { boot: r.boot, boots: r.boots }); }
 // ふつうの読み込み直し(印なし)では案内の画面を出さない

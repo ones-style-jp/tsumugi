@@ -12652,7 +12652,7 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
   const DOWJ = ['日','月','火','水','木','金','土'];
   const evs = Array.isArray(appData && appData.scheduleEvents) ? appData.scheduleEvents : [];
   const pname = (pid) => { const p = (pid !== '' && pid != null) ? ((appData.patients || []).find(x => x.id === pid)) : null; return p ? `${p.name} 様` : ''; };
-  const evOn = (iso) => evs.filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && (e.date === iso || (tsuEvMulti(e) && e.date < iso && iso <= String(e.endDate))) && !tsuSkipOn(e, iso)).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
+  const evOn = (iso) => evs.filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && tsuOccursOn(e, iso, appData)).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
   const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const sd = new Date(`${sel}T00:00:00`);
   const dayEv = evOn(sel);
@@ -13835,7 +13835,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
   const dow = ['日','月','火','水','木','金','土'][now.getDay()];
-  const todayEvents = (appData.scheduleEvents||[]).filter(e=>(e.date===todayStr || (tsuEvMulti(e) && e.date < todayStr && todayStr <= String(e.endDate))) && !tsuIsMemo(e) && !tsuIsTask(e) && !tsuSkipOn(e, todayStr)).sort((a,b)=>String(a.start||'99').localeCompare(String(b.start||'99')));
+  const todayEvents = tsuEventsOn(appData, todayStr); // ★ 2026-11-30 1130a: 繰り返しの予定(毎週など)も今日に当たれば出す(カレンダーと同じ数え方)
   // お知らせ (事業所が投稿したお知らせ) 直近
   const patName = (pid) => (appData.patients||[]).find(p=>p.id===pid)?.name || '';
   // ★ 2026-10-04(ユーザー指示「ここのお知らせもグループ化して」): モニタリングの自動お知らせ(monann_)は月ごとに1行にまとめる(詳細に配信先一覧)
@@ -13957,11 +13957,17 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           const add = (due, t) => { const c = ht[_typeOf(t.key)] || {}; if (c.on === false) return; const tier = tierOf(due); if (c.todayOnly && tier !== 'today') return; if (due > monthEnd && due > weekEnd) return; tasks[tier].push({ ...t, _due: due }); }; // ★ 2026-10-26: 期限順に並べる
           const _evOn = (ht.events || {}).on !== false;
           // ★ 2026-10-26(ユーザー質問「カレンダーの契約・担会などは今週/今月の業務に出るのか」): 今日より後の予定を「今週」「今月」に出す(今日の分は本日の一覧)
-          if (_evOn) { try { const _evs = (appData.scheduleEvents||[]).filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && String(e.date) > todayIso).map(e => ({ e, d: new Date(String(e.date) + 'T00:00:00') })).filter(x => !isNaN(x.d) && x.d <= monthEnd).sort((a, b) => String(a.e.date).localeCompare(String(b.e.date)) || String(a.e.start||'99').localeCompare(String(b.e.start||'99')));
+          // ★ 2026-11-30 1130a: ①月末の週は「今日から 7 日間」が次の月に入る。これまでは今月の末日で切っていて、次の月の初めの予定が「1週間以内」に出なかった → 7 日後と月末の遅い方まで
+          //   ②繰り返しの予定(毎週・毎月など)は、あす以降でいちばん近い回を 1 行だけ出す(毎日の予定は今日の一覧に毎日出るのでここには出さない=タスクと同じ決まり)
+          if (_evOn) { try { const _evEnd = weekEnd > monthEnd ? weekEnd : monthEnd; const _evEndIso = `${_evEnd.getFullYear()}-${String(_evEnd.getMonth()+1).padStart(2,'0')}-${String(_evEnd.getDate()).padStart(2,'0')}`;
+            const _evs = []; (appData.scheduleEvents||[]).forEach(e => { if (!e || !e.date || tsuIsMemo(e) || tsuIsTask(e)) return; const _d0 = String(e.date);
+              if (!e.repeat || e.repeat === 'none' || e.repeat === 'daily' || _d0 > todayIso) { if (_d0 > todayIso && _d0 <= _evEndIso && !tsuSkipOn(e, _d0)) _evs.push({ e, iso: _d0 }); return; }
+              let _i = tsuIsoAdd(todayIso, 1), _g = 0; while (_i <= _evEndIso && _g++ < 62) { if (tsuOccursOn(e, _i, appData)) { _evs.push({ e, iso: _i }); break; } _i = tsuIsoAdd(_i, 1); } });
+            _evs.forEach(x => { x.d = new Date(x.iso + 'T00:00:00'); }); const _evsOk = _evs.filter(x => !isNaN(x.d)).sort((a, b) => a.iso.localeCompare(b.iso) || String(a.e.start||'99').localeCompare(String(b.e.start||'99')));
             const _pn = (e) => { const p = e.patientId ? (appData.patients||[]).find(x => x.id === e.patientId) : null; return p ? ` ${p.name}様` : ''; };
             const _fmtE = (x) => `${x.d.getMonth()+1}/${x.d.getDate()} ${x.e.title || '予定'}${_pn(x.e)}`;
             // ★ 2026-10-26(ユーザー「何件ではなく1つずつ」): 予定ごとに1行(日付・題名・利用者名・時間)。押すとカレンダー
-            _evs.forEach(x => { const e = x.e; const pt = e.patientId ? (appData.patients||[]).find(p => p.id === e.patientId) : null;
+            _evsOk.forEach(x => { const e = x.e; const pt = e.patientId ? (appData.patients||[]).find(p => p.id === e.patientId) : null;
               add(x.d, { key: `events_${e.id}`, label: `${_fmtE(x)}${e.start ? `　${e.start}` : ''}`, view: 'schedule', color: e.color || '#6366f1',
                 onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
           // ★ 2026-10-30: カレンダーのタスク(kind:'task')。済んでいない回を期日で 本日(期限切れを含む)/今週/今月 に。左の四角で済みにする
@@ -14024,12 +14030,12 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
               <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',marginBottom:6,paddingBottom:4,borderBottom:'2px solid #e2e8f0'}}>{/* ★ trial567: 色を減らす */}
                 <span style={{fontSize: big ? 15 : 13,fontWeight:'bold',color: '#2f7a3d'}}>{title}</span>
                 <span style={{fontSize:11,color:'#94a3b8'}}>{tier === 'today' ? '期限が今日まで' : tier === 'week' ? `今日から7日間（〜${weekEnd.getMonth()+1}/${weekEnd.getDate()}）` : `〜${monthEnd.getMonth()+1}/${monthEnd.getDate()}`}</span>
-                {tier === 'today' && <span style={{marginLeft:'auto',display:'flex',gap:4}}>{todayEvents.some(e => !isRead(e.id)) && <button type="button" onClick={()=>{ todayEvents.forEach(e => { if (!isRead(e.id)) markRead(e.id); }); }} style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:8,padding:'2px 8px',cursor:'pointer',whiteSpace:'nowrap'}}>全て既読</button>}</span>}{/* ★ 2026-10-27(ユーザー): 「カレンダー →」は不要 */}
+                {tier === 'today' && <span style={{marginLeft:'auto',display:'flex',gap:4}}>{todayEvents.some(e => !isRead(tsuEvReadId(e))) && <button type="button" onClick={()=>{ todayEvents.forEach(e => { if (!isRead(tsuEvReadId(e))) markRead(tsuEvReadId(e)); }); }} style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:8,padding:'2px 8px',cursor:'pointer',whiteSpace:'nowrap'}}>全て既読</button>}</span>}{/* ★ 2026-10-27(ユーザー): 「カレンダー →」は不要 */}
               </div>
               {tier === 'today' && _evOn && todayEvents.length > 0 && (
                 <div data-testid="home-today-events" style={{display:'flex',flexDirection:'column',gap:4,marginBottom:6}}>
-                  {todayEvents.map(e => { const pt = e.patientId ? (appData.patients||[]).find(x=>x.id===e.patientId) : null; const _r = isRead(e.id); return (
-                    <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:e.id,badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule'})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
+                  {todayEvents.map(e => { const pt = e.patientId ? (appData.patients||[]).find(x=>x.id===e.patientId) : null; const _r = isRead(tsuEvReadId(e)); return (
+                    <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:tsuEvReadId(e),badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule'})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
                       style={{textAlign:'left',cursor:'pointer',width:'100%',display:'flex',alignItems:'baseline',gap:8,background:_r?'#f8fafc':'white',border:'1px solid #e2e8f0',borderLeft:`4px solid ${e.color||'#6366f1'}`,borderRadius:8,padding:'6px 12px'}}>
                       <span style={{fontSize:13,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}</span>
                       <span style={{fontSize:14,fontWeight:'bold',color:_r?'#64748b':'#1e293b',flex:1,minWidth:0}}>{e.title}{pt && <span style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:4,padding:'0 5px',marginLeft:6}}>{pt.name} 様</span>}</span>
@@ -14460,6 +14466,11 @@ const tsuOccursOn = (e, dstr, appData) => {
   }
   return false;
 };
+// ★ 2026-11-30 1130a: その日に当たる予定(タスク・申し送りを除く)。ホームの「本日の業務」・サイドバーの新着の数・スマホの「今日の予定」は
+//   元の日付と同じ日(と何日か続く予定)しか見ておらず、繰り返しの予定(毎週など)がその日に出ていなかった → カレンダーと同じ数え方(tsuOccursOn)にそろえる。
+//   繰り返しの回は、既読を回ごとに持つ(tsuEvReadId = 予定の id@日付。元の日の回と何日か続く予定はこれまでどおり id)
+const tsuEventsOn = (appData, iso) => ((appData && appData.scheduleEvents) || []).filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && tsuOccursOn(e, iso, appData)).map(e => (e.date === iso || tsuEvMulti(e)) ? e : { ...e, _occIso: iso }).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
+const tsuEvReadId = (e) => (e && e._occIso) ? `${e.id}@${e._occIso}` : (e && e.id);
 const tsuTaskDoneOn = (t, iso) => { const d = t && t.done && t.done[iso]; return !!d && !d.off; };
 const tsuTaskToggle = (appData, onSave, t, iso, on) => {
   const list = Array.isArray(appData.scheduleEvents) ? appData.scheduleEvents : []; const cur = list.find(e => e.id === t.id); if (!cur) return;
@@ -14796,9 +14807,14 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const delEvent = (e) => { const id = e._occ ? e._baseId : e.id; const base = events.find(x=>x.id===id) || e; const iso = e.date; if (iso && tsuEvHasDays(base) && occursOn(base, iso)) { setDelAsk({ id, iso }); return; } del(id); };
   const moveEvent = (e, toDstr) => { if(!e||!toDstr) return; const id=e._occ?e._baseId:e.id; const base=events.find(x=>x.id===id); if(!base||base.date===toDstr) return; save(events.map(x=>x.id===id?{...base,date:toDstr,...(tsuEvMulti(base)?{endDate:tsuAddDaysIso(base.endDate, tsuDaysBetweenIso(base.date, toDstr))}:{}),_savedAt:syncNow()}:x), '✓ 予定を移動しました'); }; // ★ 2026-11-07 trial529: 何日か続く予定は終わりの日も同じだけずらす
   // 誕生日・認定有効期間終了(介護保険/認定が切れる) を日付ごとに判定
-  const activePatients = (appData.patients||[]).filter(p=>p.status!=='退所' && (p.name||'').trim());
-  const birthdaysOn = (dstr) => { const md=dstr.slice(5); return activePatients.filter(p=>{ const b=p.birthDate; return b && b.length>=10 && b.slice(5)===md; }).map(p=>({name:p.name, age: (()=>{ const [y,m,d]=dstr.split('-').map(Number); const [by]=String(p.birthDate).split('-').map(Number); let a=y-by; const bm=Number(String(p.birthDate).slice(5,7)); return a; })(), birthDate:p.birthDate})); };
-  const expiriesOn = (dstr) => { const out=[]; activePatients.forEach(p=>{ if(p.careLevelTo && p.careLevelTo===dstr) out.push({name:p.name, kind:'認定有効期間の終了', careLevel:p.careLevel}); }); return out; };
+  // ★ 2026-11-30 1130a(ユーザー「退所された方は表示しなくていい」): 状態が「退所」の方だけを外していたので、利用終了日を過ぎたのに状態が利用中・休止のままの方と
+  //   状態が「利用終了」の方が、誕生日と要注意(認定有効期間の終了)に出ていた。状態が退所・終了の方と、その日より前に利用終了日がある方は出さない
+  //   (利用終了日がまだ先の方は、終了日の当日までは出す=isPatientActiveOnDate と同じ数え方)
+  const activePatients = (appData.patients||[]).filter(p=>!/退所|終了/.test(String(p.status||'')) && (p.name||'').trim());
+  const _calEndIso = (p) => { const v = p && p.endDate; if (!v) return ''; const sv = String(v); return /^\d{4}-\d{2}-\d{2}/.test(sv) ? sv.slice(0, 10) : (dateIsoAny(sv) || ''); };
+  const _calPtOn = (p, dstr) => { const ed = _calEndIso(p); return !ed || ed >= dstr; };
+  const birthdaysOn = (dstr) => { const md=dstr.slice(5); return activePatients.filter(p=>{ const b=p.birthDate; return b && b.length>=10 && b.slice(5)===md && _calPtOn(p, dstr); }).map(p=>({name:p.name, age: (()=>{ const [y,m,d]=dstr.split('-').map(Number); const [by]=String(p.birthDate).split('-').map(Number); let a=y-by; const bm=Number(String(p.birthDate).slice(5,7)); return a; })(), birthDate:p.birthDate})); };
+  const expiriesOn = (dstr) => { const out=[]; activePatients.forEach(p=>{ if(p.careLevelTo && p.careLevelTo===dstr && _calPtOn(p, dstr)) out.push({name:p.name, kind:'認定有効期間の終了', careLevel:p.careLevel}); }); return out; };
   const isHolidayDate = (dstr) => (appData.holidays||[]).some(h => (h.date||h) === dstr);
   const holidayName = (dstr) => { const h=(appData.holidays||[]).find(x=>(x.date||x)===dstr); if (!h) return ''; const _l = holidayAmpmLabel(h.ampm); return h.name ? `${h.name}${_l ? `（${_l}）` : ''}` : (_l ? `休業（${_l}）` : ''); }; // ★ 2026-10-28 半日休業は（午前のみ）を添える
   const isClosedDate = (dstr) => { const [y,m,d]=dstr.split('-').map(Number); return (appData.systemSettings?.facilityInfo?.closedDays||[0]).includes(new Date(y,m-1,d).getDay()); };
@@ -14856,7 +14872,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         <div className="tsu-sch-btns" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
           <button onClick={()=>setLabelEditorOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>ラベル編集</button>
           <button onClick={()=>setRepeatMgrOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>繰り返し設定</button>
-          <button onClick={()=>openNew(selDay)} style={{background:'white',color:'#6d28d9',border:'none',borderRadius:10,padding:'8px 16px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>予定を追加</button>
+          <button data-testid="sch-add" title="予定・タスク・申し送りを追加" aria-label="予定・タスク・申し送りを追加" onClick={()=>openNew(selDay)} style={{background:'white',color:'#6d28d9',border:'none',borderRadius:10,padding:'8px 16px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>＋ 追加</button>{/* ★ 2026-11-30 trial664(ユーザー「予定を追加だと、タスクや申し送りは入れられないと思うかもしれない」): 「予定を追加」→「＋ 追加」 */}
         </div>
       </div></TsuPhonePin>
       <div style={{flex:1,overflow:'auto',padding:_schPhone?0:16}}>{/* ★ 2026-10-20(ユーザー要望): スマホは画面いっぱいに(外側の余白なし) */}
@@ -25046,7 +25062,9 @@ export default function App() {
   //   お知らせが50件を超えると一覧から溢れた古い未読が「読む手段がないのに数え続けられる」ズレが起きていた。
   const _homeUnreadCount = React.useMemo(() => {
     const d = new Date(); const _ymd = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-    const schedUnread = (appData.scheduleEvents||[]).filter(e=>e.date===_ymd && !isNoticeRead(e.id)).length;
+    // ★ 2026-11-30 1130a: 今日の日付のタスク・申し送り・「この日だけ消す」で消した予定も数えていて、ホームに既読にする場所が無いので数字が消えなかった。
+    //   ホームの「本日の業務」に出る予定と同じものだけ数える(繰り返しの回も。各種設定でホームの予定を出さない店舗では数えない)
+    const schedUnread = (((appData.systemSettings||{}).homeTasks||{}).events||{}).on === false ? 0 : tsuEventsOn(appData, _ymd).filter(e => !isNoticeRead(tsuEvReadId(e))).length;
     const famUnread = (appData.patients||[]).flatMap(p => (Array.isArray(p.docUpdates)?p.docUpdates:[])).filter(u => (u.by==='family'||u.by==='caremanager') && !u.readOffice && !isNoticeRead(u.id)).length;
     const nowT = Date.now();
     const _hq = (visibleNotices||[]).filter(n=>!(n.ends_at && new Date(n.ends_at).getTime()<nowT)).map(n=>({ id:n.id, date:(n.created_at?String(n.created_at).slice(0,10):'') }));

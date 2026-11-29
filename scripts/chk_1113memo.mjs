@@ -14,7 +14,7 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
 const evs = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).scheduleEvents || []));
 // ① 予定を追加 → 切り替えに「申し送り」
-await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click(); await page.waitForTimeout(400);
+await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click(); await page.waitForTimeout(400);
 ok((await page.getByTestId('sch-kind-event').count()) === 1 && (await page.getByTestId('sch-kind-task').count()) === 1 && (await page.getByTestId('sch-kind-memo').count()) === 1, '入力画面の切り替えは 予定／タスク／申し送り(trial574)');
 await page.getByTestId('sch-kind-memo').click(); await page.waitForTimeout(400);
 ok((await page.getByTestId('sch-modal').count()) === 0 && (await page.getByTestId('memo-editor').count()) === 1, '申し送りを選ぶと申し送りの入力画面に切り替わる');

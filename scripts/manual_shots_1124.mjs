@@ -42,7 +42,7 @@ const boot = async (ctx) => { const page = await ctx.newPage(); page.on('dialog'
   await page.getByTestId('memo-rdel-man_memo_3d').click().catch(() => {}); await page.waitForTimeout(500);
   if (await page.getByTestId('del-scope').count()) await shot('nov_del_scope'); await page.getByTestId('del-scope-cancel').click().catch(() => {});
   await go('transport'); await shot('nov_transport');
-  await go('schedule'); await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click().catch(() => {}); await page.waitForTimeout(500);
+  await go('schedule'); await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click().catch(() => {}); await page.waitForTimeout(500);
   if (await page.getByTestId('sch-modal').count()) await shot('nov_sch_form');
   await go('life_submit'); await shot('nov_life_sel');
   await go('settings'); await page.getByTestId('settings-vtab-login').click().catch(() => {}); await page.waitForTimeout(700);

@@ -36,7 +36,7 @@ const opt = (page, id, v) => page.locator(`[data-testid="${id}-opt"][data-value=
 
 // ===== A カレンダーの予定(PC) =====
 { const { page, ids, ctx } = await boot(PC, 'schedule', null);
-  await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click(); await page.waitForTimeout(400);
+  await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click(); await page.waitForTimeout(400);
   const bt = page.getByTestId('sch-patient');
   ok('A1 利用者の欄は押して開くボタン(初めは「なし」)', await bt.evaluate(e => e.tagName === 'BUTTON' && /なし/.test(e.innerText) && e.getAttribute('data-value') === ''));
   await bt.click(); await page.waitForTimeout(350);
@@ -85,7 +85,7 @@ const opt = (page, id, v) => page.locator(`[data-testid="${id}-opt"][data-value=
 
 // ===== B スマホ =====
 { const { page, ids, ctx } = await boot(PHONE, 'schedule', null);
-  await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click().catch(async () => { await page.getByTestId('sch-task-add').click(); }); await page.waitForTimeout(500);
+  await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click().catch(async () => { await page.getByTestId('sch-task-add').click(); }); await page.waitForTimeout(500);
   if (await page.getByTestId('sch-kind-event').count()) { await page.getByTestId('sch-kind-event').tap().catch(() => {}); await page.waitForTimeout(200); }
   const bt = page.getByTestId('sch-patient'); await bt.scrollIntoViewIfNeeded(); await bt.tap(); await page.waitForTimeout(450);
   const bb = await page.getByTestId('sch-patient-pop').boundingBox();
@@ -105,7 +105,7 @@ const opt = (page, id, v) => page.locator(`[data-testid="${id}-opt"][data-value=
 
 // ===== B' iPad(指・横 1080) =====
 { const { page, ids, ctx } = await boot({ viewport: { width: 1080, height: 810 }, isMobile: true, hasTouch: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }, 'schedule', null);
-  await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click(); await page.waitForTimeout(500);
+  await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click(); await page.waitForTimeout(500);
   const bt = page.getByTestId('sch-patient'); await bt.scrollIntoViewIfNeeded(); await bt.tap(); await page.waitForTimeout(450);
   const bb = await page.getByTestId('sch-patient-pop').boundingBox();
   const m = await page.evaluate(() => { const q = document.querySelector('[data-testid="sch-patient-q"]'); const chips = [...document.querySelectorAll('[data-testid="sch-patient-chip"]')].map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }); const l = document.querySelector('[data-testid="sch-patient-pop"] [role="listbox"]'); return { focus: document.activeElement === q, chipMin: Math.min(...chips.flat()), listH: Math.round(l.getBoundingClientRect().height) }; });
