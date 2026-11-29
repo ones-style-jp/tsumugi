@@ -23,7 +23,7 @@ const tsuSwallowEvent = (e) => { try { e.stopPropagation(); if (e.cancelable) e.
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
-import { tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance } from './lib/logic';
+import { tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -386,7 +386,7 @@ const DataExportSection = ({ appData }) => {
       }
       const zip = new JSZip();
       const { start, end, label } = getRange();
-      const stamp = new Date().toISOString().slice(0,10);
+      const stamp = tsuTodayIso();
       const rootDir = `tsumugi_利用者情報_${stamp}`; // ★ 1127a: 期間の選択は外した(利用者情報は今の内容)
       const root = zip.folder(rootDir);
       // HTML を PDF に変換して追加するヘルパー
@@ -2880,6 +2880,9 @@ if (typeof window !== 'undefined' && !window.__tsumugiErrInit) {
 //   selectは先頭option・inputは空 になってしまう。 → 選んだ担当者などが印刷で消える不具合の対策)
 // ★ 計画書の作成日は「令和8年7月16日」形式(和暦)で保存されている。 期限計算のため Date に戻す。
 //   西暦(2026-07-16 / 2026年7月16日)で保存された古いデータも受け付ける。
+// ★ 2026-11-29 1129a/trial660(日付の欄の総点検): カレンダーで選んだ日を「令和○年○月○日」の文字にするところが、どこも「西暦 − 2018」だけで作っていて、
+//   2018 年より前の日(発症日など)を選ぶと「令和0年」「令和-2年」になっていた → 平成・昭和で書く。読む側(parseJpDate)も昭和を読めるようにする
+const tsuJpEraDate = (v) => { if (!v) return ''; const d = (v instanceof Date) ? v : new Date(v); if (isNaN(d.getTime())) return String(v); const y = d.getFullYear(); const k = y * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); const e = k >= 20190501 ? ['令和', 2018] : k >= 19890108 ? ['平成', 1988] : ['昭和', 1925]; return `${e[0]}${y - e[1]}年${d.getMonth() + 1}月${d.getDate()}日`; };
 const parseJpDate = (s) => {
   const t = String(s ?? '').trim();
   if (!t) return null;
@@ -2887,6 +2890,8 @@ const parseJpDate = (s) => {
   if (m) return new Date(2018 + Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   m = t.match(/平成\s*(\d+)\s*年\s*(\d+)\s*月\s*(\d+)\s*日/);
   if (m) return new Date(1988 + Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  m = t.match(/昭和\s*(\d+)\s*年\s*(\d+)\s*月\s*(\d+)\s*日/);
+  if (m) return new Date(1925 + Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   m = t.match(/^(\d{4})\s*[-/年]\s*(\d+)\s*[-/月]\s*(\d+)/);
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const d = new Date(t);
@@ -3137,6 +3142,10 @@ const _activeStaffName = () => { try { return (JSON.parse(sessionStorage.getItem
 //   利用者マスタの画面は「開いたときの写し」を持っていて、その写しで保存すると、あとから個人ファイルで入れた新しい期間が前の期間に戻っていた
 //   (しかも「新しく直した」印が付くので、ほかの端末でも前の期間が勝つ)。利用者マスタの保存では、この項目はいつも最新のデータから取る。
 const TSU_INS_FIELDS = ['careLevel', 'careLevelFrom', 'careLevelTo', 'careLevelHistory', 'costBurden', 'costBurdenFrom', 'costBurdenTo', 'costBurdenHistory'];
+// ★ 2026-11-29 1129a/trial660: 担当ケアマネ(事業所・担当者・電話・FAX・変更履歴)も同じ扱い。利用者マスタでは「担当を変更」の小窓(押したその場で保存)でしか直さないので、
+//   ほかの項目を保存するときは最新のデータから取る。これまでは開いたときの写しで書き戻していて、編集中に 予定の自動切り替え・ケアマネのアカウント登録・事業所の名簿の直し が入ると、
+//   保存で前の担当に戻り、しかも「いま直した」時刻が付いて戻ったままになるところだった
+const TSU_CM_FIELDS = ['cmOffice', 'cmName', 'cmPhone', 'cmFax', 'cmOfficePhone', 'cmHistory'];
 // ★ 2026-11-27 1128a/trial657(ユーザー「保険証の認定有効期間を保存したら、同じものが 2 個 変更履歴に入った」): 中身は portalLogic.appendValueHist へ(ケアマネの保存と共通)。
 //   これまでは「いちばん後ろの 1 件」としか比べず、前にある同じ期間を入れ直すと 2 つ目が足されていた → 履歴のどこかに同じ「値 + 開始日」があれば足さない。
 //   きょうの日付は端末の日付(これまでは世界時で、朝 9 時までは前の日になっていた)。記入者はスタッフ切替で選んでいる方(2026-08-26)
@@ -12685,7 +12694,7 @@ function SignupCompleteView({ context, appData, onSave }) {
         password: form.password,
         displayName: `${context.email}（家族）`,
         email: context.email,
-        createdAt: new Date().toISOString().slice(0,10),
+        createdAt: tsuTodayIso(),
       };
       onSave({ ...appData, familyAccounts: [...(appData.familyAccounts||[]), newAcc] });
     } else {
@@ -12704,7 +12713,7 @@ function SignupCompleteView({ context, appData, onSave }) {
         storeAddress: form.storeAddress,
         storeZip: form.storeZip,
         storeNumbers: validStoreNums,
-        createdAt: new Date().toISOString().slice(0,10),
+        createdAt: tsuTodayIso(),
       }];
       // 事業所基本情報も systemSettings.facilityInfo に保存
       const newFacilityInfo = {
@@ -13779,7 +13788,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             const isDue = (p) => { const pr = (appData.fitnessRecords||[]).filter(r => r && r.patientId === p.id && r.date).sort((a, b) => String(b.date).localeCompare(String(a.date))); if (!pr.length) return true; const nd = addC(new Date(pr[0].date), p); return Math.floor((nd - t0) / (86400000 * 30)) <= 0; };
             const duePats = pats.filter(p => isPatientListable(p) && isDue(p));
             const comingToday = new Set([...pats.filter(p => slotOf(p)).map(p => p.id), ...recs.filter(r => r.status === '振替' || r.status === '臨時').map(r => r.patientId)]); recs.forEach(r => { if (r.status === '欠席') comingToday.delete(r.patientId); });
-            const comingWeek = new Set(); for (let k = 1; k <= 7; k++) { const dt = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + k); if (dt > weekEnd) break; if (!isBiz(dt)) continue; pats.forEach(p => { if (p.scheduleAmPm?.[dt.getDay()]) comingWeek.add(p.id); }); }
+            const comingWeek = new Set(); for (let k = 1; k <= 7; k++) { const dt = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + k); if (dt > weekEnd) break; if (!isBiz(dt)) continue; pats.forEach(p => { if (getScheduleOnDate(p, _isoOf(dt))[dt.getDay()]) comingWeek.add(p.id); /* ★ 1129a/trial660: その日の基本利用日 */ }); }
             const nT = duePats.filter(p => comingToday.has(p.id)).length, nW = duePats.filter(p => !comingToday.has(p.id) && comingWeek.has(p.id)).length, nM = duePats.length - nT - nW;
             if (nT) add(t0, { key: 'fitness_t', label: `体力測定 ${ampmText(duePats.filter(p => comingToday.has(p.id)).map(p => p.id)).t}`, sub: '今日来る方のうち当月の測定対象', view: 'fitness', color: '#10b981' });
             if (nW + nM) add(weekEnd, { key: 'fitness_w', label: `体力測定 ${nW + nM}名`, sub: '当月の測定対象（今日来ない方）', view: 'fitness', color: '#10b981' }); // ★ 2026-10-26(ユーザー): 今週来る方と来週以降を分けずに1つ
@@ -15598,7 +15607,7 @@ function FamilyAdminView({ appData, onSave }) {
   const _pvJump = React.useMemo(() => { try { const v = JSON.parse(sessionStorage.getItem('tsumugiPreviewJump') || 'null'); sessionStorage.removeItem('tsumugiPreviewJump'); return v; } catch { return null; } }, []);
   const [tab, setTab] = useState(_pvJump ? 'preview' : 'post');
   // 統合フォーム: お知らせ + 写真を一画面で
-  const [postForm, setPostForm] = useState({ scope:'all', patientIds:[], audience:['family','caremanager','related'], title:'', body:'', date: new Date().toISOString().slice(0,10), eventClass:'', files:[], filePreview:[] });
+  const [postForm, setPostForm] = useState({ scope:'all', patientIds:[], audience:['family','caremanager','related'], title:'', body:'', date: tsuTodayIso(), eventClass:'', files:[], filePreview:[] });
   const [editingAnn, setEditingAnn] = useState(null); // {id, kind, patientId} お知らせ編集中
   const [patientFilter, setPatientFilter] = useState({ days:[], ampm:'' });
   const [photoFilter, setPhotoFilter] = useState('');
@@ -15747,7 +15756,7 @@ function FamilyAdminView({ appData, onSave }) {
       else newData = { ...newData, familyPersonalAnnouncements: applyUpd(personalAnnouncements) };
       onSave(newData);
       setEditingAnn(null);
-      setPostForm({ scope:'all', patientIds:[], audience: postForm.audience, title:'', body:'', date: new Date().toISOString().slice(0,10), eventClass: postForm.eventClass, files:[], filePreview:[] });
+      setPostForm({ scope:'all', patientIds:[], audience: postForm.audience, title:'', body:'', date: tsuTodayIso(), eventClass: postForm.eventClass, files:[], filePreview:[] });
       alert('お知らせを更新しました');
       return;
     }
@@ -15805,7 +15814,7 @@ function FamilyAdminView({ appData, onSave }) {
       }
     }
     onSave(newData);
-    setPostForm({ scope:'all', patientIds:[], audience: postForm.audience, title:'', body:'', date: new Date().toISOString().slice(0,10), eventClass: postForm.eventClass, files:[], filePreview:[] });
+    setPostForm({ scope:'all', patientIds:[], audience: postForm.audience, title:'', body:'', date: tsuTodayIso(), eventClass: postForm.eventClass, files:[], filePreview:[] });
     } finally { setPosting(false); }
   };
   // ★ お知らせ/写真の削除は墓石(deletedIds)を残す。 これらの配列はID和集合で同期されるため、
@@ -16245,7 +16254,7 @@ function FamilyAdminView({ appData, onSave }) {
                       {historyDetail.kind !== 'photo' && (
                         <button onClick={()=>{
                           const it = historyDetail.item;
-                          setPostForm(f => ({ ...f, scope: historyDetail.kind==='news_personal'?'specific':'all', patientIds: it.patientId?[it.patientId]:[], audience: it.audience||['family','caremanager','related'], title: it.title||'', body: it.body||'', date: it.date || new Date().toISOString().slice(0,10), eventClass:'', files:[], filePreview:[] }));
+                          setPostForm(f => ({ ...f, scope: historyDetail.kind==='news_personal'?'specific':'all', patientIds: it.patientId?[it.patientId]:[], audience: it.audience||['family','caremanager','related'], title: it.title||'', body: it.body||'', date: it.date || tsuTodayIso(), eventClass:'', files:[], filePreview:[] }));
                           setEditingAnn({ id: it.id, kind: historyDetail.kind, patientId: it.patientId });
                           setTab('post'); setHistoryDetail(null);
                         }} className="flex-1 py-2 text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-lg">編集</button>
@@ -17351,7 +17360,7 @@ function FamilyView() {
                     // ★ 関係者(ケアマネ/その他関係者)の所属事業所情報
                     ...(isCmKind ? { cmOffice: cmOfficeName, officePhone: cmOfficePhone, officeFax: cmOfficeFax } : {}),
                     email: email,
-                    createdAt: new Date().toISOString().slice(0,10),
+                    createdAt: tsuTodayIso(),
                     invitedByAccountId: invite.createdByAccountId || null,
                     // 利用規約・プライバシーポリシーへの同意記録 (版を上げたらログイン後に再同意させる想定)
                     consents: (() => { const _v = getEffectivePolicy('family', data.systemSettings).version; return { version: _v, termsVersion: _v, privacyVersion: _v, acceptedAt: new Date().toISOString() }; })(),
@@ -18042,7 +18051,7 @@ function CmDocsModal({ patient, storeId, byName, onSaved, onClose }) {
         const { blob, dataUrl, contentType } = await processUploadFile(f, undefined, undefined, _rot.get(f) || 0);
         let stored = null;
         if (isSupabaseEnabled) stored = await supabaseUploadFile(blob, { name: f.name, contentType, prefix: `pf/${patient.id}` });
-        const rec = { id: `cm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, name: f.name, title: f.name.replace(/\.[^.]+$/, ''), fileDate: new Date().toISOString().slice(0, 10), type: isPdf ? 'pdf' : 'image', mimeType: contentType, uploadedAt: new Date().toISOString(), uploadedBy: byName, source: 'caremanager' };
+        const rec = { id: `cm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, name: f.name, title: f.name.replace(/\.[^.]+$/, ''), fileDate: tsuTodayIso(), type: isPdf ? 'pdf' : 'image', mimeType: contentType, uploadedAt: new Date().toISOString(), uploadedBy: byName, source: 'caremanager' };
         if (stored?.path) rec.storagePath = stored.path; else if (dataUrl) rec.data = dataUrl;
         added.push(rec);
       } catch (e) { console.warn('[cmDocs] upload failed', e); }
@@ -18132,7 +18141,7 @@ function CmDocsModal({ patient, storeId, byName, onSaved, onClose }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginTop: 5 }}>
                 <span style={{ fontSize: 10, fontWeight: 'bold', color: '#94a3b8' }}>期間を自動設定</span>
                 {[1,2,3,4,5].map(yr => (
-                  <button key={yr} type="button" onClick={() => { const base = mCareFrom || new Date().toISOString().slice(0,10); const d = new Date(base); d.setFullYear(d.getFullYear()+yr); d.setDate(d.getDate()-1); setMCareFrom(base); setMCareTo(d.toISOString().slice(0,10)); }} style={{ fontSize: 11, fontWeight: 'bold', color: '#2563eb', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}>{yr}年</button>
+                  <button key={yr} type="button" onClick={() => { const base = mCareFrom || tsuTodayIso(); const d = new Date(base); d.setFullYear(d.getFullYear()+yr); d.setDate(d.getDate()-1); setMCareFrom(base); setMCareTo(d.toISOString().slice(0,10)); }} style={{ fontSize: 11, fontWeight: 'bold', color: '#2563eb', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}>{yr}年</button>
                 ))}
               </div>
             </div>
@@ -19645,7 +19654,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               </div>
             )}
             {canAddMore && (() => {
-              const todayKey = `tsumugiMailSendCount_${new Date().toISOString().slice(0,10)}`;
+              const todayKey = `tsumugiMailSendCount_${tsuTodayIso()}`;
               const sentToday = parseInt(localStorage.getItem(todayKey) || '0', 10);
               const remainingMail = Math.max(0, 3 - sentToday);
               return (
@@ -19721,7 +19730,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                     if (!em || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { alert('正しいメールアドレスを入力してください'); return; }
                     if (!(inviteFamForm.relation||'').trim()) { alert('続柄を選択してください'); return; }
                     // ★ メール送信 1日3回まで制限 (端末あたり)
-                    const todayKey = `tsumugiMailSendCount_${new Date().toISOString().slice(0,10)}`;
+                    const todayKey = `tsumugiMailSendCount_${tsuTodayIso()}`;
                     const todayCount = parseInt(localStorage.getItem(todayKey) || '0', 10);
                     if (todayCount >= 3) {
                       alert('本日のメール送信回数が上限 (3回) に達しました。\n明日になると再度送信できます。\n\n緊急の場合は、招待URLをコピーしてご家族に直接お伝えください。');
@@ -19851,7 +19860,7 @@ function isMemberAdmin(m, systemSettings) {
   if (m.isAdmin || m.roleLabel === '管理者') return true;
   const d = systemSettings?.adminDelegate;
   if (d && String(d.memberId) === String(m.id)) {
-    const today = new Date().toISOString().slice(0,10);
+    const today = tsuTodayIso();
     if ((!d.from || today >= d.from) && (!d.until || today <= d.until)) return true;
   }
   return false;
@@ -20583,7 +20592,7 @@ function DiseaseMasterPanel() {
     if (!preview) return;
     if (!window.confirm(`傷病名マスタを ${preview.count.toLocaleString()}件 で置き換えます。\n(現在のマスタは残りません。全店の病名検索に自動反映されます)\nよろしいですか？`)) return;
     setBusy(true);
-    const ok = await supabaseSaveDiseaseMaster({ updatedAt: new Date().toISOString().slice(0,10), count: preview.count, source: preview.source, items: preview.items });
+    const ok = await supabaseSaveDiseaseMaster({ updatedAt: tsuTodayIso(), count: preview.count, source: preview.source, items: preview.items });
     setBusy(false);
     if (ok) { alert('保存しました。全店舗の病名検索に反映されます(各端末は次に病名検索を開いた時から)。'); setCur(undefined); setPreview(null); }
     else alert('保存に失敗しました。通信状態を確認してもう一度お試しください。');
@@ -20790,7 +20799,7 @@ function GlobalPolicyPanel({ staffSession }) {
     if (!window.confirm(`「${label}」の改定お知らせ（版 ${String(st.version).trim()}）を全店のホームに掲載します。\n先に「保存」で最新内容を確定してから掲載することをおすすめします。\n\n掲載しますか?`)) return;
     setBusy(`${kind}:pub`); setMsg(m=>({ ...m, [kind]:'' }));
     try {
-      await supabaseCreateSystemNotice({ title:`【重要】${label}を改定しました（版 ${String(st.version).trim()}）`, body:`${label}を改定しました。\n改定日: ${st.date||new Date().toISOString().slice(0,10)}\n版: ${String(st.version).trim()}${st.notify?.login!==false ? '\n\n次回ログイン時に、最新内容へのご同意をお願いする場合があります。' : ''}`, targetStoreIds:[], severity:'info', endsAt:null, createdBy: staffSession?.username||'honbu' });
+      await supabaseCreateSystemNotice({ title:`【重要】${label}を改定しました（版 ${String(st.version).trim()}）`, body:`${label}を改定しました。\n改定日: ${st.date||tsuTodayIso()}\n版: ${String(st.version).trim()}${st.notify?.login!==false ? '\n\n次回ログイン時に、最新内容へのご同意をお願いする場合があります。' : ''}`, targetStoreIds:[], severity:'info', endsAt:null, createdBy: staffSession?.username||'honbu' });
       setMsg(m=>({ ...m, [kind]: '✓ 全店のお知らせに掲載しました' }));
     } catch (e) { alert('掲載に失敗: ' + (e?.message||'')); }
     setBusy('');
@@ -25699,8 +25708,10 @@ export default function App() {
   const [_dueTick, _setDueTick] = useState(0);
   useEffect(() => { // まだ済んでいない日だけ、1 分ごと・画面に戻ったときに確かめ直す(済んだ日は何もしない)
     const f = () => { try { if (_dueDoneRef.current !== `${staffSession?.storeId || ''}|${tsuTodayIso()}`) _setDueTick(t => t + 1); } catch {} };
-    const iv = setInterval(f, 60000); document.addEventListener('visibilitychange', f);
-    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', f); };
+    // ★ 2026-11-29 1129a/trial660: 変更履歴を直した・消した直後にも確かめ直す(1 日 1 回の決まりだと、開始日を「今日」に直しても次の日まで切り替わらなかった)
+    const g = () => { try { _dueDoneRef.current = ''; _setDueTick(t => t + 1); } catch {} };
+    const iv = setInterval(f, 60000); document.addEventListener('visibilitychange', f); window.addEventListener('tsumugi-due-recheck', g);
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', f); window.removeEventListener('tsumugi-due-recheck', g); };
   }, [staffSession?.storeId]);
   useEffect(() => {
     const sid = staffSession?.storeId || '';
@@ -25712,7 +25723,7 @@ export default function App() {
       if (ins.sid !== sid || Date.now() - (ins.at || 0) > 45000) return; // クラウドと同じだと確かめてから 45 秒以内
     }
     _dueDoneRef.current = key;
-    const r = applyDueInsurance(appData.patients, tsuTodayIso());
+    const r = applyDueInsurance(appData.patients, tsuTodayIso(), undefined, { careManagers: appData.systemSettings?.careManagers, cmOffices: appData.systemSettings?.cmOffices }); // ★ 1129a/trial660: 担当ケアマネの予定は、事業所の FAX・担当者の電話も名簿から入れ替える
     if (!r.changed) return;
     try { syncLog('due-apply', { n: r.n }); } catch {}
     handleSaveToCloud({ ...appData, patients: r.patients }, { silent: true });
@@ -26799,7 +26810,7 @@ export default function App() {
                 const _dateStr = selectedDate;
                 const _d = new Date(_dateStr);
                 const _dDow = _d.getDay();
-                const _badgeMatchAmpm = (p) => { if(!sharedAmpm || sharedAmpm==='1日') return true; const sch = p?.scheduleAmPm?.[_dDow]||''; return sch===sharedAmpm || sch==='1日'; };
+                const _badgeMatchAmpm = (p) => { if(!sharedAmpm || sharedAmpm==='1日') return true; const sch = getScheduleOnDate(p, _dateStr)[_dDow]||''; /* ★ 1129a/trial660: その日の基本利用日 */ return sch===sharedAmpm || sch==='1日'; };
                 const _presentIds = new Set((appData.ticketRecords||[]).filter(r=>{
                   const mm=r.date.match(/(\d+)月(\d+)日/);
                   if(!mm) return false;
@@ -35525,7 +35536,9 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     const _dow = di >= 0 ? DOW_LABELS[di] : (r.dayOfWeek || '');
     // ★ 時間帯(AM/PM)は基本利用曜日(scheduleAmPm)のその曜日の設定で判定する = 曜日別“稼働”は定期利用が基準。
     //   → その曜日に基本利用が無い記録(臨時利用など)は空扱いとなり、別曜日の利用者が誤って集計されない。
-    let ap = p && di >= 0 ? (p.scheduleAmPm?.[di] || '') : '';
+    // ★ 2026-11-29 1129a/trial660: その記録の日の基本利用日で見る(基本利用日を先の日付から変える予定を入れると、変更前の日の記録まで新しい時間帯で数えていた)
+    const _rIso = (dm && r.year) ? `${r.year}-${String(dm[1]).padStart(2, '0')}-${String(dm[2]).padStart(2, '0')}` : '';
+    let ap = p && di >= 0 ? (getScheduleOnDate(p, _rIso)[di] || '') : '';
     // 振替記録は furikaeAmpm を優先 (普段の曜日スケジュールに無い場合も正しく振り分け)
     if (r.status === '振替' && r.furikaeAmpm) ap = r.furikaeAmpm;
     return { ...r, amPm: ap, _dow };
@@ -35573,7 +35586,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     const dm = String(r.date||'').match(/(\d+)月(\d+)日/);
     if (p && dm && r.year) {
       const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2]));
-      if (!isNaN(d.getTime())) { const ap = p.scheduleAmPm?.[d.getDay()] || ''; return ap === '1日' ? 2 : 1; }
+      if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return ap === '1日' ? 2 : 1; /* ★ 1129a/trial660: その日の基本利用日 */ }
     }
     return 1;
   }, [patMap]);
@@ -37958,7 +37971,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     // ★ 2026-10-02(ユーザー要望・送迎表の赤丸): 連絡帳を出力した時刻を記録(cbPrintedAt_AM/PM)。送迎表は「この時刻より後に変わった分」だけ赤丸にする
     try {
       const at = syncNow(); const ids = new Set(targets.map(r => String(r.id)));
-      const _slotOf = (r) => { if (r.furikaeAmpm === 'AM' || r.furikaeAmpm === 'PM') return r.furikaeAmpm; const _af = (sharedAmpm === 'AM' || sharedAmpm === 'PM') ? sharedAmpm : null; if (_af) return _af; const pt = (appData.patients||[]).find(x => x.id === r.patientId); const dow = new Date(selectedDate).getDay(); const v = pt?.scheduleAmPm?.[dow]; return v === 'PM' ? 'PM' : 'AM'; };
+      const _slotOf = (r) => { if (r.furikaeAmpm === 'AM' || r.furikaeAmpm === 'PM') return r.furikaeAmpm; const _af = (sharedAmpm === 'AM' || sharedAmpm === 'PM') ? sharedAmpm : null; if (_af) return _af; const pt = (appData.patients||[]).find(x => x.id === r.patientId); const dow = new Date(selectedDate).getDay(); const v = getScheduleOnDate(pt, selectedDate)[dow]; /* ★ 1129a/trial660: その日の基本利用日 */ return v === 'PM' ? 'PM' : 'AM'; };
       // ★ 2026-10-29(ユーザー要望): 出した内容(次回利用日・お迎え時間・送りの時間・連絡事項)も控える(前の日の連絡帳はこの控えで出す・tsuCbIssuedOf)。
       //   出力に使った用紙(print-content-cb-○)の印から読むので、出したものと同じになる。前と同じ中身なら控えは書き直さない
       const _issOf = (r) => { try { const el = document.querySelector(`#print-content-cb-${r.patientId} [data-cb-next-d]`); if (!el) return null; return { d: el.getAttribute('data-cb-next-d') || '', t: el.getAttribute('data-cb-next-t') || '', drop: el.getAttribute('data-cb-drop') || '', ra: el.getAttribute('data-cb-ren-all') || '', rp: el.getAttribute('data-cb-ren-pat') || '' }; } catch { return null; } };
@@ -43571,7 +43584,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
   // ★ 2026-10-16(ユーザー要望「対象者を選ぶを押すひと手間をなくす」): スマホで対象者が未選択なら、開いたときに名簿を出す
   // ★ 2026-10-28(ユーザー要望「利用者マスタと同じく、体力測定もいちいち『対象者を選ぶ』を押さなくても名前が出るように」): 前の画面で選んでいた方がいても、スマホは開いたら名簿を出す(利用者マスタと同じ)
   React.useEffect(() => { if (isMobileView) setMobileRosterOpen(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(tsuTodayIso());
   const [values, setValues] = useState({});
   // ★ 2026-10-20(ユーザー要望): 項目ごとの備考(例: 5m歩行で杖使用)。30文字まで。r.notes に保存
   const [fitNotes, setFitNotes] = useState({});
@@ -43794,7 +43807,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
                   if(!_slot||_slot==='1日') return true;
                   const pat = (appData.patients||[]).find(p=>p.id===r.patientId);
                   const dow = new Date(selectedDate).getDay();
-                  const sch = pat?.scheduleAmPm?.[dow]||'';
+                  const sch = getScheduleOnDate(pat, _isoOf(new Date(selectedDate)))[dow]||''; // ★ 1129a/trial660: その日の基本利用日
                   return sch===_slot||sch==='1日';
                 });
                 return recs.length>0 ? (
@@ -43871,7 +43884,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
               //   この画面の 全員/AM/PM(fitAmpm)だけで決める(全員=午前・午後の当日出席をどちらも出す)
               const _matchAmpm = (p) => {
                 if(!fitAmpm || fitAmpm==='1日') return true;
-                const sch = p?.scheduleAmPm?.[_sdDow] || '';
+                const sch = getScheduleOnDate(p, _isoOf(_sd))[_sdDow] || ''; // ★ 1129a/trial660: その日の基本利用日
                 return sch===fitAmpm || sch==='1日';
               };
               const todayPresentIds = new Set((appData.ticketRecords||[]).filter(r=>{
@@ -44359,7 +44372,7 @@ function DateRangePicker({ fromValue, toValue, onFromChange, onToChange, disable
     const [lo, hi] = inFrom <= b ? [inFrom, b] : [b, inFrom];
     return iso > lo && iso < hi;
   };
-  const isToday = (iso) => iso === new Date().toISOString().split('T')[0];
+  const isToday = (iso) => iso === tsuTodayIso();
 
   const handleDay = (d) => {
     const iso = isoCell(d);
@@ -44535,7 +44548,7 @@ function tsuPendingInitialReportSet(appData) {
     const cur = firstByPatient.get(t.patientId);
     if (!cur || k < cur) firstByPatient.set(t.patientId, k);
   });
-  const todayStr = new Date().toISOString().slice(0,10);
+  const todayStr = tsuTodayIso();
   const set = new Set();
   firstByPatient.forEach((firstKey, pid) => { if (!reported.has(pid) && firstKey <= todayStr) set.add(pid); });
   return set;
@@ -45111,7 +45124,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     // ★ 2026-11-27 1128a/trial657: この画面では直さない項目(介護度・認定有効期間・負担割合・その変更履歴=個人ファイルで直す)は、保存の直後でも編集中でも最新に合わせる
     //   (これまでは、編集中や保存の直後に個人ファイルで保険証を入れると、この画面の表示も、あとで保存する中身も前のままだった)
     if (p) setLocalPatient(lp => { if (!lp || lp.id !== p.id) return lp; let ch = false; const n = { ...lp };
-      TSU_INS_FIELDS.forEach(k => { if (JSON.stringify(n[k] ?? null) !== JSON.stringify(p[k] ?? null)) { n[k] = p[k]; ch = true; } }); return ch ? n : lp; });
+      [...TSU_INS_FIELDS, ...TSU_CM_FIELDS].forEach(k => { if (JSON.stringify(n[k] ?? null) !== JSON.stringify(p[k] ?? null)) { n[k] = p[k]; ch = true; } }); return ch ? n : lp; }); // ★ 1129a/trial660: 担当ケアマネも
     if (Date.now() - (_justSavedMasterRef.current || 0) < 6000) return;
     lastLoadedPatientSigRef.current = _remotePatientSig;
     if (dirtyRef?.current) return; // 編集中は上書きしない
@@ -45172,6 +45185,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     //   これまでは開いたときの写しで書き戻し、個人ファイルで入れた新しい認定有効期間が前の期間に戻り、変更履歴に前の期間の「認定更新」が足されていた。
     //   (変更履歴タブでの直し・削除は、呼び出し側で直した一覧を重ねる)
     [...FILE_FIELDS, ...STICKY_FIELDS, ...TSU_INS_FIELDS].forEach(k => { if (cur[k] !== undefined) merged[k] = cur[k]; });
+    // ★ 2026-11-29 1129a/trial660: 担当ケアマネ(TSU_CM_FIELDS)も最新から(空になった電話・FAX もそのまま=前の事業所の番号を残さない)。「担当を変更」・履歴の直しは、呼び出し側で直した中身を重ねる
+    TSU_CM_FIELDS.forEach(k => { if (k in cur) merged[k] = cur[k]; else delete merged[k]; });
     return merged;
   };
   const saveLP = (field, value) => {
@@ -45191,7 +45206,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
   // 介護度・負担割合の変更時にログを記録
   const saveLPWithLog = (field, value, fromField, toField) => {
     if (!localPatient) return;
-    const today = new Date().toISOString().split('T')[0];
+    const today = tsuTodayIso();
     const oldValue = localPatient[field];
     const histKey = field === 'careLevel' ? 'careLevelHistory' : 'costBurdenHistory';
     const hist = [...(localPatient[histKey] || [])];
@@ -45229,7 +45244,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const ov = Array.isArray(oldVal) ? JSON.stringify(oldVal) : (oldVal||'');
     const nv = Array.isArray(newVal) ? JSON.stringify(newVal) : (newVal||'');
     if (ov === nv) return patient;
-    const today = new Date().toISOString().split('T')[0];
+    const today = tsuTodayIso();
     const labelMap = { kiou:'既往歴', ryui:'留意点', scheduleAmPm:'基本利用日', costBurden:'負担割合', status:'状態' };
     const label = labelMap[field] || field;
     // 表示用文字列
@@ -45383,7 +45398,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const _cmOld = `${prev.cmOffice||''}|${prev.cmName||''}`, _cmNew = `${pat.cmOffice||''}|${pat.cmName||''}`;
     if (_cmOld !== _cmNew && (String(pat.cmOffice||'').trim() || String(pat.cmName||'').trim())) {
       const _h = Array.isArray(prev.cmHistory) ? [...prev.cmHistory] : [];
-      const _td = new Date().toISOString().slice(0,10);
+      const _td = tsuTodayIso();
       if (_h.length && !_h[_h.length-1].to) _h[_h.length-1] = { ..._h[_h.length-1], to: _td };
       else if (!_h.length && (prev.cmOffice||prev.cmName)) _h.push({ office: prev.cmOffice||'', name: prev.cmName||'', from: null, to: _td, note: '' });
       _h.push({ office: pat.cmOffice||'', name: pat.cmName||'', from: _td, to: null, note: '' });
@@ -45414,7 +45429,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       //   (2026-08-28: これを消していたため、サイドバー移動で勝手に保存され「いつから適用するか」が出なかった)
       if (auto) { if (dirtyRef) dirtyRef.current = true; onSave(next, { silent: true }); return; }
       const _b = _pendingExBaseRef.current;
-      const _ctx = { pat, next, prevPlanned: _b.prevPlanned, prevHistory: _b.prevHistory, prevIndividual: _b.prevIndividual, prevIndHistory: _b.prevIndHistory, fromDate: new Date().toISOString().slice(0,10) };
+      const _ctx = { pat, next, prevPlanned: _b.prevPlanned, prevHistory: _b.prevHistory, prevIndividual: _b.prevIndividual, prevIndHistory: _b.prevIndHistory, fromDate: tsuTodayIso() };
       if (!plannedExModal) setPlannedExModal(_ctx);
       return 'modal'; // ★ 画面移動の「保存して移動」から呼ばれた場合は移動を中断してモーダルを見せる
     }
@@ -45431,7 +45446,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const ctx = ctxOverride || plannedExModal;
     if (!ctx) return;
     const { pat, next, prevPlanned, prevHistory, prevIndividual, prevIndHistory } = ctx;
-    const fd = String(fromDate || new Date().toISOString().slice(0,10)).slice(0,10);
+    const fd = String(fromDate || tsuTodayIso()).slice(0,10);
     const dd = new Date(fd);
     // ★ 履歴の from は「選んだ日付」。 提供記録入力のグレー数値は当日から反映、月別提供記録の設定数値は月初判定なので翌月から反映される。
     const effFrom = fd;
@@ -45536,11 +45551,11 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
   }, [localPatient, pendingShifts, pendingTickets]);
 
   const handleStatusChange = (val) => {
-    if (val === '休止') setPauseModal({ isOpen: true, reason: "", fromDate: new Date().toISOString().split('T')[0] });
+    if (val === '休止') setPauseModal({ isOpen: true, reason: "", fromDate: tsuTodayIso() });
     else if (val === '利用中' && localPatient.status === '休止') {
       // ★ 休止→利用中(再開): 「いつから再開するか」を聞くモーダルを出す(2026-08-10)。
       //   再開日を入れると、最新の未終了の休止に終了日=再開日の前日を自動記録する。
-      setResumeModal({ resumeDate: new Date().toISOString().split('T')[0] });
+      setResumeModal({ resumeDate: tsuTodayIso() });
     } else commitLP({ status: val }, '✓ 状態を変更しました（保存済み）');
   };
   const updateSched = (i, v) => { if (!localPatient) return; const oldV = localPatient.scheduleAmPm?.[i] || ''; if(oldV === v) return; const t=new Date(); const ds=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; setSchedModal({dayIndex:i, newVal:v, oldVal:oldV, applyFrom:ds, vY:t.getFullYear(), vM:t.getMonth()}); };
@@ -45572,7 +45587,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const netZero = removedHist.length > 0 && baselineVal === (newVal || '');
     if (!netZero) hist.push({date:applyFrom, dayIndex, oldVal, newVal, label:`${dN2[dayIndex]}曜日 ${oldVal||'無'}→${newVal||'無'}`});
     const changeTypeLabel = netZero?'取り消し':isAdd?'増回':isRemove?'減回':'変更';
-    const changeLogEntry = {date: new Date().toISOString().slice(0,10), label:netZero?'基本利用日の変更取り消し':`基本利用日${changeTypeLabel}`, oldValue:null, newValue:`${dN2[dayIndex]}曜日 ${oldVal||'無'}→${newVal||'無'}（${applyFrom}〜適用）`, note:changeTypeLabel};
+    const changeLogEntry = {date: tsuTodayIso(), label:netZero?'基本利用日の変更取り消し':`基本利用日${changeTypeLabel}`, oldValue:null, newValue:`${dN2[dayIndex]}曜日 ${oldVal||'無'}→${newVal||'無'}（${applyFrom}〜適用）`, note:changeTypeLabel};
 
     // 3. シフトデータ更新
     const newShifts = JSON.parse(JSON.stringify(effShifts));
@@ -45715,7 +45730,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const hist = hist0.filter((_, i) => i !== idx);
     const newShifts = JSON.parse(JSON.stringify(effShifts));
     _cleanSchedOverrides(newShifts, localPatient.id, entry.dayIndex);
-    const changeLogEntry = {date: new Date().toISOString().slice(0,10), label:'基本利用日の履歴削除', oldValue:null, newValue:`${lbl}（${entry.date}〜適用）の履歴を削除`, note:'履歴削除'};
+    const changeLogEntry = {date: tsuTodayIso(), label:'基本利用日の履歴削除', oldValue:null, newValue:`${lbl}（${entry.date}〜適用）の履歴を削除`, note:'履歴削除'};
     const changeLog=[...(localPatient.changeLog||[]),changeLogEntry];
     const newPat = withLatestFiles({...localPatient, scheduleChangeHistory:hist, changeLog});
     _saveSchedResult(newPat, newShifts, '✓ 基本利用日の履歴を削除しました');
@@ -46516,7 +46531,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   return (
                   <div>
                     {(() => { const _pl = tsuCmPlanned(localPatient); if (!_pl) return null; return (<div data-testid="cm-planned-note" className="mb-2 px-3 py-2 rounded-xl border border-orange-300 bg-orange-50 text-sm font-bold text-orange-800">ケアマネ変更予定: {tsuCmPlannedLabel(_pl)}{_pl.note ? `（${_pl.note}）` : ''}<span className="block text-[11px] font-normal text-orange-700 mt-0.5">変更履歴に登録済みです。開始日になると自動で切り替わります（同じ内容をもう一度入れる必要はありません）。</span></div>); })()}
-                    {!isOff && <div className="flex justify-end mb-2"><button type="button" onClick={()=>setCmChangeModal({office: localPatient.cmOffice||'', name: localPatient.cmName||'', from: new Date().toISOString().split('T')[0], note:''})} className="px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 rounded-lg text-xs font-bold whitespace-nowrap active:scale-95">担当を変更</button></div>}
+                    {!isOff && <div className="flex justify-end mb-2"><button type="button" onClick={()=>setCmChangeModal({office: localPatient.cmOffice||'', name: localPatient.cmName||'', from: tsuTodayIso(), note:''})} className="px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 rounded-lg text-xs font-bold whitespace-nowrap active:scale-95">担当を変更</button></div>}
                     <div className="border border-slate-200 rounded-lg overflow-hidden">
                       <InfoRow label="事業所名">{localPatient.cmOffice}</InfoRow>
                       <InfoRow label="事業所電話">{officePhone}</InfoRow>
@@ -47198,7 +47213,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 const hist = tsuPauseClose(localPatient.pauseHistory, toIso); // ★ 2026-10-30: 終了日のない休止はすべて閉じる(前は最後の1件だけ)
                 // ★ 再開日が未来なら status は「休止」のまま(それまでは休止扱い)。 終了日を過ぎると
                 //   表示ステータスが自動で「利用中」に切り替わる。 今日以前なら即「利用中」。
-                const _todayIso = new Date().toISOString().split('T')[0];
+                const _todayIso = tsuTodayIso();
                 const _st = rd > _todayIso ? '休止' : '利用中';
                 commitLP({ status: _st, statusUpdatedAt: Date.now(), pauseHistory: hist }, `✓ ${rd.replace(/-/g,'/')} から利用再開に設定しました（保存済み）`);
                 setResumeModal(null);
@@ -47442,7 +47457,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
           const csv = '﻿' + buildCsv(); // UTF-8 BOM (Excel 文字化け防止)
           const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
           const url = URL.createObjectURL(blob);
-          const a = document.createElement('a'); a.href = url; a.download = `利用者名簿_${new Date().toISOString().slice(0,10)}.csv`; a.click();
+          const a = document.createElement('a'); a.href = url; a.download = `利用者名簿_${tsuTodayIso()}.csv`; a.click();
           URL.revokeObjectURL(url);
         };
         const downloadTemplate = () => {
@@ -47946,7 +47961,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
             username: kanaBase + suffix + (sameKindCount > 0 ? `_${sameKindCount+1}` : ''),
             password: genPw(),
             displayName: kind === 'caremanager' ? `${pat.cmName || pat.name+'担当ケアマネ'}` : `${pat.name} 様 ご家族`,
-            createdAt: new Date().toISOString().slice(0,10),
+            createdAt: tsuTodayIso(),
           };
           onSave({ ...appData, familyAccounts: [...(appData.familyAccounts||[]), newAcc] });
         };
@@ -48617,7 +48632,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm outline-none focus:border-blue-400"/>
               </div>
             </div>
-            {!careLevelModal.periodOnly && careLevelModal.from > new Date().toISOString().split('T')[0] && (
+            {!careLevelModal.periodOnly && careLevelModal.from > tsuTodayIso() && (
               <p className="text-[11px] text-blue-600 font-bold mb-3 bg-blue-50 rounded-lg px-3 py-2">開始日になったら自動的に適用されます</p>
             )}
             <div className="flex gap-3">
@@ -48633,7 +48648,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   setCareLevelModal(null);
                   return;
                 }
-                const today = new Date().toISOString().split('T')[0];
+                const today = tsuTodayIso();
                 const isCB = careLevelModal.isCostBurden;
                 const histKey = isCB ? 'costBurdenHistory' : 'careLevelHistory';
                 const oldValue = isCB ? localPatient.costBurden : localPatient.careLevel;
@@ -48667,7 +48682,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 }
                 setCareLevelModal(null);
               }} className="flex-1 py-2.5 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 shadow-lg active:scale-95">
-                {careLevelModal.periodOnly ? '保存' : (careLevelModal.from > new Date().toISOString().split('T')[0] ? '予定として保存' : '確定')}
+                {careLevelModal.periodOnly ? '保存' : (careLevelModal.from > tsuTodayIso() ? '予定として保存' : '確定')}
               </button>
             </div>
           </div>
@@ -48705,35 +48720,40 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm outline-none"/>
               </div>
             </div>
-            {cmChangeModal.from > new Date().toISOString().split('T')[0] && (
+            {cmChangeModal.from > tsuTodayIso() && (
               <p className="text-[11px] text-blue-600 font-bold mb-3 bg-blue-50 rounded-lg px-3 py-2">開始日になったら自動的に適用されます</p>
             )}
             <div className="flex gap-3">
               <button onClick={()=>setCmChangeModal(null)} className="whitespace-nowrap flex-1 py-2.5 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200">キャンセル</button>
               <button disabled={!cmChangeModal.from||!cmChangeModal.office} onClick={()=>{
                 if(!localPatient) return;
-                const today=new Date().toISOString().split('T')[0];
+                // ★ 2026-11-29 1129a/trial660(「前もって入れた変更がその日に切り替わらない」の総点検):
+                //   ・「今日」は端末の日付(世界時だと朝 9 時までは前の日 → 今日からの変更が「予定」になり、そのまま切り替わらなかった)
+                //   ・履歴は最新のデータの一覧に足す。終了日を入れるのは「今回の開始日より前から続いている行」ぜんぶ(先の日付の予定の行は触らない。前は最後の 1 行だけ=予定の行に終了日が付くことがあった)
+                //   ・事業所が変わったら、FAX・事業所の電話は名簿の値に入れ替える(名簿に無ければ空。前は前の事業所の FAX が残り、送り先になることがあった)。決まりは logic.cmContactPatch
+                const today=tsuTodayIso();
                 const isFuture=cmChangeModal.from>today;
-                const hist=[...(localPatient.cmHistory||[])];
-                // 前の担当者の終了日を設定
-                if(!isFuture && hist.length>0 && !hist[hist.length-1].to){
+                const _cur=(appData.patients||[]).find(p=>p.id===localPatient.id)||localPatient;
+                let hist=[...(Array.isArray(_cur.cmHistory)?_cur.cmHistory:[])];
+                if(!isFuture){
                   // 開始日の前日を計算
                   const d=new Date(cmChangeModal.from);d.setDate(d.getDate()-1);
                   const endDate=d.toISOString().split('T')[0];
-                  hist[hist.length-1]={...hist[hist.length-1],to:endDate};
+                  const _same=String(_cur.cmOffice||'')===String(cmChangeModal.office||'')&&String(_cur.cmName||'')===String(cmChangeModal.name||'');
+                  if(!hist.length && !_same && (_cur.cmOffice||_cur.cmName)) hist.push({office:_cur.cmOffice||'',name:_cur.cmName||'',from:null,to:endDate,note:''});
+                  else hist=hist.map(h=>(h&&!h.to&&(!h.from||String(h.from)<cmChangeModal.from))?{...h,to:(h.from&&String(h.from)>endDate)?h.from:endDate}:h);
                 }
                 hist.push({office:cmChangeModal.office,name:cmChangeModal.name,from:cmChangeModal.from,to:null,note:cmChangeModal.note||''});
                 const updates = isFuture ? {cmHistory:hist}
                   : {cmOffice:cmChangeModal.office,cmName:cmChangeModal.name,cmHistory:hist,
-                     cmPhone:(appData.systemSettings?.careManagers||[]).find(c=>c.office===cmChangeModal.office&&c.name===cmChangeModal.name)?.phone||localPatient.cmPhone||'',
-                     cmFax:(appData.systemSettings?.cmOffices||[]).find(o=>o.name===cmChangeModal.office)?.fax||localPatient.cmFax||''};
+                     ...cmContactPatch(_cur,cmChangeModal.office,cmChangeModal.name,{careManagers:appData.systemSettings?.careManagers,cmOffices:appData.systemSettings?.cmOffices})};
                 const upd={...localPatient,...updates};
                 setLocalPatient(upd);
                 if(dirtyRef) dirtyRef.current=false;
-                onSave({...appData,patients:appData.patients.map(p=>p.id===upd.id?withLatestFiles(upd):p)});
+                onSave({...appData,patients:appData.patients.map(p=>p.id===upd.id?{...withLatestFiles(upd),...updates}:p)});
                 setCmChangeModal(null);
               }} className="flex-1 py-2.5 rounded-xl font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 shadow-lg active:scale-95">
-                {cmChangeModal.from>new Date().toISOString().split('T')[0]?'予定として保存':'確定'}
+                {cmChangeModal.from>tsuTodayIso()?'予定として保存':'確定'}
               </button>
             </div>
           </div>
@@ -48797,6 +48817,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 setLocalPatient(upd);
                 if(dirtyRef) dirtyRef.current=false;
                 onSave({...appData,patients:appData.patients.map(p=>p.id===upd.id?{...withLatestFiles(upd),[histKey]:hist}:p)});
+                try { window.dispatchEvent(new Event('tsumugi-due-recheck')); } catch {} // ★ 1129a/trial660: 開始日を今日以前に直したら、その日のうちに切り替える
                 setEditHistModal(null);
               }} className="flex-1 py-2.5 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-lg active:scale-95">保存</button>
             </div>
@@ -48828,6 +48849,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 setLocalPatient(upd);
                 if(dirtyRef) dirtyRef.current=false;
                 onSave({...appData,patients:appData.patients.map(p=>p.id===upd.id?{...withLatestFiles(upd),[histKey]:hist}:p)});
+                try { window.dispatchEvent(new Event('tsumugi-due-recheck')); } catch {} // ★ 1129a/trial660
                 setDeleteHistConfirm(null);
               }} className="flex-1 py-2.5 rounded-xl font-bold text-white bg-red-600 hover:bg-red-700 shadow-lg active:scale-95">削除する</button>
             </div>
@@ -49081,8 +49103,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
           for (let d = 1; d <= lastDay; d++) {
             const dOM = new Date(year, month, d);
             const dow = dOM.getDay();
-            const sched = localPatient.scheduleAmPm?.[dow] || '';
             const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+            const sched = getScheduleOnDate(localPatient, dateStr)[dow] || ''; // ★ 1129a/trial660: その日の基本利用日(振替先の候補)
             // ★ 2026-10-21(ユーザー要望「同じ日の午前/午後も振替の選択肢に」): 同じ日はもう一方の時間帯だけ(同じ時間帯は除外)
             const _same = d === furikaeModal.day;
             if ((sched === 'AM' || sched === '1日') && !(_same && (furikaeModal.ampm === 'AM' || sched === '1日'))) {
@@ -53190,7 +53212,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
       }
       // 何の情報もない振替記録: scheduleAmPm に該当があればそれを使い、
       // それも無ければ AM にデフォルト（提供記録入力と整合させる）
-      const slot = p.scheduleAmPm?.[dow] || '';
+      const slot = getScheduleOnDate(p, _diaryIsoDate)[dow] || ''; // ★ 1129a/trial660: その日の基本利用日
       if (slot === 'AM' || slot === 'PM' || slot === '1日') {
         return [ampm,'1日'].includes(slot);
       }
@@ -53499,13 +53521,13 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
           if (ap === 'AM' && r.tokki.includes('AM分振替')) return true;
           if (ap === 'PM' && r.tokki.includes('PM分振替')) return true;
         }
-        const slot = p.scheduleAmPm?.[dow] || '';
+        const slot = getScheduleOnDate(p, _diaryIsoDate)[dow] || ''; // ★ 1129a/trial660: その日の基本利用日
         if (slot === 'AM' || slot === 'PM' || slot === '1日') {
           return [ap,'1日'].includes(slot);
         }
         return ap === 'AM';
       }
-      return [ap,'1日'].includes(p.scheduleAmPm?.[dow]);
+      return [ap,'1日'].includes(getScheduleOnDate(p, _diaryIsoDate)[dow]); // ★ 1129a/trial660: その日の基本利用日
     };
     const _rankS = (st) => st === '出席' ? 0 : st === '振替' ? 1 : st === '欠席' ? 2 : st === '休止' ? 3 : st === '休業' ? 4 : 5;
     // ★ 入力画面と同一の行構築(2026-08-25): 重複記録の絞り込み・記録なしの予定者・patientId/kana を持たせ、
@@ -53922,7 +53944,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
         if (!pt) return;
         const fullPat = (appData.patients||[]).find(p=>p.id===pt.patientId||p.name===pt.name);
         const dow = new Date(selectedDate).getDay();
-        const schedAp = fullPat?.scheduleAmPm?.[dow] || 'AM';
+        const schedAp = getScheduleOnDate(fullPat, _diaryIsoDate)[dow] || 'AM'; // ★ 1129a/trial660: その日の基本利用日
         const targetAmpm = schedAp === '1日' ? 'AM' : schedAp; // default to AM for 1日 patients
         const targetKey = `${selectedDate}_${targetAmpm}`;
         if (!logUpdates[targetKey]) logUpdates[targetKey] = { ...(appData.diaryLogs||{})[targetKey] || {} };
@@ -54795,7 +54817,7 @@ function CalendarPickBtn({ iso, onPick, size }) {
 }
 function KKDateField({ label, value, onChange, ph }) {
   const iso = (() => { const d = parseJpDate(value); if (!d) return ''; return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
-  const toReiwaStr = (i) => { if(!i) return ''; const d=new Date(i); if(isNaN(d.getTime())) return i; const r=d.getFullYear()-2018; return `令和${r}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const toReiwaStr = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   return (
     <div>
       {label ? <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>{label}</label> : null}
@@ -55491,7 +55513,7 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
   const patient = (appData.patients||[]).find(p => p.id === pid);
   const facility = tsumugiFacilityInfo(appData);
   const records = (appData.undoukiRecords||[]).filter(r => r.patientId === pid).sort((a,b) => tsuByJpDesc('createdDate')(a,b));
-  const toReiwa = (iso) => { if(!iso) return ''; const d=new Date(iso); if(isNaN(d.getTime())) return iso; const r=d.getFullYear()-2018; return `令和${r}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const toReiwa = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   const _staff = tsuStaffList(appData);
   const _kkP = kkPresetsOf(appData.systemSettings); // ★ trial613: 定型文(プルダウン)
   const [more, setMore] = React.useState(false); // ★ trial613: 自動で入った内容を見る・直す
@@ -55773,7 +55795,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   React.useEffect(() => { setPrevEvalPatch(null); }, [editing?.id]);
 
   const _age = (bd) => { const a0 = calcAge(bd); if (a0 === null) return ''; return a0; };
-  const toReiwa = (iso) => { if(!iso) return ''; const d=new Date(iso); if(isNaN(d.getTime())) return iso; const r=d.getFullYear()-2018; return `令和${r}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const toReiwa = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   const JIRITSU_BODY = ['自立','J1','J2','A1','A2','B1','B2','C1','C2'];
   const JIRITSU_DEM = ['自立','Ⅰ','Ⅱa','Ⅱb','Ⅲa','Ⅲb','Ⅳ','M'];
   // ★ 共通項目の連携: フェイスシートを正としてこの計画書へ取り込む(通所介護計画書と同じ考え方)。
@@ -56463,7 +56485,7 @@ function SeikatsuKinouView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const [editing, setEditing] = React.useState(null);
   const patient = (appData.patients||[]).find(p => p.id === pid);
   const facility = tsumugiFacilityInfo(appData);
-  const toReiwa = (iso) => { if(!iso) return ''; const d=new Date(iso); if(isNaN(d.getTime())) return iso; return `令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const toReiwa = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   const records = (appData.seikatsuKinouRecords||[]).filter(r => r.patientId === pid).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const newRecord = () => ({ id:`sk_${pid}_${Date.now()}`, patientId:pid, createdAt:Date.now(), recordDate:toReiwa(tsuTodayIso()), recorder:'', adl:{}, kikyo:{}, iadl:{}, shinshin:{}, ninchi:'', kadai:patient?.ryui||'', bikou:'' });
   const upd = (patch) => { setEditing(e=>({...e,...patch})); markDirty(); };
@@ -56610,7 +56632,7 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const [newItem, setNewItem] = React.useState('');
   const patient = (appData.patients||[]).find(p => p.id === pid);
   const facility = tsumugiFacilityInfo(appData);
-  const toReiwa = (iso) => { if(!iso) return ''; const d=new Date(iso); if(isNaN(d.getTime())) return iso; return `令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const toReiwa = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   const records = (appData.kyomiKanshinRecords||[]).filter(r => r.patientId === pid).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const newRecord = () => ({ id:`ki_${pid}_${Date.now()}`, patientId:pid, createdAt:Date.now(), recordDate:toReiwa(tsuTodayIso()), recorder:'', items:{}, custom:[], bikou:'' });
   const upd = (patch) => { setEditing(e=>({...e,...patch})); markDirty(); };
@@ -56817,7 +56839,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _prevRec = editing ? (records.filter(r => r.id !== editing.id && ((r.createdAt||0) < (editing.createdAt||Number.MAX_SAFE_INTEGER)))[0] || null) : null;
   React.useEffect(() => { setPrevEvalPatch(null); }, [editing?.id]);
   const _age = (bd)=>{ const a0 = calcAge(bd); if (a0 === null) return ''; return a0; };
-  const toReiwa = (iso)=>{ if(!iso) return ''; const d=new Date(iso); if(isNaN(d.getTime())) return iso; const r=d.getFullYear()-2018; return `令和${r}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const toReiwa = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   const blankProg = ()=>({ item:'', content:'', freqWeek:'', time:'' });
   const _defaultProgs = ()=>['入浴','機能訓練','レクリエーション','健康チェック'].map(item=>({ item, content:'', freqWeek:'', time:'' }));
   // ★ 様式3-4: サービス提供内容 ①〜⑤ / プログラム(1日の流れ)
@@ -57254,10 +57276,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <span className="text-base font-bold text-blue-700">{TK_MARU[i]}</span>
                       {/* ★ 期間は和暦込みで入力(2026-09-08 店舗要望): カレンダー選択で「令和○年○月○日」が自動で入る */}
                       <input value={sv.from||''} onChange={e=>updSvc(i,{from:e.target.value})} placeholder="令和○年○月○日" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
-                      <CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(sv.from);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{const d=v?new Date(v):null; updSvc(i,{from:d?`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`:''});}}/>
+                      <CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(sv.from);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{const d=v?new Date(v):null; updSvc(i,{from:d?tsuJpEraDate(d):''});}}/>
                       <span className="text-xs text-slate-400">〜</span>
                       <input value={sv.to||''} onChange={e=>updSvc(i,{to:e.target.value})} placeholder="令和○年○月○日" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
-                      <CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(sv.to);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{const d=v?new Date(v):null; updSvc(i,{to:d?`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`:''});}}/>
+                      <CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(sv.to);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{const d=v?new Date(v):null; updSvc(i,{to:d?tsuJpEraDate(d):''});}}/>
                     </div>
                     <KKField presets={_kkP.tsContent} label="目的とケアの提供方針・内容" box={_cap.svcContent} value={sv.content} onChange={v=>updSvc(i,{content:v})} rows={2}/>
                     <div className="grid md:grid-cols-3 gap-3 mt-2">
@@ -58578,7 +58600,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
   const [batch, setBatch] = React.useState(null);
   const _batchRefs = React.useRef({});
   const _bJump = (k) => { try { _batchRefs.current[k]?.scrollIntoView({ behavior:'smooth', block:'start' }); } catch {} };
-  const _toWareki = (iso) => { const d=new Date(iso); if(isNaN(d.getTime())) return iso||''; return `令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`; };
+  const _toWareki = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   const _isoOfRec = (s2) => { const y=reiwaToYmd(s2); return y.length===8 ? `${y.slice(0,4)}-${y.slice(4,6)}-${y.slice(6,8)}` : ''; };
   const _batchDates = React.useMemo(() => {
     const set=new Set();
@@ -61677,7 +61699,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const key = getKey(date, patient.id);
     const fax = getFax(date, patient.id);
     const maskedName = maskName(patient.name);
-    const today = toWareki(new Date().toISOString().split('T')[0]);
+    const today = toWareki(tsuTodayIso());
     const absDate = toWareki(date);
     const checks = fax.checkboxes;
     // tokki から振替情報と理由を分離
@@ -62297,7 +62319,7 @@ function GeneralFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     return `${y}年${d.getMonth()+1}月${d.getDate()}日`;
   };
 
-  const today = toWareki(new Date().toISOString().split('T')[0]);
+  const today = toWareki(tsuTodayIso());
   const maskedName = patient ? maskName(patient.name) : '';
 
   // ★ 利用者を「ユーザーが選び直した時」だけ、御中の前 / 様の前 / 利用者名を自動補完する(下の select の onChange から呼ぶ)。
@@ -62321,7 +62343,7 @@ function GeneralFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       id: `fax_${Date.now()}_${Math.random().toString(36).slice(-4)}`,
       type: 'general',
       timestamp: new Date().toISOString(),
-      subject: subject || `各種連絡 (${new Date().toISOString().slice(0,10)})`,
+      subject: subject || `各種連絡 (${tsuTodayIso()})`,
       patientName: patient?.name || customPatientName || '',
       recipientName: recipientName || '',
       recipientOffice: recipientOffice || '',
@@ -63086,7 +63108,7 @@ function OfficeAssessmentCard({ patientId, assessment, onSaveAssessment }) {
         const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
         const { blob, dataUrl, contentType } = await processUploadFile(f, undefined, undefined, _rot.get(f) || 0);
         let stored = null; if (isSupabaseEnabled) stored = await supabaseUploadFile(blob, { name: f.name, contentType, prefix: `pf/${patientId}` });
-        const rec = { id: `as_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, name: f.name, type: isPdf ? 'pdf' : 'image', mimeType: contentType, fileDate: new Date().toISOString().slice(0, 10), uploadedAt: new Date().toISOString() };
+        const rec = { id: `as_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, name: f.name, type: isPdf ? 'pdf' : 'image', mimeType: contentType, fileDate: tsuTodayIso(), uploadedAt: new Date().toISOString() };
         if (stored?.path) rec.storagePath = stored.path; else if (dataUrl) rec.data = dataUrl;
         added.push(rec);
       } catch (e) { console.warn('[assessment] upload failed', e); }
@@ -63298,7 +63320,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     fh.filter(h=>h.type==='general' && (h.patientId===patient.id || h.patientName===patient.name)).forEach(h=>push(`fax_gen_${h.id}`, h.timestamp, '当事業所', `各種連絡${h.subject?`：${h.subject}`:''}${h.memo?`　${String(h.memo).replace(/\s+/g,' ').trim()}`:''}`));
     (appData.fitnessRecords||[]).filter(r=>r.patientId===patient.id).forEach(r=>push(`fit_${r.date}`, r.date, '当事業所', '体力測定を実施', r.recorder));
     // モニタリング: 同じ月(period)が複数あっても最新1件に集約
-    [...(appData.monitoringRecords||[])].filter(r=>r.patientId===patient.id).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(r=>push(`mon_${r.period}`, (r.createdAt?new Date(r.createdAt).toISOString().slice(0,10):''), '当事業所', `モニタリング（${r.period}）を実施`));
+    [...(appData.monitoringRecords||[])].filter(r=>r.patientId===patient.id).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(r=>push(`mon_${r.period}`, (r.createdAt?_isoOf(new Date(r.createdAt)):''), '当事業所', `モニタリング（${r.period}）を実施`));
     (personalFile.meetings||[]).forEach(m=>push(`mtg_${m.id}`, (m.date||''), '当事業所', `サービス担当者会議${m.location?`（${m.location}）`:''}`));
     (patient.cmHistory||[]).forEach((h,i)=>push(`cm_${h.from||i}`, h.from, 'ケアマネ', `担当ケアマネ変更：${h.office||''} ${h.name||''}`.trim()));
     (patient.careLevelHistory||[]).forEach((h,i)=>push(`cl_${h.from||i}`, h.from, 'ケアマネ', `介護度変更：${h.value||''}`));
@@ -63379,7 +63401,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     }
   };
   // ★ 2026-10-29(ユーザー要望「上の方が古いので、行は下に追加」): 行を追加は表の下。足した行(今日の日付)が見えるように年・月の絞り込みを合わせ、内容の欄へ移る
-  const spAdd = () => { const t=new Date().toISOString().slice(0,10); const _id=`sp_${Date.now()}_${Math.random().toString(36).slice(2,6)}`; updatePatient({ supportProgress: [...(personalFile.supportProgress||[]), {id:_id, date:t, staff:_spActiveRec, from:'', content:''}] }, {manual:true, message:'✓ 行を追加しました'});
+  const spAdd = () => { const t=tsuTodayIso(); const _id=`sp_${Date.now()}_${Math.random().toString(36).slice(2,6)}`; updatePatient({ supportProgress: [...(personalFile.supportProgress||[]), {id:_id, date:t, staff:_spActiveRec, from:'', content:''}] }, {manual:true, message:'✓ 行を追加しました'});
     setSpYear(t.slice(0,4)); setSpMonth(m => (m == null || m === +t.slice(5,7)) ? m : null); if (_pfPhone) setSpEditId(_id);
     setTimeout(() => { try { const el = document.querySelector(`[data-sp-id="${_id}"]`); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); const ta = el.querySelector('textarea'); if (ta) ta.focus({ preventScroll: true }); } } catch {} }, 250); };
   // 支援経過表: 選択できる年の一覧(記録のある年+当年) と 現在の選択年
@@ -63437,7 +63459,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
         categoryId: activeCat,
         name: f.name,
         title: f.name.replace(/\.[^.]+$/, ''),     // ★ 表示用タイトル (既定: 拡張子なしファイル名、編集可)
-        fileDate: new Date().toISOString().slice(0,10), // ★ 書類の日付 (既定: 本日、編集可)
+        fileDate: tsuTodayIso(), // ★ 書類の日付 (既定: 本日、編集可)
         type: isPdf ? 'pdf' : 'image',
         mimeType: contentType,
         uploadedAt: new Date().toISOString(),
@@ -63458,7 +63480,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       // 添付+初回報告の完了を1回の保存で行う(2回に分けると後の保存が先の内容を巻き戻すため)
       const _np = { ...patient, personalFile: { ...personalFile, files: [...(personalFile.files || []), ...newFiles] } };
       const _others = (appData.initialReports||[]).filter(r => r.patientId !== patient.id);
-      const _entry = { id: `ir_${patient.id}`, patientId: patient.id, firstTicketId: null, firstDate: new Date().toISOString().slice(0,10), createdAt: new Date().toISOString(), byAttachment: true };
+      const _entry = { id: `ir_${patient.id}`, patientId: patient.id, firstTicketId: null, firstDate: tsuTodayIso(), createdAt: new Date().toISOString(), byAttachment: true };
       onSave({ ...appData, patients: (appData.patients||[]).map(p=>p.id===patient.id?_np:p), initialReports: [..._others, _entry] }, { manual: true, message: '✓ 書類を添付し、初回ご利用報告を完了にしました' });
     } else {
       updatePatient({ files: [...(personalFile.files || []), ...newFiles] }, { manual: true, message: '✓ ファイルを保存しました' });
@@ -63614,7 +63636,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   // ★ 2026-10-06(ユーザー要望): 「ご利用の様子」は初回の提供記録の特記を最初から入れる(ここで直しても特記には戻さない)
   const _ftTokki = String((_ft && _ft.tokki) || '').trim();
   const [irForm, setIrForm] = useState(() => _savedIR ? {exercise:'', ..._savedIR, content: _savedIR.content || _ftTokki} : {
-    date: _firstKey || new Date().toISOString().slice(0,10),
+    date: _firstKey || tsuTodayIso(),
     recipientOffice: patient.cmOffice||'', recipientName: patient.cmName||'',
     temp:_av.temp||'', bpUpSt:_av.bpUpSt||'', bpDnSt:_av.bpDnSt||'', plSt:_av.plSt||'',
     bpUpEn:_av.bpUpEn||'', bpDnEn:_av.bpDnEn||'', plEn:_av.plEn||'',
@@ -63959,7 +63981,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                           <div className="flex items-center gap-1 flex-wrap mt-1">
                             <span className="text-[10px] font-bold text-slate-400">期間を自動設定</span>
                             {[1,2,3,4,5].map(yr=>(
-                              <button key={yr} type="button" onClick={()=>{ const base=d.careLevelFrom||new Date().toISOString().slice(0,10); const dd=new Date(base); dd.setFullYear(dd.getFullYear()+yr); dd.setDate(dd.getDate()-1); upd({careLevelFrom:base, careLevelTo:dd.toISOString().slice(0,10)}); }} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 rounded px-2 py-0.5 hover:bg-blue-100">{yr}年</button>
+                              <button key={yr} type="button" onClick={()=>{ const base=d.careLevelFrom||tsuTodayIso(); const dd=new Date(base); dd.setFullYear(dd.getFullYear()+yr); dd.setDate(dd.getDate()-1); upd({careLevelFrom:base, careLevelTo:dd.toISOString().slice(0,10)}); }} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 rounded px-2 py-0.5 hover:bg-blue-100">{yr}年</button>
                             ))}
                           </div>
                         </div>
@@ -64241,7 +64263,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                   {/* ★ 2026-10-16(ユーザー要望「つむぎより前からの方は紙やパソコンで保管している。添付せずに完了できるように」) */}
                   <button data-testid="ir-external" onClick={()=>{ if (!window.confirm('初回ご利用報告は「別の場所（紙・パソコンなど）で保管している」として完了にします。よろしいですか？\n（利用者マスタの「初回報告」バッジが消えます）')) return;
                       const _others = (appData.initialReports||[]).filter(r => r.patientId !== patient.id);
-                      const _entry = { id: `ir_${patient.id}`, patientId: patient.id, firstTicketId: null, firstDate: new Date().toISOString().slice(0,10), createdAt: new Date().toISOString(), byExternal: true };
+                      const _entry = { id: `ir_${patient.id}`, patientId: patient.id, firstTicketId: null, firstDate: tsuTodayIso(), createdAt: new Date().toISOString(), byExternal: true };
                       onSave({ ...appData, initialReports: [..._others, _entry] }, { manual: true, message: '✓ 初回ご利用報告を「別の場所で保管」として完了にしました' }); }}
                     className="bg-slate-50 border-2 border-slate-300 hover:border-slate-500 rounded-2xl p-5 text-left active:scale-95 sm:col-span-2">
                     <div className="text-base font-bold text-slate-800 mb-1">別の場所で保管している（添付せずに完了）</div>
@@ -65409,7 +65431,7 @@ const _FSField = ({ label, children, required }) => (
 // ★ 2026-10-02(試験版・ユーザー要望): 利用者マスタの「フェイスシートで編集」から来たら、押した項目の場所(氏名/住所/関係者/緊急連絡先)へスクロール
 function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditContacts, isCmAccount, attachFocus, sectionFocus }) {
   React.useEffect(() => { if (!sectionFocus) return; const t = setTimeout(() => { try { const el = document.querySelector(`[data-fs-sec="${sectionFocus}"]`); if (el) { const tgt = (el.childElementCount === 0 && el.nextElementSibling) ? el.nextElementSibling : el; el.style.scrollMarginTop = '16px'; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); tgt.classList.add('ring-2','ring-amber-400','rounded-lg'); setTimeout(() => tgt.classList.remove('ring-2','ring-amber-400','rounded-lg'), 2500); } } catch {} }, 350); return () => clearTimeout(t); }, [sectionFocus]);
-  const today = new Date().toISOString().slice(0,10);
+  const today = tsuTodayIso();
   // ★ F2: 「写真・PDFで登録」で開いたら添付エリアへスクロール
   const attachRef = React.useRef(null);
   React.useEffect(() => { if (attachFocus) { const t = setTimeout(()=>{ try { attachRef.current?.scrollIntoView({ behavior:'smooth', block:'start' }); } catch {} }, 250); return ()=>clearTimeout(t); } }, [attachFocus]);
