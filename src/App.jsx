@@ -23,7 +23,8 @@ const tsuSwallowEvent = (e) => { try { e.stopPropagation(); if (e.cancelable) e.
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
-import { tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
+import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
+import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -1635,6 +1636,103 @@ function KanaInput({ value, onChangeText, ...rest }) {
   );
 }
 
+// ★ 2026-11-27 trial654(ユーザー「カレンダーの予定で利用者を選ぶプルダウンや、ケアマネ事業所を選ぶプルダウンに、ほかの所のような検索欄とあいうえおの区切りを」):
+//   検索欄＋あ行〜わ行の見出しつきの選ぶ欄。候補は body に固定位置で描く(1109b の決まり: 枠の overflow で切れない・後ろを少し暗く)。今の選択は太字＋チェック・1行 44px
+//   options: [{ value, label, kana, sub, note, pin }]  pin=行に分けず上に出す(名簿にない今の値など) / noneLabel=値なしの行 / tail=いちばん下の行(新規作成など)
+//   スマホ(幅640未満)は下からの紙。指で使う端末では検索欄へ自動で入らない(キーボードで一覧が隠れるため・KeikakuPatientSelect と同じ)
+const TSU_PICK_ROWS = ['あ', 'か', 'さ', 'た', 'な', 'は', 'ま', 'や', 'ら', 'わ', 'その他'];
+const tsuPickKey = (o) => String((o && (o.kana || o.label)) || '').trim();
+const tsuOfficePickOpts = (offices) => (Array.isArray(offices) ? offices : []).filter(x => x && String(x.name || '').trim()).map(x => ({ value: x.name, label: x.name, kana: x.kana || '', sub: x.corporateName || '' }));
+function TsuSearchPick({ value, options, onChange, noneLabel, tail, title = '選ぶ', searchPh = 'ふりがな・漢字で検索', unit = '件', testid = 'tsu-pick', className, style, disabled }) {
+  const [open, setOpen] = React.useState(false);
+  const [q, setQ] = React.useState('');
+  const [rect, setRect] = React.useState(null);
+  const btnRef = React.useRef(null); const inRef = React.useRef(null); const listRef = React.useRef(null);
+  const sv = String(value ?? '');
+  const list = Array.isArray(options) ? options : []; const tails = Array.isArray(tail) ? tail : [];
+  const cur = sv === '' ? null : (list.find(x => String(x.value) === sv) || tails.find(x => String(x.value) === sv) || null);
+  const close = React.useCallback(() => { setOpen(false); setQ(''); }, []);
+  useTsuBackEntry(open, close); // スマホの「戻る」でまずこの一覧を閉じる
+  React.useEffect(() => {
+    if (!open) return;
+    // 後ろの小窓(予定の入力など)が Esc で閉じて入力が消えないよう、先に受けて止める
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
+    window.addEventListener('keydown', onKey, true);
+    const t = tsuTouchDev() ? null : setTimeout(() => { try { if (inRef.current) inRef.current.focus(); } catch {} }, 30);
+    const t2 = setTimeout(() => { try { const b = listRef.current; const el = b && b.querySelector('[aria-selected="true"]'); if (b && el) b.scrollTop = Math.max(0, el.offsetTop - 88); } catch {} }, 0);
+    return () => { window.removeEventListener('keydown', onKey, true); if (t) clearTimeout(t); clearTimeout(t2); };
+  }, [open, close]);
+  const openIt = () => { if (disabled) return; try { setRect(btnRef.current ? btnRef.current.getBoundingClientRect() : null); } catch { setRect(null); } setQ(''); setOpen(true); };
+  const pick = (v) => { close(); if (String(v ?? '') !== sv) onChange(v); };
+  const nq = q.trim();
+  const hits = nq ? list.filter(x => tsuSearchHit(nq, x.label, x.kana, x.sub)) : list;
+  const pins = hits.filter(x => x.pin);
+  const sorted = hits.filter(x => !x.pin).slice().sort((a, b) => tsuPickKey(a).localeCompare(tsuPickKey(b), 'ja'));
+  const groups = TSU_PICK_ROWS.map(r => ({ r, items: sorted.filter(x => getRowFromKana(tsuPickKey(x)) === r) })).filter(g => g.items.length);
+  const jump = (r) => { try { const b = listRef.current; const el = b && b.querySelector(`[data-pick-row="${r}"]`); if (b && el) b.scrollTop = el.offsetTop; } catch {} };
+  const rowEl = (x, key) => { const on = String(x.value ?? '') === sv; return (
+    <button key={key} type="button" role="option" aria-selected={on} data-testid={`${testid}-opt`} data-value={String(x.value ?? '')} onClick={() => pick(x.value)}
+      className={`w-full flex items-center gap-2 px-3 py-1 min-h-[44px] text-left text-[15px] border-b border-slate-100 hover:bg-slate-100 active:bg-slate-200 ${on ? 'font-extrabold text-emerald-800' : 'font-bold text-slate-800'}`}>
+      <span aria-hidden="true" className={`w-4 shrink-0 text-center text-[14px] ${on ? 'text-emerald-700' : 'text-transparent'}`}>✓</span>
+      <span className="flex-1 min-w-0 break-all leading-tight">{x.label}{x.sub ? <span className="block text-[11px] font-normal text-slate-500 leading-tight mt-0.5">{x.sub}</span> : null}</span>
+      {x.note ? <span className="shrink-0 text-[11px] font-bold text-orange-700 whitespace-nowrap">{x.note}</span> : null}
+    </button>); };
+  let phone = false, slim = false, pos = {};
+  if (open) {
+    let vw = 1024, vh = 768; try { vw = window.innerWidth; vh = window.innerHeight; } catch {}
+    phone = vw < 640; slim = !phone && !tsuTouchDev(); // マウスの端末: 行へ飛ぶボタンを1段に
+    if (phone || !rect) pos = phone ? { left: 0, right: 0, bottom: 0, top: '10%' } : { left: 8, top: 8, width: Math.min(360, vw - 16), maxHeight: vh - 16 };
+    else {
+      const w = Math.min(Math.max(rect.width, 340), vw - 16); const left = Math.max(8, Math.min(rect.left, vw - w - 8));
+      const below = vh - rect.bottom - 12, above = rect.top - 12;
+      // 中身のおおよその高さ(検索で候補が減っても場所が動かないよう、全部の候補で見積もる)。欄の下→上の順に、入る側へ。どちらにも入らなければ、入るところまで上へずらして重ねる
+      const nRows = new Set(list.filter(x => !x.pin).map(x => getRowFromKana(tsuPickKey(x)))).size;
+      const est = 44 + 56 + (nRows > 1 && list.length > 8 ? (slim ? 42 : 100) : 0) + (list.length + tails.length + (noneLabel != null ? 1 : 0)) * 45 + nRows * 27 + 4;
+      const need = Math.min(560, vh - 16, est);
+      if (below >= need) pos = { left, top: rect.bottom + 4, width: w, maxHeight: Math.min(640, below) };
+      else if (above >= need) pos = { left, bottom: vh - rect.top + 4, width: w, maxHeight: Math.min(640, above) };
+      else { const top = Math.max(8, vh - 8 - need); pos = { left, top, width: w, maxHeight: vh - 8 - top }; }
+    }
+  }
+  const text = cur ? `${cur.label}${cur.note ? `（${cur.note}）` : ''}` : (noneLabel != null ? noneLabel : '選んでください');
+  return (<>
+    <button ref={btnRef} type="button" data-testid={testid} data-value={sv} disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={openIt} className={className}
+      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, textAlign: 'left', cursor: disabled ? 'default' : 'pointer', ...(style || {}) }}>
+      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text}</span>
+      <ChevronDown size={14} className="shrink-0 text-slate-400" aria-hidden="true"/>
+    </button>
+    {open && ReactDOM.createPortal((<>
+      <div className="fixed inset-0 bg-slate-900/25" style={{ zIndex: 2000060 }} onClick={close} aria-hidden="true"/>
+      <div data-testid={`${testid}-pop`} role="dialog" aria-label={title} className={`fixed bg-white border border-slate-300 shadow-2xl flex flex-col overflow-hidden ${phone ? 'rounded-t-2xl' : 'rounded-xl'}`} style={{ zIndex: 2000061, ...pos, ...(phone ? { paddingBottom: 'env(safe-area-inset-bottom)' } : {}) }}>
+        <div className="flex items-center gap-2 pl-3 pr-1 pt-1 shrink-0">
+          <div className="flex-1 min-w-0 text-[13px] font-bold text-slate-600 truncate">{title}</div>
+          <button type="button" onClick={close} aria-label="閉じる" data-testid={`${testid}-close`} className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 rounded-full hover:bg-slate-100"><X size={18} aria-hidden="true"/></button>
+        </div>
+        <div className="px-3 pb-2 shrink-0">
+          <input {...TSU_NOFILL} ref={inRef} type="text" value={q} onChange={e => setQ(e.target.value)} data-testid={`${testid}-q`} placeholder={searchPh}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && nq) { const f = pins[0] || sorted[0]; if (f) { e.preventDefault(); pick(f.value); } } }}
+            className="w-full px-3 bg-slate-50 border border-slate-300 rounded-lg text-[16px] outline-none focus:border-emerald-500" style={{ minHeight: 44 }}/>
+        </div>
+        {!nq && groups.length > 1 && sorted.length > 8 && (
+          <div data-testid={`${testid}-chips`} className={`px-3 pb-2 shrink-0 flex gap-1 border-b border-slate-100 ${slim ? '' : 'flex-wrap'}`} style={{ justifyContent: 'flex-start' }}>
+            {groups.map(g => <button key={g.r} type="button" data-testid={`${testid}-chip`} data-row={g.r} onClick={() => jump(g.r)} className={`${slim ? 'flex-1 min-w-0 h-8 px-0 text-[13px]' : 'min-w-[44px] h-11 px-2 text-[14px]'} rounded-lg border border-emerald-300 bg-white text-emerald-800 font-bold hover:bg-emerald-50 active:bg-emerald-100`}>{g.r === 'その他' ? '他' : g.r}</button>)}
+          </div>)}
+        <div ref={listRef} role="listbox" aria-label={title} className="flex-1 min-h-0 overflow-y-auto overscroll-contain relative border-t border-slate-100">
+          {!nq && noneLabel != null && rowEl({ value: '', label: noneLabel }, '__none')}
+          {pins.map((x, i) => rowEl(x, `p${i}`))}
+          {groups.map(g => (
+            <div key={g.r} data-pick-row={g.r}>
+              <div className="sticky top-0 z-[1] px-3 py-1 bg-slate-100 text-[12px] font-bold text-slate-600 border-b border-slate-200">{g.r === 'その他' ? 'その他' : `${g.r}行`}<span className="ml-1.5 font-normal text-slate-500">{g.items.length}{unit}</span></div>
+              {g.items.map((x, i) => rowEl(x, `${g.r}${i}`))}
+            </div>))}
+          {nq && !pins.length && !sorted.length && <div data-testid={`${testid}-empty`} className="px-3 py-4 text-[13px] text-slate-500">「{nq}」に当てはまるものがありません</div>}
+          {tails.map((x, i) => rowEl(x, `t${i}`))}
+        </div>
+      </div>
+    </>), document.body)}
+  </>);
+}
+
 // ★ 郵便番号 → 住所 自動補完 (zipcloud API)
 //   郵便番号 (7桁) を渡すと {prefecture, city, address} を返す
 //   失敗時は null を返す (ネットワークエラー等)
@@ -2003,6 +2101,14 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
 //   処理中・読み込み中の共通の回る輪。文字の大きさ・色に合わせて回る(見た目は src/index.css の .tsumugi-busy-spin)。
 //   「保存中…」「読み込み中…」など処理中の表示を新しく作るときは、文字の前に <BusySpin/> を付けること。
 const BusySpin = ({ style }) => <span aria-hidden="true" className="tsumugi-busy-spin" style={style} />;
+// ★ 2026-11-27 trial656: 「今すぐ更新」の途中の文(どの段階か・5 秒を過ぎたら秒)。秒はこの部品の中だけで数える(アプリ全体を毎秒描き直さない)
+function TsuUpdLabel({ stage }) {
+  const [, tick] = React.useState(0);
+  React.useEffect(() => { const iv = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(iv); }, []);
+  const st = stage && stage.st; const sec = stage && stage.t0 ? Math.round((Date.now() - stage.t0) / 1000) : 0;
+  const base = st === 'save' ? '入力を保存しています…' : st === 'load' ? '新しい版を読み込んでいます…' : '更新中…';
+  return <span data-testid="update-stage" data-st={st || ''}>{base}（{sec >= 5 ? `${sec}秒・` : ''}そのままお待ちください）</span>;
+}
 // ★ 2026-10-03(ユーザー指示「印刷で見切れる恐れのある入力欄は全て文字数制限し、入力中は 現在/最大 を表示。印刷時は非表示」):
 //   文字数の表示(no-print)。上限に達したら赤。入力欄には maxLength を付け、その横にこれを置く。
 // ★ 2026-11-05 trial526(ユーザー「22字で」): クラス在籍表の待ちは印刷で1行約11字×2行しか入らない(40字だと切れた)→22字・改行は行の残りも数える(ROSTER_WAIT_NL_C)
@@ -11228,8 +11334,13 @@ const tsuNotStarted = (p, appData) => !!p && !String(p.startDate || '').trim() &
 //   (終了日の当日も利用中=isPatientActiveOnDate と同じ)。利用開始日がその月より後の方は対象外
 const tsuMonListable = (p, y, m) => { if (!p) return false; const mm = String(m).padStart(2, '0'); const ms = `${y}-${mm}-01`, me = `${y}-${mm}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
   if (p.startDate && String(p.startDate).slice(0, 10) > me) return false;
+  const ed = tsuMonEndIso(p); if (ed && ed < ms) return false; // ★ 2026-11-27 trial650: 利用終了日の月が終わった次の月からは対象外(終了日がまだ先の日付でも)
   if (isPatientListable(p)) return true;
-  return !!p.endDate && String(p.endDate).slice(0, 10) >= ms; };
+  return !!ed && ed >= ms; };
+// ★ 2026-11-27 trial650(ユーザー「月の途中で退所した方も最後のモニタリングを作って送る。その月が終わった次から対象外」):
+//   利用終了日(読める形に直したもの)と、その月(y年m月)の中で利用終了になる方かどうか。通所が無くてもその月の一覧(通所なし)に残す
+const tsuMonEndIso = (p) => { const v = p && p.endDate; if (!v) return ''; const sv = String(v); return /^\d{4}-\d{2}-\d{2}/.test(sv) ? sv.slice(0, 10) : (dateIsoAny(sv) || ''); };
+const tsuMonEndsIn = (p, y, m) => { const ed = tsuMonEndIso(p); if (!ed) return false; const mm = String(m).padStart(2, '0'); return ed >= `${y}-${mm}-01` && ed <= `${y}-${mm}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
 // その月に1回でも通所(出席・振替・臨時)したか
 const tsuMonAttendedIn = (appData, p, y, m) => (appData?.ticketRecords || []).some(r => { const mt = r && r.date && String(r.date).match(/(\d+)月/); return !!mt && r.patientId === p.id && parseInt(mt[1]) === m && (!r.year || Number(r.year) === y) && (r.status === '出席' || r.status === '振替' || r.status === '臨時'); });
 const isPatientStartedByToday = (p) => { if (!p || !p.startDate) return true; const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; return String(p.startDate).slice(0,10) <= today; };
@@ -14402,11 +14513,89 @@ function TsuDelScopeDialog({ kindLabel, iso, spanLabel, note, onDay, onAll, onCl
     </div>
   );
 }
+// ★ 2026-11-30 trial667(本部「複数日で作成してたら今回分だけなのか選択なのか、全部に反映させるのか確認してほしい。予定やタスクも同様」)
+//   何日か続くもの・複製で同じものが何日かにあるもの・繰り返しを直すとき、どの日の分を直すかを聞く(計算は lib/evScope.js)。
+//   聞くのは「中身だけ」を直したとき。出す日・繰り返しの決まりを変えたときは、これまでどおりその 1 件を丸ごと直す。
+const TSU_MEMO_SCOPE_KEYS = ['title', 'patientId'];
+const TSU_EV_SCOPE_KEYS = ['title', 'note', 'color', 'start', 'end', 'patientId'];
+const tsuScopeNewId = (pre) => `${pre}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+const tsuScopeSel = (list) => { const sel = {}; (list || []).forEach(o => { (sel[o.id] = sel[o.id] || []).push(o.iso); }); return sel; };
+// 申し送りを直すとき、聞く必要があれば { occ, iso, baseId }。要らなければ null
+const tsuMemoEditScope = (appData, prev, memo, viewDay) => {
+  if (!prev) return null;
+  const _end = (e) => (e.endDate && String(e.endDate) > String(e.date)) ? String(e.endDate) : '';
+  if (String(memo.date) !== String(prev.date) || _end(memo) !== _end(prev)) return null;
+  if (evSameContent({ title: String(memo.title || '').trim().slice(0, TSU_MEMO_MAX), patientId: memo.patientId }, prev, TSU_MEMO_SCOPE_KEYS)) return null;
+  const occ = evScopeOcc(evScopeGroup(tsuMemosOf(appData), prev, TSU_MEMO_SCOPE_KEYS, tsuIsMemo));
+  if (occ.length <= 1) return null;
+  return { occ, baseId: prev.id, iso: (viewDay && occ.some(o => o.id === prev.id && o.iso === viewDay)) ? viewDay : '' };
+};
+// 選んだ日の分だけ申し送りを直す。sel = { 番号: [日] }。直すものが無ければ false
+const tsuMemoSaveScoped = (appData, onSave, memo, sel) => {
+  const list = Array.isArray(appData.scheduleEvents) ? appData.scheduleEvents : [];
+  const me = getActiveRecorderName() || ''; const text = String(memo.title || '').trim().slice(0, TSU_MEMO_MAX);
+  const r = evApplyScope(list, sel, rec => ({ title: text, patientId: memo.patientId ?? '', ...((me && me !== (rec.by || '')) ? { editedBy: me } : {}) }), { mkId: () => tsuScopeNewId('memo'), now: syncNow(), drop: ['spId', 'spAt'] });
+  const touched = [...r.changed, ...r.created]; if (!touched.length) return false;
+  let out = r.list, patients = appData.patients, patChanged = false;
+  // 「支援経過表にも残す」: 直した分のうち、いちばん早い日の申し送りに 1 行だけ付ける(すでに残してあるものには足さない)
+  if (memo.toSupport && memo.patientId !== '' && memo.patientId != null) {
+    const tg = touched.slice().sort(tsuMemoSort).find(e => !e.spId); const p = tg ? (appData.patients || []).find(x => x.id === tg.patientId) : null;
+    if (p) { const pf = p.personalFile || {}; const today = tsuTodayIso(); const spId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const content = tg.date !== today ? `${text}（${tsuMemoDayLabel(tg.date)}の申し送り）` : text;
+      patients = (appData.patients || []).map(x => x.id === p.id ? { ...p, personalFile: { ...pf, supportProgress: [...(Array.isArray(pf.supportProgress) ? pf.supportProgress : []), { id: spId, date: today, staff: tg.by || me, from: '', content, memoId: tg.id }] } } : x);
+      patChanged = true; out = out.map(e => e.id === tg.id ? { ...e, spId, spAt: today } : e); }
+  }
+  // 分けて作った行は新しい番号になる → 直した本人には既読にしておく(tsuMemoSave の新規と同じ)
+  let _nr;
+  if (r.created.length) { try { const _k = (me ? normalizeName(me).trim() : '') || '_'; const _map = appData.noticeReads || {}; const _arr = Array.isArray(_map[_k]) ? _map[_k] : []; const add = r.created.map(e => String(e.id)).filter(id => !_arr.includes(id)); if (add.length) _nr = { ..._map, [_k]: [..._arr, ...add].slice(-1000) }; } catch {} }
+  const n = touched.reduce((a, e) => a + evDaysOf(e).length, 0);
+  onSave({ ...appData, scheduleEvents: out, ...(patChanged ? { patients } : {}), ...(_nr ? { noticeReads: _nr } : {}) }, { manual: true, message: patChanged ? `✓ 申し送り（${n}日分）を更新し、支援経過表にも残しました` : `✓ 申し送り（${n}日分）を更新しました` });
+  return true;
+};
+// 「どの日の分を直すか」を選ぶ小窓(申し送り・予定・タスク共通)。
+//   繰り返しでないもの: occ = [{id, iso}] 直せる日 / cur = 開いた日の印(id@iso・無ければ '') → この日だけ／日を選ぶ／すべて
+//   繰り返し(repeat): この回だけ／この日から先(canFrom)／すべての回
+function TsuEditScopeDialog({ kindLabel, iso, cur, occ, repeat, spanLabel, canFrom, onDay, onPick, onFrom, onAll, onClose }) {
+  const list = Array.isArray(occ) ? occ : []; const keyOf = (o) => `${o.id}@${o.iso}`;
+  const [pick, setPick] = React.useState(false);
+  const [sel, setSel] = React.useState(() => (cur ? { [cur]: true } : {}));
+  const picked = list.filter(o => sel[keyOf(o)]);
+  const btn = { width: '100%', minHeight: 48, fontSize: 16, fontWeight: 'bold', borderRadius: 12, cursor: 'pointer', padding: '0 14px', boxSizing: 'border-box' };
+  const line = { ...btn, background: 'white', border: '1px solid #6ee7b7', color: '#047857' };
+  const fill = { ...btn, background: '#059669', border: '1px solid #059669', color: 'white' };
+  return (
+    <div data-testid="edit-scope" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 140, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: 'white', borderRadius: 16, width: '100%', maxWidth: 400, maxHeight: '100%', overflowY: 'auto', padding: '18px 18px 16px', boxShadow: '0 20px 50px rgba(0,0,0,0.25)', display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left', boxSizing: 'border-box' }}>
+        <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b' }}>{kindLabel}を直します</div>
+        {repeat
+          ? <div style={{ fontSize: 14, color: '#475569', lineHeight: 1.6 }}>この{kindLabel}は <b>{spanLabel}</b> です。どの回を直しますか。</div>
+          : <div style={{ fontSize: 14, color: '#475569', lineHeight: 1.6 }}>同じ{kindLabel}が <b>{list.length}日分</b> あります。どの日の分を直しますか。</div>}
+        {iso && <button type="button" data-testid="edit-scope-day" onClick={onDay} style={line}>{tsuMemoDayLabel(iso)}の{repeat ? '回' : '分'}だけ直す</button>}
+        {repeat && canFrom && <button type="button" data-testid="edit-scope-from" onClick={onFrom} style={line}>{tsuMemoDayLabel(iso)}から先をすべて直す</button>}
+        {!repeat && <button type="button" data-testid="edit-scope-pick" aria-expanded={pick} onClick={() => setPick(v => !v)} style={line}>日を選んで直す</button>}
+        {!repeat && pick && (
+          <div data-testid="edit-scope-list" style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ maxHeight: '32vh', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+              {list.map(o => { const k = keyOf(o); return (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, padding: '0 6px', cursor: 'pointer', fontSize: 16, color: '#1e293b' }}>
+                  <input type="checkbox" data-testid={`edit-scope-pick-${o.iso}`} checked={!!sel[k]} onChange={e => { const v = e.target.checked; setSel(x => ({ ...x, [k]: v })); }} style={{ width: 22, height: 22, accentColor: '#059669', flexShrink: 0 }} />
+                  <span>{tsuMemoDayLabel(o.iso)}{k === cur ? <span style={{ fontSize: 12, color: '#64748b', marginLeft: 6 }}>開いた日</span> : null}</span>
+                </label>); })}
+            </div>
+            <button type="button" data-testid="edit-scope-pick-go" disabled={!picked.length} onClick={() => onPick(picked)} style={{ ...fill, opacity: picked.length ? 1 : 0.45, cursor: picked.length ? 'pointer' : 'default' }}>{picked.length ? `選んだ${picked.length}日分を直す` : '直す日を選んでください'}</button>
+          </div>)}
+        <button type="button" data-testid="edit-scope-all" onClick={onAll} style={pick ? line : fill}>{repeat ? 'すべての回を直す' : `すべての日を直す（${list.length}日分）`}</button>
+        <button type="button" data-testid="edit-scope-cancel" onClick={onClose} style={{ ...btn, background: '#f1f5f9', border: 'none', color: '#475569' }}>やめる</button>
+      </div>
+    </div>
+  );
+}
 function TsuMemoEditor({ appData, onSave, init, onClose }) {
   useTsuBackLock(true);
   const _ph = tsuViewW() < 640; const _touch = tsuTouchDev(); const today = tsuTodayIso();
   const prev = init && init.id ? (appData.scheduleEvents || []).find(e => e.id === init.id) : null;
   const viewDay = (init && init._day) || ''; const [ask, setAsk] = React.useState(false); // ★ trial625: どの日から開いたか(この日だけ消す)
+  const [scope, setScope] = React.useState(null); // ★ trial667: どの日の分を直すかを聞いている間 { occ, iso, baseId, memo }
   // ★ 1130c: 番号は開いたときのもの(init.id)をそのまま持つ(一覧に見つからなくても新しい番号にしない)。カレンダーの入力画面から来たときは、書きかけの題名を引き継ぐ(init.title)
   const [d, setD] = React.useState(() => ({ id: prev ? prev.id : ((init && init.id) || ''), date: (prev && prev.date) || (init && init.date) || today, patientId: (prev && prev.patientId) || (init && init.patientId) || '', title: (prev && prev.title) || String((init && init.title) || '').slice(0, TSU_MEMO_MAX), endDate: (prev && prev.endDate) || (init && init.endDate) || '', toSupport: false }));
   // ★ 2026-10-30(ユーザー要望「退所した方は名前の選択に出さない」): 利用者マスタの「退所済み」(利用終了日を過ぎた・退所/終了)は出さない。直すときに選んであった方だけは残す
@@ -14415,10 +14604,14 @@ function TsuMemoEditor({ appData, onSave, init, onClose }) {
   const field = { width: '100%', fontSize: fs, minHeight: hh, border: '1px solid #cbd5e1', borderRadius: 10, padding: '6px 10px', background: 'white', color: '#1e293b', boxSizing: 'border-box' };
   const lab = { fontSize: 12, fontWeight: 'bold', color: '#64748b', marginBottom: 4 };
   const chip = (on) => ({ minHeight: hh, fontSize: _ph ? 15 : 13, fontWeight: 'bold', borderRadius: 10, padding: '0 12px', cursor: 'pointer', whiteSpace: 'nowrap', border: `1px solid ${on ? '#fb923c' : '#e2e8f0'}`, background: on ? '#fff7ed' : 'white', color: on ? '#c2410c' : '#475569' });
-  const save = () => { const t = String(d.title || '').trim(); if (!t) { alert('申し送りの内容を入力してください'); return; } if (!d.date) { alert('表示する日を選んでください'); return; } if (d.endDate && String(d.endDate) < String(d.date)) { alert('「いつまで」は、表示する日より後の日を選んでください'); return; } tsuMemoSave(appData, onSave, { ...d, title: t, endDate: d.endDate || '', ...((init && init.id) ? { _base: init } : {}) }); onClose(); };
+  const save = () => { const t = String(d.title || '').trim(); if (!t) { alert('申し送りの内容を入力してください'); return; } if (!d.date) { alert('表示する日を選んでください'); return; } if (d.endDate && String(d.endDate) < String(d.date)) { alert('「いつまで」は、表示する日より後の日を選んでください'); return; } const _memo = { ...d, title: t, endDate: d.endDate || '', ...((init && init.id) ? { _base: init } : {}) };
+    const _sc = prev ? tsuMemoEditScope(appData, prev, _memo, viewDay) : null; if (_sc) { setScope({ ..._sc, memo: _memo }); return; } // ★ trial667: 何日分かあるときは、どの日の分を直すかを聞く
+    tsuMemoSave(appData, onSave, _memo); onClose(); };
+  const applyScope = (list) => { const sc = scope; if (!sc) return; setScope(null); if (!tsuMemoSaveScoped(appData, onSave, sc.memo, tsuScopeSel(list))) tsuMemoSave(appData, onSave, sc.memo); onClose(); };
   const del = () => { if (!prev) return; if (viewDay && tsuEvHasDays(prev) && tsuMemoOnDay(prev, viewDay)) { setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${prev.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; tsuMemoDelete(appData, onSave, prev.id); onClose(); };
   return (
     <div data-testid="memo-editor" style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: _ph ? 'stretch' : 'center', justifyContent: 'center', padding: _ph ? 0 : 16 }}>
+      {scope && <TsuEditScopeDialog kindLabel="申し送り" iso={scope.iso} cur={scope.iso ? `${scope.baseId}@${scope.iso}` : ''} occ={scope.occ} onDay={() => applyScope([{ id: scope.baseId, iso: scope.iso }])} onPick={applyScope} onAll={() => applyScope(scope.occ)} onClose={() => setScope(null)} />}
       {ask && prev && <TsuDelScopeDialog kindLabel="申し送り" iso={viewDay} spanLabel={tsuEvSpanLabel(prev)} note={prev.spId ? '支援経過表に残した行はそのまま残ります。' : ''} onDay={() => { setAsk(false); if (!tsuEvApplyWithoutDay(appData, onSave, prev, viewDay)) tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onAll={() => { setAsk(false); tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onClose={() => setAsk(false)} />}
       <div onClick={e => e.stopPropagation()} style={{ background: 'white', width: '100%', maxWidth: _ph ? 'none' : 480, borderRadius: _ph ? 0 : 16, boxShadow: '0 20px 50px rgba(0,0,0,0.25)', padding: _ph ? '14px 16px 20px' : 20, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', maxHeight: '100%', boxSizing: 'border-box', textAlign: 'left' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -14428,10 +14621,10 @@ function TsuMemoEditor({ appData, onSave, init, onClose }) {
         <div>
           <div style={lab}>利用者（選ばなくても書けます）</div>
           {/* 利用者IDは数字の店もある → 選んだ文字から元のIDに戻す(名前・提供記録の印と結び付けるため) */}
-          <select data-testid="memo-pt" value={d.patientId === '' || d.patientId == null ? '' : String(d.patientId)} onChange={e => { const v = e.target.value; const pid = v ? ((pts.find(p => String(p.id) === v) || {}).id ?? v) : ''; setD(x => ({ ...x, patientId: pid, toSupport: pid !== '' ? x.toSupport : false })); }} style={{ ...field, height: hh }}>{/* iPhone の選択欄は minHeight が効かない → height */}
-            <option value="">全体への連絡（利用者を選ばない）</option>
-            {pts.map(p => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
-          </select>
+          {/* ★ 2026-11-27 trial654: 検索とあいうえおの区切り(番号は元のまま渡す) */}
+          <TsuSearchPick testid="memo-pt" title="利用者を選ぶ" unit="名" value={d.patientId === '' || d.patientId == null ? '' : d.patientId} noneLabel="全体への連絡（利用者を選ばない）"
+            options={pts.map(p => ({ value: p.id, label: p.name, kana: p.kana || '' }))}
+            onChange={v => { const pid = (v === '' || v == null) ? '' : v; setD(x => ({ ...x, patientId: pid, toSupport: pid !== '' ? x.toSupport : false })); }} style={{ ...field, height: hh }}/>
         </div>
         <div>
           <div style={lab}>内容</div>
@@ -14620,6 +14813,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const memosOf = (ds) => (_memoByDate[ds] || []).slice().sort(tsuMemoSort);
   const [memoEd, setMemoEd] = useState(null);
   const [delAsk, setDelAsk] = useState(null); // ★ trial625: {id, iso} 「この日だけ消す／すべて消す」の小窓
+  const [editAsk, setEditAsk] = useState(null); // ★ trial667: 直すときの「どの日の分か」の小窓 { repeat, id, iso, occ, canFrom, kindLabel, spanLabel }
   // ★ 色ラベル(カテゴリ): 色を押すとタイトルが自動で入る。 各種設定不要でここで編集・保存。
   const DEFAULT_SCHED_LABELS = [{color:'#3b82f6',label:'担当者会議'},{color:'#ef4444',label:'契約'},{color:'#10b981',label:'見学'},{color:'#f59e0b',label:'避難訓練'},{color:'#8b5cf6',label:'行事'},{color:'#0ea5e9',label:'その他'}];
   // ★ 固定ラベル(2026-08-28 店舗要望): 担当者会議・契約・見学は必ず使うため先頭3件に固定し、名前変更・削除不可。
@@ -14643,8 +14837,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const patName = (e) => { if (e && e.patientId) { const p=(appData.patients||[]).find(x=>x.id===e.patientId); if(p) return p.name; } return ''; };
   // 開始時刻に分を足して終了時刻を返す (HH:MM)
   const addMin = (t,m) => { if(!t) return ''; const a=String(t).split(':'); if(a.length<2) return ''; let tot=(Number(a[0])||0)*60+(Number(a[1])||0)+m; tot=((tot%1440)+1440)%1440; return `${String(Math.floor(tot/60)).padStart(2,'0')}:${String(tot%60).padStart(2,'0')}`; };
-  const upsert = () => {
+  const upsert = (_scArg) => {
     if (!modal) return;
+    const _sc = (_scArg && _scArg._tsuScope) ? _scArg : null; // ★ trial667: 小窓で選んだあとの呼び出し(ボタンからはクリックの出来事が来るので印で見分ける)
     if (!modal.title || !modal.title.trim()) { alert('予定のタイトルを入力してください'); return; }
     if (!modal.date) { alert('日付を選んでください'); return; }
     if (modal.kind !== 'task' && (!modal.repeat || modal.repeat === 'none') && modal.endDate && String(modal.endDate) < String(modal.date)) { alert('終わりの日は、開始の日より後の日を選んでください'); return; } // ★ 2026-11-07 trial529
@@ -14652,6 +14847,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
+    // ★ trial667: 何日分かある予定・タスク(何日か続く／複製／繰り返し)の中身だけを直したときは、どの日の分かを聞く
+    if (modal.id && !_sc) { const _b = events.find(e => e.id === modal.id); const _q = _b ? evEditAsk(_b, ev, modal._viewDay) : null; if (_q) { setEditAsk(_q); return; } }
+    if (_sc && _sc.mode !== 'all' && applyEvScope(_sc, ev)) { setModal(null); return; }
     const list = modal.id ? events.map(e=>e.id===modal.id?ev:e) : [...events, ev];
     // ★ お知らせ配信: 利用者を選び「お知らせとして配信」ON → その利用者(ご家族)＋担当ケアマネの閲覧画面のお知らせに掲載
     const annId = `schednews_${evId}`;
@@ -14664,6 +14862,35 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     }
     onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], familyPersonalAnnouncements: personalAnns }, { manual:true, message: (ev.patientId&&ev.notify) ? '✓ 予定を保存し、お知らせを配信しました' : (modal.id ? '✓ 予定を更新しました' : '✓ 予定を追加しました') });
     setModal(null);
+  };
+  // ★ trial667: 直すときに聞くかどうか。出す日・繰り返しの決まり・種類・ご家族へのお知らせを変えたときは聞かない(その 1 件を丸ごと直す)
+  const _evStruct = (e) => { const rp = evIsRepeat(e); return JSON.stringify([e.date || '', (!rp && e.kind !== 'task' && e.endDate && String(e.endDate) > String(e.date)) ? String(e.endDate) : '', rp ? e.repeat : '', rp ? Math.max(1, Number(e.repeatEvery) || 1) : 1, rp ? (e.repeatUntil || '') : '', (rp && e.repeat === 'monthly_nth') ? (e.monthlyNthWeeks || []) : [], e.kind === 'task' ? 'task' : '', !!e.notify]); };
+  const evEditAsk = (base, ev, viewDay) => {
+    if (_evStruct(base) !== _evStruct(ev) || evSameContent(ev, base, TSU_EV_SCOPE_KEYS)) return null;
+    const kindLabel = tsuIsTask(base) ? 'タスク' : '予定';
+    if (evIsRepeat(base)) { if (!viewDay || !tsuOccursOn(base, viewDay, appData)) return null; return { repeat: true, id: base.id, iso: viewDay, canFrom: String(viewDay) > String(base.date), kindLabel, spanLabel: tsuEvSpanLabel(base) }; }
+    const occ = evScopeOcc(evScopeGroup(events, base, TSU_EV_SCOPE_KEYS, r => tsuIsTask(r) === tsuIsTask(base)));
+    if (occ.length <= 1) return null;
+    return { repeat: false, id: base.id, occ, iso: (viewDay && occ.some(o => o.id === base.id && o.iso === viewDay)) ? viewDay : '', kindLabel };
+  };
+  // 選んだ分だけ直して保存。分けて作った行は 1 回分の写しと同じ扱い(ご家族へのお知らせは配信しない)。直すものが無ければ false
+  const applyEvScope = (sc, ev) => {
+    const base = events.find(e => e.id === ev.id); if (!base) return false;
+    const patch = {}; TSU_EV_SCOPE_KEYS.forEach(k => { patch[k] = ev[k] === undefined ? '' : ev[k]; });
+    const o = { mkId: () => tsuScopeNewId('ev'), now: syncNow(), extra: { notify: false } };
+    const _d = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${Number(m[1])}月${Number(m[2])}日` : ''; };
+    let list = null, touched = [], msg = '';
+    if (sc.mode === 'one') { const r = evSplitOccurrence(base, sc.iso, patch, o); if (!r) return false; list = events.flatMap(e => e.id === base.id ? [r.base, r.one] : [e]); msg = `✓ ${_d(sc.iso)}の回だけ更新しました`; }
+    else if (sc.mode === 'from') { const r = evSplitFrom(base, sc.iso, patch, o); if (!r) return false; list = events.flatMap(e => e.id === base.id ? [r.base, r.tail] : [e]); msg = `✓ ${_d(sc.iso)}から先を更新しました`; }
+    else if (sc.mode === 'days') { const r = evApplyScope(events, sc.sel, patch, o); const all = [...r.changed, ...r.created]; if (!all.length) return false; list = r.list; touched = r.changed; msg = `✓ ${all.reduce((a, e) => a + evDaysOf(e).length, 0)}日分を更新しました`; }
+    else return false;
+    // ご家族へのお知らせ: 行をそのまま書きかえたものだけ、いまの中身で出し直す(upsert と同じ形)
+    let anns = appData.familyPersonalAnnouncements || []; let annCh = false;
+    touched.forEach(rec => { const annId = `schednews_${rec.id}`; const on = !!(rec.patientId && rec.notify); if (!on && !anns.some(a => a.id === annId)) return; anns = anns.filter(a => a.id !== annId); annCh = true; if (!on) return;
+      const [yy, mm, dd] = String(rec.date).split('-').map(Number); const w = ['日','月','火','水','木','金','土'][new Date(yy, mm - 1, dd).getDay()]; const tstr = rec.start ? `${rec.start}${rec.end ? `〜${rec.end}` : ''}` : '';
+      anns = [{ id: annId, patientId: rec.patientId, title: `【予定】${rec.title}`, body: `${tsuEvMulti(rec) ? tsuEvRangeLabel(rec).replace(/^(\d+)\/(\d+)/, `${mm}月${dd}日(${w})`) : `${mm}月${dd}日(${w})${tstr ? ` ${tstr}` : ''}`}${rec.note ? `\n${rec.note}` : ''}`, date: rec.date, postedAt: new Date().toISOString(), audience: ['family','caremanager','related'], photos: [], _fromSchedule: rec.id }, ...anns]; });
+    onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], ...(annCh ? { familyPersonalAnnouncements: anns } : {}) }, { manual: true, message: msg });
+    return true;
   };
   const del = (id, _o) => {
     if(!(_o && _o.silent) && !window.confirm('この予定を削除しますか？')) return; // ★ trial625: 小窓で「すべて消す」を選んだあとは聞き直さない
@@ -14770,7 +14997,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         <div className="tsu-sch-btns" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
           <button onClick={()=>setLabelEditorOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>ラベル編集</button>
           <button onClick={()=>setRepeatMgrOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>繰り返し設定</button>
-          <button onClick={()=>openNew(selDay)} style={{background:'white',color:'#6d28d9',border:'none',borderRadius:10,padding:'8px 16px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>予定を追加</button>
+          <button data-testid="sch-add" title="予定・タスク・申し送りを追加" aria-label="予定・タスク・申し送りを追加" onClick={()=>openNew(selDay)} style={{background:'white',color:'#6d28d9',border:'none',borderRadius:10,padding:'8px 16px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>＋ 追加</button>{/* ★ 2026-11-30 trial664(ユーザー「予定を追加だと、タスクや申し送りは入れられないと思うかもしれない」): 「予定を追加」→「＋ 追加」 */}
         </div>
       </div></TsuPhonePin>
       <div style={{flex:1,overflow:'auto',padding:_schPhone?0:16}}>{/* ★ 2026-10-20(ユーザー要望): スマホは画面いっぱいに(外側の余白なし) */}
@@ -14968,6 +15195,12 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         </div>
       </div>
       {delAsk && (() => { const _b = events.find(x=>x.id===delAsk.id); if (!_b) return null; return <TsuDelScopeDialog kindLabel={tsuIsTask(_b) ? 'タスク' : '予定'} iso={delAsk.iso} spanLabel={tsuEvSpanLabel(_b)} note="" onDay={() => { setDelAsk(null); setEvDetail(null); setModal(null); if (!tsuEvApplyWithoutDay(appData, onSave, _b, delAsk.iso)) del(_b.id, { silent: true }); }} onAll={() => { setDelAsk(null); setEvDetail(null); del(_b.id, { silent: true }); }} onClose={() => setDelAsk(null)} />; })()}{/* ★ trial625 */}
+      {editAsk && <TsuEditScopeDialog kindLabel={editAsk.kindLabel} iso={editAsk.iso} cur={editAsk.iso ? `${editAsk.id}@${editAsk.iso}` : ''} occ={editAsk.occ} repeat={editAsk.repeat} spanLabel={editAsk.spanLabel} canFrom={editAsk.canFrom}
+        onDay={() => { const q = editAsk; setEditAsk(null); upsert(q.repeat ? { _tsuScope: true, mode: 'one', iso: q.iso } : { _tsuScope: true, mode: 'days', sel: { [q.id]: [q.iso] } }); }}
+        onPick={(l) => { setEditAsk(null); upsert({ _tsuScope: true, mode: 'days', sel: tsuScopeSel(l) }); }}
+        onFrom={() => { const q = editAsk; setEditAsk(null); upsert({ _tsuScope: true, mode: 'from', iso: q.iso }); }}
+        onAll={() => { const q = editAsk; setEditAsk(null); upsert(q.repeat ? { _tsuScope: true, mode: 'all' } : { _tsuScope: true, mode: 'days', sel: tsuScopeSel(q.occ) }); }}
+        onClose={() => setEditAsk(null)} />}{/* ★ trial667 */}
       {memoEd && <TsuMemoEditor appData={appData} onSave={onSave} init={memoEd} onClose={()=>setMemoEd(null)} />}
       {/* 予定 追加/編集モーダル */}
       {/* ★ 予定の確認ポップアップ: クリック→内容確認→編集/削除(2026-08-21) */}
@@ -15095,11 +15328,10 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             {/* 対象の利用者(担当者会議など)・ご家族へのお知らせ */}
             <div style={card}>
               {row('利用者', <>
-                <select data-testid="sch-patient" value={modal.patientId||''} onChange={e=>setModal(m=>({...m,patientId:e.target.value?Number(e.target.value):undefined}))} style={{...pill,maxWidth:'100%',paddingRight:28,appearance:'auto',WebkitAppearance:'menulist'}}>
-                  <option value="">なし{isTask ? '' : '（担当者会議など）'}</option>
-                  {/* ★ 休止中でも担当者会議等で予定を組むことがあるため、利用中と休止中の両方を選べるようにする(退所は除外) */}
-                  {(appData.patients||[]).filter(p=>['利用中','休止'].includes(getPatientDisplayStatus(p))).sort((a,b)=>(a.kana||a.name||'').localeCompare(b.kana||b.name||'','ja')).map(p=>(<option key={p.id} value={p.id}>{p.name}{getPatientDisplayStatus(p)==='休止'?'（休止中）':''}</option>))}
-                </select>
+                {/* ★ 休止中でも担当者会議等で予定を組むことがあるため、利用中と休止中の両方を選べるようにする(退所は除外) ★ 2026-11-27 trial654: 検索とあいうえおの区切り */}
+                <TsuSearchPick testid="sch-patient" title="利用者を選ぶ" unit="名" value={modal.patientId ?? ''} noneLabel={`なし${isTask ? '' : '（担当者会議など）'}`}
+                  options={(appData.patients||[]).filter(p=>['利用中','休止'].includes(getPatientDisplayStatus(p))).map(p=>({ value:p.id, label:p.name, kana:p.kana||'', note:getPatientDisplayStatus(p)==='休止'?'休止中':'' }))}
+                  onChange={v=>setModal(m=>({...m,patientId:(v===''||v==null)?undefined:v}))} style={{...pill,maxWidth:'100%'}}/>
               </>, { last: !modal.patientId })}
               {modal.patientId && (()=>{ const p=(appData.patients||[]).find(x=>x.id===modal.patientId); if(!p) return null; return (
                 <div style={{fontSize:12,color:'#475569',padding:'8px 0',borderBottom:(!isTask)?'1px solid #eef0f3':'none'}}>
@@ -16126,10 +16358,7 @@ function FamilyAdminView({ appData, onSave }) {
                 {(postForm.audience||[]).includes('caremanager') && (
                   <div className="border-2 border-amber-100 rounded-xl p-2 bg-amber-50/40">
                     <div className="text-[11px] font-bold text-amber-700 mb-1.5 px-1">ケアマネを選択（事業所 → 担当者）</div>
-                    <select value={postCmOffice} onChange={e=>setPostCmOffice(e.target.value)} className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg font-bold text-xs outline-none">
-                      <option value="">事業所を選択してください</option>
-                      {cmOfficeNames.map(o => <option key={o} value={o}>{o}</option>)}
-                    </select>
+                    <TsuSearchPick testid="post-cm-office" title="事業所を選ぶ" value={postCmOffice} noneLabel="事業所を選択してください" options={tsuOfficePickOpts(cmOfficeNames.map(n => cmOfficesList.find(x => x && x.name === n) || { name: n }))} onChange={v=>setPostCmOffice(v||'')} className="w-full px-3 py-2 bg-white border border-amber-200 rounded-lg font-bold text-xs outline-none"/>{/* ★ trial654 */}
                     {postCmOffice ? (() => {
                       const mgrs = careManagersList.filter(c => c.office === postCmOffice);
                       return mgrs.length ? (
@@ -17831,16 +18060,12 @@ function FamilyView() {
                         ) : (
                         <div style={{marginBottom:10}}>
                           <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>事業所 <span style={{color:'#dc2626'}}>*</span></label>
-                          <select value={signupForm.cmOfficeMode === 'new' ? '__new__' : signupForm.cmOfficeId}
-                            onChange={e=>{
-                              if (e.target.value === '__new__') setSignupForm(f=>({...f, cmOfficeMode:'new', cmOfficeId:'', error:''}));
-                              else setSignupForm(f=>({...f, cmOfficeMode:'select', cmOfficeId:e.target.value, cmManagerMode:'select', cmManagerId:'', error:''}));
+                          <TsuSearchPick testid="signup-cm-office" title="事業所を選ぶ" value={signupForm.cmOfficeMode === 'new' ? '__new__' : (signupForm.cmOfficeId||'')} noneLabel="— 選択 —" options={tsuOfficePickOpts(cmOffices)} tail={[{ value:'__new__', label:'＋ 新規作成（リストにない場合）' }]}
+                            onChange={v=>{
+                              if (v === '__new__') setSignupForm(f=>({...f, cmOfficeMode:'new', cmOfficeId:'', error:''}));
+                              else setSignupForm(f=>({...f, cmOfficeMode:'select', cmOfficeId:v||'', cmManagerMode:'select', cmManagerId:'', error:''}));
                             }}
-                            style={{width:'100%',padding:'10px 12px',border:'1px solid #7dd3fc',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box',background:'white',fontWeight:'bold'}}>
-                            <option value="">— 選択 —</option>
-                            {cmOffices.map((o,i) => <option key={i} value={o.name}>{o.name}</option>)}
-                            <option value="__new__">＋ 新規作成（リストにない場合）</option>
-                          </select>
+                            style={{width:'100%',padding:'10px 12px',border:'1px solid #7dd3fc',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box',background:'white',fontWeight:'bold'}}/>{/* ★ trial654 */}
                         </div>
                         )}
                         {signupForm.cmOfficeMode === 'new' && (
@@ -22520,10 +22745,26 @@ function StaffLoginGate({ onLogin }) {
 //   従来は端末側に控えが無く、再読み込みでその変更(月間スケジュールの振替・欠席など app_state 側)が失われていた。
 const _pendIdb = {
   open: () => new Promise((res, rej) => { try { const r = indexedDB.open('tsumugi-pending', 1); r.onupgradeneeded = () => { try { r.result.createObjectStore('push'); } catch {} }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }),
-  put: async (storeId, data) => { try { const db = await _pendIdb.open(); await new Promise((res, rej) => { const tx = db.transaction('push', 'readwrite'); tx.objectStore('push').put({ storeId, data, at: Date.now() }, String(storeId)); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close(); return true; } catch { return false; } },
+  put: async (storeId, data, kind) => { try { const db = await _pendIdb.open(); await new Promise((res, rej) => { const tx = db.transaction('push', 'readwrite'); tx.objectStore('push').put({ storeId, data, at: Date.now(), kind: kind || 'failed' }, String(storeId)); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close(); return true; } catch { return false; } },
   get: async (storeId) => { try { const db = await _pendIdb.open(); const v = await new Promise((res, rej) => { const tx = db.transaction('push', 'readonly'); const q = tx.objectStore('push').get(String(storeId)); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); }); db.close(); return v; } catch { return null; } },
   del: async (storeId) => { try { const db = await _pendIdb.open(); await new Promise((res, rej) => { const tx = db.transaction('push', 'readwrite'); tx.objectStore('push').delete(String(storeId)); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close(); } catch {} },
 };
+// ★ 2026-11-27 trial651(ユーザー「削除してすぐ再読み込みすると戻る。削除中・更新中と出るように」):
+//   送信の途中の控え(kind:'inflight')は、まる1日を過ぎたら送らずに捨てる(古い画面の内容を後から混ぜない)。送信に失敗した控え(kind:'failed')は今までどおり期限なし
+const TSU_PEND_INFLIGHT_MAX_MS = 24 * 3600000;
+// 送信中の印(右上の小さな「保存中…」→「保存済み」)。画面全体を描き直さないよう、印だけが自分で合図を聞く
+const tsuPushPillEmit = (st) => { try { window.dispatchEvent(new CustomEvent('tsumugi-push-pill', { detail: { st } })); } catch {} };
+function TsuPushPill({ hidden }) {
+  const [st, setSt] = React.useState('idle');
+  React.useEffect(() => { let t = null;
+    const on = (e) => { const v = (e && e.detail && e.detail.st) || 'idle'; clearTimeout(t); setSt(v); if (v === 'done') t = setTimeout(() => setSt('idle'), 1500); };
+    window.addEventListener('tsumugi-push-pill', on); return () => { clearTimeout(t); window.removeEventListener('tsumugi-push-pill', on); }; }, []);
+  if (st === 'idle' || hidden) return null;
+  return ReactDOM.createPortal(
+    <div data-testid="push-pill" data-st={st} role="status" style={{position:'fixed',top:8,right:12,zIndex:99990,pointerEvents:'none',display:'flex',alignItems:'center',gap:6,padding:'4px 10px',borderRadius:999,background:'#fff',border:'1px solid #7daa3d',color:'#3f6212',fontSize:12,fontWeight:700,boxShadow:'0 1px 4px rgba(0,0,0,.12)'}}>
+      {st === 'busy' ? <><BusySpin/>保存中…</> : <><CheckCircle2 size={14}/>保存済み</>}
+    </div>, document.body);
+}
 export default function App() {
   // 家族用閲覧モード判定: ?family が含まれていれば家族用ログイン画面に遷移
   const _staffInviteCode = React.useMemo(() => { try { const q = new URLSearchParams(window.location.search); const c = String(q.get('staffinvite') || '').replace(/[^0-9]/g, ''); return c.length === 8 ? c.slice(0, 4) + '-' + c.slice(4) : null; } catch { return null; } }, []); // ★ 2026-10-19 段階4
@@ -22882,29 +23123,75 @@ export default function App() {
   const _pushBusyRef = React.useRef(false);
   const _pushNextRef = React.useRef(null);
   const _pendPushRef = React.useRef(false); // 直近の push 失敗を IndexedDB に控えているか
+  // ★ 2026-11-27 trial656(扇橋 iPad「保存・更新が重い」。テスト店舗で実測: 保存 1 回で店舗データ全体の読み直しが 2 回):
+  //   ① 保存の送信(_pumpPush)が受け持った内容は、1.5 秒後の自動の送信でもう一度読み書きしない(_pumpOwnedRef)。送信・やり直し・端末への控えは _pumpPush が持つ
+  //   ② 「今すぐ更新」は、まだクラウドへ送れていない変更があるときだけ先に保存する(_tsuUnsent)。
+  //      端末で変えた内容に順番の番号を付け(_tsuSeqMark)、クラウドへ書けた番号まで進める(_tsuSeqSent)。迷うときは「送れていない」側に倒す(=これまでどおり保存する)
+  const _pumpOwnedRef = React.useRef(new WeakSet()); const _objSeqRef = React.useRef(new WeakMap()); const _editSeqRef = React.useRef(0); const _sentSeqRef = React.useRef(0);
+  const _tsuSeqMark = (obj) => { try { if (obj && typeof obj === 'object' && !_objSeqRef.current.has(obj)) _objSeqRef.current.set(obj, ++_editSeqRef.current); } catch { _editSeqRef.current++; } };
+  const _tsuSeqSent = (obj) => { try { const s = _objSeqRef.current.get(obj); if (s && s > _sentSeqRef.current) _sentSeqRef.current = s; } catch {} };
+  const _rowsBusyRef = React.useRef(0); // 提供記録の表へ書いている途中の数(「今すぐ更新」は、これが終わるまで読み込み直さない)
+  const _tsuUnsent = () => _sentSeqRef.current < _editSeqRef.current || !!_pushBusyRef.current || !!_pushNextRef.current || !!_pendPushRef.current;
   const _pushWaitersRef = React.useRef([]);   // ★ 2026-10-02: 保存結果を待つ約束(「保存しました」の判定)
   const _saveToastSeqRef = React.useRef(0); const _saveToastTimerRef = React.useRef(null);
   const _saveStageRef = React.useRef(null); // ★ trial561: 手で保存したときの段階の表示(最新の確かめ→送信・経過秒)
+  // ★ 2026-11-27 trial651: 保存の送信を始める前に、その内容を端末に控える(_pendKeep)。送信の途中で再読み込み・アプリ終了しても、次に開いたときに送る。
+  //   送れたら控えを消す。控えは店舗ごと(別店舗の控えは送らない)・全店リセットより前の控えは送らない・送信の途中の控えはまる1日で捨てる
+  const _pendKeptRef = React.useRef(null); const _pendKeepPRef = React.useRef(null); const _pendSeqRef = React.useRef(0); const _pendLaterRef = React.useRef(null); const _pendResendBusyRef = React.useRef(false); const _pendFailedRef = React.useRef(false); // _pendFailedRef: 送信に失敗した控えがある間は、差し替えても「失敗した控え」(期限なし)のまま
+  const _pendKeep = (sid, data) => {
+    if (!sid || !data) return Promise.resolve(false);
+    if (_pendKeptRef.current === data && _pendKeepPRef.current) return _pendKeepPRef.current;
+    _pendKeptRef.current = data; _pendSeqRef.current++;
+    const pr = _pendIdb.put(sid, data, _pendFailedRef.current ? 'failed' : 'inflight').then(k => { if (k) _pendPushRef.current = true; return k; }).catch(() => false);
+    _pendKeepPRef.current = pr; return pr;
+  };
+  // 送信中に次の保存が来たとき: 0.6秒 入力が止まったら、いちばん新しい内容に控えを差し替える(1文字ごとに数MBを書かない)
+  const _pendKeepLater = (sid) => { clearTimeout(_pendLaterRef.current); _pendLaterRef.current = setTimeout(() => { const d = _pushNextRef.current; if (d) _pendKeep(sid, d); }, 600); };
+  const _pendResend = async (sid, tag, resetAt) => {
+    if (_pendResendBusyRef.current || _pushBusyRef.current) return 'skip';
+    _pendResendBusyRef.current = true;
+    try {
+      const seq0 = _pendSeqRef.current;
+      const p = await _pendIdb.get(sid); if (!p || !p.data) { if (_pendSeqRef.current === seq0) _pendPushRef.current = false; return 'none'; }
+      if (p.data._sbStoreId && p.data._sbStoreId !== sid) { await _pendIdb.del(sid); return 'none'; } // 別店舗の控えは捨てる(店舗ゲート)
+      if (p.kind !== 'inflight') _pendFailedRef.current = true;
+      const age = Date.now() - (p.at || Date.now());
+      if (p.kind === 'inflight' && age > TSU_PEND_INFLIGHT_MAX_MS) { await _pendIdb.del(sid); syncLog('pend-drop-old', { ageH: Math.round(age / 3600000) }); return 'none'; }
+      if (resetAt != null && String(p.data.__resetAt || '') !== String(resetAt || '')) { await _pendIdb.del(sid); syncLog('pend-drop-reset', {}); return 'none'; } // 全店リセットより前の控え
+      if (_pushBusyRef.current || _pendSeqRef.current !== seq0) return 'skip'; // 読んでいる間にふつうの保存が始まった(そちらが新しい内容を送る)
+      syncLog('pend-resend', { age: Math.round(age / 1000), tag, kind: p.kind || 'failed' });
+      if (tag !== 'boot') await _pullIfStale('resend'); // ★ trial545: 通信が戻った直後の再送も、まず最新を取り込んでから
+      let r = false; try { r = await Promise.race([supabaseMergeAndSyncStateForStore(sid, p.data), new Promise(res => setTimeout(() => res('__timeout__'), tag === 'boot' ? 20000 : 80000))]); } catch {}
+      if (r === '__timeout__') { _pendPushRef.current = true; syncLog('pend-resend-timeout', { tag }); return 'fail'; }
+      if (r === 'blocked') { if (_pendSeqRef.current === seq0) await _pendIdb.del(sid); _pendPushRef.current = false; syncLog('pend-resend-blocked', {}); return 'blocked'; } // ★ 2026-11-02: 読み込み前/利用者0の控えは危険なので送らずに捨てる
+      if (r === false) { _pendPushRef.current = true; syncLog('pend-resend-fail', {}); return 'fail'; }
+      const noop = !!(tsuLastPushInfo && tsuLastPushInfo.key === sid && tsuLastPushInfo.noop);
+      if (_pendSeqRef.current === seq0) { await _pendIdb.del(sid); _pendPushRef.current = false; _pendFailedRef.current = false; } // 送っている間に新しい保存が控えを差し替えていたら消さない
+      syncLog('pend-resend-ok', { tag, noop: noop ? 1 : 0 });
+      return noop ? 'noop' : (p.kind === 'inflight' ? 'sent-inflight' : 'sent');
+    } catch { return 'fail'; } finally { _pendResendBusyRef.current = false; }
+  };
+  const _pendToast = (r) => {
+    if (r !== 'sent' && r !== 'sent-inflight') return;
+    setToastMsg(r === 'sent-inflight' ? '前回、保存の途中で閉じた変更をクラウドへ送りました' : '前回保存できなかった変更をクラウドへ送信しました（数秒後に画面に反映されます）'); setShowToast(true); setTimeout(() => setShowToast(false), 5000);
+  };
   React.useEffect(() => {
     if (!isSupabaseEnabled || !staffSession?.storeId) return;
-    const sid = staffSession.storeId; let stopped = false, busy = false;
-    const tryResend = async () => {
-      if (stopped || busy) return; busy = true;
-      try {
-        const p = await _pendIdb.get(sid); if (!p || !p.data || stopped) return;
-        if (p.data._sbStoreId && p.data._sbStoreId !== sid) { await _pendIdb.del(sid); return; } // 別店舗の控えは捨てる(店舗ゲート)
-        syncLog('pend-resend', { age: Math.round((Date.now() - (p.at || Date.now())) / 1000) });
-        await _pullIfStale('resend'); // ★ trial545: 通信が戻った直後の再送も、まず最新を取り込んでから
-        let ok = false, _blk = false; try { const _r = await supabaseMergeAndSyncStateForStore(sid, p.data); ok = _r !== false; _blk = _r === 'blocked'; if (_r === true) _tsuAdoptOwnPush(); } catch {} // ★ trial624
-        if (_blk) { await _pendIdb.del(sid); _pendPushRef.current = false; syncLog('pend-resend-blocked', {}); return; } // ★ 2026-11-02: 読み込み前/利用者0の控えは危険なので送らずに捨てる
-        if (ok) { await _pendIdb.del(sid); _pendPushRef.current = false; syncLog('pend-resend-ok', {}); setToastMsg('前回保存できなかった変更をクラウドへ送信しました（数秒後に画面に反映されます）'); setShowToast(true); setTimeout(() => setShowToast(false), 5000); }
-        else syncLog('pend-resend-fail', {});
-      } finally { busy = false; }
+    const sid = staffSession.storeId; let stopped = false; let t = null;
+    const tryResend = async (tag) => {
+      if (stopped) return;
+      // 起動の最初の取り込みが終わるまでは、取り込みの側(_checkAndPullInner)が先に送る
+      if (dataLoadedForStoreRef.current !== sid) { clearTimeout(t); t = setTimeout(() => tryResend(tag), 3000); return; }
+      const cur = appDataRef.current; const r = await _pendResend(sid, tag, (cur && cur._sbStoreId === sid) ? (cur.__resetAt || '') : null);
+      if (stopped) return;
+      // ★ trial651: 再送した内容は、この端末の画面にはまだ無いことがある(再読み込みのあと)。版を進めた印(_tsuAdoptOwnPush)は付けず、必ず取り直す
+      if (r === 'sent' || r === 'sent-inflight') { _pendToast(r); try { _pullNowRef.current && _pullNowRef.current(); } catch {} }
     };
-    const t = setTimeout(tryResend, 5000);
-    const onOnline = () => setTimeout(tryResend, 1500);
+    t = setTimeout(() => tryResend('timer'), 5000);
+    const iv = setInterval(() => { try { if (_pendPushRef.current && !_pushBusyRef.current && navigator.onLine !== false) tryResend('retry'); } catch {} }, 60000); // 送信に失敗した控えは、1分ごとに送り直す
+    const onOnline = () => setTimeout(() => tryResend('online'), 1500);
     window.addEventListener('online', onOnline);
-    return () => { stopped = true; clearTimeout(t); window.removeEventListener('online', onOnline); };
+    return () => { stopped = true; clearTimeout(t); clearInterval(iv); window.removeEventListener('online', onOnline); };
   }, [staffSession?.storeId]);
   // ★ 軽量保存でも「直近45日の提供記録」は残す(2026-09-01 扇橋の再読み込み空欄対策)。
   //   従来はticketRecordsを丸ごと除外していたため、容量超過店舗では boot-merge prev:0 =
@@ -23047,8 +23334,12 @@ export default function App() {
         && !storeTransitionRef.current
         && dataLoadedForStoreRef.current === staffSession.storeId
         && !(appData._sbStoreId && appData._sbStoreId !== staffSession.storeId)) {
+      _tsuSeqMark(appData); // ★ trial656: 端末で変えた内容に番号(保存ボタンの経路で付いていればそのまま)
       const t = setTimeout(async () => {
         if (storeTransitionRef.current || dataLoadedForStoreRef.current !== staffSession.storeId) return;
+        // ★ trial656: この内容は保存の送信(_pumpPush)が受け持っている → ここでもう一度、店舗データ全体を読んで比べることはしない
+        if (_pumpOwnedRef.current.has(appData)) return;
+        const _autoPush = () => { try { Promise.resolve(supabaseMergeAndSyncStateForStore(staffSession.storeId, appData)).then((r) => { if (r === true) _tsuSeqSent(appData); }).catch(() => {}); } catch {} };
         // ★ 店舗不一致(別店舗データが混入)の疑いがあれば push 中止(店舗間混在の防波堤)
         if (appData._sbStoreId && appData._sbStoreId !== staffSession.storeId) { console.warn('[safety] skip push: appData store mismatch', appData._sbStoreId, '!=', staffSession.storeId); return; }
         // ★ 利用者データ消失防止: 0 件 patient で上書きする際は Supabase 側に既存があるか確認
@@ -23067,7 +23358,7 @@ export default function App() {
               return;
             }
           }
-          supabaseMergeAndSyncStateForStore(staffSession.storeId, appData);
+          _autoPush();
         } catch (e) {
           // ★ 0件pushの安全確認に失敗 (通信エラー等)。 リモートを確認できない以上、
           //   空データで上書きしてしまう危険があるので push しない (データ消失防止)。
@@ -23076,7 +23367,7 @@ export default function App() {
             return;
           }
           // 利用者がいる通常データはそのまま push (確認不要)
-          supabaseMergeAndSyncStateForStore(staffSession.storeId, appData);
+          _autoPush();
         }
       }, 1500);
       return () => clearTimeout(t);
@@ -23393,6 +23684,7 @@ export default function App() {
     try { localStorage.setItem(lastStoreKey, newStoreId); } catch {}
 
     let _pullSkipCount = 0;
+    let _bootPendDone = false; // ★ trial651
     const _checkAndPullInner = async (opts) => {
       try {
         // ★ メモリ肥大対策(2026-08-30): まず updated_at だけの軽量チェック。 前回反映と同じで、
@@ -23415,7 +23707,9 @@ export default function App() {
             }
           } catch { /* メタ取得失敗時は従来どおりフル取得へ */ }
         }
+        const _tPull0 = Date.now(); // ★ trial656: 取り込み(店舗データ全体の受信)にかかった時間
         const row = await supabaseLoadStateForStore(newStoreId);
+        const _pullMs = Date.now() - _tPull0;
         // ★ 新規店舗 (app_state 行が存在しない or data 空): BLANK で初期化 (店舗情報を facilityInfo へ転記)
         if (!row || !row.data || Object.keys(row.data).length === 0) {
           // ★ 2026-11-09 1109d(テスト店舗が空になった事故): 行が読めない=新規店舗とは限らない(権限・証の期限切れで RLS に弾かれると maybeSingle は error なしで null を返す)。
@@ -23454,6 +23748,14 @@ export default function App() {
           window.location.reload();
           return;
         }
+        // ★ 2026-11-27 trial651(ユーザー「削除してすぐ再読み込みすると戻る」): 前回、送信の途中で再読み込み・終了した保存が端末に控えてあれば、
+        //   最初の取り込みを画面へ入れる前にクラウドへ送り(いつもの合成の保存・関所もそのまま)、送れたら取り直す。こうすると「いったん戻ってから消える」にならない。
+        //   クラウドの行が読めて、全店リセットの確認が済んだあとでだけ行う。1回の起動で1度だけ
+        if (dataLoadedForStoreRef.current !== newStoreId && !_bootPendDone) {
+          _bootPendDone = true;
+          let _pr = 'none'; try { _pr = await _pendResend(newStoreId, 'boot', row.data.__resetAt || ''); } catch {}
+          if (_pr === 'sent' || _pr === 'sent-inflight') { _pendToast(_pr); return _checkAndPullInner(opts); }
+        }
         // ★ 店舗切替直後の強制 pull (5秒スキップを無視)
         const forcePull = pendingPullForStoreRef.current === newStoreId;
         if (forcePull) {
@@ -23490,7 +23792,7 @@ export default function App() {
         // ★ 2026-08-30: 取りこぼし対策の強制反映は4秒→60秒に。 4秒だとポーリング毎にほぼ必ず
         //   全再構築(setAppData)が走り、メモリ肥大クラッシュの主因になっていた。
         const _stale = (Date.now() - (lastAppliedAtRef.current || 0)) > TSU_PULL_FULL_REFRESH_MS; // ★ trial624: 5分→60分
-        try { syncLog('pull-full', { why: forcePull ? 'force' : (_sig && lastAppliedSigRef.current === _sig) ? 'stale' : 'changed', v: _sig }); } catch {}
+        try { syncLog('pull-full', { why: forcePull ? 'force' : (_sig && lastAppliedSigRef.current === _sig) ? 'stale' : 'changed', v: _sig, ms: _pullMs }); } catch {}
         if (_sig) lastPullCheckOkAtRef.current = Date.now();
         if (!forcePull && !_stale && _sig && lastAppliedSigRef.current === _sig) {
           lastInSyncAtRef.current = { sid: newStoreId, at: Date.now() }; // ★ 1127d
@@ -23649,6 +23951,16 @@ export default function App() {
                 const mF = {};
                 new Set([...Object.keys(lFts), ...Object.keys(cFts)]).forEach(f => { const t = Math.max(Number(lFts[f]) || 0, Number(cFts[f]) || 0); if (t) mF[f] = t; });
                 out._fieldTs = mF; out._updatedAt = Math.max(lT, cT);
+                // ★ 2026-11-27 trial655: ケアマネ事業所のふりがなは、どちらの一覧を採っても「書いた時刻(_kanaTs)」の新しい方を残す(push 側 supabase.js の unionBy('cmOffices') と同じ決まり)。
+                //   2台の検査(live_1127kana)で、別の端末がふりがなを入れている間に電話を直した端末は、クラウドには ふりがな が残るのに自分の画面には出ないままだった。
+                if (_k === 'systemSettings' && Array.isArray(out.cmOffices) && Array.isArray(lo.cmOffices) && Array.isArray(co.cmOffices)) {
+                  const _nk = (o) => String((o && o.name) || '').trim(); const _best = new Map();
+                  [...lo.cmOffices, ...co.cmOffices].forEach(o => { const t = Number(o && o._kanaTs) || 0; if (!t) return; const e = _best.get(_nk(o)); if (!e || t > e.t) _best.set(_nk(o), { t, kana: (o && o.kana) || '' }); });
+                  if (_best.size) out.cmOffices = out.cmOffices.map(o => { const e = _best.get(_nk(o)); return (e && e.t > (Number(o && o._kanaTs) || 0)) ? { ...o, kana: e.kana, _kanaTs: e.t } : o; });
+                }
+                // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 名刺の写真は、どちらの名簿を採っても「写真置き場にある方」を残す(push 側 supabase.js と同じ決まり)。
+                //   写真置き場へ移したあと、移す前の内容(写真そのもの)を持った端末の名簿が勝っても、写真そのものを店舗データへ戻さない。名刺を消す・足すには触れない。
+                if (_k === 'systemSettings' && Array.isArray(out.careManagers)) out.careManagers = cmCardsPreferStored(cmCardsPreferStored(out.careManagers, co.careManagers), lo.careManagers);
                 // ★ 2026-09-15 第3段(扇橋ループ対策): キーの並び順だけが違う「偽差分」で保持→再pushが
                 //   無限に往復していたため、キーをソートした安定比較で判定する(値が同じなら差分なし)
                 const _stb = (x) => JSON.stringify((function f(v){ if (Array.isArray(v)) return v.map(f); if (v && typeof v === 'object') { const r = {}; Object.keys(v).sort().forEach(k2 => { r[k2] = f(v[k2]); }); return r; } return v; })(x));
@@ -23903,7 +24215,8 @@ export default function App() {
         });
         // ★ 端末内の新しい記録を保持した場合は、クラウドにも反映(失敗していた保存を再送し、次回pullで消えないように)。
         if (_mergedForPush) {
-          Promise.resolve().then(() => supabaseMergeAndSyncStateForStore(newStoreId, _mergedForPush)).then((r) => { if (r === true) _tsuAdoptOwnPush(); }).catch(e => console.warn('[pull preserve] push failed', e)); // ★ trial627: 自分の再保存の版は取り直さない
+          _tsuSeqMark(_mergedForPush); // ★ trial656: 端末だけにある分 → 送れるまで「送れていない」
+          Promise.resolve().then(() => supabaseMergeAndSyncStateForStore(newStoreId, _mergedForPush)).then((r) => { if (r === true) { _tsuAdoptOwnPush(); _tsuSeqSent(_mergedForPush); } }).catch(e => console.warn('[pull preserve] push failed', e)); // ★ trial627: 自分の再保存の版は取り直さない
         }
         // ★ load 完了 → push 解禁
         dataLoadedForStoreRef.current = newStoreId;
@@ -24142,6 +24455,16 @@ export default function App() {
   const [meetingFloat, setMeetingFloat] = useState(null);
   const meetingFloatRef = React.useRef(null); meetingFloatRef.current = meetingFloat;
   const [appUpdating, setAppUpdating] = useState(false); // ★ 「今すぐ更新」実行中の表示
+  const [updStage, setUpdStage] = useState(null); // ★ trial656: 「今すぐ更新」の段階 { st: 'save' | 'load', t0 }
+  // ★ trial656: 開いたときにかかった時間を 1 回だけ記録(js=プログラムの受信ミリ秒・kb=受信した大きさ(0 は端末の控えから)・up=開いてからアプリが動き出すまで)。数字だけ
+  React.useEffect(() => {
+    const t = setTimeout(() => { try {
+      const es = performance.getEntriesByType('resource').filter(e => /\/assets\/index-[^/]*\.js/.test(e.name));
+      const e = es[es.length - 1]; const nav = performance.getEntriesByType('navigation')[0];
+      syncLog('boot-perf', { js: e ? Math.round(e.duration) : -1, kb: e ? Math.round((e.transferSize || 0) / 1024) : -1, dcl: nav ? Math.round(nav.domContentLoadedEventEnd) : -1, up: Math.round(performance.now()) });
+    } catch {} }, 0);
+    return () => clearTimeout(t);
+  }, []);
   // ★ 2026-11-10 trial536: スマホの下のバー(この端末の設定で切れる)。設定の切り替えは 'tsumugi-tabbar-change' で受ける
   const _phoneW = useTsuIsPhone();
   const [_tabBarTick, _setTabBarTick] = useState(0);
@@ -25537,6 +25860,7 @@ export default function App() {
       //   保存直後に別画面へ移動 → pull で古いクラウドデータに上書きされて
       //   入力が消える、というレースを防ぐ (保存と同時にクラウドを最新化)。
       lastLocalEditRef.current = Date.now();
+      _tsuSeqMark(newData); // ★ trial656
       if (options.allowEmpty) intentionalEmptyRef.current = Date.now();
       // ★ クラウド保存は「現在の店舗のデータを正しく読込済み」のときのみ許可する。
       //   (店舗切替の途中で古い店舗のデータを別店舗のキーへ書く=店舗間データ混在を防ぐ安全装置)
@@ -25585,7 +25909,7 @@ export default function App() {
             return Object.keys(d).some(k => k !== '_fieldTs') ? { ...row, data: d } : null;
           }).filter(Boolean);
           if (_gateDrop) syncLog('rows-gate', { drop: _gateDrop, ex: _gateEx });
-          if (_rows.length) _rowsPromise = upsertTicketRows(staffSession.storeId, _rows).catch(() => ({ ok: false }));
+          if (_rows.length) { _rowsBusyRef.current++; _rowsPromise = upsertTicketRows(staffSession.storeId, _rows).catch(() => ({ ok: false })).finally(() => { _rowsBusyRef.current = Math.max(0, _rowsBusyRef.current - 1); }); } // ★ trial656: 書いている途中の数
           // ★ 削除の反映(2026-08-10): 「明示的に指定された記録idだけ」テーブルにも削除(deleted_at)を立てる。
           //   配列差分からの推測削除は誤爆リスクがあるため従来どおり行わない。 これが無いと、振替の
           //   取り消し等で墓石に積んでもテーブルの行が生き残り、数秒後の受信や再読み込みで必ず復活していた
@@ -25630,21 +25954,24 @@ export default function App() {
         //   後から来た保存はそれまでの内容を含むので、その結果で待っている全員に答える。
         const _pumpPush = (dataToPush) => new Promise((resolve) => { _pushWaitersRef.current.push(resolve); _pumpPushInner(dataToPush); });
         const _pumpPushInner = async (dataToPush) => {
-          if (_pushBusyRef.current) { _pushNextRef.current = dataToPush; return; }
-          _pushBusyRef.current = true;
+          if (_pushBusyRef.current) { _pushNextRef.current = dataToPush; _pendKeepLater(staffSession.storeId); return; } // ★ trial651
+          _pushBusyRef.current = true; let _lastOk = null;
           try {
             let cur = dataToPush;
             while (cur) {
+              // ★ 2026-11-27 trial651: 送り始める前に端末へ控える(送信の途中で再読み込み・終了しても、次に開いたとき自動で送る)。送信中は右上に「保存中…」
+              const _keepP = _pendKeep(staffSession.storeId, cur); tsuPushPillEmit('busy');
               // ★ trial561(ユーザー「保存に40秒かかるときと、すぐのときがある」): どの段階に時間がかかっているかを表示と診断ログに残す
               const _t0 = Date.now(); const _stale = (Date.now() - Math.max(lastAppliedAtRef.current || 0, lastPullCheckOkAtRef.current || 0)) >= 60000;
               try { if (_stale && _saveStageRef.current) _saveStageRef.current('pull'); } catch {}
               const _pulled = await _pullIfStale('save'); // ★ trial545: 眠っていた端末はまず取り込む
               const _t1 = Date.now(); try { if (_saveStageRef.current) _saveStageRef.current('push'); } catch {}
-              const ok = await _retryPush(cur);
+              const ok = await _retryPush(cur); _lastOk = ok;
               try { syncLog('push-time', { pullMs: _pulled ? _t1 - _t0 : 0, pushMs: Date.now() - _t1, ok: ok === true ? 1 : String(ok) }); } catch {}
-              if (ok === true) _tsuAdoptOwnPush(); // ★ trial624: 間に他の端末が書いていなければ、クラウドは自分の書いた版=取り直さない
+              if (ok === true) { _tsuAdoptOwnPush(); _tsuSeqSent(cur); } // ★ trial624: 間に他の端末が書いていなければ、クラウドは自分の書いた版=取り直さない ★ trial656: 送れた番号
               { const ws = _pushWaitersRef.current.splice(0); ws.forEach(r => { try { r(ok === true); } catch {} }); }
               if (ok === 'blocked') { // ★ 2026-11-02 水元店の事故: 関所で止めた保存は再送に積まない(その状態をクラウドへ送ると全店のデータが消える)。端末はまもなく最新を取り直す
+                try { await _keepP; } catch {} _pendKeptRef.current = null; _pendSeqRef.current++; _pendPushRef.current = false; _pendIdb.del(staffSession.storeId); // ★ trial651: 送る前の控えも消す
                 // ★ trial545: 「減る」保存を止めたとき(blocked-shrink)は案内を変え、すぐ最新を取り込む
                 if (String(syncHealth.lastError || '') === 'blocked-shrink') { try { _pullNowRef.current && _pullNowRef.current(); } catch {} setToastMsg('⚠ この保存を送ると、他の端末で登録された利用者や記録が消えるため、クラウドへの保存を見送りました。最新を取り込みますので、内容を確かめてからもう一度保存してください（クラウドのデータは無事です）'); }
                 else setToastMsg('⚠ この端末はまだ店舗のデータを読み込めていないため、クラウドへの保存を見送りました。数秒待ってから、もう一度保存してください（他の端末のデータは無事です）');
@@ -25652,32 +25979,40 @@ export default function App() {
               } else if (!ok) {
                 syncLog('push-give-up', {});
                 // ★ 失敗した内容を IndexedDB に控える → 再読み込み後・オンライン復帰後に自動再送(2026-09-21)
-                const _kept = await _pendIdb.put(staffSession.storeId, cur); _pendPushRef.current = !!_kept;
+                try { await _keepP; } catch {} _pendSeqRef.current++; _pendFailedRef.current = true;
+                const _kept = await _pendIdb.put(staffSession.storeId, cur, 'failed'); _pendPushRef.current = !!_kept;
                 setToastMsg(_kept ? '⚠ 同期に失敗しました。変更は端末に控え、通信が戻ると自動で送ります（再読み込みしても消えません）' : '⚠ 同期に失敗しました。入力は端末に残っています。通信を確認して、もう一度保存してください');
                 setShowToast(true); setTimeout(()=>setShowToast(false),8000);
-              } else if (_pendPushRef.current) { _pendPushRef.current = false; _pendIdb.del(staffSession.storeId); }
+              } else { // ★ trial651: 送れた → 控えを消す(次の保存が待っているときは消さない=次の回が控えを差し替える)
+                try { await _keepP; } catch {}
+                _pendFailedRef.current = false;
+                if (!_pushNextRef.current) { _pendKeptRef.current = null; _pendSeqRef.current++; _pendPushRef.current = false; _pendIdb.del(staffSession.storeId); }
+              }
               cur = _pushNextRef.current; _pushNextRef.current = null;
             }
-          } finally { _pushBusyRef.current = false; }
+          } finally { _pushBusyRef.current = false; clearTimeout(_pendLaterRef.current); tsuPushPillEmit(_lastOk === true ? 'done' : 'idle'); }
         };
         // ★ 2026-10-02(店舗報告: 電波を切った状態で保存→「保存しました」→アプリを入れ直すと保存されていない):
         //   「保存しました」はクラウド(店舗データとテーブル)に書けたときだけ出す。それまでは「保存しています…」、
         //   失敗したら「保存できませんでした」(入力は端末に控えて通信が戻れば自動で送る)。通信が無いときは最初から失敗の案内。
         // ★ trial561: 段階(最新の確かめ／送信)と経過秒を出す(保存が長いときに、どこで待っているか分かるように)
+        // ★ 2026-11-27 trial651(ユーザー「削除中ですと出した方がよい」): 削除の保存は、送信中の文を「削除しています…」に
+        const _busyBase = options.busyMessage || (/削除しました|ゴミ箱に移動/.test(String(options.message || '')) ? '削除しています…' : 'クラウドに保存しています…');
         const _tid = options.manual ? ++_saveToastSeqRef.current : null;
         const _show = (msg, ms) => { if (_tid == null || _saveToastSeqRef.current !== _tid) return; setToastMsg(msg); setShowToast(true); clearTimeout(_saveToastTimerRef.current); _saveToastTimerRef.current = setTimeout(() => { if (_saveToastSeqRef.current === _tid) setShowToast(false); }, ms); };
         let _stageTimer = null; const _stageStop = () => { if (_stageTimer) { clearInterval(_stageTimer); _stageTimer = null; } _saveStageRef.current = null; };
         if (options.manual && !(typeof navigator !== 'undefined' && navigator.onLine === false)) {
           const _t0 = Date.now(); let _stage = 'push';
-          const _label = () => { const sec = Math.round((Date.now() - _t0) / 1000); const base = _stage === 'pull' ? '最新の内容を確かめています…（他の端末の変更を先に取り込みます）' : 'クラウドに保存しています…'; return sec >= 5 ? `${base}（${sec}秒）` : base; };
+          const _label = () => { const sec = Math.round((Date.now() - _t0) / 1000); const base = _stage === 'pull' ? '最新の内容を確かめています…（他の端末の変更を先に取り込みます）' : _busyBase; return sec >= 5 ? `${base}（${sec}秒）` : base; };
           _saveStageRef.current = (st) => { _stage = st; _show(_label(), 60000); if (!_stageTimer) _stageTimer = setInterval(() => { if (_saveToastSeqRef.current !== _tid) { _stageStop(); return; } _show(_label(), 60000); }, 1000); };
         }
+        try { _pumpOwnedRef.current.add(newData); } catch {} // ★ trial656: この内容の送信は _pumpPush が受け持つ(1.5 秒後の自動の送信は二重にしない)
         const _pushDone = _pumpPush(newData);
         if (options.manual) {
           if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             _show('⚠ 通信がないため保存できませんでした。入力は端末に控え、通信が戻ると自動で送ります（画面を閉じないでください）', 8000);
           } else {
-            _show('クラウドに保存しています…', 60000);
+            _show(_busyBase, 60000);
             Promise.all([_pushDone, _rowsPromise || Promise.resolve({ ok: true })]).then(([okPush, rowsRes]) => {
               _stageStop();
               const ok = okPush && !(rowsRes && rowsRes.ok === false);
@@ -25765,6 +26100,62 @@ export default function App() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSupabaseEnabled, staffSession?.storeId, appData]);
+
+  // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 店舗データの中に入っている名刺の写真(1 枚 100〜250KB・扇橋店で合計 約 600KB)を、写真置き場へ移す。
+  //   ・試験版のあいだはテスト店舗だけ(tsuCmCardStorageOn)。店舗のデータを読み終えてから、起動ごとに 1 回。
+  //   ・写真を置くのに時間がかかるので、書きかえるのは「そのときの最新の店舗データ」(appDataRef)。直前に最新を取り込む。店舗が変わっていたら何もしない。
+  //   ・書きかえるのは名刺の置き場所だけ(cmCardsPreferStored)。名刺を消す・足す・担当者のほかの項目には触れない。
+  //   ・ほかの端末が先に移していた名刺は、自分が置いた写真を使わないので消す(まだどこにも書いていない置き場所なので消してよい)。
+  const cmCardMigRef = React.useRef('');
+  useEffect(() => {
+    const sid = staffSession?.storeId;
+    if (!isSupabaseEnabled || !sid || !tsuCmCardStorageOn(sid)) return;
+    if (dataLoadedForStoreRef.current !== sid || appData._sbStoreId !== sid || appData._bootCache) return;
+    if (cmCardMigRef.current === sid) return;
+    if (!cmCardsInline(appData.systemSettings?.careManagers).length) return;
+    cmCardMigRef.current = sid;
+    const _alive = () => { const a = appDataRef.current; return !!a && a._sbStoreId === sid && !a._bootCache && dataLoadedForStoreRef.current === sid; };
+    const _wait = (ms) => new Promise(r => setTimeout(r, ms));
+    (async () => {
+      let n = 0, left = 0, dropped = 0;
+      try {
+        await _wait(8000 + Math.floor(Math.random() * 20000)); // 起動直後の読み込みと重ねない・2 台が同時に始めない
+        for (let round = 0; round < 10 && _alive(); round++) {
+          const todo = cmCardsInline(appDataRef.current.systemSettings?.careManagers).slice(0, 20);
+          if (!todo.length) break;
+          const moved = [];
+          for (const b of todo) {
+            if (!_alive()) break;
+            if (!cmCardsInline(appDataRef.current.systemSettings?.careManagers).some(x => String(x.id) === String(b.id))) continue; // もう移っている・消えている
+            const blob = dataUrlToBlob(b.data); if (!blob) { left++; continue; }
+            const isImg = /^image\//.test(blob.type || '');
+            const st = await supabaseUploadFile(blob, { name: isImg ? '' : (b.name || ''), contentType: blob.type, prefix: TSU_CM_CARD_PREFIX });
+            if (st && st.path) moved.push({ id: b.id, storagePath: st.path, type: b.type || blob.type, _data: isImg ? b.data : '' }); else left++;
+          }
+          if (!moved.length) break;
+          const _dropAll = () => { moved.forEach(m => { try { supabaseDeleteFile(m.storagePath).catch(() => {}); } catch {} }); dropped += moved.length; };
+          if (!_alive()) { _dropAll(); break; }
+          try { if (_pullNowRef.current) { await Promise.race([Promise.resolve().then(() => _pullNowRef.current()), _wait(10000)]); await _wait(300); } } catch {}
+          if (!_alive()) { _dropAll(); break; }
+          const cur = appDataRef.current; const list = (cur.systemSettings && cur.systemSettings.careManagers) || [];
+          const next = cmCardsPreferStored(list, [{ businessCard: moved.map(m => ({ id: m.id, storagePath: m.storagePath, type: m.type })) }]);
+          let usedText = ''; try { usedText = JSON.stringify(next); } catch {}
+          let used = 0;
+          moved.forEach(m => {
+            if (next !== list && tsuStoragePathInUse(usedText, m.storagePath)) { used++; if (m._data) _signedUrlCache.set(m.storagePath, { url: m._data, t: Date.now() }); }
+            else { dropped++; try { supabaseDeleteFile(m.storagePath).catch(() => {}); } catch {} }
+          });
+          if (!used) continue;
+          n += used;
+          const save = _noticeSaveRef.current || handleSaveToCloud;
+          save({ ...cur, systemSettings: { ...(cur.systemSettings || {}), careManagers: next } }, { silent: true });
+          await _wait(4000); // 保存が流れるのを待ってから次の組へ
+        }
+      } catch (e) { console.warn('[cm-card-move] failed', e && e.message || e); }
+      try { syncLog('cm-card-move', { n, left, dropped }); } catch {}
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSupabaseEnabled, staffSession?.storeId, appData._sbStoreId, appData._bootCache, appData.systemSettings?.careManagers]);
 
   // ★ ゴミ箱の自動完全削除: 削除から7日を過ぎた個人ファイルを Storage ごと完全削除 (起動時1回)
   const trashPurgedRef = React.useRef(false);
@@ -26535,8 +26926,9 @@ export default function App() {
             <div style={{fontSize:10.5,opacity:.8,marginTop:2}}>出典: 気象庁（地震情報・津波警報・気象警報）。テレビ・スマホの緊急地震速報より遅れて表示されます。</div>
           </div>
         </div>, document.body)}
+      <TsuPushPill hidden={showToast}/>{/* ★ trial651: 保存の送信中の印 */}
       {showToast && ReactDOM.createPortal(
-        <div style={{position:'fixed',top:24,right:32,zIndex:99999}} className={`bg-slate-900 text-white px-6 py-3 rounded-xl shadow-2xl flex items-center max-w-[min(92vw,560px)]`}>{/* ★ 2026-11-23 1122f(ユーザー「秒数が出ているときポップアップが上下に揺れてチラチラする。基本ポップアップは揺れないように」): 揺れ(animate-bounce)をやめた。保存の経過秒は「…（8秒）」で末尾が…でなくなり、揺れが始まっていた */}
+        <div data-testid="save-toast" style={{position:'fixed',top:24,right:32,zIndex:99999}} className={`bg-slate-900 text-white px-6 py-3 rounded-xl shadow-2xl flex items-center max-w-[min(92vw,560px)]`}>{/* ★ 2026-11-23 1122f(ユーザー「秒数が出ているときポップアップが上下に揺れてチラチラする。基本ポップアップは揺れないように」): 揺れ(animate-bounce)をやめた。保存の経過秒は「…（8秒）」で末尾が…でなくなり、揺れが始まっていた */}
           {/* ★ 2026-10-02: 保存中は回る輪・失敗(⚠)は赤、成功だけ緑のチェック */}
           {/^⚠/.test(String(toastMsg||'')) ? <span className="text-red-400 mr-2 font-bold">!</span> : /…$/.test(String(toastMsg||'')) ? <BusySpin style={{marginRight:10,color:'#a7f3d0'}}/> : <CheckCircle2 className="text-emerald-400 mr-2" />}{String(toastMsg||'').replace(/^⚠\s*/, '')}
         </div>,
@@ -26602,7 +26994,7 @@ export default function App() {
           <div style={{background:'white',borderRadius:18,padding:'26px 22px',maxWidth:460,width:'100%',textAlign:'center',boxShadow:'0 12px 40px rgba(0,0,0,0.35)'}}>
             <div style={{fontSize:20,fontWeight:'bold',color:'#1e293b',marginBottom:10}}>更新が必要です</div>
             <div style={{fontSize:14,color:'#475569',lineHeight:1.8,marginBottom:18}}>この端末のつむぎは古い版です。同期や記録の決まりが変わっているため、更新するまで操作できません。<br/>下の「更新する」を押してください（入力中のものは先に保存されます）。</div>
-            <button type="button" data-testid="force-update-go" disabled={appUpdating} onClick={()=>{ try { document.querySelector('[data-testid="update-banner-go"]')?.click(); } catch {} }} style={{padding:'14px 28px',background:'#5e8030',color:'white',border:'none',borderRadius:12,fontSize:16,fontWeight:'bold',cursor:'pointer',minWidth:200}}>{appUpdating ? '更新中…' : '更新する'}</button>
+            <button type="button" data-testid="force-update-go" disabled={appUpdating} onClick={()=>{ try { document.querySelector('[data-testid="update-banner-go"]')?.click(); } catch {} }} style={{padding:'14px 28px',background:'#5e8030',color:'white',border:'none',borderRadius:12,fontSize:16,fontWeight:'bold',cursor:'pointer',minWidth:200}}>{appUpdating ? <TsuUpdLabel stage={updStage}/> : '更新する'}</button>
             <div style={{fontSize:11,color:'#94a3b8',marginTop:12}}>今の版 {String(__builtUpdateNotes?.version || '')}</div>
           </div>
         </div>, document.body)}
@@ -26634,14 +27026,20 @@ export default function App() {
               if (isSupabaseEnabled && staffSession?.storeId) {
                 // ★ 2026-11-02 水元店の事故(起動直後にこのボタンを押すと、まだ読み込んでいない空の状態がクラウドへ書かれ、利用者・日誌・送迎表・設定が消えた):
                 //   店舗のデータを読み込み済みで利用者がいるときだけ保存する。そうでなければ保存せず更新だけ(関所 pushEmptyGuard でも止まるが、ここでも送らない)
+                // ★ 2026-11-27 trial656(扇橋 iPad「更新を押しても長く更新されない」): これまでは必ず店舗データ全体を読んで比べてから読み込み直していた(変更が無くても)。
+                //   ① 保存の送信が走っている → 終わるのを待つ(同じ内容をもう一度送らない・最大 90 秒) ② まだ送れていない変更があるときだけ保存する ③ どの段階かと秒を出す
+                const _tU0 = Date.now(); let _updSave = 0;
+                if (_pushBusyRef.current || _pushNextRef.current || _rowsBusyRef.current > 0) { setUpdStage({ st: 'save', t0: _tU0 }); _updSave = 2; while ((_pushBusyRef.current || _pushNextRef.current || _rowsBusyRef.current > 0) && Date.now() - _tU0 < 90000) await new Promise(r => setTimeout(r, 200)); }
                 const _st = appDataRef.current || appData;
                 const _loaded = dataLoadedForStoreRef.current === staffSession.storeId && !storeTransitionRef.current && Array.isArray(_st && _st.patients) && _st.patients.length > 0 && _st._sbStoreId === staffSession.storeId;
-                if (_loaded) await supabaseMergeAndSyncStateForStore(staffSession.storeId, _st);
+                if (_loaded && !_tsuUnsent()) { /* 送れていない変更なし → 保存は省く */ }
+                else if (_loaded) { if (!_updSave) setUpdStage({ st: 'save', t0: _tU0 }); _updSave = 1; const _r = await supabaseMergeAndSyncStateForStore(staffSession.storeId, _st); if (_r === true) _tsuSeqSent(_st); }
                 else { try { syncLog('update-skip-push', { dl: dataLoadedForStoreRef.current === staffSession.storeId, st: !!storeTransitionRef.current, pat: Array.isArray(_st && _st.patients) ? _st.patients.length : -1, sb: (_st && _st._sbStoreId) || null }); } catch {} }
                 try { await flushOps(staffSession.storeId); } catch {}
+                try { syncLog('upd-time', { save: _updSave, saveMs: Date.now() - _tU0 }); } catch {}
               }
             } catch (e) { console.warn('[update] 保存に失敗、リロードを中止', e);
-              setAppUpdating(false);
+              setAppUpdating(false); setUpdStage(null);
               setToastMsg('⚠ 保存に失敗しました。通信を確認してから更新してください'); setShowToast(true); setTimeout(()=>setShowToast(false),5000); return; }
             try {
               if (window.caches && caches.keys) { const ks = await caches.keys(); await Promise.all(ks.map(k=>caches.delete(k))); }
@@ -26655,12 +27053,15 @@ export default function App() {
             } catch {}
             // ★ 更新前に見ていた画面へ戻れるように保存(2026-08-28)
             try { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: currentView, pid: targetPatientId ?? null, t: Date.now() })); } catch {}
+            // ★ trial656: 読み込み直しのあいだ(新しいプログラムの受信・展開)は白い画面でなく「新しい版を読み込んでいます…」を出す(index.html が印を見て先に描く)
+            try { sessionStorage.setItem('tsumugiUpdateSplash', '1'); } catch {}
+            setUpdStage({ st: 'load', t0: Date.now() });
             try {
               const u = new URL(window.location.href);
               u.searchParams.set('_v', String(Date.now()));
               window.location.replace(u.toString());
             } catch { try { window.location.reload(); } catch {} }
-          }} style={{background:appUpdating?'#94a3b8':'#7daa3d',color:'white',border:'none',borderRadius:8,padding:'6px 14px',fontSize:13,fontWeight:'bold',cursor:appUpdating?'wait':'pointer',whiteSpace:'nowrap'}}>{appUpdating ? <><BusySpin/>更新中…（そのままお待ちください）</> : '今すぐ更新'}</button>
+          }} style={{background:appUpdating?'#94a3b8':'#7daa3d',color:'white',border:'none',borderRadius:8,padding:'6px 14px',fontSize:13,fontWeight:'bold',cursor:appUpdating?'wait':'pointer',whiteSpace:'nowrap'}}>{appUpdating ? <><BusySpin/><TsuUpdLabel stage={updStage}/></> : '今すぐ更新'}</button>
           </div>
         </div>
         </div>,
@@ -37428,6 +37829,9 @@ function RenrakuModal({ appData, patientId, dayPatientIds, onClose, onSave, sele
   // ★ 2026-10-21: この日の連絡帳に入る「次回のお送り」の1行(送り時間反映を押した方だけ)
   const _dropLineOf = (pid) => { const r = (dayRecords || []).find(x => x.patientId === pid); if (!r || r.renrakuDropAt !== '1' || !selectedDate) return ''; const pt = (appData.patients || []).find(x => x.id === pid); const nx = tsuCbNextDateOf(r, pt, selectedDate, appData); return tsuDropNoteText(nx, getTransportDropAtFor(pid, nx, selectedDate, appData)); };
   const [clearN, setClearN] = React.useState({}); // ★ 連絡事項エディタを空で再マウントするための世代カウンタ(クリアボタン用)
+  // ★ 2026-11-30 1130d(本部「期間選択が機能していなく 1 週間になってしまう」): 「期間選択」を押したことを覚える(全員・利用者ごと)。
+  //   これまでは日付の値だけで見分けていて、「期間選択」が入れる初めの値(今日〜6 日後)が「1週間」と同じだったので、日付を選ぶ欄が出なかった。
+  const [periodCustom, setPeriodCustom] = React.useState({});
   const measureRef = React.useRef(null);
   const allInsertRef = React.useRef(null); // 全員エディタへ挿入
   const patInsertRef = React.useRef(null); // 個別エディタへ挿入
@@ -37489,27 +37893,29 @@ function RenrakuModal({ appData, patientId, dayPatientIds, onClose, onSave, sele
           title="いま入力している本文を、書式ごと定型文として登録します">＋ 定型文に追加</button>
         {/* ★ この連絡事項を削除(クリア)。 本文と表示期間を空にし、エディタを空で再マウントする */}
         <button type="button" disabled={!tmplToPlain(st.html) && !st.from && !st.until}
-          onClick={()=>{ set(()=>({ html:'', from:'', until:'' })); setClearN(m=>({ ...m, [editorKey]:(m[editorKey]||0)+1 })); }}
+          onClick={()=>{ set(()=>({ html:'', from:'', until:'' })); setClearN(m=>({ ...m, [editorKey]:(m[editorKey]||0)+1 })); setPeriodCustom(m=>({ ...m, [editorKey]: false })); }}
           className="px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-white text-red-600 border-red-300 hover:bg-red-50 disabled:opacity-40 shrink-0"
           title="この連絡事項を削除(空に)します">削除</button>
       </div>
       <RichEditor key={`${editorKey}:${clearN[editorKey]||0}`} initialHtml={st.html} onRegister={onRegister} onChange={(html)=>set(s=>({...s,html}))}/>
       {(() => {
         const isNone = !st.from && !st.until;
-        const isToday = st.from===_today && st.until===_today;
-        const isWeek = st.from===_today && st.until===_addDays(6);
-        const isCustom = !isNone && !isToday && !isWeek;
+        const _pickMode = !!periodCustom[editorKey];
+        const _setPick = (v) => setPeriodCustom(m => ({ ...m, [editorKey]: v }));
+        const isToday = !_pickMode && st.from===_today && st.until===_today;
+        const isWeek = !_pickMode && st.from===_today && st.until===_addDays(6);
+        const isCustom = _pickMode || (!isNone && !isToday && !isWeek);
         const pbtn = (active) => `px-2 py-1 rounded text-xs font-bold border ${active?'bg-slate-800 text-white border-slate-800':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`;
         return (
         <div className="mt-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-bold text-slate-400">表示期間</span>
-            <button type="button" onClick={()=>set(s=>({...s,from:_today,until:_today}))} className={pbtn(isToday)}>本日のみ</button>
-            <button type="button" onClick={()=>set(s=>({...s,from:_today,until:_addDays(6)}))} className={pbtn(isWeek)}>1週間</button>
-            <button type="button" onClick={()=>set(s=>({...s,from:s.from||_today,until:s.until||_addDays(6)}))} className={pbtn(isCustom)}>期間選択</button>
+            <button type="button" data-testid={`renraku-period-today-${editorKey}`} onClick={()=>{ _setPick(false); set(s=>({...s,from:_today,until:_today})); }} className={pbtn(isToday)}>本日のみ</button>
+            <button type="button" data-testid={`renraku-period-week-${editorKey}`} onClick={()=>{ _setPick(false); set(s=>({...s,from:_today,until:_addDays(6)})); }} className={pbtn(isWeek)}>1週間</button>
+            <button type="button" data-testid={`renraku-period-custom-${editorKey}`} onClick={()=>{ _setPick(true); set(s=>({...s,from:s.from||_today,until:s.until||_addDays(6)})); }} className={pbtn(isCustom)}>期間選択</button>
           </div>
-          {(isCustom || (!isNone && !isToday && !isWeek)) ? (
-            <div className="mt-1.5">
+          {isCustom ? (
+            <div className="mt-1.5" data-testid={`renraku-period-picker-${editorKey}`}>
               {/* ★ カレンダーで「何日から何日まで」を選択 */}
               <DateRangePicker fromValue={st.from||''} toValue={st.until||''} onFromChange={v=>set(s=>({...s,from:v}))} onToChange={v=>set(s=>({...s,until:v}))} />
               <span className="text-[10px] text-slate-500 font-bold ml-1">の期間に表示</span>
@@ -46746,10 +47152,9 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                       </div>
                       <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap gap-2">
                         {cards.map((img,ii)=>(
-                          <img key={img.id||ii} src={img.data} alt={img.name}
-                            onClick={()=>tsumugiOpenImage(img.data)}
+                          <TsuCmCard key={img.id||ii} file={img}
                             className="rounded-lg border border-slate-200 cursor-pointer"
-                            style={{objectFit:'contain',background:'#fff',display:'block',maxHeight:160,maxWidth:'calc(50% - 4px)'}}/>
+                            style={{objectFit:'contain',background:'#fff',display:'block',maxHeight:160,maxWidth:'calc(50% - 4px)',minHeight:60,minWidth:60}}/>
                         ))}
                       </div>
                     </div>
@@ -48114,7 +48519,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
           appData={appData}
           initialTab={personalFileModal.initialTab}
           focusSection={personalFileModal.focus}
-          onSave={(updated)=>{ onSave(updated); }}
+          onSave={(updated, opts)=>{ /* ★ 2026-11-27 trial652: 結果の文の指定(manual/message)を渡す(渡しておらず「削除しています…」「保存しました」が出なかった) */ onSave(updated, opts); }}
           onClose={()=>setPersonalFileModal(null)}
           navigateTo={navigateTo}
           onPatientChange={onPatientChange}
@@ -48877,10 +49282,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
             <div className="space-y-3 mb-5">
               <div>
                 <label className="block text-sm font-bold text-slate-600 mb-1.5">事業所</label>
-                <select value={cmChangeModal.office} onChange={e=>{const o=e.target.value;setCmChangeModal({...cmChangeModal,office:o,name:''}); }}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none">
-                  <option value="">未選択</option>{(appData.systemSettings?.cmOffices||[]).map((o,i)=><option key={i} value={o.name}>{o.name}</option>)}
-                </select>
+                <TsuSearchPick testid="cm-change-office" title="事業所を選ぶ" value={cmChangeModal.office||''} noneLabel="未選択" options={tsuOfficePickOpts(appData.systemSettings?.cmOffices)} onChange={v=>setCmChangeModal({...cmChangeModal,office:v||'',name:''})}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none"/>{/* ★ trial654 */}
               </div>
               <div>
                 <label className="block text-sm font-bold text-slate-600 mb-1.5">担当者</label>
@@ -48952,11 +49355,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 const _ppl = sortCareManagersByKana((appData.systemSettings?.careManagers||[]).filter(c => !_curOff || c.office===_curOff)); const _curNm = editHistModal.entry.name||'';
                 return (<>
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">事業所</label>
-                  <select data-testid="hist-cm-office" value={_curOff} onChange={e=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,office:e.target.value,name:''}})} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none" style={{minHeight:44}}>
-                    <option value="">選んでください</option>
-                    {_curOff && !_offNames.includes(_curOff) && <option value={_curOff}>{_curOff}（名簿にありません）</option>}
-                    {_offs.map((x,i)=><option key={i} value={x.name}>{x.name}</option>)}
-                  </select></div>
+                  <TsuSearchPick testid="hist-cm-office" title="事業所を選ぶ" value={_curOff} noneLabel="選んでください" options={[...((_curOff && !_offNames.includes(_curOff)) ? [{ value:_curOff, label:_curOff, note:'名簿にありません', pin:true }] : []), ...tsuOfficePickOpts(_offs)]} onChange={v=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,office:v||'',name:''}})} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none" style={{minHeight:44}}/>{/* ★ trial654 */}</div>
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">担当者</label>
                   <select data-testid="hist-cm-name" value={_curNm} onChange={e=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,name:e.target.value}})} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none" style={{minHeight:44}}>
                     <option value="">選んでください</option>
@@ -50251,7 +50650,10 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       }
       return;
     }
-    persistCm([...cmOffices, { ...newOffice, name: nm, phone: formatJpPhone(newOffice.phone), fax: formatJpPhone(newOffice.fax), _addedAt: syncNow() }], null, '✓ ケアマネ事業所を追加しました');
+    // ★ 2026-11-27 trial654(ユーザー「事業所追加のところも、ふりがなが入るといい」): ふりがな(kana)と、書いた時刻(_kanaTs・同期で新しい方を採る)
+    const _nk = String(newOffice.kana || '').trim(); const _no = { ...newOffice, name: nm, phone: formatJpPhone(newOffice.phone), fax: formatJpPhone(newOffice.fax), _addedAt: syncNow() };
+    if (_nk) { _no.kana = _nk; _no._kanaTs = syncNow(); } else { delete _no.kana; }
+    persistCm([...cmOffices, _no], null, '✓ ケアマネ事業所を追加しました');
     setNewOffice({ name:"", phone:"", fax:"" });
     setAddOfficeModal(false);
   };
@@ -50303,7 +50705,9 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       //   事業所の電話/FAXが一覧に一切保存されていなかった(担当者・利用者側だけ更新され、一覧は7月のまま)。
       //   → 添え字(origIdx)または名前で照合する。
       const _isOrigOff = (o, i) => (orig.origIdx != null ? i === orig.origIdx : (o === orig || o.name === orig.name));
-      const newOffices = cmOffices.map((o, i) => _isOrigOff(o, i) ? { ...o, name:newName, phone:formatJpPhone(form.phone), fax:formatJpPhone(form.fax), ...(_renamedOff?{_addedAt:syncNow()}:{}) } : o);
+      // ★ 2026-11-27 trial654: ふりがなは変えたときだけ時刻(_kanaTs)を刻む(古い端末の保存で消えないよう、同期では新しい方を採る)
+      const _fk = String(form.kana || '').trim();
+      const newOffices = cmOffices.map((o, i) => _isOrigOff(o, i) ? { ...o, name:newName, phone:formatJpPhone(form.phone), fax:formatJpPhone(form.fax), ...(_fk !== String(o.kana || '').trim() ? { kana:_fk, _kanaTs:syncNow() } : {}), ...(_renamedOff?{_addedAt:syncNow()}:{}) } : o);
       // 担当者の所属事業所名・FAXも更新
       const newPersons = cmPersons.map(c => c.office===orig.name ? { ...c, office:newName, fax:formatJpPhone(form.fax), ...(_renamedOff?{_addedAt:syncNow()}:{}) } : c);
       // 各利用者マスタの担当ケアマネ事業所・FAXを更新
@@ -50722,7 +51126,10 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             {cmEditModal.kind==='office' ? (
               <div className="space-y-3">
                 <div><label className="block text-xs font-bold text-slate-500 mb-1">事業所名</label>
-                  <input value={cmEditModal.form.name} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,name:e.target.value}}))} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
+                  <input data-testid="cm-office-name-edit" value={cmEditModal.form.name} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,name:e.target.value}}))} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
+                {/* ★ 2026-11-27 trial654: ふりがな(事業所を選ぶ一覧の並びと検索に使う) */}
+                <div><label className="flex items-center gap-1 text-xs font-bold text-slate-500 mb-1" style={{justifyContent:'flex-start'}}>ふりがな<TsuHint>入れておくと、事業所を選ぶ一覧があいうえお順に並び、ふりがなでも探せます。</TsuHint></label>
+                  <KanaInput data-testid="cm-office-kana-edit" value={cmEditModal.form.kana||''} onChangeText={v=>setCmEditModal(m=>({...m,form:{...m.form,kana:v}}))} placeholder="例: アオゾラキョタクカイゴシエン" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
                 <div className="grid grid-cols-2 gap-3">
                   <div><label className="block text-xs font-bold text-slate-500 mb-1">電話番号</label>
                     <input value={cmEditModal.form.phone} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,phone:e.target.value}}))} onBlur={()=>setCmEditModal(m=>({...m,form:{...m.form,phone:formatJpPhone(m.form.phone)}}))} inputMode="tel" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
@@ -50733,10 +51140,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             ) : (
               <div className="space-y-3">
                 <div><label className="block text-xs font-bold text-slate-500 mb-1">所属事業所</label>
-                  <select value={cmEditModal.form.office} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,office:e.target.value}}))} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400">
-                    <option value="">所属事業所を選択...</option>
-                    {cmOffices.map((o,i)=><option key={i} value={o.name}>{o.name}</option>)}
-                  </select></div>
+                  <TsuSearchPick testid="cm-edit-office" title="事業所を選ぶ" value={cmEditModal.form.office||''} noneLabel="所属事業所を選択..." options={tsuOfficePickOpts(cmOffices)} onChange={v=>setCmEditModal(m=>({...m,form:{...m.form,office:v||''}}))} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>{/* ★ trial654 */}</div>
                 {(() => { // ★ 2026-11-25 trial639(ユーザー「担当者名も姓と名で分けて。空白は残さないように」): 新規と同じ 2 欄。保存は trial532 の決まり(姓 名 を半角1つで)
                   const _sp=(t)=>{const a=(t||'').split(/[\s　]+/).filter(Boolean);return{sn:a[0]||'',gn:a.slice(1).join('')||''};};
                   const _jn=(sn,gn)=>{sn=(sn||'').replace(/[\s　]/g,'');gn=(gn||'').replace(/[\s　]/g,'');return sn&&gn?`${sn} ${gn}`:(sn||gn||'');};
@@ -50771,7 +51175,9 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             <div className="text-base font-bold text-slate-800 mb-4">ケアマネ事業所を追加</div>
             <div className="space-y-3">
               <div><label className="block text-xs font-bold text-slate-500 mb-1">事業所名 <span className="text-red-500">*</span></label>
-                <input value={newOffice.name} onChange={e=>setNewOffice({...newOffice,name:e.target.value})} placeholder="例: あおぞら居宅介護支援" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
+                <input data-testid="cm-office-name-new" value={newOffice.name} onChange={e=>setNewOffice({...newOffice,name:e.target.value})} placeholder="例: あおぞら居宅介護支援" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
+              <div><label className="flex items-center gap-1 text-xs font-bold text-slate-500 mb-1" style={{justifyContent:'flex-start'}}>ふりがな<TsuHint>入れておくと、事業所を選ぶ一覧があいうえお順に並び、ふりがなでも探せます。</TsuHint></label>
+                <KanaInput data-testid="cm-office-kana-new" value={newOffice.kana||''} onChangeText={v=>setNewOffice(x=>({...x,kana:v}))} placeholder="例: アオゾラキョタクカイゴシエン" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
               <div className="grid grid-cols-2 gap-3">
                 <div><label className="block text-xs font-bold text-slate-500 mb-1">電話番号</label>
                   <input value={newOffice.phone} onChange={e=>setNewOffice({...newOffice,phone:e.target.value})} onBlur={()=>setNewOffice(o=>({...o,phone:formatJpPhone(o.phone)}))} inputMode="tel" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
@@ -50793,10 +51199,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             <div className="text-base font-bold text-slate-800 mb-4">担当ケアマネを追加</div>
             <div className="space-y-3">
               <div><label className="block text-xs font-bold text-slate-500 mb-1">所属事業所 <span className="text-red-500">*</span></label>
-                <select value={newPerson.office} onChange={e=>setNewPerson({...newPerson,office:e.target.value})} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400">
-                  <option value="">所属事業所を選択...</option>
-                  {[...cmOffices].sort((a,b)=>(a.name||'').localeCompare(b.name||'','ja')).map((o,i)=><option key={i} value={o.name}>{o.name}</option>)}
-                </select></div>
+                <TsuSearchPick testid="cm-new-office" title="事業所を選ぶ" value={newPerson.office||''} noneLabel="所属事業所を選択..." options={tsuOfficePickOpts(cmOffices)} onChange={v=>setNewPerson({...newPerson,office:v||''})} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>{/* ★ trial654 */}</div>
               {(() => {
                 const _sp=(s)=>{const a=(s||'').split(/[\s　]+/).filter(Boolean);return{sn:a[0]||'',gn:a.slice(1).join(' ')||''};};
                 const _jn=(sn,gn)=>{sn=(sn||'').trim();gn=(gn||'').trim();return sn&&gn?`${sn} ${gn}`:(sn||gn||'');};
@@ -51629,7 +52032,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     options={cmOffices.map((o,i)=>({key:'o'+i, label:o.name, sub:o.corporateName||'', kana:o.kana||''}))}
                     wrapStyle={{marginBottom:8}}
                     inputProps={{type:'text', placeholder:'事業所名・カナ・法人名で検索', className:'w-full px-3 py-2 border border-slate-300 rounded-lg outline-none text-sm font-bold focus:border-blue-400'}}/>
-                  <div className="text-xs text-slate-500 mb-2 px-1">{sortedOffices.length}/{cmOffices.length}件・あいうえお順{hasAnyCorp ? '・法人ごと' : ''} {selectedOfficeIdx!==null && <button onClick={()=>setSelectedOfficeIdx(null)} className="ml-2 text-blue-600 hover:underline">× 選択解除</button>}</div>
+                  <div className="text-xs text-slate-500 mb-2 px-1">{sortedOffices.length}/{cmOffices.length}件・あいうえお順{hasAnyCorp ? '・法人ごと' : ''} {selectedOfficeIdx!==null && <button onClick={()=>setSelectedOfficeIdx(null)} className="ml-2 text-blue-600 hover:underline">× 選択解除</button>}{(() => { const n = cmOffices.filter(x => !String(x.kana||'').trim()).length; return n > 0 ? <span data-testid="cm-office-nokana" className="text-amber-700">（ふりがな未登録 {n}件。編集からふりがなを入れると、あいうえお順に正しく並びます）</span> : null; })()}</div>
                   {sortedOffices.length === 0 ? <div className="text-slate-400 text-sm font-bold bg-slate-50 p-4 rounded-xl border text-center">{cmOffices.length===0?'登録なし':'該当なし'}</div> : (
                     <div className="space-y-3 max-h-[34vh] md:max-h-[62vh] overflow-y-auto pr-1">{officeGroups.map(([corp, offices]) => (
                       <div key={corp}>
@@ -51642,7 +52045,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 <div className="font-bold text-sm text-slate-800 truncate">{o.name}</div>
                                 <div className="text-[11px] text-slate-500 truncate">{o.phone||'-'} / FAX {o.fax||'-'}</div>
                               </div>
-                              <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', phone:o.phone||'', fax:o.fax||''}});}} className="text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
+                              <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', kana:o.kana||'', phone:o.phone||'', fax:o.fax||''}});}} className="text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
                               <button type="button" onClick={(e)=>{e.stopPropagation(); if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==o.origIdx), null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(o.name)) }); if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
                             </div>
                           );
@@ -51683,9 +52086,16 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 //   他の写真と同じく縮小(長辺1600px・JPEG)してから保存する。PDFはそのまま
                                 // ★ 2026-11-26 trial640: 名刺も向きの確認・切り抜きを通す
                                 (async()=>{ const _rot = await tsumugiAskRotations(files); if (!_rot) { e.target.value=''; return; }
+                                // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 写真は写真置き場へ置き、店舗データには置き場所だけを書く(試験版のあいだはテスト店舗だけ)。
+                                //   置けなかったとき(通信など)は今までどおり店舗データの中へ入れる(次に開いたときに自動で写真置き場へ移す)
+                                const _toStorage = tsuCmCardStorageOn(appData && appData._sbStoreId);
                                 files.forEach(f=>{
-                                  processUploadFile(f, 1600, 0.7, _rot.get(f) || 0).then(res=>{
-                                    cur.push({id:Date.now()+Math.random(),data:res.dataUrl,name:f.name,type:res.contentType||f.type||'image/jpeg',uploadedAt:today});
+                                  processUploadFile(f, 1600, 0.7, _rot.get(f) || 0).then(async res=>{
+                                    const _card = {id:Date.now()+Math.random(),name:f.name,type:res.contentType||f.type||'image/jpeg',uploadedAt:today};
+                                    let _st = null;
+                                    if (_toStorage && res.blob) { try { _st = await supabaseUploadFile(res.blob, { name: _card.type === 'image/jpeg' ? 'card.jpg' : f.name, contentType: _card.type, prefix: TSU_CM_CARD_PREFIX }); } catch { _st = null; } }
+                                    if (_st && _st.path) { cur.push({..._card, storagePath:_st.path}); if (res.dataUrl && /^image\//.test(_card.type)) _signedUrlCache.set(_st.path, { url: res.dataUrl, t: Date.now() }); }
+                                    else cur.push({..._card, data:res.dataUrl});
                                     loaded++;
                                     if(loaded===files.length) {
                                       const newPersons=[...cmPersons];
@@ -51805,12 +52215,11 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             <div className="mt-2 flex flex-wrap gap-1.5 pl-1">
                               {cards.map((img,ii)=>(
                                 <div key={img.id||ii} className="relative">
-                                  <img src={img.data} alt={img.name}
-                                    onClick={()=>tsumugiOpenImage(img.data)}
+                                  <TsuCmCard file={img}
                                     className="rounded border border-slate-200 cursor-pointer"
-                                    style={{height:60,width:'auto',background:'#fff'}}/>
+                                    style={{height:60,width:'auto',minWidth:40,background:'#fff'}}/>
                                   <button type="button"
-                                    onClick={()=>{const newCards=cards.filter(x=>x.id!==img.id); const newPersons=[...cmPersons]; newPersons[origIdx]={...newPersons[origIdx], businessCard:newCards}; persistCm(null, newPersons, '名刺を削除しました');}}
+                                    onClick={()=>{const newCards=cards.filter(x=>x.id!==img.id); const newPersons=[...cmPersons]; newPersons[origIdx]={...newPersons[origIdx], businessCard:newCards}; persistCm(null, newPersons, '名刺を削除しました'); /* ★ trial668: 写真置き場のファイルは消さない(担当者の名簿は「端末が勝つ」ので、消す前の内容を持った端末の保存で名刺が戻ることがある。そのとき写真が無いと読み込めなくなる) */}}
                                     style={{position:'absolute',top:-4,right:-4,background:'#ef4444',color:'white',border:'none',borderRadius:'50%',width:18,height:18,fontSize:10,fontWeight:'bold',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>✕</button>
                                 </div>
                               ))}
@@ -59944,7 +60353,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   // ★ 2026-09-30 追加(ユーザー指示: 茂木さんのように休止中で今月来ていない方も「通所なし」に表示): 休止中の方は通所の有無にかかわらず対象
   const _monPaused = (p) => getPatientDisplayStatus(p) === '休止'; // ★ 2026-10-14: 休止予定(開始日が未来)は含めない
   // ★ 2026-10-28(ユーザー「月の途中で退所してもモニタリングは送る」): 選んだ月の途中で退所した方も、その月に通所していれば対象に残す
-  const allActive = (appData.patients||[]).filter(p => tsuMonListable(p, tY, tM) && isPatientStartedByToday(p) && ((isPatientListable(p) && !tsuNotStarted(p, appData)) ? (p.status === '利用中' || _monPaused(p) || hasAttendance(p)) : hasAttendance(p)));
+  const allActive = (appData.patients||[]).filter(p => tsuMonListable(p, tY, tM) && isPatientStartedByToday(p) && ((isPatientListable(p) && !tsuNotStarted(p, appData)) ? (p.status === '利用中' || _monPaused(p) || hasAttendance(p)) : (hasAttendance(p) || (tsuMonEndsIn(p, tY, tM) && !tsuNotStarted(p, appData))))); // ★ 2026-11-27 trial650: その月の中で利用終了の方は通所が無くても残す(休止のまま退所した方など)
   // ★ 2026-11-27 1127e(ユーザー報告「確定しているのに上の 確定 がずっと0名」): 確定・入力済みは、保存された記録(その月のモニタリング)で数える。
   //   画面の一時の状態(results)は、1人ずつ「確定」を押すと確定の印が落ちて 0名 になっていた(行の「確定済」は記録を見ていたので食い違い)
   const _monRecMap = new Map((appData.monitoringRecords||[]).filter(r => r && r.period === `${tY}年${tM}月`).map(r => [r.patientId, r]));
@@ -61023,6 +61432,7 @@ ${optionsDesc}
                   <div style={{fontWeight:'bold',fontSize:12,color:isAbsent?'#94a3b8':'#1e293b',lineHeight:1.3,wordBreak:'keep-all'}}>
                     {patient.name}
                     {_monPaused(patient) && <span title="休止中の方" style={{fontSize:9,fontWeight:"bold",color:"#9a3412",background:"#ffedd5",border:"1px solid #fed7aa",borderRadius:4,padding:"0 4px",marginLeft:2}}>休止中</span>}
+                    {tsuMonEndsIn(patient, tY, tM) && (() => { const _e = tsuMonEndIso(patient); return <span data-testid={`mon-end-${patient.id}`} title="この月で利用終了の方（最後のモニタリング）" style={{fontSize:9,fontWeight:"bold",color:"#9a3412",background:"#ffedd5",border:"1px solid #fed7aa",borderRadius:4,padding:"0 4px",marginLeft:2,whiteSpace:"nowrap"}}>{Number(_e.slice(5, 7))}/{Number(_e.slice(8, 10))} 利用終了</span>; })()}{/* ★ 2026-11-27 trial650 */}
                     {isBdayMonth(patient) && <span title="今月が誕生月" style={{fontSize:9,fontWeight:"bold",color:"#a16207",background:"#fefce8",border:"1px solid #fde68a",borderRadius:4,padding:"0 4px"}}>誕生月</span>}
                   </div>
                   <div style={{fontSize:10,color:'#64748b',marginTop:2}}>{patient.careLevel||''}</div>
@@ -63187,6 +63597,34 @@ function StoredImage({ file, alt, className, style, onClick }) {
   );
   return src ? <img src={src} alt={alt||''} className={className} style={style} onClick={onClick} onError={() => setBad(src)}/> : <div className={className} style={{background:'#f1f5f9',...(style||{})}} onClick={onClick}/>;
 }
+// ★ 2026-11-30 trial668(店舗データを軽くする 段 1): ケアマネ担当者の名刺の写真。前は店舗データの中に写真そのもの(data)が入っていた → 写真置き場(storagePath)へ。
+//   読む側(この部品・同期のマージ cmCardsPreferStored)は、どの店舗でも両方の形を読める。
+//   書く側(新しい名刺を写真置き場へ置く・前の名刺を移す)は、試験版のあいだはテスト店舗だけ(TSU_CM_CARD_STORES)。
+//   全店へ広げるときは、安定版と試験版の両方に同時に入れて minVersion を上げる(読めない版の端末では名刺が出なくなるため)。
+const TSU_CM_CARD_STORES = ['store_test'];
+const TSU_CM_CARD_PREFIX = 'misc/cm';
+const tsuCmCardStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId && TSU_CM_CARD_STORES.includes(String(storeId));
+// 名刺を押したとき: 写真は画面に収まるビューア・PDF は別の画面
+const tsuOpenCmCard = async (file) => {
+  if (!file) return;
+  let url = '';
+  if (file.storagePath && isSupabaseEnabled) {
+    const c = _signedUrlCache.get(file.storagePath);
+    if (c && c.url && (Date.now() - c.t) < 10 * 60 * 1000) url = c.url;
+    if (!url) { try { url = (await supabaseGetSignedUrl(file.storagePath)) || supabaseGetPublicUrl(file.storagePath) || ''; } catch { url = ''; } if (url) _signedUrlCache.set(file.storagePath, { url, t: Date.now() }); }
+  }
+  if (!url) url = file.data || file.url || '';
+  if (!url) { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: '名刺を読み込めませんでした。通信状態をご確認ください' } })); } catch {} return; }
+  const isPdf = (((file.type) || '') + '').includes('pdf') || /\.pdf(\?|$)/i.test(file.name || file.storagePath || '');
+  if (isPdf) {
+    try { if (/^data:/.test(url)) { const bl = dataUrlToBlob(url); if (bl) url = URL.createObjectURL(bl); } window.open(url, '_blank', 'noopener'); } catch {}
+    return;
+  }
+  tsumugiOpenImage(url, file.name || '');
+};
+function TsuCmCard({ file, className, style }) {
+  return <StoredImage file={file} alt={(file && file.name) || ''} className={className} style={style} onClick={() => tsuOpenCmCard(file)} />;
+}
 // 開く/ダウンロード リンク (署名URL対応)
 function StoredFileLink({ file, className, children }) {
   const url = useSignedUrl(file);
@@ -63710,7 +64148,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     updatePatient({
       files: (personalFile.files || []).filter(f => f.id !== fileId),
       trash: [...(personalFile.trash || []), { ...target, _deletedAt: new Date().toISOString(), _kind: 'file' }],
-    });
+    }, { manual: true, message: '✓ 削除しました（ゴミ箱に7日間残ります）' }); // ★ trial651
   };
   // ゴミ箱から復元 / 完全削除
   const restoreFromTrash = (trashId) => {
@@ -63725,9 +64163,9 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       onSave({ ...appData, patients: (appData.patients||[]).map(p => p.id===patient.id ? { ...p, [_field]: [...(p[_field]||[]), _restored], personalFile: { ...personalFile, trash: newTrash } } : p) }, { manual: true, message: '✓ 復元しました' });
     } else if (_kind === 'fs' && _field) {
       const fsObj = personalFile.faceSheet || {};
-      updatePatient({ faceSheet: { ...fsObj, [_field]: [...(fsObj[_field]||[]), file] }, trash: newTrash });
+      updatePatient({ faceSheet: { ...fsObj, [_field]: [...(fsObj[_field]||[]), file] }, trash: newTrash }, { manual: true, message: '✓ 復元しました' });
     } else {
-      updatePatient({ files: [...(personalFile.files || []), file], trash: newTrash });
+      updatePatient({ files: [...(personalFile.files || []), file], trash: newTrash }, { manual: true, message: '✓ 復元しました' });
     }
   };
   const purgeFromTrash = (trashId) => {
@@ -63736,7 +64174,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     if (!t) return;
     if (!window.confirm('このファイルを完全に削除します。元に戻せません。よろしいですか?')) return;
     if (t.storagePath && !tsuStoragePathInUse(tsuStorageRefText(appData), t.storagePath)) { supabaseDeleteFile(t.storagePath).catch(()=>{}); } // ★ 2026-11-05: まだ使われている写真は消さない
-    updatePatient({ trash: (personalFile.trash || []).filter(x => x.id !== trashId) });
+    updatePatient({ trash: (personalFile.trash || []).filter(x => x.id !== trashId) }, { manual: true, message: '✓ 完全に削除しました' });
   };
   // ★ ファイルのタイトル/日付を編集
   const updateFile = (fileId, patch) => {
@@ -63770,7 +64208,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     updatePatient({
       categories: customCategories.filter(c => c.id !== catId),
       files: (personalFile.files || []).filter(f => f.categoryId !== catId),
-    });
+    }, { manual: true, message: '✓ カテゴリを削除しました' });
     setActiveCat(DEFAULT_PF_CATEGORIES[0].id);
   };
 
@@ -64602,7 +65040,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                       </div>
                       <div className="flex gap-1">
                         <button onClick={()=>setPdfPreviewMonthly(s)} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold">ダウンロード</button>
-                        <button onClick={(e)=>{ if (!tsuPfGate(() => { try { e.target.click(); } catch {} }, '月のスナップショットの削除')) return; if(window.confirm('この月のスナップショットを削除しますか?')) updatePatient({ monthlyServiceRecords: monthlyServiceRecords.filter(x => x.id !== s.id) }); }}
+                        <button onClick={(e)=>{ if (!tsuPfGate(() => { try { e.target.click(); } catch {} }, '月のスナップショットの削除')) return; if(window.confirm('この月のスナップショットを削除しますか?')) updatePatient({ monthlyServiceRecords: monthlyServiceRecords.filter(x => x.id !== s.id) }, { manual: true, message: '✓ 削除しました' }); }}
                           className="px-2 py-1 bg-red-100 hover:bg-red-200 text-red-600 rounded text-[11px] font-bold">削除</button>
                       </div>
                     </div>
@@ -64691,7 +65129,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                           className="px-2 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 rounded text-[11px] font-bold">小窓</button>
                         <button onClick={()=>tsuMeetingDownload(patient, m, appData)} data-testid={`meeting-dl-${m.id}`} title="サービス担当者会議録(A4 1枚)をPDFでダウンロードします" className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold">ダウンロード</button>
                         <button data-testid={`meet-edit-${m.id}`} onClick={()=>tsuOpenMeeting(patient.id, m, { full: true })} className="whitespace-nowrap px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-[11px] font-bold">編集</button>
-                        <button onClick={(e)=>{ if (!tsuPfGate(() => { try { e.target.click(); } catch {} }, '会議記録の削除')) return; if(window.confirm('この会議記録を削除しますか?')) updatePatient({ meetings: meetings.filter(x => x.id !== m.id) }); }}
+                        <button onClick={(e)=>{ if (!tsuPfGate(() => { try { e.target.click(); } catch {} }, '会議記録の削除')) return; if(window.confirm('この会議記録を削除しますか?')) updatePatient({ meetings: meetings.filter(x => x.id !== m.id) }, { manual: true, message: '✓ 削除しました' }); }}
                           className="px-2 py-1 bg-red-100 hover:bg-red-200 text-red-600 rounded text-[11px] font-bold">削除</button>
                       </div>
                     </div>

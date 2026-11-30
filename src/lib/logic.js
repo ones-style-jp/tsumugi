@@ -635,3 +635,35 @@ export function applyDueInsurance(patients, today, days, ctx) {
   });
   return n ? { patients: out, changed: true, n } : { patients: list, changed: false, n: 0 };
 }
+
+// ★ 2026-11-30 trial668(店舗データを軽くする 段 1): ケアマネ担当者の名刺の写真を、店舗データの中(data = 写真そのもの)から写真置き場(storagePath)へ移す。
+//   担当者の名簿は同期で「同じ担当者は端末側が勝つ」ので、移す前の内容を持ったままの端末が保存すると、写真そのものが店舗データへ戻ってしまう。
+//   → 同じ名刺(id)が、片方は写真置き場・片方は店舗データの中 のときは、写真置き場の方を採る。
+//   mine = 採ろうとしている名簿 / other = もう片方の名簿。変えるものが無ければ mine をそのまま返す(参照も同じ)。
+//   名刺を消した・足した・担当者を消した、には触れない(mine にある名刺の「置き場所」だけを直す)。
+export function cmCardsPreferStored(mine, other) {
+  if (!Array.isArray(mine) || !Array.isArray(other)) return mine;
+  const st = new Map();
+  other.forEach(c => { const cards = c && c.businessCard; if (!Array.isArray(cards)) return; cards.forEach(b => { if (b && b.id != null && b.storagePath) st.set(String(b.id), b); }); });
+  if (!st.size) return mine;
+  let changed = false;
+  const out = mine.map(c => {
+    const cards = c && c.businessCard; if (!Array.isArray(cards) || !cards.length) return c;
+    let ch = false;
+    const nc = cards.map(b => {
+      if (!b || b.id == null || b.storagePath) return b;
+      const s = st.get(String(b.id)); if (!s) return b;
+      ch = true; const { data: _d, url: _u, ...rest } = b; // 写真そのものは持たない
+      return { ...rest, storagePath: s.storagePath, ...(s.type ? { type: s.type } : {}) };
+    });
+    if (!ch) return c;
+    changed = true; return { ...c, businessCard: nc };
+  });
+  return changed ? out : mine;
+}
+// まだ店舗データの中に写真そのものが入っている名刺(移す対象)を並べる
+export function cmCardsInline(list) {
+  const out = [];
+  (Array.isArray(list) ? list : []).forEach(c => { const cards = c && c.businessCard; if (!Array.isArray(cards)) return; cards.forEach(b => { if (b && b.id != null && !b.storagePath && typeof b.data === 'string' && b.data.startsWith('data:')) out.push(b); }); });
+  return out;
+}

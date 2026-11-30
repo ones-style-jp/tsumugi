@@ -12,7 +12,7 @@ if (await page.getByText('担当者を選択', { exact: false }).count()) { awai
 const go = async (view) => { await page.evaluate((view) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view, pid: null, t: Date.now() })), view); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {}); };
 await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.scheduleEvents = []; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
 await go('schedule');
-await page.locator('button:visible', { hasText: /^予定を追加$/ }).first().click(); await page.waitForTimeout(400);
+await page.locator('button:visible', { hasText: /^(予定を追加|＋ 追加)$/ }).first().click(); await page.waitForTimeout(400);
 await page.locator('input[placeholder^="タイトル"]').fill('三日続く研修テスト');
 const dt = page.locator('input[type="date"]:visible').first(); await dt.fill(today);
 const times = page.locator('input[type="time"]:visible'); await times.nth(0).fill('10:00'); await times.nth(1).fill('15:00');
