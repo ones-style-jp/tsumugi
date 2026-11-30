@@ -50,7 +50,7 @@ let ok = false; let A = null, B = null;
 try {
   A = await open('A', 'schedule'); await A.page.waitForTimeout(2000);
   if (CLEAN) throw new Error('clean only');
-  r.a0_trial670 = /trial6[7-9]\d|trial[7-9]\d\d/.test(await A.page.evaluate(() => fetch('/update-notes.json', { cache: 'no-store' }).then(x => x.json()).then(j => j.version).catch(() => '')));
+  r.a0_trial670 = /trial6[7-9]\d|trial[7-9]\d\d|upd-2026-(1130[f-z]|12\d\d[a-z])$/.test(await A.page.evaluate(() => fetch('/update-notes.json', { cache: 'no-store' }).then(x => x.json()).then(j => j.version).catch(() => '')));
   // ① A(管理者): 管理者だけの予定・タスクと、全員の予定を作る
   await A.page.getByTestId('sch-event-add').click(); await A.page.waitForTimeout(600);
   r.a1_scope_card = (await A.page.getByTestId('sch-scope-card').count()) === 1 && (await A.page.getByTestId('sch-scope-all').getAttribute('aria-pressed')) === 'true';
