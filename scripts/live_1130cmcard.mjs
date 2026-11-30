@@ -46,7 +46,8 @@ const resume = async (page, view) => { await page.evaluate((v) => sessionStorage
 const poll = async (fn, ms, step = 3000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await new Promise(z => setTimeout(z, step)); } };
 const rowBtn = async (page, name, title) => { const idx = await page.evaluate(({ name, title }) => { const bs = [...document.querySelectorAll(`button[title="${title}"]`)].filter(b => b.offsetParent); return bs.findIndex(b => { const row = b.parentElement; return row && (row.innerText || '').split('\n')[0].trim() === name; }); }, { name, title }); if (idx < 0) return false; await page.locator(`button[title="${title}"]:visible`).nth(idx).click(); await page.waitForTimeout(700); return true; };
 const addOffice = async (page, name) => { await page.locator('button:visible', { hasText: /事業所を追加/ }).first().click(); await page.waitForTimeout(500); await page.getByTestId('cm-office-name-new').fill(name); await page.waitForTimeout(200); await page.locator('button:visible', { hasText: /^追加$/ }).last().click(); await page.waitForTimeout(2500); };
-const CLEAN_ONLY = process.argv.includes('--cleanup-only'); const MANY = Number(((process.argv.find(a => a.startsWith('--many=')) || '').split('=')[1]) || 0);
+const CLEAN_ONLY = process.argv.includes('--cleanup-only'); const BASIC = process.argv.includes('--basic'); // --basic = ①② だけ(置く・届く・絵が出る)。安定版にも読む側と書く側(テスト店舗)が入ったあとの本番の確かめ用
+ const MANY = Number(((process.argv.find(a => a.startsWith('--many=')) || '').split('=')[1]) || 0);
 const TAG = new Date().toTimeString().slice(0, 5).replace(':', '');
 const MARK = /^検査用.*\(消してよい\)$/; const X = `検査用め${TAG}(消してよい)`; const P1 = `検査 いち${TAG}`, P2 = `検査 に${TAG}`;
 const offs = (page) => page.evaluate(() => { try { const d = JSON.parse(localStorage.getItem('daycareAppData_v3') || '{}'); return ((d.systemSettings || {}).cmOffices || []).map(o => ({ name: o.name })); } catch { return []; } });
@@ -115,6 +116,7 @@ try {
   r.b1_got_card_path = !!(await poll(async () => stored(await cm(B.page, P1)), 60000)); await resume(B.page, 'cmmaster');
   const bi = await cardImg(B.page, P1); r.b2_card_shown_from_storage = !!bi && bi.ok && bi.http; console.log('② B img', JSON.stringify(bi));
   if (await mark(B.page, P1)) { await B.page.locator('[data-live-row] img').first().click(); await B.page.waitForTimeout(1500); r.b3_card_opens_big = await B.page.getByTestId('tsu-img-view').count() === 1; await B.page.keyboard.press('Escape'); await B.page.waitForTimeout(400); if (await B.page.getByTestId('tsu-img-view').count()) await B.page.locator('[data-testid="tsu-img-view"] button').first().click().catch(() => {}); await B.page.waitForTimeout(400); } else r.b3_card_opens_big = false;
+  if (BASIC) { await B.ctx.close(); throw { skipMain: true }; }
   // B は「写真の中身を持ったままの端末」の役。自分で写真置き場へ移さないよう、置く通信だけ止める
   await B.ctx.route(/\/storage\/v1\/object\//, (rt) => { const m = rt.request().method(); return (m === 'POST' || m === 'PUT') ? rt.abort() : rt.continue(); });
   // ③ S(安定版): 2 人目に名刺 → 店舗データの中。A は切っておく(B が受け取る前に移さないように)
