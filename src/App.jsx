@@ -26124,7 +26124,7 @@ export default function App() {
   }, [isSupabaseEnabled, staffSession?.storeId, appData]);
 
   // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 店舗データの中に入っている名刺の写真(1 枚 100〜250KB・扇橋店で合計 約 600KB)を、写真置き場へ移す。
-  //   ・試験版のあいだはテスト店舗だけ(tsuCmCardStorageOn)。店舗のデータを読み終えてから、起動ごとに 1 回。
+  //   ・はじめはテスト店舗だけ → trial671 で全店へ(tsuCmCardStorageOn)。店舗のデータを読み終えてから、起動ごとに 1 回。
   //   ・写真を置くのに時間がかかるので、書きかえるのは「そのときの最新の店舗データ」(appDataRef)。直前に最新を取り込む。店舗が変わっていたら何もしない。
   //   ・書きかえるのは名刺の置き場所だけ(cmCardsPreferStored)。名刺を消す・足す・担当者のほかの項目には触れない。
   //   ・ほかの端末が先に移していた名刺は、自分が置いた写真を使わないので消す(まだどこにも書いていない置き場所なので消してよい)。
@@ -52108,7 +52108,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 //   他の写真と同じく縮小(長辺1600px・JPEG)してから保存する。PDFはそのまま
                                 // ★ 2026-11-26 trial640: 名刺も向きの確認・切り抜きを通す
                                 (async()=>{ const _rot = await tsumugiAskRotations(files); if (!_rot) { e.target.value=''; return; }
-                                // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 写真は写真置き場へ置き、店舗データには置き場所だけを書く(試験版のあいだはテスト店舗だけ)。
+                                // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 写真は写真置き場へ置き、店舗データには置き場所だけを書く(はじめはテスト店舗だけ → trial671 で全店へ)。
                                 //   置けなかったとき(通信など)は今までどおり店舗データの中へ入れる(次に開いたときに自動で写真置き場へ移す)
                                 const _toStorage = tsuCmCardStorageOn(appData && appData._sbStoreId);
                                 files.forEach(f=>{
@@ -63621,11 +63621,11 @@ function StoredImage({ file, alt, className, style, onClick }) {
 }
 // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): ケアマネ担当者の名刺の写真。前は店舗データの中に写真そのもの(data)が入っていた → 写真置き場(storagePath)へ。
 //   読む側(この部品・同期のマージ cmCardsPreferStored)は、どの店舗でも両方の形を読める。
-//   書く側(新しい名刺を写真置き場へ置く・前の名刺を移す)は、試験版のあいだはテスト店舗だけ(TSU_CM_CARD_STORES)。
-//   全店へ広げるときは、安定版と試験版の両方に同時に入れて minVersion を上げる(読めない版の端末では名刺が出なくなるため)。
-const TSU_CM_CARD_STORES = ['store_test'];
+//   書く側(新しい名刺を写真置き場へ置く・前の名刺を移す)は、はじめはテスト店舗だけにしていた。
+// ★ 2026-11-30 trial671(本部承認): 書く側を全店へ。安定版と試験版の両方に同時に入れ、minVersion を「読む側の入った版」(安定版 1130d・試験版 trial668)へ上げた
+//   (それより古い版の端末は、写真置き場の名刺を出せず、保存のたびに写真の中身を書き戻すため)。
 const TSU_CM_CARD_PREFIX = 'misc/cm';
-const tsuCmCardStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId && TSU_CM_CARD_STORES.includes(String(storeId));
+const tsuCmCardStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId;
 // 名刺を押したとき: 写真は画面に収まるビューア・PDF は別の画面
 const tsuOpenCmCard = async (file) => {
   if (!file) return;
