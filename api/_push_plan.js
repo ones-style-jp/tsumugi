@@ -10,6 +10,8 @@
 //   ・2026-11-27 trial645(ユーザー「予定があります、だけでは開かないと分からない」): 予定の中身(ラベル・題名・利用者名・タスクの題名)を出す文 full も作る。
 //     どちらを送るかは端末ごと(payloadFor): 店舗の設定 detail(既定 on)で、つむぎを detailDays 日(既定 7)以内に開いた端末だけ中身つき。ほかは今までどおりラベルと時刻だけ。
 //     ロック中に隠すのは端末の設定(iPhone=プレビューを表示「ロックされていないとき」・Android=ロック画面の通知「内容を隠す」)
+//   ・2026-11-30 trial670(本部「管理者だけに見せる予定」): 見せる範囲が「管理者だけ」の予定・タスク(adminOnly:true)は、どの通知にも数えない・出さない
+//     (通知はお店の端末みんなに届くので、管理者だけのものを載せると中身が見えてしまう)。画面の方(App.jsx tsuEvHidden)は管理者のときだけ出す
 export const JST_OFF = 9 * 60 * 60 * 1000;
 export const PUSH_DEFAULTS = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7 }; // ★ 2026-11-02: atStart=開始の時刻ちょうどにも1通 ★ 2026-11-27 trial645: detail=中身を出す・detailDays=何日開いていない端末は伏せるか
 // 画面(カレンダー)の既定のラベル。店舗が変えていれば systemSettings.scheduleColorLabels を使う
@@ -80,7 +82,7 @@ const isoAdd = (dstr, n) => { const [y, m, d] = dstr.split('-').map(Number); con
 // 済んでいないタスクの数(画面のホームと同じ: 繰り返しは31日前まで・繰り返しなしはずっと)。today=今日の回、over=期限切れ
 export function openTaskCounts(events, today, ctx) {
   let nToday = 0, nOver = 0; const from = isoAdd(today, -31); const todayTasks = []; // ★ trial645: 今日の回(中身つきの文に題名を出す)
-  (Array.isArray(events) ? events : []).filter(isTask).forEach(t => {
+  (Array.isArray(events) ? events : []).filter(isTask).filter(t => t.adminOnly !== true).forEach(t => {
     if (!t.date || t.date > today) return;
     if (!t.repeat || t.repeat === 'none') { if (!taskDoneOn(t, t.date)) { if (t.date === today) { nToday++; todayTasks.push(t); } else nOver++; } return; }
     let d = t.date > from ? t.date : from; let g = 0;
@@ -99,7 +101,7 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
   const off = new Set((Array.isArray(c.offColors) ? c.offColors : []).map(x => String(x).toLowerCase()));
   // ★ 2026-10-30: 申し送りメモ(kind:'memo')は予定ではないので通知しない。タスク(kind:'task')はラベルで止めない・下の別の決まりで送る
   const ctx = { closedDays: Array.isArray(closedDays) ? closedDays : [0], holidays: Array.isArray(holidays) ? holidays : [] };
-  const all = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && e.date && e.kind !== 'memo');
+  const all = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && e.date && e.kind !== 'memo' && e.adminOnly !== true); // ★ trial670: 管理者だけの予定・タスクは通知しない
   const list = all.filter(e => !isTask(e) && !off.has(String(e.color || '').toLowerCase()));
   const tasks = all.filter(isTask);
   const byStart = (a, b) => String(a.start || '99').localeCompare(String(b.start || '99'));
