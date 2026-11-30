@@ -37829,6 +37829,9 @@ function RenrakuModal({ appData, patientId, dayPatientIds, onClose, onSave, sele
   // ★ 2026-10-21: この日の連絡帳に入る「次回のお送り」の1行(送り時間反映を押した方だけ)
   const _dropLineOf = (pid) => { const r = (dayRecords || []).find(x => x.patientId === pid); if (!r || r.renrakuDropAt !== '1' || !selectedDate) return ''; const pt = (appData.patients || []).find(x => x.id === pid); const nx = tsuCbNextDateOf(r, pt, selectedDate, appData); return tsuDropNoteText(nx, getTransportDropAtFor(pid, nx, selectedDate, appData)); };
   const [clearN, setClearN] = React.useState({}); // ★ 連絡事項エディタを空で再マウントするための世代カウンタ(クリアボタン用)
+  // ★ 2026-11-30 1130d(本部「期間選択が機能していなく 1 週間になってしまう」): 「期間選択」を押したことを覚える(全員・利用者ごと)。
+  //   これまでは日付の値だけで見分けていて、「期間選択」が入れる初めの値(今日〜6 日後)が「1週間」と同じだったので、日付を選ぶ欄が出なかった。
+  const [periodCustom, setPeriodCustom] = React.useState({});
   const measureRef = React.useRef(null);
   const allInsertRef = React.useRef(null); // 全員エディタへ挿入
   const patInsertRef = React.useRef(null); // 個別エディタへ挿入
@@ -37890,27 +37893,29 @@ function RenrakuModal({ appData, patientId, dayPatientIds, onClose, onSave, sele
           title="いま入力している本文を、書式ごと定型文として登録します">＋ 定型文に追加</button>
         {/* ★ この連絡事項を削除(クリア)。 本文と表示期間を空にし、エディタを空で再マウントする */}
         <button type="button" disabled={!tmplToPlain(st.html) && !st.from && !st.until}
-          onClick={()=>{ set(()=>({ html:'', from:'', until:'' })); setClearN(m=>({ ...m, [editorKey]:(m[editorKey]||0)+1 })); }}
+          onClick={()=>{ set(()=>({ html:'', from:'', until:'' })); setClearN(m=>({ ...m, [editorKey]:(m[editorKey]||0)+1 })); setPeriodCustom(m=>({ ...m, [editorKey]: false })); }}
           className="px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-white text-red-600 border-red-300 hover:bg-red-50 disabled:opacity-40 shrink-0"
           title="この連絡事項を削除(空に)します">削除</button>
       </div>
       <RichEditor key={`${editorKey}:${clearN[editorKey]||0}`} initialHtml={st.html} onRegister={onRegister} onChange={(html)=>set(s=>({...s,html}))}/>
       {(() => {
         const isNone = !st.from && !st.until;
-        const isToday = st.from===_today && st.until===_today;
-        const isWeek = st.from===_today && st.until===_addDays(6);
-        const isCustom = !isNone && !isToday && !isWeek;
+        const _pickMode = !!periodCustom[editorKey];
+        const _setPick = (v) => setPeriodCustom(m => ({ ...m, [editorKey]: v }));
+        const isToday = !_pickMode && st.from===_today && st.until===_today;
+        const isWeek = !_pickMode && st.from===_today && st.until===_addDays(6);
+        const isCustom = _pickMode || (!isNone && !isToday && !isWeek);
         const pbtn = (active) => `px-2 py-1 rounded text-xs font-bold border ${active?'bg-slate-800 text-white border-slate-800':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`;
         return (
         <div className="mt-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-bold text-slate-400">表示期間</span>
-            <button type="button" onClick={()=>set(s=>({...s,from:_today,until:_today}))} className={pbtn(isToday)}>本日のみ</button>
-            <button type="button" onClick={()=>set(s=>({...s,from:_today,until:_addDays(6)}))} className={pbtn(isWeek)}>1週間</button>
-            <button type="button" onClick={()=>set(s=>({...s,from:s.from||_today,until:s.until||_addDays(6)}))} className={pbtn(isCustom)}>期間選択</button>
+            <button type="button" data-testid={`renraku-period-today-${editorKey}`} onClick={()=>{ _setPick(false); set(s=>({...s,from:_today,until:_today})); }} className={pbtn(isToday)}>本日のみ</button>
+            <button type="button" data-testid={`renraku-period-week-${editorKey}`} onClick={()=>{ _setPick(false); set(s=>({...s,from:_today,until:_addDays(6)})); }} className={pbtn(isWeek)}>1週間</button>
+            <button type="button" data-testid={`renraku-period-custom-${editorKey}`} onClick={()=>{ _setPick(true); set(s=>({...s,from:s.from||_today,until:s.until||_addDays(6)})); }} className={pbtn(isCustom)}>期間選択</button>
           </div>
-          {(isCustom || (!isNone && !isToday && !isWeek)) ? (
-            <div className="mt-1.5">
+          {isCustom ? (
+            <div className="mt-1.5" data-testid={`renraku-period-picker-${editorKey}`}>
               {/* ★ カレンダーで「何日から何日まで」を選択 */}
               <DateRangePicker fromValue={st.from||''} toValue={st.until||''} onFromChange={v=>set(s=>({...s,from:v}))} onToChange={v=>set(s=>({...s,until:v}))} />
               <span className="text-[10px] text-slate-500 font-bold ml-1">の期間に表示</span>
