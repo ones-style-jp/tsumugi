@@ -12653,7 +12653,7 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
   const DOWJ = ['日','月','火','水','木','金','土'];
   const evs = Array.isArray(appData && appData.scheduleEvents) ? appData.scheduleEvents : [];
   const pname = (pid) => { const p = (pid !== '' && pid != null) ? ((appData.patients || []).find(x => x.id === pid)) : null; return p ? `${p.name} 様` : ''; };
-  const evOn = (iso) => evs.filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && tsuOccursOn(e, iso, appData)).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
+  const evOn = (iso) => evs.filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && !tsuEvHidden(e) && tsuOccursOn(e, iso, appData)).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
   const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const sd = new Date(`${sel}T00:00:00`);
   const dayEv = evOn(sel);
@@ -12720,11 +12720,11 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
         <div style={{ padding: '0 12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="tsu-today-lists">
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#4338ca', marginBottom: 4 }}>予定 {dayEv.length ? `${dayEv.length}件` : ''}</div>
-            {dayEv.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{dayEv.map(e => row(`e${e.id}`, e.color || '#6366f1', timeOf(e), e.title || '予定', pname(e.patientId), () => goCal(sel)))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>予定はありません</div>}
+            {dayEv.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{dayEv.map(e => row(`e${e.id}`, e.color || '#6366f1', timeOf(e), (e.title || '予定') + (tsuEvAdminOnly(e) ? '（管理者だけ）' : ''), pname(e.patientId), () => goCal(sel)))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>予定はありません</div>}
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#047857', marginBottom: 4 }}>タスク（済んでいないもの）{tasks.length ? `${tasks.length}件` : ''}</div>
-            {tasks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{tasks.map(({ t, iso }) => row(`t${t.id}_${iso}`, TSU_TASK_COLOR, iso < sel ? `期限切れ ${tsuEvMd(iso)}` : (t.start || ''), t.title || 'タスク', pname(t.patientId), () => goCal(iso)))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>ありません</div>}
+            {tasks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{tasks.map(({ t, iso }) => row(`t${t.id}_${iso}`, TSU_TASK_COLOR, iso < sel ? `期限切れ ${tsuEvMd(iso)}` : (t.start || ''), (t.title || 'タスク') + (tsuEvAdminOnly(t) ? '（管理者だけ）' : ''), pname(t.patientId), () => goCal(iso)))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>ありません</div>}
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#c2410c', marginBottom: 4 }}>申し送り {memos.length ? `${memos.length}件` : ''}</div>
@@ -13961,7 +13961,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           // ★ 2026-11-30 1130a: ①月末の週は「今日から 7 日間」が次の月に入る。これまでは今月の末日で切っていて、次の月の初めの予定が「1週間以内」に出なかった → 7 日後と月末の遅い方まで
           //   ②繰り返しの予定(毎週・毎月など)は、あす以降でいちばん近い回を 1 行だけ出す(毎日の予定は今日の一覧に毎日出るのでここには出さない=タスクと同じ決まり)
           if (_evOn) { try { const _evEnd = weekEnd > monthEnd ? weekEnd : monthEnd; const _evEndIso = `${_evEnd.getFullYear()}-${String(_evEnd.getMonth()+1).padStart(2,'0')}-${String(_evEnd.getDate()).padStart(2,'0')}`;
-            const _evs = []; (appData.scheduleEvents||[]).forEach(e => { if (!e || !e.date || tsuIsMemo(e) || tsuIsTask(e)) return; const _d0 = String(e.date);
+            const _evs = []; (appData.scheduleEvents||[]).forEach(e => { if (!e || !e.date || tsuIsMemo(e) || tsuIsTask(e) || tsuEvHidden(e)) return; const _d0 = String(e.date);
               if (!e.repeat || e.repeat === 'none' || e.repeat === 'daily' || _d0 > todayIso) { if (_d0 > todayIso && _d0 <= _evEndIso && !tsuSkipOn(e, _d0)) _evs.push({ e, iso: _d0 }); return; }
               let _i = tsuIsoAdd(todayIso, 1), _g = 0; while (_i <= _evEndIso && _g++ < 62) { if (tsuOccursOn(e, _i, appData)) { _evs.push({ e, iso: _i }); break; } _i = tsuIsoAdd(_i, 1); } });
             _evs.forEach(x => { x.d = new Date(x.iso + 'T00:00:00'); }); const _evsOk = _evs.filter(x => !isNaN(x.d)).sort((a, b) => a.iso.localeCompare(b.iso) || String(a.e.start||'99').localeCompare(String(b.e.start||'99')));
@@ -13969,11 +13969,11 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             const _fmtE = (x) => `${x.d.getMonth()+1}/${x.d.getDate()} ${x.e.title || '予定'}${_pn(x.e)}`;
             // ★ 2026-10-26(ユーザー「何件ではなく1つずつ」): 予定ごとに1行(日付・題名・利用者名・時間)。押すとカレンダー
             _evsOk.forEach(x => { const e = x.e; const pt = e.patientId ? (appData.patients||[]).find(p => p.id === e.patientId) : null;
-              add(x.d, { key: `events_${e.id}`, label: `${_fmtE(x)}${e.start ? `　${e.start}` : ''}`, view: 'schedule', color: e.color || '#6366f1',
+              add(x.d, { key: `events_${e.id}`, label: `${_fmtE(x)}${e.start ? `　${e.start}` : ''}${tsuEvAdminOnly(e) ? '（管理者だけ）' : ''}`, view: 'schedule', color: e.color || '#6366f1',
                 onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
           // ★ 2026-10-30: カレンダーのタスク(kind:'task')。済んでいない回を期日で 本日(期限切れを含む)/今週/今月 に。左の四角で済みにする
           try { const _toIso = isoOf(weekEnd > monthEnd ? weekEnd : monthEnd); tsuTaskOpenOccurrences(appData, tsuIsoAdd(todayIso, -31), _toIso, todayIso).forEach(({ t, iso }) => { const d = new Date(`${iso}T00:00:00`); const pt = (t.patientId !== '' && t.patientId != null) ? (appData.patients||[]).find(p => p.id === t.patientId) : null; const md = `${d.getMonth()+1}/${d.getDate()}`;
-            add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}`, sub2: iso < todayIso ? `期限切れ（${md}）` : '', color: TSU_TASK_COLOR, view: 'schedule',
+            add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}${tsuEvAdminOnly(t) ? '（管理者だけ）' : ''}`, sub2: iso < todayIso ? `期限切れ（${md}）` : '', color: TSU_TASK_COLOR, view: 'schedule',
               check: onSave ? () => tsuTaskToggle(appData, onSave, t, iso, true) : null, onOpen: () => { try { sessionStorage.setItem('tsumugiSchDay', iso); } catch {} navigateTo('schedule'); } }); }); } catch {}
           // 日誌(午前/午後の未入力・未確認)=本日。休業日/定休日のコマは出さない
           if (!(diarySlotKyugyo(appData, todayIso, dowN, 'AM') && diarySlotKyugyo(appData, todayIso, dowN, 'PM'))) {
@@ -14039,7 +14039,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
                     <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:tsuEvReadId(e),badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule'})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
                       style={{textAlign:'left',cursor:'pointer',width:'100%',display:'flex',alignItems:'baseline',gap:8,background:_r?'#f8fafc':'white',border:'1px solid #e2e8f0',borderLeft:`4px solid ${e.color||'#6366f1'}`,borderRadius:8,padding:'6px 12px'}}>
                       <span style={{fontSize:13,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}</span>
-                      <span style={{fontSize:14,fontWeight:'bold',color:_r?'#64748b':'#1e293b',flex:1,minWidth:0}}>{e.title}{pt && <span style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:4,padding:'0 5px',marginLeft:6}}>{pt.name} 様</span>}</span>
+                      <span style={{fontSize:14,fontWeight:'bold',color:_r?'#64748b':'#1e293b',flex:1,minWidth:0}}>{e.title}{pt && <span style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:4,padding:'0 5px',marginLeft:6}}>{pt.name} 様</span>}{tsuEvAdminOnly(e) && <TsuAdminOnlyTag />}</span>
                       {_r && <span style={{fontSize:9,color:'#64748b'}}>既読</span>}
                     </button>); })}
                 </div>
@@ -14350,6 +14350,15 @@ const tsuMemoEndOf = (m) => (m && m.endDate && String(m.endDate) > String(m.date
 // ★ 2026-11-24 trial625(ユーザー「11/23〜25 で出している申し送り・予定・タスクのうち 1 日分を消すと 3 日分とも消える。この日だけ／すべて を選びたい」):
 //   skipDates=「この日だけ消す」で消した日。その日だけ出さない(画面の判定 tsuMemoOnDay/tsuOccursOn/_memoByDate と、通知サーバー api/_push_plan.js occursOn の両方)
 const tsuSkipOn = (e, iso) => !!(e && Array.isArray(e.skipDates) && iso && e.skipDates.includes(String(iso)));
+// ★ 2026-11-30 trial670(本部「管理者だけに見せる予定を作りたい」): 予定・タスクごとの「見せる範囲」。adminOnly:true = 管理者として入っているときだけ画面に出す(無ければ全員)。
+//   ・隠すのは画面に出すところだけ(tsuEventsOn・スマホの「今日の予定」・ホームのこれからの予定・タスクの一覧・カレンダーの evOf)。
+//     **保存に使う一覧(ScheduleView の events など)は絶対に絞らない**(絞ると、管理者でない人が保存したときに管理者だけの予定が消える)。
+//   ・通知には載せない(api/_push_plan.js・お店の端末みんなに届くため)。ご家族へのお知らせも出さない(upsert で notify を切る)。
+//   ・管理者かどうかは tsuIsAdminNow(true)(削除の関所を通った直後の 15 秒は数えない = 管理者でない人の画面に一瞬出さない)
+const tsuEvAdminOnly = (e) => !!e && e.adminOnly === true;
+const tsuEvHidden = (e) => tsuEvAdminOnly(e) && !tsuIsAdminNow(true);
+const TsuAdminOnlyTag = ({ big }) => <span data-testid="ev-adminonly" style={{flexShrink:0,display:'inline-block',fontSize:big?13:10,fontWeight:'bold',color:'#b45309',background:'#fffbeb',border:'1px solid #f59e0b',borderRadius:4,padding:big?'1px 8px':'0 5px',marginLeft:big?0:6,whiteSpace:'nowrap',verticalAlign:'middle'}}>管理者だけ</span>;
+const TSU_ADMINONLY_CHIP = { outline: '2px dashed #f59e0b', outlineOffset: -2 };
 const TSU_REP_LABEL = { daily: '毎日', weekly: '毎週', monthly: '毎月(同じ日)', monthly_nth: '毎月(第◯曜日)', monthly_lastbiz: '毎月(最終営業日)', yearly: '毎年' };
 const tsuMemoOnDay = (m, iso) => !!m && !!iso && String(m.date || '') <= String(iso) && String(iso) <= String(tsuMemoEndOf(m)) && !tsuSkipOn(m, iso);
 const tsuIsoAdd = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() + n); return _isoOf(d); };
@@ -14477,7 +14486,7 @@ const tsuOccursOn = (e, dstr, appData) => {
 // ★ 2026-11-30 1130a: その日に当たる予定(タスク・申し送りを除く)。ホームの「本日の業務」・サイドバーの新着の数・スマホの「今日の予定」は
 //   元の日付と同じ日(と何日か続く予定)しか見ておらず、繰り返しの予定(毎週など)がその日に出ていなかった → カレンダーと同じ数え方(tsuOccursOn)にそろえる。
 //   繰り返しの回は、既読を回ごとに持つ(tsuEvReadId = 予定の id@日付。元の日の回と何日か続く予定はこれまでどおり id)
-const tsuEventsOn = (appData, iso) => ((appData && appData.scheduleEvents) || []).filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && tsuOccursOn(e, iso, appData)).map(e => (e.date === iso || tsuEvMulti(e)) ? e : { ...e, _occIso: iso }).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
+const tsuEventsOn = (appData, iso) => ((appData && appData.scheduleEvents) || []).filter(e => e && e.date && !tsuIsMemo(e) && !tsuIsTask(e) && !tsuEvHidden(e) && tsuOccursOn(e, iso, appData)).map(e => (e.date === iso || tsuEvMulti(e)) ? e : { ...e, _occIso: iso }).sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
 const tsuEvReadId = (e) => (e && e._occIso) ? `${e.id}@${e._occIso}` : (e && e.id);
 const tsuTaskDoneOn = (t, iso) => { const d = t && t.done && t.done[iso]; return !!d && !d.off; };
 const tsuTaskToggle = (appData, onSave, t, iso, on) => {
@@ -14490,7 +14499,7 @@ const tsuTaskToggle = (appData, onSave, t, iso, on) => {
 //   繰り返しは 今日までの済んでいない回すべて＋先の回は次の1回だけ(「毎日」は先の回を出さない・今週/今月の欄が毎日の分で埋まらないように)
 const tsuTaskOpenOccurrences = (appData, fromIso, toIso, todayIso) => {
   const out = []; const today = todayIso || tsuTodayIso();
-  (Array.isArray(appData?.scheduleEvents) ? appData.scheduleEvents : []).filter(tsuIsTask).forEach(t => {
+  (Array.isArray(appData?.scheduleEvents) ? appData.scheduleEvents : []).filter(tsuIsTask).filter(t => !tsuEvHidden(t)).forEach(t => {
     if (!t.date || t.date > toIso) return;
     if (!t.repeat || t.repeat === 'none') { if (!tsuTaskDoneOn(t, t.date)) out.push({ t, iso: t.date }); return; }
     let iso = t.date > fromIso ? t.date : fromIso; let guard = 0;
@@ -14517,7 +14526,7 @@ function TsuDelScopeDialog({ kindLabel, iso, spanLabel, note, onDay, onAll, onCl
 //   何日か続くもの・複製で同じものが何日かにあるもの・繰り返しを直すとき、どの日の分を直すかを聞く(計算は lib/evScope.js)。
 //   聞くのは「中身だけ」を直したとき。出す日・繰り返しの決まりを変えたときは、これまでどおりその 1 件を丸ごと直す。
 const TSU_MEMO_SCOPE_KEYS = ['title', 'patientId'];
-const TSU_EV_SCOPE_KEYS = ['title', 'note', 'color', 'start', 'end', 'patientId'];
+const TSU_EV_SCOPE_KEYS = ['title', 'note', 'color', 'start', 'end', 'patientId', 'adminOnly']; // ★ trial670: 見せる範囲も中身(範囲だけ変えたときも どの日の分かを聞く・範囲の違う写しは同じ組にしない)
 const tsuScopeNewId = (pre) => `${pre}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const tsuScopeSel = (list) => { const sel = {}; (list || []).forEach(o => { (sel[o.id] = sel[o.id] || []).push(o.iso); }); return sel; };
 // 申し送りを直すとき、聞く必要があれば { occ, iso, baseId }。要らなければ null
@@ -14807,7 +14816,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   React.useEffect(() => { if (!copySrc) return; try { _copyBarRef.current && _copyBarRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {} const k = (ev) => { if (ev.key === 'Escape') setCopySrc(null); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [copySrc && copySrc.id]);
   // ★ 2026-10-30: 申し送りメモ(kind:'memo')は予定の一覧・繰り返し・移動から外し、保存のときは元のまま戻す(消さない)
   const _memoAll = (appData.scheduleEvents || []).filter(tsuIsMemo);
-  const events = (appData.scheduleEvents || []).filter(e => !tsuIsMemo(e));
+  const events = (appData.scheduleEvents || []).filter(e => !tsuIsMemo(e)); // 保存に使う一覧。管理者だけの予定(trial670)もここでは絞らない(出すところ evOf で絞る)
+  const _schAdmin = tsuIsAdminNow(true); // ★ trial670: 「見せる範囲」を選べるのは管理者だけ
   const save = (list, msg) => onSave({ ...appData, scheduleEvents: [...list, ..._memoAll] }, msg ? { manual:true, message: msg } : undefined);
   const _memoByDate = {}; _memoAll.forEach(m => { const _end = tsuMemoEndOf(m); let _d = m.date, _n = 0; while (_d && String(_d) <= String(_end) && _n < 62) { if (!tsuSkipOn(m, _d)) { if (!_memoByDate[_d]) _memoByDate[_d] = []; _memoByDate[_d].push(m); } _d = tsuIsoAdd(_d, 1); _n++; } }); // ★ trial574: いつまで表示 の各日に
   const memosOf = (ds) => (_memoByDate[ds] || []).slice().sort(tsuMemoSort);
@@ -14846,6 +14856,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const evId = modal.id || `ev_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
+    if (ev.adminOnly === true) ev.notify = false; else delete ev.adminOnly; // ★ trial670: 管理者だけの予定は ご家族へのお知らせにしない。全員に見せるものは印そのものを持たない
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
     // ★ trial667: 何日分かある予定・タスク(何日か続く／複製／繰り返し)の中身だけを直したときは、どの日の分かを聞く
     if (modal.id && !_sc) { const _b = events.find(e => e.id === modal.id); const _q = _b ? evEditAsk(_b, ev, modal._viewDay) : null; if (_q) { setEditAsk(_q); return; } }
@@ -14876,7 +14887,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   // 選んだ分だけ直して保存。分けて作った行は 1 回分の写しと同じ扱い(ご家族へのお知らせは配信しない)。直すものが無ければ false
   const applyEvScope = (sc, ev) => {
     const base = events.find(e => e.id === ev.id); if (!base) return false;
-    const patch = {}; TSU_EV_SCOPE_KEYS.forEach(k => { patch[k] = ev[k] === undefined ? '' : ev[k]; });
+    const patch = {}; TSU_EV_SCOPE_KEYS.forEach(k => { patch[k] = ev[k] === undefined ? '' : ev[k]; }); if (patch.adminOnly === true) patch.notify = false; // ★ trial670
     const o = { mkId: () => tsuScopeNewId('ev'), now: syncNow(), extra: { notify: false } };
     const _d = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${Number(m[1])}月${Number(m[2])}日` : ''; };
     let list = null, touched = [], msg = '';
@@ -14886,7 +14897,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     else return false;
     // ご家族へのお知らせ: 行をそのまま書きかえたものだけ、いまの中身で出し直す(upsert と同じ形)
     let anns = appData.familyPersonalAnnouncements || []; let annCh = false;
-    touched.forEach(rec => { const annId = `schednews_${rec.id}`; const on = !!(rec.patientId && rec.notify); if (!on && !anns.some(a => a.id === annId)) return; anns = anns.filter(a => a.id !== annId); annCh = true; if (!on) return;
+    touched.forEach(rec => { const annId = `schednews_${rec.id}`; const on = !!(rec.patientId && rec.notify && rec.adminOnly !== true); if (!on && !anns.some(a => a.id === annId)) return; anns = anns.filter(a => a.id !== annId); annCh = true; if (!on) return;
       const [yy, mm, dd] = String(rec.date).split('-').map(Number); const w = ['日','月','火','水','木','金','土'][new Date(yy, mm - 1, dd).getDay()]; const tstr = rec.start ? `${rec.start}${rec.end ? `〜${rec.end}` : ''}` : '';
       anns = [{ id: annId, patientId: rec.patientId, title: `【予定】${rec.title}`, body: `${tsuEvMulti(rec) ? tsuEvRangeLabel(rec).replace(/^(\d+)\/(\d+)/, `${mm}月${dd}日(${w})`) : `${mm}月${dd}日(${w})${tstr ? ` ${tstr}` : ''}`}${rec.note ? `\n${rec.note}` : ''}`, date: rec.date, postedAt: new Date().toISOString(), audience: ['family','caremanager','related'], photos: [], _fromSchedule: rec.id }, ...anns]; });
     onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], ...(annCh ? { familyPersonalAnnouncements: anns } : {}) }, { manual: true, message: msg });
@@ -14926,7 +14937,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     save(events.map(x=>x.id===e.id?{...x, repeatUntil:prevDayStr(fromDate), _savedAt:syncNow()}:x), '✓ 指定日以降の繰り返しを削除しました');
   };
   const addMonthsToDate = (dstr, months) => { if(!dstr) return ''; const [y,m,d]=dstr.split('-').map(Number); const dt=new Date(y,m-1+months,d); return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`; };
-  const evOf = (dstr) => events.filter(e=>occursOn(e,dstr)).map(e=> e.date===dstr ? e : {...e, date:dstr, _occ:true, _baseId:e.id, _baseDate:e.date}).sort((a,b)=>String(a.start||'99').localeCompare(String(b.start||'99')));
+  const evOf = (dstr) => events.filter(e=>!tsuEvHidden(e)&&occursOn(e,dstr)).map(e=> e.date===dstr ? e : {...e, date:dstr, _occ:true, _baseId:e.id, _baseDate:e.date}).sort((a,b)=>String(a.start||'99').localeCompare(String(b.start||'99')));
   const editEvent = (e) => { const be = e._occ ? (events.find(x=>x.id===e._baseId)||e) : e; setModal({...be, _viewDay: e.date || ''}); }; // ★ trial625: どの日から開いたか(保存では消す)
   // ★ trial625: 何日か続く・繰り返しのものは、見ていた日の分だけ消すか すべて消すかを聞く
   const delEvent = (e) => { const id = e._occ ? e._baseId : e.id; const base = events.find(x=>x.id===id) || e; const iso = e.date; if (iso && tsuEvHasDays(base) && occursOn(base, iso)) { setDelAsk({ id, iso }); return; } del(id); };
@@ -15073,7 +15084,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                       {evs.slice(0,4).map(e=>{ const drg = !e._occ && (!e.repeat||e.repeat==='none'); return (
                         <div key={e.id+(e._occ?'_o':'')} draggable={drg} onDragStart={drg?ev=>{setDragEvId(e.id);}:undefined} onDragEnd={()=>setDragEvId(null)} onClick={ev=>{ev.stopPropagation(); if (copySrc) { _cpTap(dstr); return; } setEvDetail(e);}}
                           title={`${e.title}${patName(e)?'／'+patName(e):''}`}
-                          style={{fontSize:10,fontWeight:'bold',color:tsuIsTask(e)?TSU_TASK_COLOR:'white',background:tsuIsTask(e)?'white':(e.color||'#6366f1'),...(tsuIsTask(e)?{border:`1px solid ${TSU_TASK_COLOR}`,textDecoration:tsuTaskDoneOn(e,dstr)?'line-through':'none',opacity:tsuTaskDoneOn(e,dstr)?0.6:1}:{}),borderRadius:_schPhone?3:4,padding:_schPhone?'1px 2px':'1px 4px',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',overflow:'hidden',overflowWrap:'anywhere',lineHeight:1.25,maxWidth:'100%',cursor:drg?'grab':'pointer'}}>{tsuIsTask(e) ? (tsuTaskDoneOn(e, dstr) ? '✓' : '□') : null}{_schPhone
+                          style={{fontSize:10,fontWeight:'bold',color:tsuIsTask(e)?TSU_TASK_COLOR:'white',background:tsuIsTask(e)?'white':(e.color||'#6366f1'),...(tsuIsTask(e)?{border:`1px solid ${TSU_TASK_COLOR}`,textDecoration:tsuTaskDoneOn(e,dstr)?'line-through':'none',opacity:tsuTaskDoneOn(e,dstr)?0.6:1}:{}),...(tsuEvAdminOnly(e)?TSU_ADMINONLY_CHIP:{}),borderRadius:_schPhone?3:4,padding:_schPhone?'1px 2px':'1px 4px',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',overflow:'hidden',overflowWrap:'anywhere',lineHeight:1.25,maxWidth:'100%',cursor:drg?'grab':'pointer'}} data-adminonly={tsuEvAdminOnly(e)?'1':undefined} data-evid={e._occ ? e._baseId : e.id}>{tsuIsTask(e) ? (tsuTaskDoneOn(e, dstr) ? '✓' : '□') : null}{_schPhone
                             ? <>{e.start ? <span style={{whiteSpace:'nowrap'}}>{String(e.start).replace(/^0(\d)/,'$1')} </span> : null}{e.title}{patName(e)?`／${patName(e)}`:''}</>
                             : <>{e.repeat&&e.repeat!=='none'?'[繰]':''}{tsuEvMulti(e) ? (e._occ ? '（続き）' : (e.start ? `${e.start}〜 ` : '')) : (e.start?`${e.start} `:'')}{e.title}{patName(e)?`／${patName(e)}`:''}</>}</div>
                       );})}
@@ -15113,7 +15124,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                       <div style={{fontSize:8,color:'#64748b',textAlign:'right',padding:'3px 4px'}}>終日</div>
                       {wd.map(ds=>{ const alld=evOf(ds).filter(e=>!e.start||tsuEvMulti(e)); /* ★ 2026-11-07 trial529: 何日か続く予定は上の段 */ return (
                         <div key={ds} onClick={()=>{ if (copySrc) _cpTap(ds); else openNew(ds); }} {...dropCell(ds)} style={{minHeight:14,padding:'1px 2px',borderLeft:'1px solid #e2e8f0',cursor:'pointer',display:'flex',flexDirection:'column',gap:2}}>
-                          {alld.map(e=>{ const drg=!e._occ&&(!e.repeat||e.repeat==='none'); return <div key={e.id+(e._occ?'_o':'')} draggable={drg} onDragStart={drg?()=>setDragEvId(e.id):undefined} onDragEnd={()=>setDragEvId(null)} onClick={ev=>{ev.stopPropagation(); if (copySrc) { _cpTap(ds); return; } setEvDetail(e);}} title={e.title} style={{fontSize:9.5,fontWeight:'bold',color:tsuIsTask(e)?TSU_TASK_COLOR:'white',background:tsuIsTask(e)?'white':(e.color||'#6366f1'),...(tsuIsTask(e)?{border:`1px solid ${TSU_TASK_COLOR}`,textDecoration:tsuTaskDoneOn(e,ds)?'line-through':'none',opacity:tsuTaskDoneOn(e,ds)?0.6:1}:{}),borderRadius:3,padding:'2px 4px',whiteSpace:'normal',overflowWrap:'anywhere',lineHeight:1.3,cursor:drg?'grab':'pointer'}} data-task={tsuIsTask(e)?'1':undefined}>{tsuIsTask(e) ? (tsuTaskDoneOn(e, ds) ? '✓ ' : '□ ') : null}{e.repeat&&e.repeat!=='none'?'[繰]':''}{e.title}{patName(e)?`／${patName(e)}`:''}</div>; })}{/* ★ 2026-11-02 trial498: タスクの見分けを月表示と同じに */}
+                          {alld.map(e=>{ const drg=!e._occ&&(!e.repeat||e.repeat==='none'); return <div key={e.id+(e._occ?'_o':'')} draggable={drg} onDragStart={drg?()=>setDragEvId(e.id):undefined} onDragEnd={()=>setDragEvId(null)} onClick={ev=>{ev.stopPropagation(); if (copySrc) { _cpTap(ds); return; } setEvDetail(e);}} title={e.title} style={{fontSize:9.5,fontWeight:'bold',color:tsuIsTask(e)?TSU_TASK_COLOR:'white',background:tsuIsTask(e)?'white':(e.color||'#6366f1'),...(tsuIsTask(e)?{border:`1px solid ${TSU_TASK_COLOR}`,textDecoration:tsuTaskDoneOn(e,ds)?'line-through':'none',opacity:tsuTaskDoneOn(e,ds)?0.6:1}:{}),...(tsuEvAdminOnly(e)?TSU_ADMINONLY_CHIP:{}),borderRadius:3,padding:'2px 4px',whiteSpace:'normal',overflowWrap:'anywhere',lineHeight:1.3,cursor:drg?'grab':'pointer'}} data-task={tsuIsTask(e)?'1':undefined} data-adminonly={tsuEvAdminOnly(e)?'1':undefined} data-evid={e._occ ? e._baseId : e.id}>{tsuIsTask(e) ? (tsuTaskDoneOn(e, ds) ? '✓ ' : '□ ') : null}{e.repeat&&e.repeat!=='none'?'[繰]':''}{e.title}{patName(e)?`／${patName(e)}`:''}</div>; })}{/* ★ 2026-11-02 trial498: タスクの見分けを月表示と同じに */}
                         </div>); })}
                     </div>
                     </div>
@@ -15129,7 +15140,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           {Array.from({length:HEnd-HStart},(_,h)=>(<div key={h} style={{position:'absolute',top:h*hourH,left:0,right:0,borderTop:'1px solid #f1f5f9'}}/>))}
                           {timed.map(e=>{ const drg=!e._occ&&(!e.repeat||e.repeat==='none'); return (
                             <div key={e.id+(e._occ?'_o':'')} draggable={drg} onDragStart={drg?()=>setDragEvId(e.id):undefined} onDragEnd={()=>setDragEvId(null)} onClick={ev=>{ev.stopPropagation(); if (copySrc) { _cpTap(ds); return; } setEvDetail(e);}} title={`${timeLabel(e)} ${e.title}`}
-                              style={{position:'absolute',top:toTop(e.start),left:_schPhone?1:2,right:_schPhone?1:2,height:durH(e),background:tsuIsTask(e)?'white':(e.color||'#6366f1'),color:tsuIsTask(e)?TSU_TASK_COLOR:'white',...(tsuIsTask(e)?{border:`1px solid ${TSU_TASK_COLOR}`,textDecoration:tsuTaskDoneOn(e,ds)?'line-through':'none',opacity:tsuTaskDoneOn(e,ds)?0.6:1}:{}),borderRadius:4,padding:_schPhone?'1px 2px':'1px 4px',fontSize:9,fontWeight:'bold',overflow:'hidden',cursor:drg?'grab':'pointer',boxShadow:'0 1px 2px rgba(0,0,0,0.25)'}} data-task={tsuIsTask(e)?'1':undefined}>
+                              style={{position:'absolute',top:toTop(e.start),left:_schPhone?1:2,right:_schPhone?1:2,height:durH(e),background:tsuIsTask(e)?'white':(e.color||'#6366f1'),color:tsuIsTask(e)?TSU_TASK_COLOR:'white',...(tsuIsTask(e)?{border:`1px solid ${TSU_TASK_COLOR}`,textDecoration:tsuTaskDoneOn(e,ds)?'line-through':'none',opacity:tsuTaskDoneOn(e,ds)?0.6:1}:{}),...(tsuEvAdminOnly(e)?TSU_ADMINONLY_CHIP:{}),borderRadius:4,padding:_schPhone?'1px 2px':'1px 4px',fontSize:9,fontWeight:'bold',overflow:'hidden',cursor:drg?'grab':'pointer',boxShadow:'0 1px 2px rgba(0,0,0,0.25)'}} data-task={tsuIsTask(e)?'1':undefined} data-adminonly={tsuEvAdminOnly(e)?'1':undefined} data-evid={e._occ ? e._baseId : e.id}>
                               {tsuIsTask(e) ? (tsuTaskDoneOn(e, ds) ? '✓ ' : '□ ') : null}{/* ★ 2026-11-02 trial498 */}{_schPhone ? <>
                                 {/* ★ 2026-10-20: スマホは列が細いので、時刻の下に件名・利用者名を折り返して出す */}
                                 <div style={{whiteSpace:'nowrap',overflow:'hidden'}}>{e.start}</div>
@@ -15164,7 +15175,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                       {_tk && <button type="button" role="checkbox" aria-checked={_dn} data-testid={`sch-task-check-${_bid}`} onClick={()=>tsuTaskToggle(appData, onSave, { id: _bid }, selDay, !_dn)} title={_dn ? '済んでいないに戻す' : '済みにする'} style={{flexShrink:0,width:_schPhone?44:32,height:_schPhone?44:32,display:'flex',alignItems:'center',justifyContent:'center',background:'transparent',border:'none',cursor:'pointer',padding:0}}><span style={{width:22,height:22,borderRadius:6,border:`2px solid ${TSU_TASK_COLOR}`,background:_dn?TSU_TASK_COLOR:'white',color:'white',display:'flex',alignItems:'center',justifyContent:'center',fontSize:15,fontWeight:'bold',lineHeight:1}}>{_dn?'✓':''}</span></button>}
                       <span style={{fontSize:13,fontWeight:'bold',color:'#1e293b',minWidth:_schPhone?0:(_tk?64:96),fontVariantNumeric:'tabular-nums'}}>{_tk ? (e.start || 'タスク') : timeLabel(e)}</span>
                       <div style={{flex:_schPhone?'1 1 60%':1,minWidth:0}}>
-                        <div style={{fontSize:14,fontWeight:'bold',color:_dn?'#94a3b8':'#1e293b',textDecoration:_dn?'line-through':'none'}}>{e.title}{patName(e)?<span style={{fontSize:12,color:'#6366f1',marginLeft:6}}>／{patName(e)} 様</span>:null}</div>
+                        <div style={{fontSize:14,fontWeight:'bold',color:_dn?'#94a3b8':'#1e293b',textDecoration:_dn?'line-through':'none'}}>{e.title}{patName(e)?<span style={{fontSize:12,color:'#6366f1',marginLeft:6}}>／{patName(e)} 様</span>:null}{tsuEvAdminOnly(e) && <TsuAdminOnlyTag />}</div>
                         {_tk && _dn && <div data-testid={`sch-task-done-${_bid}`} style={{fontSize:11,color:'#047857',fontWeight:'bold'}}>済み{_dI && _dI.by ? `（${_dI.by}）` : ''}</div>}
                         {e.patientId && (()=>{ const p=(appData.patients||[]).find(x=>x.id===e.patientId); return p ? <div style={{fontSize:11,color:'#4338ca',fontWeight:'bold'}}>
                           {/* ★ 利用者名タップで利用者マスタへ(2026-08-28) */}
@@ -15211,6 +15222,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             <div style={{height:10,background:e.color||'#6366f1'}}/>
             <div style={{padding:'20px 24px 8px'}}>
               <div style={{fontSize:23,fontWeight:'bold',color:'#1e293b',lineHeight:1.4}}>{e.title||'（無題の予定）'}</div>
+              {tsuEvAdminOnly(e) && <div style={{marginTop:6}}><TsuAdminOnlyTag big /></div>}{/* ★ trial670 */}
               <div style={{fontSize:16,color:'#475569',marginTop:10,display:'flex',alignItems:'center',gap:8}}><Clock size={17}/>{tsuEvMulti(e) ? `${fmtJp(e._baseDate || e.date)}${e.start ? ` ${e.start}` : ''} 〜 ${fmtJp(e.endDate)}${e.end ? ` ${e.end}` : ''}` : <>{fmtJp(e.date)}　{timeLabel(e)}</>}</div>
               {e.repeat && e.repeat!=='none' && <div style={{fontSize:14,color:'#64748b',marginTop:6}}>繰り返し: {REP[e.repeat]||e.repeat}{e.repeatEvery>1?`（${e.repeatEvery}ごと）`:''}</div>}
               {Array.isArray(e.skipDates) && e.skipDates.length > 0 && <div data-testid="sch-evd-skipped" style={{fontSize:13,color:'#9a3412',marginTop:4}}>消した日: {e.skipDates.map(tsuEvMd).join('・')}</div>}{/* ★ trial625 */}
@@ -15334,13 +15346,23 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                   onChange={v=>setModal(m=>({...m,patientId:(v===''||v==null)?undefined:v}))} style={{...pill,maxWidth:'100%'}}/>
               </>, { last: !modal.patientId })}
               {modal.patientId && (()=>{ const p=(appData.patients||[]).find(x=>x.id===modal.patientId); if(!p) return null; return (
-                <div style={{fontSize:12,color:'#475569',padding:'8px 0',borderBottom:(!isTask)?'1px solid #eef0f3':'none'}}>
+                <div style={{fontSize:12,color:'#475569',padding:'8px 0',borderBottom:(!isTask && modal.adminOnly !== true)?'1px solid #eef0f3':'none'}}>
                   担当ケアマネ：<b>{p.cmOffice||'（事業所未登録）'}</b>{p.cmName?` / ${p.cmName} 様`:''}{(() => { const _f = tsumugiCmContact(p, appData).fax; return _f ? `　FAX ${_f}` : ''; })()}
                 </div>
               ); })()}
-              {modal.patientId && !isTask && row('お知らせを配信', toggle(!!modal.notify, (v)=>setModal(m=>({...m,notify:v})), 'sch-notify'), { last: true })}
-              {modal.patientId && !isTask && <div style={{fontSize:11,color:'#64748b',padding:'0 0 10px',marginTop:-6}}>ご家族・関係者・担当ケアマネの画面に、日時入りで載ります。</div>}
+              {modal.patientId && !isTask && modal.adminOnly !== true && row('お知らせを配信', toggle(!!modal.notify, (v)=>setModal(m=>({...m,notify:v})), 'sch-notify'), { last: true })}
+              {modal.patientId && !isTask && modal.adminOnly !== true && <div style={{fontSize:11,color:'#64748b',padding:'0 0 10px',marginTop:-6}}>ご家族・関係者・担当ケアマネの画面に、日時入りで載ります。</div>}
             </div>
+            {/* ★ 2026-11-30 trial670: 見せる範囲(管理者として入っているときだけ選べる) */}
+            {_schAdmin && <div style={card} data-testid="sch-scope-card">
+              {row('見せる範囲', <>
+                <TsuHint>「管理者だけ」にすると、管理者として入っているときだけ、カレンダー・ホーム・スマホの「今日の予定」に出ます。通知と、ご家族へのお知らせには出しません。画面で隠すだけなので、見られて困ることは書かないでください。</TsuHint>
+                <div role="group" aria-label="見せる範囲" style={{display:'inline-flex',borderRadius:10,overflow:'hidden',border:'1px solid #cbd5e1'}}>
+                  <button type="button" data-testid="sch-scope-all" aria-pressed={modal.adminOnly !== true} onClick={()=>setModal(m=>({...m,adminOnly:false}))} style={{minHeight:_schPhone?44:36,padding:'0 16px',border:'none',fontSize:14,fontWeight:'bold',cursor:'pointer',background:modal.adminOnly !== true?'#16a34a':'white',color:modal.adminOnly !== true?'white':'#475569'}}>全員</button>
+                  <button type="button" data-testid="sch-scope-admin" aria-pressed={modal.adminOnly === true} onClick={()=>setModal(m=>({...m,adminOnly:true,notify:false}))} style={{minHeight:_schPhone?44:36,padding:'0 16px',border:'none',borderLeft:'1px solid #cbd5e1',fontSize:14,fontWeight:'bold',cursor:'pointer',background:modal.adminOnly === true?'#c2410c':'white',color:modal.adminOnly === true?'white':'#475569'}}>管理者だけ</button>
+                </div>
+              </>, { last: true })}
+            </div>}
             {/* メモ */}
             <div style={{...card,padding:'10px 14px'}}>
               <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:4}}>メモ</div>
@@ -20195,9 +20217,9 @@ function isPermanentAdmin(m) { return !!(m && (m.isAdmin || m.roleLabel === '管
 //   今の記録者が管理者(期間内の譲渡先を含む)・本部・管理者パスワードを入れた直後(15秒)なら、そのまま通す。
 //   そうでなければ管理者パスワードを聞き、通ったらもう一度同じ操作をする。管理者パスワードが無い店舗では止めて案内する。
 //   自動テスト用のビルドでは、関所の試験(window.__tsumugiE2E.adminGateTest)のときだけ働く。
-function tsuIsAdminNow() {
+function tsuIsAdminNow(noPass) { // noPass=true: 関所を通った直後の 15 秒を数えない(trial670 管理者だけの予定を出すかどうか)
   try {
-    if (typeof window !== 'undefined' && window.__tsuAdminPassAt && Date.now() - window.__tsuAdminPassAt < 15000) return true;
+    if (!noPass && typeof window !== 'undefined' && window.__tsuAdminPassAt && Date.now() - window.__tsuAdminPassAt < 15000) return true;
     if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && !(window.__tsumugiE2E && window.__tsumugiE2E.adminGateTest)) return true;
     // ★ 2026-10-23(ユーザー報告「本部で入って管理者でない職員を選んでも一括削除が見える」): 本部でも、選んだ記録者が管理者でなければ通さない
     const rec = JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder') || 'null');
@@ -25213,7 +25235,7 @@ export default function App() {
     const _isReadN = (x) => isNoticeRead(x.id) || (Array.isArray(x._ids) && x._ids.length > 0 && x._ids.every(id => isNoticeRead(id)));
     const noticeUnread = _allN.filter(x=>!_isReadN(x)).length;
     return schedUnread + famUnread + noticeUnread;
-  }, [appData.scheduleEvents, appData.patients, visibleNotices, devUpdateNotes, isNoticeRead]);
+  }, [appData.scheduleEvents, appData.patients, visibleNotices, devUpdateNotes, isNoticeRead, activeRecorder?.id]); // ★ trial670: 記録者を切り替えたら数え直す(管理者だけの予定)
   // ★ 管理者名の自動連携: スタッフ切替/日誌で登録した「管理者」を事業所情報(管理者名)へ常に反映する。
   //   初回に管理者を登録しただけで事業所情報の管理者名が埋まり、サービス提供責任者も未設定なら管理者を既定にする。
   //   (管理者名は各種設定では表示のみ。変更はスタッフ切替/日誌の管理者を変える)
