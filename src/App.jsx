@@ -40313,7 +40313,8 @@ const tsuTpPlanHas = (appData, iso, slot) => { if (!tsumugiTransportOn(appData))
 //   opts.confirm = 確認(ボタンから=window.confirm／自動のときは常に true=目安の時間も入れ・送迎表の時間で上書き)
 // ★ 2026-10-26(ユーザー報告「過去の日誌の送迎車のチェックが抜けた」): 送迎表からの自動反映はこの日以降の日誌だけ(過去の日誌には触れない)
 const TSU_DIARY_TP_AUTO_FROM = '2026-10-26';
-const tsuTpImportPatch = (plan, log, ds, opts) => {
+const tsuTpImportPatch = (plan0, log, ds, opts) => {
+          const plan = tpDropWalkFill(plan0, opts && opts.iso); // ★ 2026-12-01: 迎えが徒歩の方は送りも徒歩(送迎表の見え方と同じ・きょうから先の日だけ)
           const _pk = {}, _dp = {}, _pw = {}, _dw2 = {}, _po = {}, _do2 = {};
           // ★ 2026-10-26: 自動反映(keepUnknown)では、送迎表のどこにも出てこない方の印はそのまま残す(手で付けた印を消さない)
           if (opts && opts.keepUnknown) { const _in = new Set(); Object.values(plan.cars||{}).forEach(a => (a||[]).forEach(m => _in.add(String(m.pid)))); (plan.walkers||[]).forEach(m => _in.add(String(m.pid))); (plan.others||[]).forEach(m => _in.add(String(m.pid))); (plan.un||[]).forEach(m => _in.add(String(m && m.pid != null ? m.pid : m)));
@@ -40594,6 +40595,13 @@ const tpSeatLayout = (c, list) => {
 };
 // ★ 2026-10-29(ユーザー報告「タントに3人しかいないのに番号が3・4・5」): 送りの順番は、席に入っている方だけで 1,2,3… と数える。
 //   同じ車に入っていて席の無い方(席未定・定員外)は、席のある方の後ろ(元の並びのまま)。座席表の丸の番号・送りの順番の一覧・運行表・着く時間の目安はこの並び
+// ★ 2026-12-01(本部「徒歩の方が『送りを座席表で決める』で毎回 席が決まっていない方に入る」): 迎えが徒歩の方は、送りも徒歩に入れておく。
+//   送りのどこにも入っていない方だけ・きょうから先の日だけ(前の日の送迎表は変えない。基本の送迎表は 2099 年の週なので入る)・座席表で「席が決まっていない方」へ戻した方(drop.walkOff)は入れない
+const tpDropWalkFill = (pl, iso) => { try { if (!pl || pl.dropMode !== 'custom' || !pl.drop || !(pl.walkers || []).length || !iso || String(iso) < tsuTodayIso()) return pl;
+  const off = new Set((pl.drop.walkOff || []).map(String));
+  const inD = new Set([...Object.values(pl.drop.cars || {}).flat(), ...(pl.drop.walkers || []), ...(pl.drop.others || [])].filter(Boolean).map(m => String(m.pid)));
+  const add = (pl.walkers || []).filter(m => m && !inD.has(String(m.pid)) && !off.has(String(m.pid))).map(m => ({ pid: m.pid }));
+  return add.length ? { ...pl, drop: { ...pl.drop, walkers: [...(pl.drop.walkers || []), ...add] } } : pl; } catch { return pl; } };
 const tpDropSeatFirst = (c, list) => { const lay = tpSeatLayout(c, list); return [...Object.values(lay.bySeat).sort((a, b) => a.i - b.i).map(x => x.m), ...lay.unseated.map(x => x.m)]; };
 // ★ 2026-10-20(ユーザー要望): 体力測定の項目の備考の定型文(各種設定→体力測定で店舗ごとに作る)。未設定ならこの既定
 const FIT_NOTE_PRESETS_DEFAULT = ['杖使用', '介助あり', '踏み台使用', '休憩あり', '途中で中止', '車椅子のまま'];
@@ -41141,9 +41149,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       const extraWalk = extraAll.filter(a => a.walk).map(a => ({ pid: a.pid, t: '徒歩' })); // ★ 2026-09-28: 徒歩の方は補充時も徒歩欄へ
       // ★ 2026-11-03 trial507: 補充した方(車に乗る方)にも利用者マスタの基本の送り時間を初期値に
       let _dA = null; if (extra.length) { const dow = new Date(`${iso}T00:00:00`).getDay(); extra.forEach(m => { if ((saved.dropAt||{})[String(m.pid)]) return; const v = getDropTimeForDow((appData.patients||[]).find(p => p.id === m.pid), dow); if (v) { _dA = _dA || { ...(saved.dropAt||{}) }; _dA[String(m.pid)] = v; } }); }
-      return { cars: {}, memo: '', ...saved, ...(_dA ? { dropAt: _dA } : {}), walkers: [ ...(saved.walkers||[]), ...extraWalk ], un: [ ...(saved.un||[]), ...extra ] };
+      return tpDropWalkFill({ cars: {}, memo: '', ...saved, ...(_dA ? { dropAt: _dA } : {}), walkers: [ ...(saved.walkers||[]), ...extraWalk ], un: [ ...(saved.un||[]), ...extra ] }, iso); // ★ 2026-12-01: 迎えが徒歩の方は送りも徒歩へ
     }
-    return _draftPlan(iso, sl);
+    return tpDropWalkFill(_draftPlan(iso, sl), iso);
   };
   const savePlan = (iso, sl, plan, extra) => { // ★ 2026-11-11 trial556: extra=同じ保存で一緒に書く項目(基本の送迎表の時間→利用者マスタ。別々に onSave すると後の方が前の方を消すため)
     const { _draft, ...rest0 } = plan; const rest = _autoDropDepart(_pruneDropAt(rest0), sl); // ★ 2026-10-25(ユーザー: 動かすたびに到着が変わって面倒): 保存のたびの到着の目安の入れ直しはやめた(目安は「自動計算」「前週コピー」のときだけ) ★ 2026-10-21: 乗っていない方の送りの時間は消す
@@ -41605,7 +41613,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   });
   const setDropCarMemo = (iso, sl, cid, text) => mutate(iso, sl, (pl) => { if (!pl.drop) return; pl.drop.carMemo = { ...(pl.drop.carMemo||{}), [cid]: String(text||'').slice(0, 40) }; });
   // ★ 2026-10-15: 席から「席が決まっていない方」へ戻す=送りの車・徒歩・その他から外す(車に入っている=席に座っている、なので定員を超えない)
-  const unassignDrop = (iso, sl, pid) => mutate(iso, sl, (pl) => { if (!pl.drop) return; Object.keys(pl.drop.cars||{}).forEach(c2 => { pl.drop.cars[c2] = (pl.drop.cars[c2]||[]).filter(m => m.pid !== pid); }); ['walkers','others'].forEach(k => { if (pl.drop[k]) pl.drop[k] = pl.drop[k].filter(m => m.pid !== pid); }); });
+  const unassignDrop = (iso, sl, pid) => mutate(iso, sl, (pl) => { if (!pl.drop) return; Object.keys(pl.drop.cars||{}).forEach(c2 => { pl.drop.cars[c2] = (pl.drop.cars[c2]||[]).filter(m => m.pid !== pid); }); ['walkers','others'].forEach(k => { if (pl.drop[k]) pl.drop[k] = pl.drop[k].filter(m => m.pid !== pid); });
+    if ((pl.walkers||[]).some(m => m && m.pid === pid)) pl.drop.walkOff = [...new Set([...(pl.drop.walkOff||[]), pid])]; }); // ★ 2026-12-01: 迎えが徒歩の方を手で戻したときは、戻したままにする(tpDropWalkFill)
   // ★ 2026-10-15(ユーザー要望): 運転席で送りの運転者・送りの出発時間・迎えの到着時間を決める(日誌の「送迎表取込」で日誌の送迎者・時間へ入る)
   const _svcRangeTp = (sl) => { const fi = appData.systemSettings?.facilityInfo || {}; const parts = String((sl === 'PM' ? fi.serviceTimePM : fi.serviceTimeAM) || '').split(/[～〜~]/); const pm = (x) => { const m = String(x || '').match(/(\d{1,2})[:：時](\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; }; return { s: pm(parts[0]), e: pm(parts[1]), unit: sl === 'PM' ? '2単位目' : '1単位目' }; };
   const _hmTp = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
@@ -53641,7 +53650,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
       if (_plan && typeof _plan === 'object') {
         const _pAt = Number(_plan._savedAt || 0);
         if (tsuTpPlanHas(nextAppData, selectedDate, ampm)) {
-          if (!loaded._tpAt || _pAt > Number(loaded._tpAt)) { Object.assign(loaded, tsuTpImportPatch(_plan, loaded, appData.diarySettings || {}, { confirm: () => true, keepUnknown: true })); loaded._tpSrc = 'tp'; loaded._tpAt = Date.now(); loaded._sougeiPending = {}; }
+          if (!loaded._tpAt || _pAt > Number(loaded._tpAt)) { Object.assign(loaded, tsuTpImportPatch(_plan, loaded, appData.diarySettings || {}, { confirm: () => true, keepUnknown: true, iso: selectedDate })); loaded._tpSrc = 'tp'; loaded._tpAt = Date.now(); loaded._sougeiPending = {}; }
         } else if (_plan.arrive && Object.keys(_plan.arrive).length) {
           const _ct = { ...(loaded.carTimes || {}) };
           Object.keys(_plan.arrive).forEach(cid => { const m = String(_plan.arrive[cid] || '').match(/(\d{1,2}):(\d{2})/); if (m && !((_ct[cid] || {}).arrive)) _ct[cid] = { ...(_ct[cid] || {}), arrive: `${m[1].padStart(2, '0')}:${m[2]}` }; });
@@ -53662,7 +53671,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   React.useEffect(() => { try {
     if (!tsumugiTransportOn(appData) || !_tpPlanAt || String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) return; // ★ 2026-10-26: 過去の日誌には触れない
     const plan = (appData.transportPlans||{})[`${selectedDate}_${ampm}`]; if (!plan || !tsuTpPlanHas(appData, selectedDate, ampm)) return;
-    setLocalLog(prev => { if (!prev || prev._tpManual) return prev; if (prev._tpAt && _tpPlanAt <= Number(prev._tpAt)) return prev; return { ...prev, ...tsuTpImportPatch(plan, prev, appData.diarySettings || {}, { confirm: () => true, keepUnknown: true }), _tpSrc: 'tp', _tpAt: Date.now(), _sougeiPending: {} }; });
+    setLocalLog(prev => { if (!prev || prev._tpManual) return prev; if (prev._tpAt && _tpPlanAt <= Number(prev._tpAt)) return prev; return { ...prev, ...tsuTpImportPatch(plan, prev, appData.diarySettings || {}, { confirm: () => true, keepUnknown: true, iso: selectedDate }), _tpSrc: 'tp', _tpAt: Date.now(), _sougeiPending: {} }; });
   } catch {} }, [_tpPlanAt]); // eslint-disable-line
   // ★ スタッフ切替時の自動チェック切替: アクティブ記録者が変わったら、
   //   記録者のチェックを 古いスタッフから新しいスタッフに付け替える
@@ -55136,7 +55145,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
                 (送迎表に出てこない方の印は残す・時間が違うときと目安の時間は確認してから) */}
             {_has && (log._tpManual || String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) && <button type="button" disabled={isReadOnly} data-testid="diary-tp-resync" onClick={() => { const plan = (appData.transportPlans||{})[`${selectedDate}_${ampm}`]; if (!plan) return; const _past = !log._tpManual && String(selectedDate) < TSU_DIARY_TP_AUTO_FROM;
               if (!window.confirm(_past ? '送迎表の内容を、この日誌の迎え／送り／運転者／時間に入れます。\n（送迎表に出てこない方の印はそのまま残します）\nよろしいですか？' : '送迎表の内容で、この日誌の迎え／送り／運転者／時間を入れ直します。よろしいですか？')) return;
-              updateLog({ ...tsuTpImportPatch(plan, log, ds, _past ? { confirm: (m) => window.confirm(m), keepUnknown: true } : { confirm: () => true }), _fromTp: true, _tpSrc: 'tp', _tpAt: Date.now(), _tpManual: false, _sougeiPending: {} }); }} className="underline">{(!log._tpManual && String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) ? '送迎表から入れる' : '送迎表に合わせ直す'}</button>}
+              updateLog({ ...tsuTpImportPatch(plan, log, ds, _past ? { confirm: (m) => window.confirm(m), keepUnknown: true, iso: selectedDate } : { confirm: () => true, iso: selectedDate }), _fromTp: true, _tpSrc: 'tp', _tpAt: Date.now(), _tpManual: false, _sougeiPending: {} }); }} className="underline">{(!log._tpManual && String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) ? '送迎表から入れる' : '送迎表に合わせ直す'}</button>}
           </span>); })()}
         {/* 送迎車割り当て */}
         <button disabled={isReadOnly} onClick={()=>{setCarAssignModal({prefix:'pick'});setCarAssignSelections({});}}
