@@ -21875,17 +21875,21 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
   const [storeAddons, setStoreAddons] = useState({}); // {storeId: {kinou_keikaku:true,...}}
   const [storeHandover, setStoreHandover] = useState({}); // ★ 2026-11-22 trial608 案B: {storeId: adminAuth.handover}(申請中のもの)
   const [hoBusy, setHoBusy] = useState(null);
+  const [hoLoad, setHoLoad] = useState({ busy: false, at: 0, failed: [] }); // ★ 2026-12-01 trial673: 申請の読み込みの様子(確かめた時刻・読めなかった店舗)
   const [addonModal, setAddonModal] = useState(null); // {storeId, storeName}
   const [addonBusy, setAddonBusy] = useState(null);   // 保存中の storeId
   const loadStoreAddons = async (list) => {
+    setHoLoad(p => ({ ...p, busy: true }));
     try {
+      // ★ 2026-12-01 trial673: 読めなかった店舗を黙って「申請なし」にしない(4 つ目に印)。読めなかった店舗は、前に読めた中身を残す
       const entries = await Promise.all((list||[]).map(async s => {
-        try { const row = await supabaseLoadStateForStore(s.id); return [s.id, row?.data?.systemSettings?.addons || {}, row?.data?.systemSettings?.adminAuth?.handover || null]; }
-        catch { return [s.id, {}, null]; }
+        try { const row = await supabaseLoadStateForStore(s.id); return [s.id, row?.data?.systemSettings?.addons || {}, row?.data?.systemSettings?.adminAuth?.handover || null, false]; }
+        catch { return [s.id, {}, null, true]; }
       }));
-      setStoreAddons(Object.fromEntries(entries.map(e => [e[0], e[1]])));
-      setStoreHandover(Object.fromEntries(entries.filter(e => e[2] && e[2].status === 'pending').map(e => [e[0], e[2]]))); // ★ 2026-11-22 trial608
-    } catch (e) { console.warn('[addons] load failed', e); }
+      setStoreAddons(prev => Object.fromEntries(entries.map(e => [e[0], e[3] ? (prev[e[0]] || {}) : e[1]])));
+      setStoreHandover(prev => { const n = Object.fromEntries(entries.filter(e => !e[3] && e[2] && e[2].status === 'pending').map(e => [e[0], e[2]])); entries.forEach(e => { if (e[3] && prev[e[0]]) n[e[0]] = prev[e[0]]; }); return n; }); // ★ 2026-11-22 trial608
+      setHoLoad({ busy: false, at: Date.now(), failed: entries.filter(e => e[3]).map(e => e[0]) });
+    } catch (e) { console.warn('[addons] load failed', e); setHoLoad(p => ({ ...p, busy: false })); }
   };
   const toggleStoreAddon = async (storeId, key) => {
     setAddonBusy(storeId);
@@ -22033,7 +22037,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
   // ★ 管理局コンソールの見やすさ改善(2026-08-18): 店舗検索・セクションジャンプ・ガイダンス折りたたみ
   const [storeQuery, setStoreQuery] = useState('');
   const [loginInfoOpen, setLoginInfoOpen] = useState(false);
-  const _secNotices = React.useRef(null), _secStores = React.useRef(null), _secPolicy = React.useRef(null), _secMaster = React.useRef(null), _secAi = React.useRef(null), _secGuide = React.useRef(null), _secDevices = React.useRef(null);
+  const _secNotices = React.useRef(null), _secStores = React.useRef(null), _secPolicy = React.useRef(null), _secMaster = React.useRef(null), _secAi = React.useRef(null), _secGuide = React.useRef(null), _secDevices = React.useRef(null), _secHandover = React.useRef(null);
   const _jump = (ref) => { try { ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {} };
 
   const handleCreateStore = async (e) => {
@@ -22135,7 +22139,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
         </div>
         {/* ★ セクションジャンプ(2026-08-18): 店舗が増えても下の方のパネルへすぐ移動できる */}
         <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16,position:'sticky',top:8,zIndex:20}}>
-          {[['本部の手順書',_secGuide],['お知らせ管理',_secNotices],['店舗一覧',_secStores],['端末の更新状況',_secDevices],['外部サービス設定',_secAi],['同意ポリシー',_secPolicy],['傷病名マスタ',_secMaster]].map(([lb,ref])=>(
+          {[['本部の手順書',_secGuide],['お知らせ管理',_secNotices],[`管理者の交代${Object.keys(storeHandover).length ? `（${Object.keys(storeHandover).length}）` : ''}`,_secHandover],['店舗一覧',_secStores],['端末の更新状況',_secDevices],['外部サービス設定',_secAi],['同意ポリシー',_secPolicy],['傷病名マスタ',_secMaster]].map(([lb,ref])=>(
             <button key={lb} onClick={()=>_jump(ref)} style={{padding:'6px 14px',background:'rgba(255,255,255,0.92)',color:'#3d5021',border:'1px solid #94c456',borderRadius:999,fontSize:12,fontWeight:'bold',cursor:'pointer',boxShadow:'0 1px 4px rgba(0,0,0,0.08)'}}>{lb}</button>
           ))}
         </div>
@@ -22148,9 +22152,21 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
         <SystemNoticesPanel stores={stores} staffSession={staffSession}/>
         </div>
         {/* ★ 2026-11-22 trial608 案B: 店舗からの「管理者の交代」の申請 */}
-        {Object.keys(storeHandover).length > 0 && (
-          <div data-testid="hq-handover-panel" style={{background:'#fff8ea',border:'2px solid #f0c66b',borderRadius:14,padding:'12px 16px',marginBottom:14}}>
-            <div style={{fontSize:15,fontWeight:'bold',color:'#7a4b00',marginBottom:8}}>管理者の交代の申請（{Object.keys(storeHandover).length}件）</div>
+        {/* ★ 2026-12-01 trial673(本部「その申請ってどこにあるんでしょうか」): 申請が無いときも いつも出す(場所が分かるように)。確かめ直すボタン・読めなかった店舗の知らせ・上の移動ボタン */}
+        {(() => { const _hoN = Object.keys(storeHandover).length; const _failNames = (hoLoad.failed || []).map(id => { const st = stores.find(s => String(s.id) === String(id)); return st ? st.name : id; }); return (
+          <div ref={_secHandover} data-testid="hq-handover-panel" style={{background:_hoN ? '#fff8ea' : 'white',border:_hoN ? '2px solid #f0c66b' : '1px solid #d9e2cf',borderRadius:14,padding:'12px 16px',marginBottom:14,scrollMarginTop:56}}>
+            <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'flex-start',gap:'6px 12px',marginBottom:8}}>
+              <div style={{fontSize:15,fontWeight:'bold',color:_hoN ? '#7a4b00' : '#3d5021'}}>管理者の交代の申請（{_hoN}件）</div>
+              <button data-testid="hq-handover-reload" disabled={hoLoad.busy} onClick={()=>loadStoreAddons(stores)} style={{padding:'5px 12px',background:'white',color:'#3d5021',border:'1px solid #94c456',borderRadius:8,fontSize:12,fontWeight:'bold',cursor:hoLoad.busy ? 'default' : 'pointer',opacity:hoLoad.busy ? 0.6 : 1}}>{hoLoad.busy ? '確かめています…' : '確かめ直す'}</button>
+              {hoLoad.at ? <span data-testid="hq-handover-at" style={{fontSize:11,color:'#64748b'}}>{new Date(hoLoad.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} に確かめました</span> : null}
+              <TsuHint>
+                ・店舗が「各種設定 → ログイン・管理者 → 管理者の交代」（または担当者を選ぶ画面の下）から申請すると、ここに出ます<br/>
+                ・「承認する」を押すと、新しい管理者に替わり、店舗の管理者パスワードは消えます（新しい管理者が設定し直します）<br/>
+                ・店舗の画面に「管理者の交代を本部に申請中」と出ているのに ここに無いときは、「確かめ直す」を押してください
+              </TsuHint>
+            </div>
+            {_failNames.length > 0 && <div data-testid="hq-handover-failed" style={{fontSize:12,fontWeight:'bold',color:'#b45309',background:'#fff7ed',border:'1px solid #fdba74',borderRadius:8,padding:'6px 10px',marginBottom:8}}>読み込めなかった店舗があります（{_failNames.join('・')}）。この店舗の申請は、ここに出ていないかもしれません。少し待ってから「確かめ直す」を押してください。</div>}
+            {_hoN === 0 && <div data-testid="hq-handover-none" style={{fontSize:13,color:'#475569'}}>{hoLoad.busy && !hoLoad.at ? '読み込んでいます…' : '今、店舗からの申請はありません。'}</div>}
             {Object.entries(storeHandover).map(([sid, ho]) => { const st = stores.find(s => String(s.id) === String(sid)); const nm = st ? st.name : sid; return (
               <div key={sid} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px 12px',padding:'8px 10px',background:'white',border:'1px solid #f0c66b',borderRadius:10,marginBottom:6,fontSize:13,color:'#1e293b'}}>
                 <div style={{flex:'1 1 320px',lineHeight:1.7}}>
@@ -22162,8 +22178,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
                   <button disabled={hoBusy===sid} onClick={()=>decideHandover(sid, nm, false)} style={{padding:'8px 12px',background:'white',color:'#b45309',border:'1px solid #f59e0b',borderRadius:8,fontSize:13,fontWeight:'bold',cursor:'pointer'}}>承認しない</button>
                 </div>
               </div>); })}
-          </div>
-        )}
+          </div>); })()}
         {/* 店舗一覧 */}
         <div ref={_secStores} style={{background:'white',borderRadius:16,padding:24,marginBottom:16,boxShadow:'0 4px 16px rgba(0,0,0,0.06)',scrollMarginTop:56}}>
           <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16,gap:10,flexWrap:'wrap'}}>
@@ -40422,7 +40437,9 @@ const tpNextWeekReminder = (appData, now = new Date()) => {
 
 // ★ 2026-09-30(ユーザー要望): 送迎の待ち合わせ場所を選択式に(その他は自由記述)。保存は従来どおり文字列(patient.pickupPlace)。
 //   hiddenId を渡すと、同じ id の隠し入力に今の値を入れる(送迎表の名前タップ画面の既存の読み取り方に合わせる)。
-const PICKUP_PLACES = ['自宅前', '玄関前', 'マンション入口外', 'エントランス', 'ロビー'];
+const PICKUP_PLACES = ['自宅前', '玄関前', 'マンション入口外', 'エントランス', 'ロビー', '事業所']; // ★ 2026-12-01 trial673: 「事業所」(徒歩の方の待ち合わせ場所)。前の版の端末では「その他（自由記述）」の「事業所」に見える(値は同じ)
+// ★ 2026-12-01 trial673(本部の要望「徒歩も 8:59／13:24 に」): 徒歩の方の標準の到着時間 = その時間帯の開始(各種設定→事業所情報)の 1 分前。車の方が着く時間と同じ。開始が未入力なら ''
+const tsuWalkArrive = (appData, sl) => { const fi = appData?.systemSettings?.facilityInfo || {}; const raw = sl === 'PM' ? (fi.serviceTimePM || '') : (fi.serviceTimeAM || ''); const m = String(raw).split(/[～〜~]/)[0].trim().match(/(\d{1,2})[:：](\d{2})/); return m ? tsuHmMinus(`${Number(m[1])}:${m[2]}`, 1) : ''; };
 // ★ 2026-09-30(ユーザー指示): 「マンション入口」→「マンション入口外」(分かりやすく)。旧表記で保存済みの値は新しい表記として扱う
 const PICKUP_PLACE_ALIAS = { 'マンション入口': 'マンション入口外' };
 // ★ 2026-10-13(ユーザー要望「耳が聞こえづらい方は娘さんに電話する等、送迎の連絡先を人ごとに決めたい」):
@@ -42475,7 +42492,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   //   ★ 2026-10-01(ユーザー要望): 表示は「開始」ではなく「到着」(徒歩の方はクラス開始の時刻に到着)
   const _classStart = (sl) => { const fi = appData.systemSettings?.facilityInfo || {}; const raw = sl === 'PM' ? (fi.serviceTimePM || '') : (fi.serviceTimeAM || ''); const m = String(raw).split(/[～〜~]/)[0].trim().match(/(\d{1,2})[:：](\d{2})/); return m ? `${Number(m[1])}:${m[2]}` : ''; };
   // ★ 2026-10-01(試験版): 徒歩の方の時刻。個別に入れた時刻があればそれ、無ければ(保存値「徒歩」)クラスの開始時刻
-  const _walkT = (m, sl) => { const v = _fmtT(m && m.t); return /^\d{1,2}:(\d{2}|--)$/.test(v) ? v : _classStart(sl); };
+  // ★ 2026-12-01 trial673(本部の要望): 標準はクラスの開始ではなく、開始の 1 分前(車の方が着く時間と同じ・午前 8:59／午後 13:24 など)。保存値「徒歩」はそのまま・出す字だけ変わる
+  const _walkStd = (sl) => tsuWalkArrive(appData, sl);
+  const _walkT = (m, sl) => { const v = _fmtT(m && m.t); return /^\d{1,2}:(\d{2}|--)$/.test(v) ? v : _walkStd(sl); };
   // ==== 印刷(A4横・1週間・午前+午後) ====
   // ★ 2026-10-21(ユーザー要望): ダウンロードで「送りの時間も入れる」を外したときは、印刷物に送りの時間を出さない(車名などの印だけ)
   const _noDropAtPrintRef = useRef(false);
@@ -42664,7 +42683,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           <div style="flex:1;min-width:0;border:1px solid #66756b;box-sizing:border-box;height:${hp}px;overflow:hidden;"><table style="border-collapse:collapse;width:100%;table-layout:fixed;">${COLG}${body}</table></div></div>`;
       });
       if (_walkRows[sl]) {
-        const wk0 = (pl.walkers||[]); const hp = _walkRows[sl] * _rowH + 2; const cs = _classStart(sl);
+        const wk0 = (pl.walkers||[]); const hp = _walkRows[sl] * _rowH + 2; const cs = _walkStd(sl);
         let body = ''; for (let i = 0; i < _walkRows[sl]; i++) body += wk0[i] ? cellRow({ ...wk0[i], t: _walkT(wk0[i], sl) || cs }, iso, sl) : emptyRow();
         h += `<div style="margin-bottom:3px;display:flex;height:${hp}px;box-sizing:border-box;overflow:hidden;">${_hasDrv ? `<div style="flex:none;width:${_drvW(fz) - 1}px;margin-right:1px;"></div>` : ''}
           <div style="flex:1;min-width:0;border:1px solid #66756b;box-sizing:border-box;height:${hp}px;overflow:hidden;"><table style="border-collapse:collapse;width:100%;table-layout:fixed;">${COLG}${body}</table></div></div>`;
@@ -43460,7 +43479,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                 {au ? <span className="text-[11px] font-bold text-amber-800 bg-amber-100 rounded px-1">目安</span> : null}
                               </div>); })() : (_align ? _padArrive : null)}
                           </div>); }); })()}
-                        {(pl.walkers||[]).length ? <div><div className="text-[10px] font-bold text-slate-500 border-b border-dashed border-slate-200">徒歩</div>{(pl.walkers||[]).map(m => <div key={m.pid} data-tpfb={`${iso}_${sl}_${m.pid}`} className={`flex items-center gap-1 text-[12px] py-0.5 ${_isFurikae(iso, sl, m.pid) ? 'bg-emerald-100 rounded' : (_isFirstVisit(m.pid, iso) ? 'bg-sky-100 rounded' : '')}`}><span className="truncate font-bold text-slate-800 shrink-0" style={{width:'7.2em'}}>{_pname(m.pid)}</span><span className={`shrink-0 font-bold text-slate-800 tabular-nums border-2 rounded px-1 -my-0.5 ${(m.mark||_dotOf(pl, iso, m.pid)) ? 'border-red-600' : 'border-transparent'}`}>{/\d/.test(String(m.t||''))?_fmtT(m.t):_classStart(sl)}</span></div>)}</div> : null}
+                        {(pl.walkers||[]).length ? <div><div className="text-[10px] font-bold text-slate-500 border-b border-dashed border-slate-200">徒歩</div>{(pl.walkers||[]).map(m => <div key={m.pid} data-tpfb={`${iso}_${sl}_${m.pid}`} className={`flex items-center gap-1 text-[12px] py-0.5 ${_isFurikae(iso, sl, m.pid) ? 'bg-emerald-100 rounded' : (_isFirstVisit(m.pid, iso) ? 'bg-sky-100 rounded' : '')}`}><span className="truncate font-bold text-slate-800 shrink-0" style={{width:'7.2em'}}>{_pname(m.pid)}</span><span className={`shrink-0 font-bold text-slate-800 tabular-nums border-2 rounded px-1 -my-0.5 ${(m.mark||_dotOf(pl, iso, m.pid)) ? 'border-red-600' : 'border-transparent'}`}>{/\d/.test(String(m.t||''))?_fmtT(m.t):_walkStd(sl)}</span></div>)}</div> : null}
                         {(pl.others||[]).length ? <div><div className="text-[10px] font-bold text-slate-500 border-b border-dashed border-slate-200">その他</div>{(pl.others||[]).map(m => <div key={m.pid} data-tpfb={`${iso}_${sl}_${m.pid}`} className={`flex items-center gap-1 text-[12px] py-0.5 ${_isFurikae(iso, sl, m.pid) ? 'bg-emerald-100 rounded' : (_isFirstVisit(m.pid, iso) ? 'bg-sky-100 rounded' : '')}`}><span className={`truncate font-bold text-slate-800 border-2 rounded px-1 -my-0.5 ${(m.mark||_dotOf(pl, iso, m.pid)) ? 'border-red-600' : 'border-transparent'}`}>{_pname(m.pid)}</span>{m.why ? <span className="text-[10px] text-slate-500 shrink-0">（{m.why}）</span> : null}</div>)}</div> : null}
                         {(pl.un||[]).length ? <div className="text-[11px] text-rose-700 font-bold">未割当 {(pl.un||[]).map(m => _pname(m.pid)).join('・')}</div> : null}
                       </div>
@@ -43578,16 +43597,16 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                         {(!!(pl.walkers||[]).length || (dragMv && dragMv.kind!=='drop')) && (
                           <div data-tpdrop="walk" data-tpiso={iso} data-tpslot={sl} className={`border rounded-lg px-2 py-1 ${dragMv&&dragMv.over&&dragMv.over.zone==='walk'&&dragMv.over.iso===iso&&dragMv.over.slot===sl?'border-orange-500 ring-2 ring-orange-300 bg-orange-50':'border-orange-300 bg-orange-50'}`}>
                             {/* ★ 2026-09-30(試験版・ユーザー要望): 徒歩は振替(緑)と見分けやすいようオレンジに */}
-                            <div className="text-[11px] font-bold text-orange-700 mb-0.5">徒歩（時間＝到着{_classStart(sl) ? `・標準 ${_classStart(sl)}` : ''}）</div>
+                            <div className="text-[11px] font-bold text-orange-700 mb-0.5">徒歩（時間＝到着{_walkStd(sl) ? `・標準 ${_walkStd(sl)}` : ''}）</div>
                             {(pl.walkers||[]).map(m => (
                               <div key={m.pid} data-tprow data-tppid={m.pid} data-tpiso={iso} data-tpslot={sl} className={`flex items-center gap-1 text-[15px] font-bold text-slate-700 py-1 ${dragMv&&dragMv.iso===iso&&dragMv.slot===sl&&String(dragMv.pid)===String(m.pid)?'opacity-40':''}`}>
                                 
                                 <span className="flex-1 min-w-0 leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2 select-none" style={{touchAction:'pan-y', WebkitTouchCallout:'none', WebkitUserSelect:'none'}} onContextMenu={e=>e.preventDefault()} {..._dragHandlers(m.pid, iso, sl)}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></span>
                                 {/* ★ 2026-10-01(店舗報告: 徒歩・その他に入れた方を変更できない): iPad では文字の長押しで選択メニューが出てドラッグが始まらなかった。未割当と同じく「移動先」で選べるように */}
-                                {(() => { const raw = String(m.t ?? ''); const own = /\d/.test(raw); const shown = !own && raw !== '' ? _classStart(sl) : (/^\d{1,2}:\d?$/.test(raw) ? raw : _fmtT(raw));
-                                  return <TpTimeInput data-testid={`tp-walk-time-${m.pid}`} value={shown} normalize={_normTimeInput} placeholder={_classStart(sl) || '—:—'} title="到着時間（空にするとクラスの開始時刻）"
-                                    onCommit={v2 => { if (!v2) { if (raw !== '徒歩') setWalkTime(iso, sl, m.pid, '徒歩'); return; } if (!own && v2 === _classStart(sl)) return; if (v2 !== raw) setWalkTime(iso, sl, m.pid, v2); }}
-                                    className={`w-[54px] text-center text-[15px] font-bold rounded px-0.5 py-0.5 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border-2 border-red-600 text-slate-800 bg-white' : (own && _fmtT(raw) !== _classStart(sl) ? 'border border-orange-500 text-orange-800 bg-orange-50' : 'border border-orange-200 text-slate-600 bg-white')}`} style={{fontVariantNumeric:'tabular-nums'}}/>; })()}
+                                {(() => { const raw = String(m.t ?? ''); const own = /\d/.test(raw); const shown = !own && raw !== '' ? _walkStd(sl) : (/^\d{1,2}:\d?$/.test(raw) ? raw : _fmtT(raw));
+                                  return <TpTimeInput data-testid={`tp-walk-time-${m.pid}`} value={shown} normalize={_normTimeInput} placeholder={_walkStd(sl) || '—:—'} title="到着時間（空にすると標準＝開始の1分前）"
+                                    onCommit={v2 => { if (!v2) { if (raw !== '徒歩') setWalkTime(iso, sl, m.pid, '徒歩'); return; } if (!own && v2 === _walkStd(sl)) return; if (v2 !== raw) setWalkTime(iso, sl, m.pid, v2); }}
+                                    className={`w-[54px] text-center text-[15px] font-bold rounded px-0.5 py-0.5 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border-2 border-red-600 text-slate-800 bg-white' : (own && _fmtT(raw) !== _walkStd(sl) ? 'border border-orange-500 text-orange-800 bg-orange-50' : 'border border-orange-200 text-slate-600 bg-white')}`} style={{fontVariantNumeric:'tabular-nums'}}/>; })()}
                               </div>
                             ))}
                             {!(pl.walkers||[]).length && <div className="text-[10px] text-orange-500">ここにドロップで徒歩</div>}
@@ -45790,6 +45809,30 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     setLocalPatient(prev => (prev ? { ...prev, [field]: value } : prev));
     if (dirtyRef) dirtyRef.current = true;
   };
+  // ★ 2026-12-01 trial673(本部の要望「基本のお迎え時間のところで徒歩を選べるように。時間は 8:59／13:24・待ち合わせ場所は事業所に自動で・あとから編集も」):
+  //   徒歩にする = pickupMinutes 'walk'(今までと同じ印)＋基本利用日の時間を「開始の 1 分前」に＋待ち合わせ場所を「事業所」に。どれも そのあと直せる。
+  //   外す = 同じ編集の間なら入れる前の値に戻す。前から徒歩だった方は、印を外し、自動で入る値(開始の 1 分前・「徒歩」の字・事業所)だけ空にする(手で直した値は残す)
+  const _walkPrevRef = React.useRef(null);
+  const setWalkLP = (on) => {
+    if (!localPatient) return;
+    setLocalPatient(prev => {
+      if (!prev) return prev; const was = String(prev.pickupMinutes || '') === 'walk';
+      const auto = (slot) => tsuWalkArrive(appData, slot === 'PM' ? 'PM' : 'AM');
+      const times = [...(Array.isArray(prev.pickupTimes) ? prev.pickupTimes : [])]; while (times.length < 7) times.push('');
+      if (on) {
+        if (was) return prev;
+        _walkPrevRef.current = { id: prev.id, pickupTimes: prev.pickupTimes, pickupPlace: prev.pickupPlace, pickupMinutes: prev.pickupMinutes };
+        (prev.scheduleAmPm || []).forEach((slot, i) => { if (!slot) return; const t = auto(slot); if (t) times[i] = t; });
+        return { ...prev, pickupMinutes: 'walk', pickupTimes: times, pickupPlace: '事業所' };
+      }
+      if (!was) return prev;
+      const pv = _walkPrevRef.current && _walkPrevRef.current.id === prev.id ? _walkPrevRef.current : null;
+      if (pv) return { ...prev, pickupMinutes: String(pv.pickupMinutes || '') === 'walk' ? '' : (pv.pickupMinutes || ''), pickupTimes: pv.pickupTimes, pickupPlace: pv.pickupPlace };
+      (prev.scheduleAmPm || []).forEach((slot, i) => { const t = String(times[i] || ''); if (!t) return; if (/徒歩/.test(t) || (slot && t === auto(slot))) times[i] = ''; });
+      return { ...prev, pickupMinutes: '', pickupTimes: times, pickupPlace: String(prev.pickupPlace || '').trim() === '事業所' ? '' : prev.pickupPlace };
+    });
+    if (dirtyRef) dirtyRef.current = true;
+  };
   // ★ 状態・休止など「押した時点で即クラウド保存したい」変更用。 localPatient を appData へ反映し manual保存で即push。
   const commitLP = (patch, message) => {
     if (!localPatient) return;
@@ -47525,6 +47568,22 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   <div>
                     <label className="block text-sm font-bold text-slate-600 mb-2 flex items-center gap-1.5">{tsumugiTransportOn(appData) ? '基本のお迎え時間（送迎表の初期値・基本利用日のみ）' : 'お迎え時間（基本利用日のみ）'}</label>
                     <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                      {/* ★ 2026-12-01 trial673(本部の要望): 徒歩の方はここで選ぶ(「乗車にかかる時間」の中を探さなくてよい) */}
+                      <div className="mb-3 pb-3 border-b border-slate-200" data-testid="pm-walk">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1" style={{justifyContent:'flex-start'}}>
+                          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
+                            <input type="checkbox" data-testid="pm-walk-on" disabled={isOff} checked={String(localPatient.pickupMinutes || '') === 'walk'} onChange={e => setWalkLP(e.target.checked)} className="w-4 h-4 accent-emerald-600" />
+                            徒歩で来る（車を使わない）
+                          </label>
+                          <TsuHint>
+                            ・チェックすると、下の時間は「事業所に着く時間」になり、開始の 1 分前（午前 {tsuWalkArrive(appData, 'AM') || '未入力'}／午後 {tsuWalkArrive(appData, 'PM') || '未入力'}・車の方が着く時間と同じ）が入ります。待ち合わせ場所は「事業所」になります。どちらも、あとから直せます<br/>
+                            ・送迎表では、最初から「徒歩」の欄に入ります（徒歩の欄の時間は、開始の 1 分前が標準です。その日だけ違う時間は送迎表で入れます）<br/>
+                            ・下の時間は、連絡帳の次回の時間に入ります<br/>
+                            ・チェックを外すと、車で来る方に戻ります
+                          </TsuHint>
+                        </div>
+                        {String(localPatient.pickupMinutes || '') === 'walk' && <div data-testid="pm-walk-note" className="text-xs font-bold text-emerald-700 mt-1">徒歩の方です。下の時間は、事業所に着く時間です。</div>}
+                      </div>
                       <div className="grid gap-2" style={{gridTemplateColumns:`repeat(${Math.min(activeDays.length, 7)}, 1fr)`}}>
                         {activeDays.map(({d, i, slot}) => (
                           <PickupTimeCell key={`${localPatient.id}_${i}`}
@@ -47573,7 +47632,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1">乗車にかかる時間（分）</label>
-                          <TsuGridPick disabled={isOff} testid="pm-pick-min" block cols={5} cellW={60} title="乗車にかかる時間（分）" options={tsuMinOpts('未設定（1分として計算）', true, localPatient.pickupMinutes)} value={String(localPatient.pickupMinutes || '')} onChange={v=>updateLP('pickupMinutes', String(v ?? ''))} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"/>
+                          <TsuGridPick disabled={isOff} testid="pm-pick-min" block cols={5} cellW={60} title="乗車にかかる時間（分）" options={tsuMinOpts('未設定（1分として計算）', true, localPatient.pickupMinutes)} value={String(localPatient.pickupMinutes || '')} onChange={v => { const x = String(v ?? ''); if (x === 'walk') { setWalkLP(true); return; } if (String(localPatient.pickupMinutes || '') === 'walk') setWalkLP(false); updateLP('pickupMinutes', x); } /* ★ trial673: 「徒歩」は上のチェックと同じ動き */} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"/>
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1">降車にかかる時間（分・送り）</label>
@@ -47585,7 +47644,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                           <PickupCallField disabled={isOff} patient={localPatient} value={{ callTo: localPatient.pickupCallTo || '', name: localPatient.pickupCallName || '', phone: localPatient.pickupCallPhone || '' }} onChange={v => { setLocalPatient(prev => ({ ...(prev || localPatient), pickupCallTo: v.callTo || '', pickupCallName: v.name || '', pickupCallPhone: v.phone || '' })); if (dirtyRef) dirtyRef.current = true; }} />
                           <div className="tsu-hint-row mt-1"><TsuHint>送迎のときにかける相手です（送迎表のスマホ表示・連絡先一覧の先頭に出ます）。</TsuHint></div>
                         </div>
-                        <div className="tsu-hint-row sm:col-span-2"><TsuHint>乗車にかかる時間＝車を停めてから乗せ終わるまで（送迎表の自動計算に使います・未入力は1分）。「徒歩」は送迎表で最初から徒歩欄に入ります。</TsuHint></div>
+                        <div className="tsu-hint-row sm:col-span-2"><TsuHint>乗車にかかる時間＝車を停めてから乗せ終わるまで（送迎表の自動計算に使います・未入力は1分）。「徒歩」は、上の「徒歩で来る」のチェックと同じです（送迎表で最初から徒歩の欄に入ります）。</TsuHint></div>
                       </div>
                     </div>
                   </div>
@@ -50365,7 +50424,7 @@ function tsuBuildDemoStore(appData, opts = {}) {
       status: '利用中', gender, birthDate: `${by}-${pad(bm)}-${pad(bd)}`, careLevel: cl, careLevelFrom: '2026-04-01', careLevelTo: '2027-03-31',
       costBurden: rnd() < 0.85 ? '90%' : pick(['80%', '70%']), insuranceNo: `99${String(10000000 + id).slice(-8)}`,
       startDate: created, endDate: '', autoDeleteAfter5Years: false,
-      scheduleAmPm: sched, pickupType: 'fixed', pickupTimes: ptimes, pickupPlace: pick(PICKUP_PLACES), pickupMinutes: walk ? 'walk' : ri(2, 6),
+      scheduleAmPm: sched, pickupType: 'fixed', pickupTimes: ptimes, pickupPlace: pick(PICKUP_PLACES.slice(0, 5)), pickupMinutes: walk ? 'walk' : ri(2, 6),
       zipCode: '', ...ad, building: '', address: `${ad.prefecture}${ad.city}${ad.addressLine}`,
       phone: `03-0000-${ph}`, phoneMobile: '',
       familyName: `${sur[0]} ${fam[0]}`, familyLastName: sur[0], familyFirstName: fam[0], familyKana: `${sur[1]} ${fam[1]}`, familyRelation: relation, familyPhone: '', familyPhoneMobile: `090-0000-${ph}`, familyEmail: '',
