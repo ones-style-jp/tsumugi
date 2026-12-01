@@ -2143,8 +2143,11 @@ export async function supabaseSetStoreAdminAuth(storeId, authPatch) {
       const nextSettings = { ...(data.systemSettings || {}), adminAuth: { ...(data.systemSettings?.adminAuth || {}), ...(authPatch || {}), setAt: _setAt }, _fieldTs: { ...((data.systemSettings && data.systemSettings._fieldTs) || {}), adminAuth: syncNow() } }; // ★ trial663: 項目時刻も刻む(開いたままのほかの端末の保存で前の内容に戻らないように)
       return { ...data, systemSettings: nextSettings };
     });
-    return !!(res && res.ok);
-  } catch (e) { console.warn('[supabase] setStoreAdminAuth failed', e); return false; }
+    const _ok = !!(res && res.ok);
+    // ★ 2026-12-01(1201b): 管理者の交代の申請は、書けた/書けなかったを端末の記録に残す(あとから調べられるように)
+    if (authPatch && Object.prototype.hasOwnProperty.call(authPatch, 'handover')) { try { syncLog('handover-save', { ok: _ok, st: authPatch.handover ? String(authPatch.handover.status || '') : 'cleared' }); } catch {} }
+    return _ok;
+  } catch (e) { console.warn('[supabase] setStoreAdminAuth failed', e); try { if (authPatch && Object.prototype.hasOwnProperty.call(authPatch, 'handover')) syncLog('handover-save', { ok: false, err: String((e && e.message) || e).slice(0, 80) }); } catch {} return false; }
 }
 
 // =========================================================

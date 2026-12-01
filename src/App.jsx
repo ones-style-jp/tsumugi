@@ -20536,13 +20536,16 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
     if (!window.confirm(`管理者の交代を本部に申請します。\n\n新しい管理者: ${nm.name}\n前の管理者: ${_hoAdmins.map(a => a.name).join('・') || '（なし）'} → ${hoForm.oldRole}\n\n本部が承認すると切り替わります。よろしいですか？`)) return;
     setHoForm(f => ({ ...f, busy: true, err: '' }));
     const ho = { status: 'pending', newMemberId: nm.id, newMemberName: nm.name, oldMemberIds: _hoAdmins.map(a => a.id), oldMemberNames: _hoAdmins.map(a => a.name), oldNewRole: hoForm.oldRole, by: String(hoForm.by).trim(), note: String(hoForm.note || '').trim().slice(0, 300), requestedAt: Date.now() };
-    try { await onSetAdminAuth({ handover: ho }); } catch {}
+    // ★ 2026-12-01(1201b): まずクラウドに保存する。保存できなかったら、本部へメールを送らずにこの画面で知らせる(入れた内容は残す)
+    let _saved = false;
+    try { _saved = (await onSetAdminAuth({ handover: ho }, { wait: true })) === true; } catch { _saved = false; }
+    if (!_saved) { setHoForm(f => ({ ...f, busy: false, err: '申請を保存できませんでした（通信が混んでいるか、つながっていません）。本部にはまだ届いていません。少し待ってから、もう一度「本部に申請する」を押してください。' })); return; }
     let _mail = { ok: false, to: '', err: '' }; // ★ 2026-11-23 trial618(ユーザー「申請したらメールが来るんじゃない?」→届いていない): メールの結果を控えて「申請中」の表示に出す
     try {
       const _r = await fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'admin_handover', description: `新しい管理者: ${ho.newMemberName}\n前の管理者: ${ho.oldMemberNames.join('・') || '（なし）'} → ${ho.oldNewRole}\n申請者: ${ho.by}\nメモ: ${ho.note || '（なし）'}\n\n管理局の「管理者の交代の申請」で承認してください。`, context: { facility: storeName, storeId, recorder: ho.by, view: '管理者の交代の申請', when: new Date().toLocaleString('ja-JP'), url: (typeof location !== 'undefined' ? location.href : ''), appVersion: (__builtUpdateNotes && __builtUpdateNotes.version) || '' } }) });
       const _j = await _r.json().catch(() => ({})); _mail = { ok: !!(_r.ok && _j.ok), to: String(_j.to || ''), err: String(_j.error || (_r.ok ? '' : 'HTTP ' + _r.status)).slice(0, 200) };
     } catch (e) { _mail = { ok: false, to: '', err: String((e && e.message) || e).slice(0, 200) }; }
-    try { await onSetAdminAuth({ handover: { ...ho, mail: _mail.ok ? 'sent' : 'failed', mailTo: _mail.to, mailErr: _mail.err } }); } catch {}
+    try { onSetAdminAuth({ handover: { ...ho, mail: _mail.ok ? 'sent' : 'failed', mailTo: _mail.to, mailErr: _mail.err } }); } catch {} // メールの結果の控え(申請そのものは上で保存済み・待たない)
     setHoForm({ newId: '', oldRole: '介護職員', by: '', note: '', busy: false, err: '' }); setHoOpen(false);
   };
   return (<>
@@ -20552,7 +20555,7 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
           {_ho && _ho.status === 'pending' && (
             <div style={{background:'#fff8ea',border:'1px solid #f0c66b',borderRadius:12,padding:'10px 14px',fontSize:13,color:'#7a4b00',lineHeight:1.7}}>
               <b>管理者の交代を本部に申請中</b>（新しい管理者: {_ho.newMemberName}・申請: {_ho.by}）。本部の承認をお待ちください。{_ho.mail === 'sent' ? <>　本部へメールを送りました{_ho.mailTo ? `（宛先: ${_ho.mailTo}）` : ''}。</> : _ho.mail === 'failed' ? <>　<b>メールは送れませんでした</b>（{_ho.mailErr || '理由不明'}）。管理局の一覧には申請が載っています。</> : null}
-              <button type="button" onClick={async()=>{ if(!window.confirm('申請を取り下げますか？')) return; try { await onSetAdminAuth({ handover: null }); } catch {} }} style={{marginLeft:10,padding:'4px 10px',background:'white',border:'1px solid #d9b25a',borderRadius:8,fontSize:12,fontWeight:'bold',color:'#7a4b00',cursor:'pointer'}}>取り下げる</button>
+              <button type="button" data-testid="handover-withdraw" onClick={async(e)=>{ if(!window.confirm('申請を取り下げますか？')) return; const _b = e.currentTarget; if (_b) _b.disabled = true; let _ok = false; try { _ok = (await onSetAdminAuth({ handover: null }, { wait: true })) === true; } catch {} if (_b && _b.isConnected) _b.disabled = false; if (!_ok) alert('取り下げを保存できませんでした。通信を確かめて、もう一度押してください。'); }} style={{marginLeft:10,padding:'4px 10px',background:'white',border:'1px solid #d9b25a',borderRadius:8,fontSize:12,fontWeight:'bold',color:'#7a4b00',cursor:'pointer'}}>取り下げる</button>
             </div>
           )}
           {_ho && _ho.status === 'approved' && (
@@ -20594,11 +20597,12 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
             <input data-testid="handover-by" value={hoForm.by} onChange={e=>setHoForm(f=>({...f,by:e.target.value}))} placeholder="例: 新しい管理者ご本人" style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,marginBottom:10,boxSizing:'border-box'}}/>
             <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>本部へのメモ（任意）</label>
             <input value={hoForm.note} onChange={e=>setHoForm(f=>({...f,note:e.target.value}))} placeholder="例: 前任者は11月末で退職" style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,marginBottom:10,boxSizing:'border-box'}}/>
-            {hoForm.err && <div style={{color:'#dc2626',fontSize:12,fontWeight:'bold',marginBottom:10}}>{hoForm.err}</div>}
+            {hoForm.err && <div data-testid="handover-err" style={{color:'#b45309',fontSize:12,fontWeight:'bold',marginBottom:10,lineHeight:1.6}}>{hoForm.err}</div>}
             <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
               <button type="button" disabled={hoForm.busy} onClick={()=>setHoOpen(false)} style={{padding:'9px 16px',background:'#f1f5f9',color:'#475569',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer'}}>やめる</button>
-              <button type="button" data-testid="handover-submit" disabled={hoForm.busy} onClick={submitHandover} style={{padding:'9px 20px',background:'#5e8030',color:'white',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer',opacity:hoForm.busy?0.6:1}}>{hoForm.busy ? '送信中…' : '本部に申請する'}</button>
+              <button type="button" data-testid="handover-submit" disabled={hoForm.busy} onClick={submitHandover} style={{padding:'9px 20px',background:'#5e8030',color:'white',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer',opacity:hoForm.busy?0.6:1}}>{hoForm.busy ? '保存しています…' : '本部に申請する'}</button>
             </div>
+            {hoForm.busy && <div data-testid="handover-busy-note" style={{fontSize:12,color:'#475569',marginTop:8,textAlign:'right',lineHeight:1.6}}>保存に 1 分ほどかかることがあります。この画面のままお待ちください。</div>}
           </div>
         </div>
       )}
@@ -25303,11 +25307,27 @@ export default function App() {
   const [bugReport, setBugReport] = useState(null); // {desc, sending, sent, err} | null  不具合レポート
   const [staffPolicyView, setStaffPolicyView] = useState(false); // ★ 利用規約・同意ポリシーの閲覧(スタッフ用・タブ 'office'|'family')
   // 管理者パスワードを保存 (RecorderPicker/スタッフ切替 共通)
-  const saveAdminAuth = (auth) => {
+  const saveAdminAuth = (auth, opt) => {
     // ★ 関数型更新で「最新の appData」に adminAuth を足す(古い店舗のスナップショットで上書きしない)
-    setAppData(prev => ({ ...prev, systemSettings: { ...(prev.systemSettings||{}), adminAuth: { ...(prev.systemSettings?.adminAuth||{}), ...auth, setAt: Date.now() } } }));
+    const _apply = () => setAppData(prev => ({ ...prev, systemSettings: { ...(prev.systemSettings||{}), adminAuth: { ...(prev.systemSettings?.adminAuth||{}), ...auth, setAt: Date.now() } } }));
+    const _sid = (isSupabaseEnabled && staffSession?.storeId) ? staffSession.storeId : null;
+    // ★ 2026-12-01(1201b・本部「扇橋で申請したのに管理局に出ない」): opt.wait のときは、クラウドに書けたのを確かめてから画面に入れて、書けたか(true/false)を返す。
+    //   今までは書き込みを待たず結果も見ていなかったので、通信が切れた・途中でアプリを閉じたときに、画面は「申請中」でメールも出たのにクラウドに無い、ということが起きた
+    if (opt && opt.wait) {
+      if (!_sid) { _apply(); return Promise.resolve(true); }
+      const _sidAt = _sid;
+      return Promise.race([
+        Promise.resolve().then(() => supabaseSetStoreAdminAuth(_sidAt, auth)).catch(() => false),
+        new Promise(r => setTimeout(() => r(false), (opt.timeoutMs || 120000))),
+      ]).then(ok => {
+        // 待っている間に別の店舗のデータに切り替わっていたら、画面には入れない(次の取り込みでクラウドから入る)
+        if (ok) setAppData(prev => (prev && prev._sbStoreId && prev._sbStoreId !== _sidAt) ? prev : ({ ...prev, systemSettings: { ...(prev.systemSettings||{}), adminAuth: { ...(prev.systemSettings?.adminAuth||{}), ...auth, setAt: Date.now() } } }));
+        return !!ok;
+      });
+    }
+    _apply();
     // ★ adminAuth だけを対象店舗に安全に書き込む(appData全体を送らない=店舗間混在を防ぐ)
-    if (isSupabaseEnabled && staffSession?.storeId) { try { supabaseSetStoreAdminAuth(staffSession.storeId, auth); } catch(e){} }
+    if (_sid) { try { supabaseSetStoreAdminAuth(_sid, auth); } catch(e){} }
   };
   // ★ 2026-10-23: 削除の関所が店舗の設定(管理者パスワード・譲渡)を読めるように
   React.useEffect(() => { try { window.__tsuGateSS = appData.systemSettings || null; } catch {} });
@@ -26359,7 +26379,7 @@ export default function App() {
       canManage={staffSession.role === 'manager' || staffSession.role === 'super_admin'}
       isSuperAdmin={staffSession.role === 'super_admin'}
       adminAuth={appData.systemSettings?.adminAuth || null}
-      onSetAdminAuth={(auth)=>{ setAppData(prev => ({ ...prev, systemSettings:{ ...(prev.systemSettings||{}), adminAuth: { ...(prev.systemSettings?.adminAuth||{}), ...auth, setAt: Date.now() } } })); if(isSupabaseEnabled && staffSession?.storeId){ try{ supabaseSetStoreAdminAuth(staffSession.storeId, auth); }catch(e){} } }}
+      onSetAdminAuth={saveAdminAuth}
       onSelect={(m) => {
         sessionStorage.setItem('tsumugiActiveRecorder', JSON.stringify(m));
         setActiveRecorder(m);
