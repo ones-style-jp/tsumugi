@@ -25,6 +25,7 @@ const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
+import { handoverDecide, adminPwResetApply } from './lib/handover.js'; // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -47,6 +48,7 @@ import {
   supabaseSubscribeStoreRealtime,
   supabaseSyncStateForStore,
   supabaseMergeAndSyncStateForStore,
+  supabaseMutateStoreState, // ★ 2026-12-02 1202a: 管理局が店舗のデータを直す入口(承認・パスワードのリセット)
   scrubAmnestyTombstones,
   validateTombStore,
   syncNow,
@@ -21914,42 +21916,29 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
     if (!approve) { reason = window.prompt(`「${storeName}」の申請を承認しない理由（店舗に表示されます）:`, ''); if (reason === null) return; }
     else if (!window.confirm(`「${storeName}」の管理者を「${ho0.newMemberName}」に交代します。\n前の管理者（${(ho0.oldMemberNames||[]).join('・') || 'なし'}）は「${ho0.oldNewRole}」になります。\n店舗の管理者パスワードは消え、新しい管理者が設定し直します。\nよろしいですか？`)) return;
     setHoBusy(storeId);
+    const _drop = () => setStoreHandover(prev => { const n = { ...prev }; delete n[storeId]; return n; });
     try {
-      const row = await supabaseLoadStateForStore(storeId); const data = row?.data || {}; const ss = data.systemSettings || {};
-      const ho = ss.adminAuth && ss.adminAuth.handover; if (!ho || ho.status !== 'pending') { alert('申請が見つかりません（取り下げ済みか、処理済みです）'); setStoreHandover(prev => { const n = { ...prev }; delete n[storeId]; return n; }); setHoBusy(null); return; }
-      const now = Date.now(); const today = tsuTodayIso(); const _y = new Date(); _y.setDate(_y.getDate() - 1); const yIso = `${_y.getFullYear()}-${String(_y.getMonth() + 1).padStart(2, '0')}-${String(_y.getDate()).padStart(2, '0')}`;
-      const nextAuth = { ...(ss.adminAuth || {}) };
-      if (approve) {
-        const _nn = normalizeName(ho.newMemberName || '').trim();
-        let found = false;
-        let members = (data.storeMembers || []).map(m => {
-          if (!m) return m;
-          if (String(m.id) === String(ho.newMemberId) || (_nn && normalizeName(m.name || '').trim() === _nn)) { found = true; return { ...m, roleLabel: '管理者', isAdmin: true, _savedAt: now }; }
-          if (m.isAdmin || m.roleLabel === '管理者') return { ...m, roleLabel: ho.oldNewRole || '介護職員', isAdmin: false, _savedAt: now };
-          return m;
-        });
-        if (!found) members = [...members, { id: now, name: ho.newMemberName, roleLabel: '管理者', isAdmin: true, _savedAt: now }];
-        // 日誌の担当職員の役職も、前の日までの役職を履歴に残して変える(trial519 の _roles)
-        let _staffCh = false; const ds = data.diarySettings || {}; const _oldN = new Set((ho.oldMemberNames || []).map(x => normalizeName(x || '').trim()));
-        const staff = (ds.staff || []).map(st => {
-          if (!st || !st.name) return st; const n = normalizeName(st.name).trim(); let role = null;
-          if (_nn && n === _nn) role = '管理者'; else if (_oldN.has(n) && (st.role === '管理者')) role = ho.oldNewRole || '介護職員';
-          if (!role) return st;
-          // ★ 2026-11-29 trial663: 役職の履歴は共通の部品で作る(先の日付の役職の変更が入っていても壊さない)。変わった行があれば項目時刻も刻む
-          const _nx = tsuStaffRoleChange(st, 'role', role, today); if (!_nx) return st;
-          _staffCh = true; return _nx;
-        });
-        delete nextAuth.passwordHash; delete nextAuth.resetCodeHash; delete nextAuth.resetCodeExp;
-        nextAuth.handover = { ...ho, status: 'approved', approvedAt: now }; nextAuth.setAt = now;
-        // ★ 2026-11-29 trial663: 項目時刻を刻む。刻まないと、開いたままの店舗の端末が次に取り込んだとき「時刻が同じ=端末の内容」となり、承認が前の内容で書き戻されることがあった
-        const _hoTs = syncNow();
-        await supabaseMergeAndSyncStateForStore(storeId, { ...data, storeMembers: members, diarySettings: { ...ds, staff, ...(_staffCh ? { _fieldTs: { ...(ds._fieldTs || {}), staff: _hoTs } } : {}) }, systemSettings: { ...ss, adminAuth: nextAuth, adminDelegate: null, _fieldTs: { ...(ss._fieldTs || {}), adminAuth: _hoTs, adminDelegate: _hoTs } } });
-        alert(`「${storeName}」の管理者を「${ho.newMemberName}」に交代しました。\n店舗側には「承認しました」と表示され、新しい管理者がご自身を選ぶと管理者パスワードを設定できます。\n変更管理台帳に「いつ・どの店舗・誰から誰へ」を記録してください。`);
-      } else {
-        nextAuth.handover = { ...ho, status: 'rejected', reason: String(reason || '').slice(0, 200), decidedAt: now }; nextAuth.setAt = now;
-        await supabaseMergeAndSyncStateForStore(storeId, { ...data, systemSettings: { ...ss, adminAuth: nextAuth, _fieldTs: { ...(ss._fieldTs || {}), adminAuth: syncNow() } } });
+      // ★ 2026-12-02 1202a: クラウドの最新を読んでその場で直す(supabaseMutateStoreState)。前はふつうの保存の入口で止められ、書けていないのに「交代しました」と出ていた
+      const now = Date.now(); const today = tsuTodayIso();
+      let _miss = false, _ho = null;
+      const r = await supabaseMutateStoreState(storeId, (cloud) => {
+        const out = handoverDecide(cloud, { approve, reason, now, today, ts: syncNow(), normalize: normalizeName, roleChange: tsuStaffRoleChange });
+        _miss = !out; _ho = out ? out.ho : null; return out ? out.data : null;
+      }, approve ? 'handover-approve' : 'handover-reject');
+      if (_miss) { alert('申請が見つかりません（取り下げ済みか、処理済みです）'); _drop(); setHoBusy(null); loadStoreAddons(stores); return; }
+      if (!r.ok) { alert(`保存できませんでした（${r.reason}${r.msg ? '・' + r.msg : ''}）。\n店舗の申請はそのままです。少し待ってから、もう一度押してください。`); setHoBusy(null); return; }
+      // 書けたかをクラウドで確かめてから知らせる
+      const want = approve ? 'approved' : 'rejected';
+      let _st = '';
+      try { const row2 = await supabaseLoadStateForStore(storeId); _st = String(row2?.data?.systemSettings?.adminAuth?.handover?.status || ''); } catch { _st = '?'; }
+      if (_st !== want) {
+        alert(_st === '?' ? '保存はしましたが、確かめるための読み込みができませんでした。「最新を読み込む」で一覧を確かめてください。' : `保存はしましたが、確かめると反映されていません（今の状態: ${_st || 'なし'}）。「最新を読み込む」で一覧を確かめ、もう一度押してください。`);
+        setHoBusy(null); loadStoreAddons(stores); return;
       }
-      setStoreHandover(prev => { const n = { ...prev }; delete n[storeId]; return n; });
+      _drop();
+      if (approve) alert(`「${storeName}」の管理者を「${(_ho && _ho.newMemberName) || ho0.newMemberName}」に交代しました（クラウドで確かめました）。\n店舗側には「承認しました」と表示され、新しい管理者がご自身を選ぶと管理者パスワードを設定できます。\n変更管理台帳に「いつ・どの店舗・誰から誰へ」を記録してください。`);
+      else alert(`「${storeName}」の申請を「承認しない」にしました（クラウドで確かめました）。`);
+      loadStoreAddons(stores);
     } catch (e) { alert('処理に失敗しました: ' + (e?.message || '')); }
     setHoBusy(null);
   };
@@ -21958,11 +21947,11 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
     if(!window.confirm(`「${storeName}」の管理者パスワードをリセットします。\nリセット後、店舗で次に「管理者」を選んだ時に新しいパスワードを設定し直す形になります。\nよろしいですか？`)) return;
     setAddonBusy(storeId);
     try {
-      const row = await supabaseLoadStateForStore(storeId);
-      const data = row?.data || {};
-      const auth = data.systemSettings?.adminAuth || {};
-      const newAuth = { ...auth }; delete newAuth.passwordHash; delete newAuth.resetCodeHash; delete newAuth.resetCodeExp;
-      await supabaseMergeAndSyncStateForStore(storeId, { ...data, systemSettings: { ...(data.systemSettings||{}), adminAuth: newAuth, _fieldTs: { ...((data.systemSettings||{})._fieldTs || {}), adminAuth: syncNow() } } }); // ★ trial663: 項目時刻も刻む
+      // ★ 2026-12-02 1202a: 承認と同じく、ふつうの保存の入口では止められて書けていなかった → クラウドの最新を読んでその場で直し、読み直して確かめる
+      const _r = await supabaseMutateStoreState(storeId, (cloud) => adminPwResetApply(cloud, syncNow()), 'admin-pw-reset');
+      if (!_r.ok) throw new Error(`保存できませんでした（${_r.reason}${_r.msg ? '・' + _r.msg : ''}）`);
+      const _row2 = await supabaseLoadStateForStore(storeId).catch(() => null);
+      if (!_row2 || _row2?.data?.systemSettings?.adminAuth?.passwordHash) throw new Error('保存はしましたが、確かめると反映されていません。もう一度お試しください');
       alert(`「${storeName}」の管理者パスワードをリセットしました。\n店舗側で次に「管理者」を選ぶと、新しいパスワードの設定画面が出ます。`);
     } catch(e){ alert('リセットに失敗しました: ' + (e?.message||'')); }
     setAddonBusy(null);
