@@ -2150,6 +2150,37 @@ export async function supabaseSetStoreAdminAuth(storeId, authPatch) {
   } catch (e) { console.warn('[supabase] setStoreAdminAuth failed', e); try { if (authPatch && Object.prototype.hasOwnProperty.call(authPatch, 'handover')) syncLog('handover-save', { ok: false, err: String((e && e.message) || e).slice(0, 80) }); } catch {} return false; }
 }
 
+// ★ 2026-12-02 1202a(本部「管理局で承認しましたと出たのに、店舗は申請中のまま・承認するボタンがまた出る」):
+//   管理局が店舗のデータを直すときの入口。CAS の中でクラウドの最新を読んで直す(読んでから書くまでの間の、ほかの端末の保存を消さない)。
+//   今までは「読んだデータ」をふつうの保存の入口(supabaseMergeAndSyncStateForStore)に渡していたが、クラウドのデータには店舗の印(_sbStoreId)が無いので
+//   「読み込み前の端末」の関所(pushEmptyGuard・1109d)で止まり、'blocked' が返っていた。呼び出し側はそれを見ずに「承認しました」と出していた。
+//   mutate(cloud) は直した data を返す。null = 直すものがない(書かない)。利用者が減る直し方は書かない。
+//   戻り値: { ok:true, version } 書けた / { ok:false, reason } 書けなかった('nochange' = mutate が null を返した)
+export async function supabaseMutateStoreState(storeId, mutate, tag = '') {
+  if (!supabase || !storeId) return { ok: false, reason: 'no-supabase' };
+  let why = '';
+  try {
+    const res = await supabaseCasUpdate(storeId, (cloud) => {
+      why = '';
+      if (!cloud || !Object.keys(cloud).length) { why = 'cloud-missing'; return null; }
+      const next = mutate(cloud);
+      if (next == null) { why = 'nochange'; return null; }
+      const cp = Array.isArray(cloud.patients) ? cloud.patients.length : 0, np = Array.isArray(next.patients) ? next.patients.length : 0;
+      if (np < cp) { why = 'shrink'; return null; }
+      const { _sbStoreId, familyAccounts, familyInvites, ...rest } = next; // 画面だけの印・別の表のものはクラウドに入れない
+      return rest;
+    });
+    const ok = !!(res && res.ok && !res.noop);
+    try { syncLog('hq-mutate', { tag, ok, why: ok ? '' : (why || (res && res.reason) || 'unknown') }); } catch {}
+    if (ok) return { ok: true, version: res.version };
+    return { ok: false, reason: why || (res && res.reason) || 'unknown' };
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 120);
+    try { syncLog('hq-mutate', { tag, ok: false, why: 'error', err: msg.slice(0, 80) }); } catch {}
+    return { ok: false, reason: 'error', msg };
+  }
+}
+
 // =========================================================
 // スタッフ認証 (本部管理者 / 店舗管理者 / 店舗スタッフ)
 // =========================================================
