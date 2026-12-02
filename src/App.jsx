@@ -50959,7 +50959,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   React.useEffect(() => {
     if (isInitialMount.current) { isInitialMount.current = false; _dirtyBaseRef.current = _draftSig; return; }
     if (_dirtyBaseRef.current === null) { _dirtyBaseRef.current = _draftSig; return; } // 同期/保存後の再基準化
-    if (_draftSig === _dirtyBaseRef.current) { if (dirtyRef) dirtyRef.current = false; return; } // 内容が基準と同じ=未編集
+    if (_draftSig === _dirtyBaseRef.current) { if (dirtyRef && !(diarySettingsRef.edited && diarySettingsRef.edited.size)) dirtyRef.current = false; return; } // 内容が基準と同じ=未編集(★ 1202d: 担当職員などの未保存の編集があるときは印を残す)
     setDirty();
   }, [_draftSig, setDirty, dirtyRef]);
   // ★★ 各種設定「消える」問題の恒久対策・第1層: マウント時スナップショットの基準(ベースライン)。
@@ -51038,10 +51038,15 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   };
   const defaultCycle = appData.systemSettings?.fitnessCycle || { sameForAll: true, jigyo: '3', kaigo: '3', unit: 'ヶ月' };
   const [fitnessCycle, setFitnessCycle] = useState(defaultCycle);
+  // ★ 1202d: 体力測定の周期・対象・項目は その場で保存する欄なので、保存されている値にいつも合わせる
+  //   (前は画面を開いたときの値のままで、サイドバーの「体力測定を実施しない」やほかの端末の変更のあとに周期をさわると、前の値に戻していた)
+  React.useEffect(() => { setFitnessCycle(appData.systemSettings?.fitnessCycle || { sameForAll: true, jigyo: '3', kaigo: '3', unit: 'ヶ月' }); }, [appData.systemSettings?.fitnessCycle]);
+  React.useEffect(() => { setFitnessTargets(appData.systemSettings?.fitnessTargets || []); }, [appData.systemSettings?.fitnessTargets]);
+  React.useEffect(() => { setFitnessItems(appData.systemSettings?.fitnessItems || appSettings.fitnessItems); }, [appData.systemSettings?.fitnessItems]);
   const saveCycle = (updated) => {
     setFitnessCycle(updated);
     // ★ 即時に systemSettings.fitnessCycle へ保存 (これが無いと『実施しない』等が反映されなかった)
-    onSave({ ...appData, systemSettings: { ...(appData.systemSettings||{}), fitnessCycle: updated } });
+    onSave({ ...appData, systemSettings: { ...(appData.systemSettings||{}), fitnessCycle: { ...((appData.systemSettings||{}).fitnessCycle || {}), ...updated } } }); // ★ 1202d: 保存されている値の上に重ねる
   };
 
   const addFitnessItem = () => {
@@ -51141,7 +51146,8 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       // ★ サービス提供責任者: 未設定なら管理者を既定にする(後から自由に変更可)
       if (!String(_facilityInfo.serviceResponsible||'').trim()) { const _pp2=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, serviceResponsible: _adminName, serviceResponsibleLast: _pp2[0]||_adminName, serviceResponsibleFirst: _pp2.slice(1).join(' ') }; }
       // 日誌: 管理者名の在籍者を「管理者」に(他は変更しない)
-      if (!_staff.some(s=>_nm(s.name)===_nm(_adminName) && (s.role==='管理者' || tsuStaffRoleOn(s).role==='管理者'))) { // ★ trial663: 今日 管理者なら そのまま(先の日からの変更を消さない)
+      // ★ 1202d: 副の役職が管理者の人も「管理者」とみなす(前は保存のたびに主の役職を管理者に書き換え、副の役職が「なし」に戻っていた)
+      if (!_staff.some(s=>_nm(s.name)===_nm(_adminName) && (s.role==='管理者' || tsuStaffRoleOn(s).role==='管理者' || s.role2==='管理者' || tsuStaffRoleOn(s).role2==='管理者'))) { // ★ trial663: 今日 管理者なら そのまま(先の日からの変更を消さない)
         _staff = _staff.map(s => _nm(s.name)===_nm(_adminName) ? { ...s, role:'管理者' } : s);
       }
     }
@@ -52520,7 +52526,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                           onChange={e => saveCycle({...fitnessCycle, jigyo: e.target.value})}
                           className="w-20 px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold outline-none text-center"
                         />
-                        <select value={fitnessCycle.unit} onChange={e => saveCycle({...fitnessCycle, unit: e.target.value})} className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none">
+                        <select value={fitnessCycle.unit} onChange={e => saveCycle({...fitnessCycle, unit: e.target.value})} className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none">{fitnessCycle.unit && !['週','ヶ月','年'].includes(fitnessCycle.unit) && <option value={fitnessCycle.unit}>{fitnessCycle.unit}</option>}
                           {['週','ヶ月','年'].map(u => <option key={u} value={u}>{u}</option>)}
                         </select>
                         <span className="text-sm text-slate-500">ごと</span>
@@ -52537,7 +52543,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             onChange={e => saveCycle({...fitnessCycle, kaigo: e.target.value})}
                             className="w-20 px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold outline-none text-center"
                           />
-                          <select value={fitnessCycle.unit} onChange={e => saveCycle({...fitnessCycle, unit: e.target.value})} className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none">
+                          <select value={fitnessCycle.unit} onChange={e => saveCycle({...fitnessCycle, unit: e.target.value})} className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none">{fitnessCycle.unit && !['週','ヶ月','年'].includes(fitnessCycle.unit) && <option value={fitnessCycle.unit}>{fitnessCycle.unit}</option>}
                             {['週','ヶ月','年'].map(u => <option key={u} value={u}>{u}</option>)}
                           </select>
                           <span className="text-sm text-slate-500">ごと</span>
@@ -52908,7 +52914,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     return main + photos;
                   } catch { return 0; }
                 };
-                const retentionMonths = appData.systemSettings?.announcementRetentionMonths || 24;
+                const retentionMonths = appData.systemSettings?.announcementRetentionMonths ?? 24; // ★ 1202d: 0(削除しない)が 24 と出ていた
                 return (
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 space-y-4">
                     {/* ☁ クラウド自動保存案内 */}
@@ -53348,6 +53354,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
   React.useEffect(() => {
     if (dsRef.edited && dsRef.edited.size) return;   // 未保存の編集あり → 保持
     dsRef.current = JSON.parse(JSON.stringify(initDs));
+    setRenderKey(k=>k+1); // ★ 1202d: 作り直した内容で描き直す(前は次にさわった瞬間に選ぶ欄が別の値に跳んでいた)
   }, []);
   const [renderKey, setRenderKey] = React.useState(0);
   const ds = dsRef.current || initDs;
@@ -53360,8 +53367,12 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
   // ★ 2026-11-04 trial519(江古田店の事故): 削除は「いつまで」を付けるだけ・役職の変更は日付つき(前の日までは前の役職)
   const _todayIsoS = tpIsoOf(new Date());
   const _retireStaff = (i) => { const st = dsRef.current.staff[i] || {}; const d = window.prompt(`「${st.name || '（名前なし）'}」はいつまで在籍ですか？（最後の勤務日・例 ${_todayIsoS}）\nその日までの日誌・送迎表にはそのまま残り、翌日から担当の一覧に出なくなります。`, _todayIsoS); if (d == null) return; const iso = dateIsoAny(d); if (!iso) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); return; } onBlurStaff(i, '_to', iso); setRenderKey(k=>k+1); };
-  const _changeStaffRole = (i, field, newVal) => { const st = dsRef.current.staff[i] || {};
-    const d = window.prompt(`いつから${field === 'role' ? '役職' : '副の役職'}を「${newVal || 'なし'}」にしますか？（例 ${_todayIsoS}）\n前の日までの日誌・送迎表は今までの役職のままです。`, _todayIsoS); if (d == null) { setRenderKey(k=>k+1); return; }
+  // ★ 2026-12-02 1202d(「副の役職を選ぶと すぐ『なし』に戻る」): 選ぶ欄の変更の中で window.prompt を出していたため、
+  //   iPad のホーム画面アプリでは聞く画面が出ず(何も返らない=やめた扱い)、元の「なし」に戻っていた。画面の中の小窓で日付を聞く。
+  const [roleAsk, setRoleAsk] = React.useState(null); // { i, field, newVal, date, name }
+  const _changeStaffRole = (i, field, newVal) => { const st = dsRef.current.staff[i] || {}; setRoleAsk({ i, field, newVal, date: _todayIsoS, name: st.name || '' }); };
+  const _applyStaffRole = (i, field, newVal, d) => { const st = dsRef.current.staff[i] || {};
+    if (d == null) { setRenderKey(k=>k+1); return; }
     const iso = dateIsoAny(d); if (!iso) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); setRenderKey(k=>k+1); return; }
     // ★ trial663: 管理者の交代は前もって入れない(ログインの権限が動くので「管理者の交代」の申請で。先の日付で入れると、その日のあとに管理者が 2 人になっていた)
     if (iso > _todayIsoS && field === 'role' && (newVal === '管理者' || _tsuStaffSegs(st).some(g => g.role === '管理者' && (!g.until || g.until >= iso)))) { alert('管理者の交代は、前もって入れることができません。\nその日になってから、各種設定の「ログイン・管理者」にある「管理者の交代」から申請してください。'); setRenderKey(k=>k+1); return; }
@@ -53377,6 +53388,20 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
   const SC = _DSPSection;
   return (
     <div className="space-y-6">
+      {roleAsk && ReactDOM.createPortal(
+        <div data-testid="staff-role-ask" className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/40 p-4" onClick={e=>{ if (e.target === e.currentTarget) { setRoleAsk(null); setRenderKey(k=>k+1); } }}>
+          <div role="dialog" aria-modal="true" className="w-full max-w-[420px] rounded-2xl bg-white p-5 shadow-xl">
+            <div className="text-base font-bold text-slate-800 mb-1">{roleAsk.name ? `${roleAsk.name} さんの` : ''}{roleAsk.field === 'role' ? '役職' : '副の役職'}を「{roleAsk.newVal || 'なし'}」にします</div>
+            <div className="text-sm text-slate-600 mb-3">いつからにしますか？ 前の日までの日誌・送迎表は、今までの役職のままです。</div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">いつから</label>
+            <input type="date" data-testid="staff-role-ask-date" value={roleAsk.date || ''} onChange={e=>{ const v = e.target.value; setRoleAsk(a => a ? { ...a, date: v } : a); }} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base font-bold outline-none focus:border-emerald-500" style={{minHeight:44}}/>
+            {roleAsk.date && roleAsk.date > _todayIsoS && <div className="mt-2 text-xs font-bold text-orange-700">先の日付です。その日の前の日までは、今の役職のまま出ます（名前の下に「予定」と出ます）。</div>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" data-testid="staff-role-ask-cancel" onClick={()=>{ setRoleAsk(null); setRenderKey(k=>k+1); }} className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold" style={{minHeight:44}}>やめる</button>
+              <button type="button" data-testid="staff-role-ask-ok" onClick={()=>{ const a = roleAsk; if (!a.date) { alert('いつからの日付を入れてください'); return; } setRoleAsk(null); _applyStaffRole(a.i, a.field, a.newVal, a.date); }} className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold" style={{minHeight:44}}>決める</button>
+            </div>
+          </div>
+        </div>, document.body)}
       <SC title="担当職員">
         <div className="tsu-hint-row mb-3"><TsuHint>役職ごとに職員を登録します。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。日誌で足した「この日だけ」の担当はここに出ません。</TsuHint></div>
         <div className="space-y-2">
@@ -53445,7 +53470,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
                     {/* ★ trial519: いつから・いつまで(空なら制限なし)・役職の変更は日付つき */}
                     <span className="flex items-center gap-1 whitespace-nowrap" title="在籍の期間。空なら制限なし">在籍
                       <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつから（この日から担当の一覧に出ます）"/>〜
-                      <input type="date" value={s._to||''} onChange={e=>{ onBlurStaff(i,'_to',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-to-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつまで（この日までは出て、翌日から出ません）"/>
+                      <input type="date" key={`to_${s.id}_${s._to||''}`} defaultValue={s._to||''} onChange={()=>_md()} onBlur={e=>{ const v = e.target.value; if (v !== (s._to||'')) { onBlurStaff(i,'_to',v); setRenderKey(k=>k+1); } }} data-testid={`staff-to-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつまで（この日までは出て、翌日から出ません）"/>
                     </span>
                     <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-slate-600 outline-none">
                       <option value="">役職を変える…</option>
