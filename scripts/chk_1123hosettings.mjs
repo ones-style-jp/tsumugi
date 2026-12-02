@@ -19,7 +19,7 @@ await open.click(); await page.waitForTimeout(500);
 ok((await page.getByTestId('handover-modal').count()) === 1, '3 申請の小窓が開く');
 const opts = await page.locator('[data-testid="handover-new"] option').evaluateAll(els => els.map(e => e.value).filter(Boolean));
 ok(opts.length >= 1, `4 新しい管理者の候補(管理者以外の職員)が並ぶ(${opts.length}名)`);
-await page.getByTestId('handover-new').selectOption(opts[0]); await page.getByTestId('handover-by').fill('検査 太郎'); await page.getByTestId('handover-submit').click(); await page.waitForTimeout(1500);
+await page.getByTestId('handover-new').selectOption(opts[0]); await page.getByTestId('handover-by').fill('検査 太郎'); if (await page.getByTestId('handover-reason').count()) await page.getByTestId('handover-reason').selectOption('管理者の退職'); await page.getByTestId('handover-submit').click(); await page.waitForTimeout(1500);
 const body1 = await page.locator('body').innerText();
 ok(/管理者の交代を本部に申請中/.test(body1) && (await page.getByTestId('handover-open').count()) === 0, '5 申請すると「申請中」の表示になり、ボタンは消える');
 ok(reports === 1, `6 本部への知らせ(/api/report)が 1 回送られる(${reports})`);
