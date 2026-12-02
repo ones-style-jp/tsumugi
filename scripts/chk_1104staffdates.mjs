@@ -56,10 +56,11 @@ await page.getByTestId('staff-retire-stS3').click(); await page.waitForTimeout(8
 r.retire_moves_to_past = (await page.getByTestId('staff-past-stS3').count()) === 1 && (await page.getByTestId('staff-retire-stS3').count()) === 0;
 // ★ 2026-11-29 trial663: 役職の変更は「その日をふくむ区切りを割る」形に変わった。
 //   ① すでに その役職だった日(d2 は介護職員)を選ぶと、変えずに「すでに…いつから…に変わっています」と伝える  ② 今日から別の役職にすると、前の役職の控えが残る
+const _askRole = async (page, iso) => { const a = page.getByTestId('staff-role-ask'); if (!(await a.count())) return false; await page.getByTestId('staff-role-ask-date').fill(iso); await page.getByTestId('staff-role-ask-ok').click(); await page.waitForTimeout(600); return true; }; // ★ 1202d: いつからは画面の中の小窓
 const chg = page.getByTestId('staff-role-change-stS2');
-if (await chg.count()) { dlg.msgs.length = 0; await chg.selectOption('介護職員'); await page.waitForTimeout(800); }
+if (await chg.count()) { dlg.msgs.length = 0; await chg.selectOption('介護職員'); await _askRole(page, dlg.iso); await page.waitForTimeout(800); }
 r.role_same_day_told = dlg.msgs.some(m => /すでに「介護職員」/.test(m) && /から「生活相談員」に変わっています/.test(m));
-if (await chg.count()) { dlg.iso = isoOf(today); await chg.selectOption('機能訓練指導員'); await page.waitForTimeout(800); dlg.iso = isoOf(d2); }
+if (await chg.count()) { dlg.iso = isoOf(today); await chg.selectOption('機能訓練指導員'); await _askRole(page, dlg.iso); await page.waitForTimeout(800); dlg.iso = isoOf(d2); }
 // 各種設定は「保存」を押して確定
 const sv = page.locator('button:visible', { hasText: /^保存$/ }); if (await sv.count()) { await sv.first().click(); await page.waitForTimeout(1200); }
 const saved = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); return (d.diarySettings.staff || []).map(s => ({ id: s.id, role: s.role, _to: s._to, roles: (s._roles || []).length, hist: (s._roles || []).map(h => h.until + ':' + h.role) })); });

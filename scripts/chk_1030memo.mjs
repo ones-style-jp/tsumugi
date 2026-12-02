@@ -42,7 +42,7 @@ await page.getByTestId('home-memo-add').click(); await page.waitForTimeout(400);
 await page.getByTestId('memo-pt').click(); await page.waitForTimeout(300); const opts = await page.locator('[data-testid="memo-pt-opt"]').evaluateAll(os => os.map(o => o.getAttribute('data-value'))); await page.getByTestId('memo-pt-close').click(); await page.waitForTimeout(200); const noNext = (await page.getByTestId('memo-date-next').count()) === 0;
 console.log('選べる方', opts.length - 1, '退所済み', S.PX, opts.includes(String(S.PX)), '退所', S.PQ, S.PQ != null && opts.includes(String(S.PQ)), '次の営業日のボタンなし', noNext);
 r.noRetired = opts.length > 3 && !opts.includes(String(S.PX)) && !(S.PQ != null && opts.includes(String(S.PQ))) && opts.includes(String(S.P)) && noNext;
-await page.locator('[data-testid="memo-editor"] button', { hasText: 'やめる' }).click(); await page.waitForTimeout(300);
+await page.getByTestId('memo-close').click(); /* ★ trial676: 「やめる」は上の × に */ await page.waitForTimeout(300);
 // ① 利用者つき＋支援経過表
 await write(page, { pid: S.P, text: T1, sp: true });
 let M = await memos(page); const m1 = M.find(m => m.title === T1);
@@ -73,6 +73,7 @@ r.copy = JSON.stringify(btns) === JSON.stringify(['複製', '編集', '削除'])
 // ⑤ 編集
 await page.getByTestId(`memo-edit-${m1.id}`).click(); await page.waitForTimeout(400);
 const edTitle = await page.getByTestId('memo-editor').innerText(); const spDone = await page.getByTestId('memo-sp-done').count(); await page.getByTestId('memo-text').fill(T1b); await page.getByTestId('memo-save').click(); await page.waitForTimeout(900);
+if (await page.getByTestId('edit-scope-day').count()) { await page.getByTestId('edit-scope-day').click(); await page.waitForTimeout(900); } // ★ trial667: 複製があると「どの日の分を直すか」を聞く → この日の分
 M = await memos(page); D = await data(page); sp = ((D.patients.find(p => p.id === S.P).personalFile || {}).supportProgress || []).filter(x => x.memoId === m1.id);
 r.edit = edTitle.includes('申し送りを編集') && spDone === 1 && M.find(m => m.id === m1.id).title === T1b && sp.length === 1 && sp[0].content === T1 && (await page.getByTestId(`memo-text-${m1.id}`).innerText()) === T1b;
 // ⑥ 今日の予定にメモが混ざらない
@@ -123,6 +124,6 @@ for (const [lab, vp, ua] of [['スマホ', { width: 390, height: 844 }, 'Mozilla
   console.log(lab, '書く画面', JSON.stringify(ed), '行', JSON.stringify(row), '複製の画面', JSON.stringify(cpd));
   r[`copyDlg_${lab}`] = !!cpd && cpd.fs === '16px' && cpd.h >= (lab === 'スマホ' ? 44 : 40) && cpd.goH >= (lab === 'スマホ' ? 44 : 40) && cpd.right <= vp.width && cpd.sw <= vp.width;
   if (lab === 'スマホ') r.phone = ed.w === 390 && ed.fs === '16px' && ed.saveH >= 44 && ed.ptH >= 44 && ed.ptFs === '16px' && !!row && row.fs === '16px' && row.btnH.every(h => h >= 44) && row.addH >= 34 && row.addH <= 38 /* ★ trial557: 申し送りを書くは36px(ユーザー「大きすぎる」) */ && row.sw <= 390 && row.hs <= row.hc;
-  else r.ipad = ed.w === 480 && Math.abs(ed.left - (1080 - 480) / 2) <= 2 && ed.fs === '16px' && ed.ptFs === '16px' && ed.ptH >= 40 && ed.saveH >= 40 && !!row && row.btnH.every(h => h >= 40) && row.sw <= 1080;
+  else r.ipad = ed.w === 470 && Math.abs(ed.left - (1080 - 470) / 2) <= 2 /* ★ trial676: 予定・タスクの入力画面と同じ幅 */ && ed.fs === '16px' && ed.ptFs === '16px' && ed.ptH >= 40 && ed.saveH >= 40 && !!row && row.btnH.every(h => h >= 40) && row.sw <= 1080;
   await b2.close(); }
 const ok = Object.values(r).every(Boolean); console.log(r, ok ? 'PASS' : 'FAIL'); process.exit(ok ? 0 : 1);
