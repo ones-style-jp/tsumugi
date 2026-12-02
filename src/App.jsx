@@ -20525,30 +20525,38 @@ function TsuPinPrompt({ member, onVerify, onCancel }) {
   );
 }
 // ★ 2026-11-23 trial617(ユーザー「各種設定からも申請できるようにしてほしい」): 管理者の交代(案B)の申請・取り下げ・状態の表示を部品にして、担当者を選ぶ画面と 各種設定→ログイン・管理者 の両方から使う
+// ★ 2026-12-02 trial674(本部「管理者の交代に理由を必ず入れる・ある程度は一覧から選べるように」): 交代の理由の候補。「その他」はくわしい内容が必須
+const TSU_HANDOVER_REASONS = ['管理者の退職', '管理者の異動（ほかの店舗・部署へ）', '管理者の休職・長いお休み', '体制の見直し（店舗の中での交代）', 'その他'];
+// 申請の理由を 1 行の文に(前の版の申請は理由なし → メモ note を出す)
+const tsuHandoverReasonLine = (ho) => { if (!ho) return ''; const k = String(ho.reqReason || '').trim(), t = String(ho.reqReasonText || '').trim(); if (k) return k === 'その他' ? (t || 'その他') : (t ? `${k}（${t}）` : k); return ''; };
 function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inSettings, storeName, storeId }) {
   const [hoOpen, setHoOpen] = React.useState(false);
-  const [hoForm, setHoForm] = React.useState({ newId: '', oldRole: '介護職員', by: '', note: '', busy: false, err: '' });
+  const [hoForm, setHoForm] = React.useState({ newId: '', oldRole: '介護職員', by: '', reason: '', reasonText: '', busy: false, err: '' });
   const _ho = adminAuth && adminAuth.handover && typeof adminAuth.handover === 'object' ? adminAuth.handover : null;
   const _hoAdmins = (members || []).filter(m => m && (m.isAdmin || m.roleLabel === '管理者') && m.id !== 'hq_viewer');
   const _hoCands = (members || []).filter(m => m && !(m.isAdmin || m.roleLabel === '管理者') && m.id !== 'hq_viewer');
   const submitHandover = async () => {
     const nm = _hoCands.find(m => String(m.id) === String(hoForm.newId));
     if (!nm) { setHoForm(f => ({ ...f, err: '新しい管理者を選んでください' })); return; }
+    const _rk = String(hoForm.reason || '').trim(), _rt = String(hoForm.reasonText || '').trim().slice(0, 300);
+    if (!_rk) { setHoForm(f => ({ ...f, err: '交代の理由を選んでください' })); return; }
+    if (_rk === 'その他' && !_rt) { setHoForm(f => ({ ...f, err: '「その他」のときは、理由のくわしい内容を入れてください' })); return; }
     if (!String(hoForm.by || '').trim()) { setHoForm(f => ({ ...f, err: '申請する方のお名前を入れてください' })); return; }
-    if (!window.confirm(`管理者の交代を本部に申請します。\n\n新しい管理者: ${nm.name}\n前の管理者: ${_hoAdmins.map(a => a.name).join('・') || '（なし）'} → ${hoForm.oldRole}\n\n本部が承認すると切り替わります。よろしいですか？`)) return;
+    if (!window.confirm(`管理者の交代を本部に申請します。\n\n新しい管理者: ${nm.name}\n前の管理者: ${_hoAdmins.map(a => a.name).join('・') || '（なし）'} → ${hoForm.oldRole}\n理由: ${_rk === 'その他' ? _rt : (_rt ? `${_rk}（${_rt}）` : _rk)}\n\n本部が承認すると切り替わります。よろしいですか？`)) return;
     setHoForm(f => ({ ...f, busy: true, err: '' }));
-    const ho = { status: 'pending', newMemberId: nm.id, newMemberName: nm.name, oldMemberIds: _hoAdmins.map(a => a.id), oldMemberNames: _hoAdmins.map(a => a.name), oldNewRole: hoForm.oldRole, by: String(hoForm.by).trim(), note: String(hoForm.note || '').trim().slice(0, 300), requestedAt: Date.now() };
+    const ho = { status: 'pending', newMemberId: nm.id, newMemberName: nm.name, oldMemberIds: _hoAdmins.map(a => a.id), oldMemberNames: _hoAdmins.map(a => a.name), oldNewRole: hoForm.oldRole, by: String(hoForm.by).trim(), reqReason: _rk, reqReasonText: _rt, note: '', requestedAt: Date.now() };
+    ho.note = `理由: ${tsuHandoverReasonLine(ho)}`; // 前の版の管理局は note を「メモ」として出す
     // ★ 2026-12-01(1201b): まずクラウドに保存する。保存できなかったら、本部へメールを送らずにこの画面で知らせる(入れた内容は残す)
     let _saved = false;
     try { _saved = (await onSetAdminAuth({ handover: ho }, { wait: true })) === true; } catch { _saved = false; }
     if (!_saved) { setHoForm(f => ({ ...f, busy: false, err: '申請を保存できませんでした（通信が混んでいるか、つながっていません）。本部にはまだ届いていません。少し待ってから、もう一度「本部に申請する」を押してください。' })); return; }
     let _mail = { ok: false, to: '', err: '' }; // ★ 2026-11-23 trial618(ユーザー「申請したらメールが来るんじゃない?」→届いていない): メールの結果を控えて「申請中」の表示に出す
     try {
-      const _r = await fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'admin_handover', description: `新しい管理者: ${ho.newMemberName}\n前の管理者: ${ho.oldMemberNames.join('・') || '（なし）'} → ${ho.oldNewRole}\n申請者: ${ho.by}\nメモ: ${ho.note || '（なし）'}\n\n管理局の「管理者の交代の申請」で承認してください。`, context: { facility: storeName, storeId, recorder: ho.by, view: '管理者の交代の申請', when: new Date().toLocaleString('ja-JP'), url: (typeof location !== 'undefined' ? location.href : ''), appVersion: (__builtUpdateNotes && __builtUpdateNotes.version) || '' } }) });
+      const _r = await fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'admin_handover', description: `新しい管理者: ${ho.newMemberName}\n前の管理者: ${ho.oldMemberNames.join('・') || '（なし）'} → ${ho.oldNewRole}\n申請者: ${ho.by}\n理由: ${tsuHandoverReasonLine(ho)}\n\n管理局の「管理者の交代の申請」で承認してください。`, context: { facility: storeName, storeId, recorder: ho.by, view: '管理者の交代の申請', when: new Date().toLocaleString('ja-JP'), url: (typeof location !== 'undefined' ? location.href : ''), appVersion: (__builtUpdateNotes && __builtUpdateNotes.version) || '' } }) });
       const _j = await _r.json().catch(() => ({})); _mail = { ok: !!(_r.ok && _j.ok), to: String(_j.to || ''), err: String(_j.error || (_r.ok ? '' : 'HTTP ' + _r.status)).slice(0, 200) };
     } catch (e) { _mail = { ok: false, to: '', err: String((e && e.message) || e).slice(0, 200) }; }
     try { onSetAdminAuth({ handover: { ...ho, mail: _mail.ok ? 'sent' : 'failed', mailTo: _mail.to, mailErr: _mail.err } }); } catch {} // メールの結果の控え(申請そのものは上で保存済み・待たない)
-    setHoForm({ newId: '', oldRole: '介護職員', by: '', note: '', busy: false, err: '' }); setHoOpen(false);
+    setHoForm({ newId: '', oldRole: '介護職員', by: '', reason: '', reasonText: '', busy: false, err: '' }); setHoOpen(false);
   };
   return (<>
       {/* ★ 2026-11-22 trial608 案B: 管理者の交代(申請中/承認済みの表示と申請の入口) */}
@@ -20556,7 +20564,7 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
         <div data-testid="handover-box" style={inSettings ? {} : {maxWidth:720,margin:'10px auto 0',padding:'0 12px'}}>
           {_ho && _ho.status === 'pending' && (
             <div style={{background:'#fff8ea',border:'1px solid #f0c66b',borderRadius:12,padding:'10px 14px',fontSize:13,color:'#7a4b00',lineHeight:1.7}}>
-              <b>管理者の交代を本部に申請中</b>（新しい管理者: {_ho.newMemberName}・申請: {_ho.by}）。本部の承認をお待ちください。{_ho.mail === 'sent' ? <>　本部へメールを送りました{_ho.mailTo ? `（宛先: ${_ho.mailTo}）` : ''}。</> : _ho.mail === 'failed' ? <>　<b>メールは送れませんでした</b>（{_ho.mailErr || '理由不明'}）。管理局の一覧には申請が載っています。</> : null}
+              <b>管理者の交代を本部に申請中</b>（新しい管理者: {_ho.newMemberName}・申請: {_ho.by}{tsuHandoverReasonLine(_ho) ? `・理由: ${tsuHandoverReasonLine(_ho)}` : ''}）。本部の承認をお待ちください。{_ho.mail === 'sent' ? <>　本部へメールを送りました{_ho.mailTo ? `（宛先: ${_ho.mailTo}）` : ''}。</> : _ho.mail === 'failed' ? <>　<b>メールは送れませんでした</b>（{_ho.mailErr || '理由不明'}）。管理局の一覧には申請が載っています。</> : null}
               <button type="button" data-testid="handover-withdraw" onClick={async(e)=>{ if(!window.confirm('申請を取り下げますか？')) return; const _b = e.currentTarget; if (_b) _b.disabled = true; let _ok = false; try { _ok = (await onSetAdminAuth({ handover: null }, { wait: true })) === true; } catch {} if (_b && _b.isConnected) _b.disabled = false; if (!_ok) alert('取り下げを保存できませんでした。通信を確かめて、もう一度押してください。'); }} style={{marginLeft:10,padding:'4px 10px',background:'white',border:'1px solid #d9b25a',borderRadius:8,fontSize:12,fontWeight:'bold',color:'#7a4b00',cursor:'pointer'}}>取り下げる</button>
             </div>
           )}
@@ -20597,8 +20605,13 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
             <div style={{fontSize:11,color:'#94a3b8',marginBottom:10,lineHeight:1.6}}>退職された場合も名簿からは消さないでください（過去の日誌・送迎表から名前が消えます）。役職を変えたあと、各種設定のスタッフで「いつまで」を入れます。</div>
             <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>申請する方のお名前</label>
             <input data-testid="handover-by" value={hoForm.by} onChange={e=>setHoForm(f=>({...f,by:e.target.value}))} placeholder="例: 新しい管理者ご本人" style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,marginBottom:10,boxSizing:'border-box'}}/>
-            <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>本部へのメモ（任意）</label>
-            <input value={hoForm.note} onChange={e=>setHoForm(f=>({...f,note:e.target.value}))} placeholder="例: 前任者は11月末で退職" style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,marginBottom:10,boxSizing:'border-box'}}/>
+            <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>交代の理由<span style={{color:'#b45309',marginLeft:6}}>必須</span></label>
+            <select data-testid="handover-reason" value={hoForm.reason} onChange={e=>setHoForm(f=>({...f,reason:e.target.value}))} style={{width:'100%',padding:'10px 12px',border:'1px solid '+(hoForm.err && !hoForm.reason ? '#f59e0b' : '#cbd5e1'),borderRadius:10,fontSize:14,marginBottom:8,boxSizing:'border-box',background:'white'}}>
+              <option value="">選んでください</option>
+              {TSU_HANDOVER_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
+            <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>理由のくわしい内容{hoForm.reason === 'その他' ? <span style={{color:'#b45309',marginLeft:6}}>必須</span> : <span style={{color:'#64748b',fontWeight:'normal',marginLeft:6}}>（任意）</span>}</label>
+            <input data-testid="handover-reason-text" value={hoForm.reasonText} onChange={e=>setHoForm(f=>({...f,reasonText:e.target.value}))} maxLength={300} placeholder={hoForm.reason === 'その他' ? '例: 本人の希望で役割を交代するため' : '例: 11月末で退職のため'} style={{width:'100%',padding:'10px 12px',border:'1px solid '+(hoForm.err && hoForm.reason === 'その他' && !String(hoForm.reasonText||'').trim() ? '#f59e0b' : '#cbd5e1'),borderRadius:10,fontSize:14,marginBottom:10,boxSizing:'border-box'}}/>
             {hoForm.err && <div data-testid="handover-err" style={{color:'#b45309',fontSize:12,fontWeight:'bold',marginBottom:10,lineHeight:1.6}}>{hoForm.err}</div>}
             <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
               <button type="button" disabled={hoForm.busy} onClick={()=>setHoOpen(false)} style={{padding:'9px 16px',background:'#f1f5f9',color:'#475569',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer'}}>やめる</button>
@@ -21914,7 +21927,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
     const ho0 = storeHandover[storeId]; if (!ho0) return;
     let reason = '';
     if (!approve) { reason = window.prompt(`「${storeName}」の申請を承認しない理由（店舗に表示されます）:`, ''); if (reason === null) return; }
-    else if (!window.confirm(`「${storeName}」の管理者を「${ho0.newMemberName}」に交代します。\n前の管理者（${(ho0.oldMemberNames||[]).join('・') || 'なし'}）は「${ho0.oldNewRole}」になります。\n店舗の管理者パスワードは消え、新しい管理者が設定し直します。\nよろしいですか？`)) return;
+    else if (!window.confirm(`「${storeName}」の管理者を「${ho0.newMemberName}」に交代します。${tsuHandoverReasonLine(ho0) ? `\n理由: ${tsuHandoverReasonLine(ho0)}` : ''}\n前の管理者（${(ho0.oldMemberNames||[]).join('・') || 'なし'}）は「${ho0.oldNewRole}」になります。\n店舗の管理者パスワードは消え、新しい管理者が設定し直します。\nよろしいですか？`)) return;
     setHoBusy(storeId);
     const _drop = () => setStoreHandover(prev => { const n = { ...prev }; delete n[storeId]; return n; });
     try {
@@ -22160,7 +22173,8 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
               <div key={sid} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px 12px',padding:'8px 10px',background:'white',border:'1px solid #f0c66b',borderRadius:10,marginBottom:6,fontSize:13,color:'#1e293b'}}>
                 <div style={{flex:'1 1 320px',lineHeight:1.7}}>
                   <b>{nm}</b>　新しい管理者: <b>{ho.newMemberName}</b>　前の管理者: {(ho.oldMemberNames||[]).join('・') || 'なし'} → {ho.oldNewRole}<br/>
-                  <span style={{fontSize:12,color:'#64748b'}}>申請: {ho.by}　{ho.requestedAt ? new Date(ho.requestedAt).toLocaleString('ja-JP') : ''}{ho.note ? `　メモ: ${ho.note}` : ''}</span>
+                  {tsuHandoverReasonLine(ho) ? <span data-testid={`hq-handover-reason-${sid}`} style={{fontSize:13,color:'#7a4b00'}}>理由: <b>{tsuHandoverReasonLine(ho)}</b><br/></span> : null}
+                  <span style={{fontSize:12,color:'#64748b'}}>申請: {ho.by}　{ho.requestedAt ? new Date(ho.requestedAt).toLocaleString('ja-JP') : ''}{(!tsuHandoverReasonLine(ho) && ho.note) ? `　メモ: ${ho.note}` : ''}</span>
                 </div>
                 <div style={{display:'flex',gap:8}}>
                   <button data-testid={`hq-handover-ok-${sid}`} disabled={hoBusy===sid} onClick={()=>decideHandover(sid, nm, true)} style={{padding:'8px 16px',background:'#5e8030',color:'white',border:'none',borderRadius:8,fontSize:13,fontWeight:'bold',cursor:'pointer'}}>{hoBusy===sid ? '処理中…' : '承認する'}</button>
