@@ -13,7 +13,13 @@ export const PATIENT_TEXT_FL = ['phone','phoneMobile','email','zipCode','address
 
 // ★ 2026-11-28 1128a/trial659: 利用者の「項目ごとに新しい方を残す」項目の一覧(supabase.js の保存のときの付き合わせ PATIENT_FIELDLEVEL と、下の patientTakeNewerCloud で共通)
 export const FAMILY_CONTACT_FL = ['familyName','familyLastName','familyFirstName','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail'];
-export const PATIENT_FIELDLEVEL_KEYS = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','relatedParties','addressBuilding','addressRoom', ...FAMILY_CONTACT_FL, ...PATIENT_TEXT_FL];
+// ★ 2026-12-02 1202b: 送迎の項目(待ち合わせ場所・乗車時間・送りの所要時間・お迎えの連絡先・曜日ごとの送りの時間)も項目別に。
+//   これまでは「空ならクラウドの値で埋める」扱いで、徒歩のチェックを外す・待ち合わせ場所を消すなどして空にしても、古い値が戻っていた
+// ご家族・ケアマネの画面から空にしてよい項目(名前・生年月日・介護度などは空にしない)
+export const PORTAL_CLEARABLE = new Set(['phone','phoneMobile','email','doctor','medicalInstitution','medicalContact','address','kiou','ryui','hihokenNum','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail','cmPhone','cmFax']);
+export const PORTAL_CLEARABLE_FS = new Set(['chronicDiseases','medicalInstitution','medicalContact']);
+export const PATIENT_PICKUP_FL = ['pickupPlace','pickupMinutes','dropMinutes','pickupCallTo','pickupCallName','pickupCallPhone','dropTimes'];
+export const PATIENT_FIELDLEVEL_KEYS = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','relatedParties','addressBuilding','addressRoom', ...FAMILY_CONTACT_FL, ...PATIENT_TEXT_FL, ...PATIENT_PICKUP_FL];
 // ★ 2026-11-29 trial663: 基本利用日(scheduleAmPm)と その変更履歴(scheduleChangeHistory)は 2 つで 1 組。
 //   先の日付の変更を入れると scheduleAmPm は「最後に決まっている曜日」になり、今日の曜日は履歴から読み戻す(getScheduleOnDate)。
 //   片方だけ別の端末の内容になると(曜日は新しいのに履歴が無い など)、変更の日が来る前から新しい曜日で動いてしまう。
@@ -200,16 +206,22 @@ export function portalMergePatientFromFamily(cloud, patientId, patientPatch, ext
       let _pfTs = null;
       if (patientPatch.faceSheetPatch && typeof patientPatch.faceSheetPatch === 'object') {
         const fsp = {};
-        Object.keys(patientPatch.faceSheetPatch).forEach(k => { const v = patientPatch.faceSheetPatch[k]; if (v !== undefined && v !== null && v !== '') fsp[k] = v; });
+        const _fsClr = new Set(Array.isArray(patientPatch.faceSheetPatch._clearKeys) ? patientPatch.faceSheetPatch._clearKeys : []); // ★ 1202b: 画面で消した項目
+        Object.keys(patientPatch.faceSheetPatch).forEach(k => { if (k === '_clearKeys') return; const v = patientPatch.faceSheetPatch[k]; if (v !== undefined && v !== null && v !== '') fsp[k] = v; else if (v === '' && _fsClr.has(k) && PORTAL_CLEARABLE_FS.has(k)) fsp[k] = ''; });
         if (Object.keys(fsp).length) {
           mergedPersonalFile = { ...(p.personalFile || {}), faceSheet: { ...((p.personalFile || {}).faceSheet || {}), ...fsp } };
           _pfTs = { ...(p._fieldTs || {}), 'pf:faceSheet': Date.now() };
         }
       }
       const filteredPatch = {};
+      // ★ 2026-12-02 1202b(本部「消しても戻るところを全部確認して」): 空の値は今まで受け付けていなかった(古い画面の空で事業所の値を消さないため)。
+      //   そのため、ご家族が電話・メール・既往歴などを消して保存しても、事業所の画面には前の値が残っていた。
+      //   → 画面で実際に消した項目(_clearKeys・元の値があって空にしたもの)だけ空で書く。_clearKeys を送らない古い画面は今までどおり
+      const _clr = new Set(Array.isArray(patientPatch._clearKeys) ? patientPatch._clearKeys.filter(k => PORTAL_CLEARABLE.has(k)) : []);
       Object.keys(patientPatch).forEach(k => {
-        if (k === 'emergencyContacts' || k === 'relatedParties' || k === 'docUpdates' || k === 'faceSheetPatch') return;
+        if (k === 'emergencyContacts' || k === 'relatedParties' || k === 'docUpdates' || k === 'faceSheetPatch' || k === '_clearKeys') return;
         const v = patientPatch[k];
+        if (v === '' && _clr.has(k) && String(p[k] ?? '') !== '' && !(FAMILY_PRIMARY.includes(k) && isDifferentPerson)) { filteredPatch[k] = ''; return; }
         if (v === undefined || v === null || v === '') return;
         // 別人が代表フィールドを上書きしようとした場合のみスキップ (本人/初回はそのまま反映)
         if (FAMILY_PRIMARY.includes(k) && isDifferentPerson) return;
