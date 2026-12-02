@@ -25,8 +25,9 @@ const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
-import { handoverDecide, adminPwResetApply } from './lib/handover.js'; // ★ 2026-12-02 1202a
-import { PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
+import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
+import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
   supabaseCreateInvite,
@@ -1022,6 +1023,11 @@ const GLOBAL_STYLE = `
   #record-table * { -webkit-user-drag: none; -webkit-touch-callout: none; }
   #record-table td, #record-table th { -webkit-user-select: none; user-select: none; }
   #record-table img { -webkit-user-drag: none; pointer-events: none; }
+  /* ★ 2026-12-02 1202b(本部「予測変換が出ない・押しても反応しない。ほかにもあると思うので確認して」):
+     表(長押しドラッグ防止)や長押しで並べ替える行は文字の選択を止めている(user-select:none)。iPhone/iPad ではそれが中の入力欄にも及び、
+     予測変換の候補・文字の選択・貼り付けのメニューがうまく働かないことがある → 入力欄そのものは選択できるように戻す(ドラッグの最中は除く) */
+  body:not(.tsumugi-dragging) input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="range"]):not([type="file"]),
+  body:not(.tsumugi-dragging) textarea { -webkit-user-select: text !important; user-select: text !important; -webkit-touch-callout: default !important; }
 `;
 
 const GlobalStyle = () => React.createElement('style', null, GLOBAL_STYLE);
@@ -1562,6 +1568,8 @@ const toKatakana = (s) => (s||'')
 //   全角半角(NFKC)・ひらがな→カタカナ・大文字小文字・空白をそろえてから部分一致。 「しさく」でフリガナ「シサク キヨシ」に一致
 // ★ 2026-11-01(ユーザー指示「検索の欄にブラウザの自動入力(住所や会社名の候補)が出る。名前検索・各種設定など全部の検索で出ないように」):
 //   検索欄には必ずこれを付ける({...TSU_NOFILL})。autoComplete=off に加え、パスワード管理ツール向けの印と、住所/氏名と誤認されない name を付ける
+// ★ 2026-12-02 1202b: 提供時間(開始～終了)。両方消したら空にする(「～」だけが残って印刷に出ていた)
+const tsuSvcTimeJoin = (s, e) => (s || e) ? `${s || ''}～${e || ''}` : '';
 const TSU_NOFILL = { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false, name: 'tsu-q', 'data-form-type': 'other', 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'aria-autocomplete': 'list' };
 const tsuSearchNorm = (s) => toKatakana(String(s ?? '')).toLowerCase().replace(/[\s\u3000]+/g, '');
 // ★ 2026-11-25 1125c(ユーザー「ケアマネ事業所で『サ』と入れると、サが入っていない人が出る。2文字目も打たないと絞り込めていない」):
@@ -1594,6 +1602,7 @@ function SuggestInput({ value, onChangeText, options = [], onSelect, maxItems = 
         onBlur={() => setTimeout(() => setOpen(false), 160)}
         onKeyDown={(e) => {
           if (!open || matches.length === 0) return;
+          if ((e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return; // ★ 1202b: 変換中の Enter・矢印は変換のためのもの(候補を選ばない)
           if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(h + 1, matches.length - 1)); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
           else if (e.key === 'Enter' && hi >= 0) { e.preventDefault(); pick(matches[hi]); }
@@ -2093,7 +2102,7 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
     onKeyDown={(e) => { if (e.key === 'Enter' && !composing.current && !(e.nativeEvent && e.nativeEvent.isComposing) && e.keyCode !== 229) e.currentTarget.blur(); }}
     onBlur={(e) => { composing.current = false; const d = dashRef.current; dashRef.current = null; tapRef.current = null; setDraft(null);
       if (d) { const v = z2h(fixDash(e.target.value, true));
-        if (v === '' || /^:?-*$/.test(v)) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } return; } // 何も入れていない → 元のまま
+        if (v === '' || /^:?-*$/.test(v)) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (!d.pristine && String(e.target.value).trim() === '') commit(''); return; } // 何も入れていない → 元のまま ★ 1202b: 文字を消して離れた → 空(1.2秒待たなくても)
         const hm = v.match(/^(\d{1,2}):(--)?$/);
         if (hm) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (+hm[1] === +d.hour) return; commit(`${+hm[1]}:--`); return; } // 時だけ直した → 9:--
         commit(norm(v, true)); return; }
@@ -12950,7 +12959,7 @@ function SignupCompleteView({ context, appData, onSave }) {
               {/* フランチャイズ加盟招待コード (必須) */}
               <div style={{background:'#fef3c7',border:'2px solid #fbbf24',borderRadius:12,padding:14}}>
                 <div style={{fontSize:12,fontWeight:'bold',color:'#92400e',marginBottom:6}}>フランチャイズ加盟招待コード <span style={{color:'#dc2626'}}>*必須*</span></div>
-                <input value={form.franchiseCode} onChange={e=>setForm(f=>({...f,franchiseCode:e.target.value.trim()}))} placeholder="本部から発行されたコードを入力" required
+                <ImeSafeInput value={form.franchiseCode} onChange={e=>setForm(f=>({...f,franchiseCode:e.target.value.trim()}))} placeholder="本部から発行されたコードを入力" required
                   style={{width:'100%',padding:'10px 12px',border:'1px solid #fbbf24',borderRadius:10,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box',fontFamily:'Menlo,monospace',letterSpacing:2}}/>
                 <div style={{fontSize:10,color:'#78350f',marginTop:6,lineHeight:1.6}}>
                   ※ フランチャイズ加盟者のみ事業所アカウントを作成できます<br/>
@@ -14849,6 +14858,12 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const patName = (e) => { if (e && e.patientId) { const p=(appData.patients||[]).find(x=>x.id===e.patientId); if(p) return p.name; } return ''; };
   // 開始時刻に分を足して終了時刻を返す (HH:MM)
   const addMin = (t,m) => { if(!t) return ''; const a=String(t).split(':'); if(a.length<2) return ''; let tot=(Number(a[0])||0)*60+(Number(a[1])||0)+m; tot=((tot%1440)+1440)%1440; return `${String(Math.floor(tot/60)).padStart(2,'0')}:${String(tot%60).padStart(2,'0')}`; };
+  // ★ 2026-12-02 1202b(本部「消しても戻るところを全部確認して」で見つけた): 予定のご家族へのお知らせ(schednews_<予定の番号>)を取り下げても、
+  //   墓石を残していなかったので、クラウドの写しが戻ってご家族の画面にも出たままだった(モニタリングのお知らせは墓石あり)。
+  //   墓石は消せないので、取り下げたあと出し直すときは「schednews_<番号>~<時刻>」の別の番号にする
+  const _schAnnOf = (a, evId) => { const id = String((a && a.id) || ''); return id === `schednews_${evId}` || id.startsWith(`schednews_${evId}~`); };
+  const _schAnnNewId = (evId) => { const b = `schednews_${evId}`; return (((appData.deletedIds || {}).familyPersonalAnnouncements || {})[b]) ? `${b}~${Date.now()}` : b; };
+  const _schAnnTomb = (ids) => { const di = appData.deletedIds || {}; const t = { ...(di.familyPersonalAnnouncements || {}) }; ids.forEach(i => { t[String(i)] = Date.now(); }); return { ...di, familyPersonalAnnouncements: t }; };
   const upsert = (_scArg) => {
     if (!modal) return;
     const _sc = (_scArg && _scArg._tsuScope) ? _scArg : null; // ★ trial667: 小窓で選んだあとの呼び出し(ボタンからはクリックの出来事が来るので印で見分ける)
@@ -14857,6 +14872,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     if (modal.kind !== 'task' && (!modal.repeat || modal.repeat === 'none') && modal.endDate && String(modal.endDate) < String(modal.date)) { alert('終わりの日は、開始の日より後の日を選んでください'); return; } // ★ 2026-11-07 trial529
     const evId = modal.id || `ev_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
+    if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
     if (ev.adminOnly === true) ev.notify = false; else delete ev.adminOnly; // ★ trial670: 管理者だけの予定は ご家族へのお知らせにしない。全員に見せるものは印そのものを持たない
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
@@ -14865,15 +14881,18 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     if (_sc && _sc.mode !== 'all' && applyEvScope(_sc, ev)) { setModal(null); return; }
     const list = modal.id ? events.map(e=>e.id===modal.id?ev:e) : [...events, ev];
     // ★ お知らせ配信: 利用者を選び「お知らせとして配信」ON → その利用者(ご家族)＋担当ケアマネの閲覧画面のお知らせに掲載
-    const annId = `schednews_${evId}`;
-    let personalAnns = (appData.familyPersonalAnnouncements || []).filter(a => a.id !== annId);
+    const _prevAnns = (appData.familyPersonalAnnouncements || []).filter(a => _schAnnOf(a, evId));
+    const annId = _prevAnns.length ? _prevAnns[0].id : _schAnnNewId(evId);
+    let personalAnns = (appData.familyPersonalAnnouncements || []).filter(a => !_schAnnOf(a, evId));
+    const _annOn = !!(ev.patientId && ev.notify);
+    const _annGone = _prevAnns.map(a => a.id).filter(id => !(_annOn && id === annId));
     if (ev.patientId && ev.notify) {
       const [yy,mm,dd] = String(ev.date).split('-').map(Number);
       const w = ['日','月','火','水','木','金','土'][new Date(yy,mm-1,dd).getDay()];
       const tstr = ev.start ? `${ev.start}${ev.end?`〜${ev.end}`:''}` : '';
       personalAnns = [{ id:annId, patientId:ev.patientId, title:`【予定】${ev.title}`, body:`${tsuEvMulti(ev) ? tsuEvRangeLabel(ev).replace(/^(\d+)\/(\d+)/, `${mm}月${dd}日(${w})`) : `${mm}月${dd}日(${w})${tstr?` ${tstr}`:''}`}${ev.note?`\n${ev.note}`:''}`, date:ev.date, postedAt:new Date().toISOString(), audience:['family','caremanager','related'], photos:[], _fromSchedule:evId }, ...personalAnns];
     }
-    onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], familyPersonalAnnouncements: personalAnns }, { manual:true, message: (ev.patientId&&ev.notify) ? '✓ 予定を保存し、お知らせを配信しました' : (modal.id ? '✓ 予定を更新しました' : '✓ 予定を追加しました') });
+    onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], familyPersonalAnnouncements: personalAnns, ...(_annGone.length ? { deletedIds: _schAnnTomb(_annGone) } : {}) }, { manual:true, message: (ev.patientId&&ev.notify) ? '✓ 予定を保存し、お知らせを配信しました' : (modal.id ? '✓ 予定を更新しました' : '✓ 予定を追加しました') });
     setModal(null);
   };
   // ★ trial667: 直すときに聞くかどうか。出す日・繰り返しの決まり・種類・ご家族へのお知らせを変えたときは聞かない(その 1 件を丸ごと直す)
@@ -14899,18 +14918,21 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     else return false;
     // ご家族へのお知らせ: 行をそのまま書きかえたものだけ、いまの中身で出し直す(upsert と同じ形)
     let anns = appData.familyPersonalAnnouncements || []; let annCh = false;
-    touched.forEach(rec => { const annId = `schednews_${rec.id}`; const on = !!(rec.patientId && rec.notify && rec.adminOnly !== true); if (!on && !anns.some(a => a.id === annId)) return; anns = anns.filter(a => a.id !== annId); annCh = true; if (!on) return;
+    const _gone = [];
+    touched.forEach(rec => { const on = !!(rec.patientId && rec.notify && rec.adminOnly !== true); const _pv = anns.filter(a => _schAnnOf(a, rec.id)); if (!on && !_pv.length) return; const annId = _pv.length ? _pv[0].id : _schAnnNewId(rec.id);
+      _pv.forEach(a => { if (!(on && a.id === annId)) _gone.push(a.id); }); anns = anns.filter(a => !_schAnnOf(a, rec.id)); annCh = true; if (!on) return;
       const [yy, mm, dd] = String(rec.date).split('-').map(Number); const w = ['日','月','火','水','木','金','土'][new Date(yy, mm - 1, dd).getDay()]; const tstr = rec.start ? `${rec.start}${rec.end ? `〜${rec.end}` : ''}` : '';
       anns = [{ id: annId, patientId: rec.patientId, title: `【予定】${rec.title}`, body: `${tsuEvMulti(rec) ? tsuEvRangeLabel(rec).replace(/^(\d+)\/(\d+)/, `${mm}月${dd}日(${w})`) : `${mm}月${dd}日(${w})${tstr ? ` ${tstr}` : ''}`}${rec.note ? `\n${rec.note}` : ''}`, date: rec.date, postedAt: new Date().toISOString(), audience: ['family','caremanager','related'], photos: [], _fromSchedule: rec.id }, ...anns]; });
-    onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], ...(annCh ? { familyPersonalAnnouncements: anns } : {}) }, { manual: true, message: msg });
+    onSave({ ...appData, scheduleEvents: [...list, ..._memoAll], ...(annCh ? { familyPersonalAnnouncements: anns } : {}), ...(_gone.length ? { deletedIds: _schAnnTomb(_gone) } : {}) }, { manual: true, message: msg });
     return true;
   };
   const del = (id, _o) => {
     if(!(_o && _o.silent) && !window.confirm('この予定を削除しますか？')) return; // ★ trial625: 小窓で「すべて消す」を選んだあとは聞き直さない
-    const annId = `schednews_${id}`;
-    // ★ 端末間の id 単位マージで削除済み予定が復活しないよう、墓石(tombstone)を記録する
-    const _td = { ...(appData.deletedIds||{}), scheduleEvents: { ...((appData.deletedIds||{}).scheduleEvents||{}), [String(id)]: Date.now() } };
-    onSave({ ...appData, scheduleEvents: [...events.filter(e=>e.id!==id), ..._memoAll], familyPersonalAnnouncements: (appData.familyPersonalAnnouncements||[]).filter(a=>a.id!==annId), deletedIds: _td }, { manual:true, message:'✓ 削除しました' });
+    // ★ 端末間の id 単位マージで削除済み予定が復活しないよう、墓石(tombstone)を記録する ★ 1202b: ご家族へのお知らせの墓石も
+    const _annIds = (appData.familyPersonalAnnouncements || []).filter(a => _schAnnOf(a, id)).map(a => a.id);
+    const _td0 = _annIds.length ? _schAnnTomb(_annIds) : (appData.deletedIds || {});
+    const _td = { ..._td0, scheduleEvents: { ...(_td0.scheduleEvents||{}), [String(id)]: Date.now() } };
+    onSave({ ...appData, scheduleEvents: [...events.filter(e=>e.id!==id), ..._memoAll], familyPersonalAnnouncements: (appData.familyPersonalAnnouncements||[]).filter(a=>!_schAnnOf(a, id)), deletedIds: _td }, { manual:true, message:'✓ 削除しました' });
     setModal(null);
   };
   // ★ 繰り返し予定の展開: e.date と一致、または 繰り返し(毎週/毎月/毎年・N間隔)がその日に当たる
@@ -15258,7 +15280,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         const rep = !!(modal.repeat && modal.repeat !== 'none');
         const allDay = isTask ? false : (modal._allDay !== undefined ? !!modal._allDay : (!!modal.id && !modal.start && !modal.end));
         const pill = { boxSizing:'border-box', padding:'7px 10px', border:'none', borderRadius:10, background:'#eceff3', fontSize:15, color:'#1e293b', outline:'none', fontVariantNumeric:'tabular-nums', minHeight:36, fontFamily:'inherit' };
-        const pillDate = { ...pill, width:170, maxWidth:'100%' }, pillTime = { ...pill, width:112 }; // 日付と時刻がスマホでも1行に並ぶ幅
+        const pillDate = { ...pill, width:170, maxWidth:'100%' }, pillTime = { ...pill, width:112 };
+        // ★ 2026-12-02 1202b: 時刻を消す「×」(iPhone のリセットで消えなかった件・PC には消すボタンが無い)
+        const clearTimeBtn = (field, label) => <button type="button" data-testid={`sch-${field}-time-clear`} aria-label={`${label}の時刻を消す`} title="時刻を消す" onClick={()=>setModal(m=>({...m,[field]:''}))} style={{width:_schPhone?44:34,height:_schPhone?44:34,flexShrink:0,borderRadius:'50%',border:'1px solid #e2e8f0',background:'white',color:'#64748b',fontSize:18,lineHeight:1,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',padding:0}}>×</button>; // 日付と時刻がスマホでも1行に並ぶ幅
         const card = { background:'white', borderRadius:14, padding:'0 14px', marginBottom:10, boxShadow:'0 1px 2px rgba(0,0,0,0.05)' };
         const row = (label, inner, opts = {}) => (
           <div key={label} style={{display:'flex',alignItems:'center',gap:8,minHeight:48,padding:'5px 0',borderBottom:opts.last?'none':'1px solid #eef0f3'}}>
@@ -15293,10 +15317,12 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               {row('開始', <>
                 <input type="date" data-testid="sch-start-date" value={modal.date||''} onChange={e=>setStartDate(e.target.value)} style={pillDate}/>
                 {!allDay && <input type="time" data-testid="sch-start-time" value={modal.start||''} onChange={e=>setModal(m=>({...m,start:e.target.value}))} style={pillTime}/>}
+                {!allDay && modal.start && clearTimeBtn('start', '開始')}
               </>)}
               {!isTask && row('終了', <>
                 <input type="date" data-testid="sch-end-date" value={modal.endDate||modal.date||''} min={modal.date||undefined} disabled={rep} title={rep ? '繰り返しの予定は1日ずつです' : '開始と違う日にすると、何日か続く予定になります'} onChange={e=>setEndDate(e.target.value)} style={{...pillDate,opacity:rep?0.45:1}}/>
                 {!allDay && <input type="time" data-testid="sch-end-time" value={modal.end||''} onChange={e=>setModal(m=>({...m,end:e.target.value}))} style={pillTime}/>}
+                {!allDay && modal.end && clearTimeBtn('end', '終了')}
               </>)}
               {!isTask && !allDay && (
                 <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',padding:'2px 0 8px',borderBottom:'1px solid #eef0f3'}}>
@@ -15321,7 +15347,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 </select>
               </>, { last: !rep })}
               {rep && modal.repeat!=='monthly_nth' && row('間隔', <>
-                <input type="number" min={1} max={99} value={modal.repeatEvery||1} onChange={e=>setModal(m=>({...m,repeatEvery:Math.max(1,Math.min(99,Number(e.target.value)||1))}))} style={{...pill,width:64,textAlign:'center'}}/>
+                <input type="number" min={1} max={99} value={modal.repeatEvery ?? 1} onChange={e=>setModal(m=>({...m,repeatEvery:e.target.value === '' ? '' : Math.max(1,Math.min(99,Number(e.target.value)||1))}))} onBlur={()=>setModal(m=>(m && m.repeatEvery === '' ? {...m,repeatEvery:1} : m))} style={{...pill,width:64,textAlign:'center'}}/>
                 <span style={{fontSize:14,color:'#475569',fontWeight:'bold'}}>{modal.repeat==='daily'?'日':modal.repeat==='weekly'?'週':(modal.repeat==='monthly'||modal.repeat==='monthly_lastbiz')?'月':'年'}ごと</span>
               </>, { last: modal.repeat!=='monthly_lastbiz' && !(isTask && modal.repeat==='daily') })}
               {modal.repeat==='monthly_nth' && (
@@ -17919,7 +17945,7 @@ function FamilyView() {
                   </div>
                   <div style={{marginBottom:12}}>
                     <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>メールアドレス <span style={{color:'#dc2626'}}>*</span></label>
-                    <ImeSafeInput type="email" value={signupForm.email} onChange={e=>setSignupForm(f=>({...f,email:toHalfWidth(e.target.value),error:''}))}
+                    <ImeSafeInput type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={signupForm.email} onChange={e=>setSignupForm(f=>({...f,email:toHalfWidth(e.target.value),error:''}))}
                       placeholder="例: yamada@example.com"
                       style={{width:'100%',padding:'12px 14px',border:'1px solid #e2e8f0',borderRadius:12,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
                     <div style={{fontSize:10,color:'#64748b',marginTop:4}}>※ 緊急連絡先のメールアドレスとしても自動登録されます</div>
@@ -19468,7 +19494,10 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                               kiou: updatedPatient.kiou,
                               ryui: updatedPatient.ryui,
                               docUpdates: updatedPatient.docUpdates,
-                              faceSheetPatch: { chronicDiseases: updatedPatient.doctor, medicalInstitution: updatedPatient.medicalInstitution, medicalContact: updatedPatient.medicalContact },
+                              faceSheetPatch: { chronicDiseases: updatedPatient.doctor, medicalInstitution: updatedPatient.medicalInstitution, medicalContact: updatedPatient.medicalContact,
+                                _clearKeys: [['doctor','chronicDiseases'],['medicalInstitution','medicalInstitution'],['medicalContact','medicalContact']].filter(([k]) => String(patient[k] ?? '') !== '' && String(updatedPatient[k] ?? '') === '').map(([, f]) => f) },
+                              // ★ 1202b: 元の値を消した項目(事業所の画面でも空にする)
+                              _clearKeys: ['hihokenNum','phone','email','doctor','medicalInstitution','medicalContact','address','kiou','ryui'].filter(k => String(patient[k] ?? '') !== '' && String(updatedPatient[k] ?? '') === ''),
                             });
                           } catch (e) { console.warn('[supabase] patient sync failed', e); }
                         }
@@ -19570,7 +19599,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               </div>
               <div>
                 <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>メールアドレス</label>
-                <input type="email" value={myInfoForm.email} onChange={e=>setMyInfoForm(f=>({...f,email:e.target.value,savedMsg:''}))}
+                <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={myInfoForm.email} onChange={e=>setMyInfoForm(f=>({...f,email:e.target.value,savedMsg:''}))}
                   placeholder="hanako@example.com"
                   style={{width:'100%',padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
               </div>
@@ -19670,6 +19699,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                         familyPhoneMobile: updatedPatient.familyPhoneMobile,
                         familyEmail: updatedPatient.familyEmail,
                         docUpdates: updatedPatient.docUpdates,
+                        _clearKeys: ['familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail'].filter(k => String(patient[k] ?? '') !== '' && String(updatedPatient[k] ?? '') === ''), // ★ 1202b
                       } : (loggedAcc?.kind === 'caremanager') ? {
                         // ケアマネ: 担当ケアマネ情報を更新。 emergencyContacts は掃除済みを送り、マージ側でもケアマネを除去
                         // ★ 2026-11-29 trial663: 変わった項目だけ送る
@@ -20336,7 +20366,7 @@ function AdminAuthModal({ mode, adminName, existingHash, onSuccess, onCancel, on
             {resetStep === 1 ? (
               <>
                 <div style={{fontSize:12,color:'#64748b',marginBottom:14}}>登録済みの再設定用メールアドレスを入力してください。確認コードをメールでお送りします。</div>
-                <input type="email" value={rEmail} onChange={e=>setREmail(e.target.value)} placeholder="登録メールアドレス" autoFocus style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:10}}/>
+                <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={rEmail} onChange={e=>setREmail(e.target.value)} placeholder="登録メールアドレス" autoFocus style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:10}}/>
                 {err && <div style={{color:'#dc2626',fontSize:12,fontWeight:'bold',marginBottom:10}}>{err}</div>}
                 <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
                   <button onClick={()=>{ setResetStep(0); setErr(''); }} disabled={busy} style={{whiteSpace:'nowrap',padding:'9px 16px',background:'#f1f5f9',color:'#475569',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer'}}>戻る</button>
@@ -20367,7 +20397,7 @@ function AdminAuthModal({ mode, adminName, existingHash, onSuccess, onCancel, on
         {mode==='set' && <>
           <input type="password" value={pw2} onChange={e=>setPw2(e.target.value)} placeholder="パスワード(確認用)"
             style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:10}}/>
-          <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="再設定用メールアドレス（必須）"
+          <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" name="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="再設定用メールアドレス（必須）"
             style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:6}}/>
           <div style={{fontSize:10,color:'#64748b',marginBottom:10}}>※ パスワードを忘れた時の再設定に使います。<b style={{color:'#dc2626'}}>必須</b>です。</div>
         </>}
@@ -24251,6 +24281,8 @@ export default function App() {
                     }
                   });
                 });
+                // ★ 2026-12-02 1202b: 手元で消した行(その月の最後の印を消した方)も、手元の時刻が新しければ戻さない
+                const _dropMs = msDropLocalDeletions(prev.monthlyShifts, lTs, merged); if (_dropMs) _keptMs += _dropMs;
                 if (_keptMs) { _mergedForPush = merged; syncLog('pull-preserve-ms', { kept: _keptMs }); }
               }
             } catch (e) { console.warn('[pull preserve] patients/shifts failed', e); }
@@ -25691,7 +25723,7 @@ export default function App() {
         // ★ フィールド単位保護対象(基本利用日/送迎/緊急連絡先/介護度等)は、変更された項目だけ _fieldTs に刻む。
         //   これで別項目を編集して _savedAt 全体が更新されても、触っていない項目は古い端末で巻き戻らない。
         // ★ 2026-10-29: 建物名・部屋番号(addressBuilding/addressRoom)も項目別に(部屋番号を空にして建物名へ移したのが、古い端末の値で戻らないように・supabase.js の PATIENT_FIELDLEVEL と同じ)
-        const _PT_FL = ['individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','scheduleChangeHistory','relatedParties','careLevelHistory','costBurdenHistory','addressBuilding','addressRoom','emergencyContacts','familyName','familyLastName','familyFirstName','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail', ...PATIENT_TEXT_FL]; // ★ 2026-10-29: 電話・住所・メール・既往歴など基本情報の文字の項目も(消して保存しても前の値で戻らないように)
+        const _PT_FL = [...PATIENT_PICKUP_FL, 'individualExerciseSlotDefaults','individualExercises','individualExercisesHistory','scheduleAmPm','pickupType','pickupTimes','massageNeed','onyokuDenryo','plannedExercises','careLevel','careLevelFrom','careLevelTo','costBurden','costBurdenFrom','costBurdenTo','insuranceNo','startDate','endDate','serviceCode','serviceCodes','contactBookRenraku','cmOffice','cmName','cmPhone','cmFax','cmHistory','scheduleChangeHistory','relatedParties','careLevelHistory','costBurdenHistory','addressBuilding','addressRoom','emergencyContacts','familyName','familyLastName','familyFirstName','familyKana','familyKanaLast','familyKanaFirst','familyRelation','familyPhone','familyPhoneMobile','familyEmail', ...PATIENT_TEXT_FL]; // ★ 2026-10-29: 電話・住所・メール・既往歴など基本情報の文字の項目も(消して保存しても前の値で戻らないように)
         const stamped = newData.patients.map(p => {
           if (!p || p.id == null) return p;
           const old = prevMap.get(String(p.id));
@@ -27748,7 +27780,7 @@ export default function App() {
                     if (e.event === 'delivered') return `配信済み（${t}・相手のサーバーが受け取りました）`; if (e.event === 'opened' || e.event === 'clicks') return `開封済み（${t}）`; if (e.event === 'requests') return `送信中（${t}・配信の結果待ち。1〜2分後にもう一度押してください）`; if (e.event === 'deferred') return `配信を再試行中（${t}）`;
                     return `届いていません（${t}・${e.event}）。${why}`; };
                   _setF({ mailMsg: jp(ev) + (r.reason ? `（${r.reason}）` : '') }); } catch (e) { _setF({ mailMsg: `確認できませんでした（${e?.message || ''}）` }); } };
-              const emailInput = <input type="email" value={_email} onChange={e => _setF({ inviteEmail: e.target.value })} placeholder="本人のメールアドレス（招待メールの宛先）" autoComplete="off" className="w-full sm:w-72 px-3 py-2 border border-slate-300 rounded-lg text-sm"/>;
+              const emailInput = <input type="email" value={_email} onChange={e => _setF({ inviteEmail: e.target.value })} placeholder="本人のメールアドレス（招待メールの宛先）" inputMode="email" autoCapitalize="none" className="w-full sm:w-72 px-3 py-2 border border-slate-300 rounded-lg text-sm"/>;
               const toggle = async () => { if (!acct) return; if (!window.confirm(acct.is_active ? `「${acct.name}」を退職にしますか？\n（この人のログインはすぐに使えなくなります。記録に残っている名前はそのままです）` : `「${acct.name}」を復帰にしますか？`)) return; try { await supabaseStaffSetActive(staffSession.token, acct.staff_id, !acct.is_active); await _reloadStaffAcct(); } catch (e) { alert(e?.message || '変更できませんでした'); } };
               return (
                 <div data-testid="member-account-panel" className="mt-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
@@ -29543,7 +29575,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           //   空枠だけ削除(削除idは上の removedIds に入っている=墓石になる)。
           updatedTicketRecords = updatedTicketRecords.map(r => {
             if (!(r.patientId === patientId && r.date === destDateStr && (destAny || r.status === '振替'))) return r;
-            if (ticketHasClinicalData(r)) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(r, f)); return { ...r, status: '出席', furikaeAmpm: undefined, tokki: '', _savedAt: syncNow() }; }
+            if (ticketHasClinicalData(r)) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(r, f)); return { ...r, status: '出席', furikaeAmpm: '', tokki: '', _savedAt: syncNow() }; } // ★ 1202b: undefined はサーバーの表へ送られない → 空の文字
             return null;
           }).filter(Boolean);
           // 振替先の 振 シフトを削除
@@ -29556,7 +29588,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   // ★ 振替元を出席に戻す。 データがあれば出席として保持(振替の目印tokkiは消す)、無ければ削除(記録なし=基本の出席)。
                   updatedTicketRecords = updatedTicketRecords.map(r => {
                     if (!(r.patientId === patientId && r.date === srcDateStr && r.status === '欠席')) return r;
-                    if (ticketHasClinicalData(r)) return { ...r, status: '出席', tokki: '', _savedAt: syncNow() };
+                    if (ticketHasClinicalData(r)) { ['status','tokki'].forEach(f=>obsMarkRecEditRec(r, f)); return { ...r, status: '出席', tokki: '', _savedAt: syncNow() }; } // ★ 1202b: 直した印
                     return null;
                   }).filter(Boolean);
                   if (srcMK && srcDay && newShifts[srcMK]?.[patientId]) {
@@ -40202,6 +40234,30 @@ const tsuInstallIosFocusZoomGuard = () => {
   document.addEventListener('focusout', () => { if (locked) unlockLater(400); }, true);
 };
 if (typeof window !== 'undefined') tsuInstallIosFocusZoomGuard();
+// ★ 2026-12-02 1202b(本部「タスクの時刻をリセットしても、一度入れた時刻が消えない。カレンダーなどほかの所も確認して」):
+//   日付・時刻の欄の「リセット」(フォームを最初に戻す動き)は、欄の「最初の値」= value 属性(defaultValue)に戻す決まり。
+//   React は入力のたびに value 属性を今の値に書き換えるため、「最初の値」がいつも今の値になり、リセットしても何も変わらなかった(見本で再現・chk_1202reset)。
+//   対策: 日付・時刻・年月の欄だけ value 属性を外して「最初の値」を空に保つ → リセット=空。今の値は外す前に控えて戻すので変わらない。
+//   画面のどこの欄にも効く(カレンダー・タスク・利用者マスタの日付・委任の期間など 60 か所あまり)。欄の側で残したいときは data-tsu-keepdefault
+let _tsuDtResetOn = false;
+const tsuInstallDateResetClear = () => {
+  if (_tsuDtResetOn || typeof window === 'undefined' || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return; _tsuDtResetOn = true;
+  const TYPES = /^(date|time|month|week|datetime-local)$/;
+  const fix = (el) => { try {
+    if (!el || el.tagName !== 'INPUT' || !el.hasAttribute('value') || !TYPES.test(String(el.type || '')) || el.hasAttribute('data-tsu-keepdefault')) return;
+    const v = el.value; el.removeAttribute('value'); if (el.value !== v) el.value = v;
+  } catch {} };
+  const start = () => {
+    try { new MutationObserver((ms) => { for (const m of ms) {
+      if (m.type === 'attributes') { fix(m.target); continue; }
+      m.addedNodes && m.addedNodes.forEach(n => { if (n.nodeType !== 1) return; if (n.tagName === 'INPUT') fix(n); else if (n.querySelectorAll) n.querySelectorAll('input[value]').forEach(fix); });
+    } }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['value'] }); } catch {}
+    try { document.querySelectorAll('input[value]').forEach(fix); } catch {}
+  };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  document.addEventListener('focusin', (e) => fix(e.target), true);
+};
+if (typeof window !== 'undefined') tsuInstallDateResetClear();
 
 // ★ 2026-11-23 trial619(ユーザー「スマホで支援経過表など、表の中を指で動かしてもスクロールしない。外側の枠の余白でしか動かない。表の中も全体的にスクロールの対象にできないか」):
 //   原因: 表を横にスクロールさせる箱(overflow-x:auto など)には、タッチ端末向けの overscroll-behavior:none/contain(2026-09-11 旧iPad対策・小窓の後ろ止め)が付いている。
@@ -42093,7 +42149,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     };
     if (_sdBack) {
       const fi = recs.findIndex(r => r.patientId === pid && r.date === srcLabel && (r.year ? r.year === fD.getFullYear() : true));
-      if (fi >= 0) { if (ticketHasClinicalData(recs[fi])) recs[fi] = { ...recs[fi], status: '出席', furikaeAmpm: '', tokki: '', _savedAt: syncNow() }; else { _delIds.push(String(recs[fi].id)); recs.splice(fi, 1); } }
+      if (fi >= 0) { if (ticketHasClinicalData(recs[fi])) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(recs[fi], f)); recs[fi] = { ...recs[fi], status: '出席', furikaeAmpm: '', tokki: '', _savedAt: syncNow() }; /* ★ 1202b: 直した印 */ } else { _delIds.push(String(recs[fi].id)); recs.splice(fi, 1); } }
     } else if (_sdFwd) {
       upsert(tD, destLabel, { status: '振替', furikaeAmpm: toSl, tokki: tsuSdFuriTokki(srcLabel, fromSl, reasonText) });
     } else if (mv.origIso) {
@@ -50260,7 +50316,7 @@ function AdminSettingsSection({ appData, onSave }) {
         <div className="text-sm font-bold text-slate-700 mb-1">再設定用メールアドレス</div>
         <div className="tsu-hint-row mb-2"><TsuHint>パスワードを忘れた時の再設定に使います（任意・推奨）。</TsuHint></div>
         <div className="flex gap-2">
-          <input type="email" autoComplete="off" name="tsu-adm-mail" value={email} onChange={e=>{setEmail(e.target.value);setEmailMsg('');}} placeholder="admin@example.com" className={inp}/>
+          <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" name="email" value={email} onChange={e=>{setEmail(e.target.value);setEmailMsg('');}} placeholder="admin@example.com" className={inp}/>
           <button type="button" onClick={()=>{ saveSS({adminAuth:{...auth, email:email.trim()}}, '✓ メールを保存しました'); setEmailMsg('保存しました'); }} className="px-4 py-2 bg-slate-800 text-white rounded-lg font-bold text-sm whitespace-nowrap">保存</button>
         </div>
         {emailMsg && <div className="text-xs font-bold text-emerald-600 mt-1">✓ {emailMsg}</div>}
@@ -51595,15 +51651,15 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">{/* ★ 2026-10-08(店舗報告: スマホで時間の欄が重なる): スマホは1項目1行・時間の欄は幅を分け合う */}
                     <div><label className="block text-sm font-bold text-slate-600 mb-1.5">1単位目</label>
                       <div className="flex items-center gap-1">
-                        <input type="time" value={(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[0]||''} onChange={e=>{const end=(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[1]||'';setFacilityInfo({...facilityInfo,serviceTimeAM:e.target.value+'～'+end});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                        <input type="time" value={(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[0]||''} onChange={e=>{const end=(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[1]||'';setFacilityInfo({...facilityInfo,serviceTimeAM:tsuSvcTimeJoin(e.target.value,end)});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
                         <span className="font-bold text-slate-400 text-sm">〜</span>
-                        <input type="time" value={(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[1]||''} onChange={e=>{const start=(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[0]||'';setFacilityInfo({...facilityInfo,serviceTimeAM:start+'～'+e.target.value});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                        <input type="time" value={(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[1]||''} onChange={e=>{const start=(facilityInfo.serviceTimeAM||'').split(/[～〜]/)[0]||'';setFacilityInfo({...facilityInfo,serviceTimeAM:tsuSvcTimeJoin(start,e.target.value)});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
                       </div></div>
                     <div><label className="block text-sm font-bold text-slate-600 mb-1.5">2単位目</label>
                       <div className="flex items-center gap-1">
-                        <input type="time" value={(facilityInfo.serviceTimePM||'').split(/[～〜]/)[0]||''} onChange={e=>{const end=(facilityInfo.serviceTimePM||'').split(/[～〜]/)[1]||'';setFacilityInfo({...facilityInfo,serviceTimePM:e.target.value+'～'+end});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                        <input type="time" value={(facilityInfo.serviceTimePM||'').split(/[～〜]/)[0]||''} onChange={e=>{const end=(facilityInfo.serviceTimePM||'').split(/[～〜]/)[1]||'';setFacilityInfo({...facilityInfo,serviceTimePM:tsuSvcTimeJoin(e.target.value,end)});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
                         <span className="font-bold text-slate-400 text-sm">〜</span>
-                        <input type="time" value={(facilityInfo.serviceTimePM||'').split(/[～〜]/)[1]||''} onChange={e=>{const start=(facilityInfo.serviceTimePM||'').split(/[～〜]/)[0]||'';setFacilityInfo({...facilityInfo,serviceTimePM:start+'～'+e.target.value});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                        <input type="time" value={(facilityInfo.serviceTimePM||'').split(/[～〜]/)[1]||''} onChange={e=>{const start=(facilityInfo.serviceTimePM||'').split(/[～〜]/)[0]||'';setFacilityInfo({...facilityInfo,serviceTimePM:tsuSvcTimeJoin(start,e.target.value)});}} className="tsu-fit flex-1 min-w-0 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
                       </div></div>
                     <div><label className="block text-sm font-bold text-slate-600 mb-1.5">定員（1〜18名）</label><div className="flex items-center gap-2"><input type="number" min={0} max={18} value={facilityInfo.capacity||''} placeholder="0" onChange={e=>{const v=Math.min(18,Math.max(0,parseInt(e.target.value)||0));setFacilityInfo({...facilityInfo,capacity:v});}} className="w-24 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none focus:border-blue-400 text-center"/><span className="text-sm font-bold text-slate-500">名</span></div></div>
                   </div>
@@ -56343,7 +56399,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
 <div style="text-align:center;font-size:8.5px;margin-top:2px">${esc(addr)}${tel ? `　　${esc(tel)}` : ''}</div>
 </div>`;
   };
-  const _in = (v, on, extra = '') => <input {...TSU_NOFILL} value={v ?? ''} onChange={e => on(e.target.value)} className={`px-2 py-1.5 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-400 ${extra}`}/>;
+  const _in = (v, on, extra = '') => <input autoComplete="off" name="tsu-uk" value={v ?? ''} onChange={e => on(e.target.value)} className={`px-2 py-1.5 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-400 ${extra}`}/>;
   const _sel = (v, on, opts, allowBlank = true) => <select value={v ?? ''} onChange={e => on(e.target.value)} className="px-2 py-1.5 border border-slate-300 rounded-lg text-sm bg-white outline-none">{allowBlank && <option value="">—</option>}{opts.map(o => <option key={o} value={o}>{o}</option>)}</select>;
   const _lbl = (t) => <div className="text-[11px] font-bold text-slate-500 mb-1">{t}</div>;
   const _ymd = (jp) => jp || '—';

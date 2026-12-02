@@ -3,6 +3,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer, cmCardsPreferStored } from './logic.js';
 import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
+import { msPickPid } from './msMerge.js'; // ★ 2026-12-02 1202b: 月間の予定の消した行を戻さない
 
 const url = import.meta.env.VITE_SUPABASE_URL || '';
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -1678,16 +1679,14 @@ export async function supabaseMergeAndSyncStateForStore(storeId, localData, opts
           const cmTs = (cTs[mk] && typeof cTs[mk] === 'object') ? cTs[mk] : {};
           const om = {}; const omTs = {};
           const pids = new Set([...Object.keys(lm), ...Object.keys(cm)]);
+          const _lMonth = !!(lMs && lMs[mk] && typeof lMs[mk] === 'object'), _cMonth = !!(cMs && cMs[mk] && typeof cMs[mk] === 'object');
           pids.forEach(pid => {
             const hasL = Object.prototype.hasOwnProperty.call(lm, pid);
             const hasC = Object.prototype.hasOwnProperty.call(cm, pid);
-            if (hasL && hasC) {
-              const lt = Number(lmTs[pid]) || 0, ct = Number(cmTs[pid]) || 0;
-              // 患者×月の時刻があればそれで判定。 無ければ全体時刻でフォールバック。
-              const useLocal = (lt || ct) ? (lt >= ct) : localNewerGlobal;
-              om[pid] = useLocal ? lm[pid] : cm[pid];
-            } else if (hasL) { om[pid] = lm[pid]; }
-            else { om[pid] = cm[pid]; }
+            // 患者×月の時刻があればそれで判定。 無ければ全体時刻でフォールバック。
+            // ★ 2026-12-02 1202b: 片方にしか無い行は、無い側の時刻が新しければ「消した」とみなして残さない(msMerge.js)
+            const _pk = msPickPid({ hasL, hasC, lv: lm[pid], cv: cm[pid], lt: Number(lmTs[pid]) || 0, ct: Number(cmTs[pid]) || 0, localNewerGlobal, lMonth: _lMonth, cMonth: _cMonth });
+            if (_pk.keep) om[pid] = _pk.value;
             // 時刻は「新しい方」を保持(両端末で存在すれば max)
             const _t = Math.max(Number(lmTs[pid]) || 0, Number(cmTs[pid]) || 0);
             if (_t) omTs[pid] = _t;
