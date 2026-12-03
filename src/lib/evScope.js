@@ -78,7 +78,7 @@ export const evSplitOccurrence = (rec, iso, patch, opts = {}) => {
   const base = { ...rec, skipDates: sk, _savedAt: opts.now };
   const one = { ...rec, ...(patch || {}), id: opts.mkId(rec), date: String(iso), copyOf: rec.copyOf || rec.id, ...(opts.extra || {}), _savedAt: opts.now };
   _REP_KEYS.forEach(k => { delete one[k]; });
-  delete one.done; if (rec.done && rec.done[iso]) one.done = { [iso]: rec.done[iso] };
+  delete one.done; if (rec.done) { const dn = {}; Object.keys(rec.done).forEach(k => { if (k === iso || k.startsWith(`${iso}#`)) dn[k] = rec.done[k]; }); if (Object.keys(dn).length) one.done = dn; } // ★ trial682: チェック項目の印(日付#項目)も
   return { base, one };
 };
 // 繰り返しの「この日から先すべて」。base = 元の行(前の日で終わり・番号は同じ) / tail = その日から始まる新しい行(繰り返しは同じ)

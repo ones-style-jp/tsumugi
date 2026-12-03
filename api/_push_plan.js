@@ -28,6 +28,7 @@ const DOW = ['日', '月', '火', '水', '木', '金', '土'];
 const fullHolidays = (hs) => { const s = new Set(); (Array.isArray(hs) ? hs : []).forEach(h => { const d = String((h && (h.date || h)) || ''); const ap = h && typeof h === 'object' ? h.ampm : ''; if (d && (!ap || ap === '1日')) s.add(d); }); return s; };
 const isBiz = (dstr, ctx) => { if (!ctx) return true; const closed = Array.isArray(ctx.closedDays) ? ctx.closedDays : [0]; const [y, m, d] = dstr.split('-').map(Number); if (closed.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay())) return false; if (!ctx._hol) ctx._hol = fullHolidays(ctx.holidays); return !ctx._hol.has(dstr); };
 const firstBizOfMonth = (y, m, ctx) => { const n = new Date(Date.UTC(y, m, 0)).getUTCDate(); for (let d = 1; d <= n; d++) { const s = `${y}-${pad2(m)}-${pad2(d)}`; if (isBiz(s, ctx)) return s; } return null; }; // ★ trial680
+const nthBizOfMonth = (y, m, n, ctx) => { const k = Math.max(1, Math.min(23, Number(n) || 1)); const dim = new Date(Date.UTC(y, m, 0)).getUTCDate(); let c = 0, last = null; for (let d = 1; d <= dim; d++) { const s = `${y}-${pad2(m)}-${pad2(d)}`; if (isBiz(s, ctx)) { c++; last = s; if (c === k) return s; } } return last; }; // ★ trial682
 const lastBizOfMonth = (y, m, ctx) => { for (let d = new Date(Date.UTC(y, m, 0)).getUTCDate(); d >= 1; d--) { const s = `${y}-${pad2(m)}-${pad2(d)}`; if (isBiz(s, ctx)) return s; } return null; };
 export const isTask = (e) => !!e && e.kind === 'task';
 export const taskDoneOn = (e, dstr) => { const x = e && e.done && e.done[dstr]; return !!x && !x.off; };
@@ -61,6 +62,7 @@ function occursRaw(e, dstr, ctx) {
   if (e.repeat === 'monthly') { if (d1 !== d2) return false; const mo = (y2 - y1) * 12 + (m2 - m1); return mo > 0 && mo % every === 0; }
   if (e.repeat === 'monthly_lastbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return lastBizOfMonth(y2, m2, ctx) === dstr; }
   if (e.repeat === 'monthly_firstbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return firstBizOfMonth(y2, m2, ctx) === dstr; } // ★ trial680
+  if (e.repeat === 'monthly_nbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return nthBizOfMonth(y2, m2, e.nthBiz, ctx) === dstr; } // ★ trial682
   if (e.repeat === 'yearly') { if (m1 !== m2 || d1 !== d2) return false; const yr = y2 - y1; return yr > 0 && yr % every === 0; }
   if (e.repeat === 'monthly_nth') {
     const bd = new Date(base).getUTCDay(), cd = new Date(cur).getUTCDay(); if (bd !== cd) return false;
@@ -174,6 +176,16 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
       const tl = (todayTasks || []).slice(0, 3).map(t => String(t.title || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean);
       if (nToday + nOver) out.push(withFull({ key, kind: 'taskMorning', title: ttl, body: '押すとホームの本日の業務を開きます', tag: `tsumugi-tm-${today}`, path: '/?tsugo=dashboard' }, { title: ttl, body: tl.length ? tl.join('・') + (nToday > tl.length ? ` ほか${nToday - tl.length}件` : '') : '押すとホームの本日の業務を開きます' }, []));
       else out.push({ key, kind: 'none', skip: true });
+    }
+    // ★ 2026-12-03 trial682: 「前の日にも知らせる」のタスク(remindPrev)。朝のお知らせと同じ時刻に、あすの分を1回
+    const keyP = `${storeId}|tp|${today}`;
+    if (hm >= at && !S[keyP]) {
+      const TP = tasks.filter(t => t.remindPrev === true && occursOn(t, tomorrow, ctx) && !taskDoneOn(t, tomorrow)).sort(byStart);
+      if (TP.length) {
+        const ttl = `あすのタスク ${TP.length}件（${tmr.getUTCMonth() + 1}/${tmr.getUTCDate()} ${DOW[tmr.getUTCDay()]}）`;
+        const tl = TP.slice(0, 3).map(t => String(t.title || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean);
+        out.push(withFull({ key: keyP, kind: 'taskPrev', title: ttl, body: '押すとカレンダーを開きます', tag: `tsumugi-tp-${tomorrow}`, path: '/?tsugo=schedule' }, { title: ttl, body: tl.join('・') + (TP.length > tl.length ? ` ほか${TP.length - tl.length}件` : '') }, []));
+      } else out.push({ key: keyP, kind: 'none', skip: true });
     }
   }
   return out;
