@@ -1,6 +1,7 @@
 // 2026-11-25 trial639: ①ケアマネ担当者の編集は姓・名の2欄 ②担当者の改名が利用者の変更履歴にも反映 ③履歴の編集小窓は事業所・担当者がプルダウン・日付欄の高さ
 //   使い方: node chk/chk_1125cmhist.mjs 4175
 import { chromium, devices } from 'playwright';
+const _pickTexts = async (page, tid) => { await page.getByTestId(tid).click(); await page.waitForTimeout(300); const t = await page.locator(`[data-testid="${tid}-opt"]`).allInnerTexts(); await page.getByTestId(`${tid}-close`).click(); await page.waitForTimeout(200); return t; }; // ★ trial679: 担当者も検索つきの選ぶ欄
 const PORT = process.argv[2] || '4175'; const BASE = `http://localhost:${PORT}`;
 const b = await chromium.launch(); const R = []; const ok = (n, c, d) => { R.push([n, !!c]); console.log((c ? 'PASS ' : 'FAIL ') + n + (d !== undefined ? ' ' + JSON.stringify(d) : '')); };
 const boot = async (ctx, view, pid) => { const page = await ctx.newPage(); page.on('dialog', d => d.accept()); page.on('pageerror', e => console.log('PAGEERROR', e.message.slice(0, 200)));
@@ -37,10 +38,10 @@ const boot = async (ctx, view, pid) => { const page = await ctx.newPage(); page.
   ok('7 ケアマネ変更履歴の編集ボタンがある', !!target);
   if (target) { await target.click(); await page.waitForTimeout(600);
     ok('8 事業所はプルダウン', await page.getByTestId('hist-cm-office').count() === 1);
-    ok('9 担当者はプルダウン(その事業所の人)', await page.getByTestId('hist-cm-name').count() === 1 && (await page.getByTestId('hist-cm-name').locator('option').allInnerTexts()).some(t => /阿佐田 実|齋藤/.test(t)));
+    ok('9 担当者はプルダウン(その事業所の人)', await page.getByTestId('hist-cm-name').count() === 1 && (await _pickTexts(page, 'hist-cm-name')).some(t => /阿佐田 実|齋藤/.test(t)));
     const h = await page.getByTestId('hist-to').evaluate(e => e.getBoundingClientRect()); ok('10 終了日の欄が細くならない(高さ 40 以上・幅 200 以上)', h.height >= 40 && h.width >= 200, { w: Math.round(h.width), h: Math.round(h.height) });
     await page.getByTestId('hist-cm-office').click(); await page.waitForTimeout(300); await page.locator('[data-testid="hist-cm-office-opt"][data-value="さくら居宅"]').click(); await page.waitForTimeout(300); // ★ trial654: 事業所は検索つきの選ぶ欄
-    ok('11 事業所を変えると担当者はその事業所の人だけ', !(await page.getByTestId('hist-cm-name').locator('option').allInnerTexts()).some(t => /阿佐田 実/.test(t)));
+    ok('11 事業所を変えると担当者はその事業所の人だけ', !(await _pickTexts(page, 'hist-cm-name')).some(t => /阿佐田 実/.test(t)));
   }
   await ctx.close(); }
 await b.close();

@@ -166,6 +166,7 @@ export async function runBackup({ dryRun = false, maxFiles = DEFAULT_MAX_FILES, 
     { name: 'undo_snapshots', order: ['id', 't'] },
     { name: 'sync_ops', order: ['revision', 'id', 'seq', 'created_at'], sinceDays: 35, sinceCols: ['created_at', 'at', 'ts'], maxRows: 60000 }, // ★ 2026-11-24 1122g: 列は revision(並び)・期間の列が無ければ新しい順に 60000 行まで
     { name: 'app_state', order: ['key'], filter: 'key=not.like.store_*' },
+    { name: 'store_items', order: ['updated_at', 'store_id'] }, // ★ 2026-12-03 段 2: 店舗データから外した月ごとの控え(のちに日誌・送迎表も)。消した印の行も含めて全部
   ];
   out.tables = { copied: 0, skipped: 0, rows: 0, names: [] };
   for (const tb of TABLES) {

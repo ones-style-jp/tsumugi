@@ -2627,6 +2627,38 @@ export async function cloudUndoList(storeId, kind, skey, limit = 25) {
     return Array.isArray(data) ? data : [];
   } catch (e) { try { console.warn('[undo] cloud list failed', e && e.message ? e.message : e); } catch {} return []; }
 }
+// ★ 2026-12-03 段 2(店舗データを軽くする設計): 新しい表 store_items(1 件 = 1 行・版 rev・消した印 deleted_at)の読み書き。
+//   読む = store_items を直接(RLS: 自分の店舗だけ)・書く = 関数 put_store_items(証の店舗と一致しなければ書けない)。
+//   表が無い・通信が無いときは null を返す(呼ぶ側は店舗データの中の控えだけで動く)。
+//   opts.idPrefix: item_id がこの文字で始まる行だけ(利用者 1 人ぶん)・opts.cols: 取る列(既定は全部)
+export async function storeItemsList(storeId, kind, opts = {}) {
+  if (!supabase || !storeId || !kind) return null;
+  try {
+    const out = []; let from = 0;
+    while (true) {
+      let q = supabase.from('store_items').select(opts.cols || 'item_id, data, rev, deleted_at, saved_at, updated_at').eq('store_id', String(storeId)).eq('kind', String(kind));
+      if (opts.idPrefix) q = q.like('item_id', String(opts.idPrefix).replace(/[%_\\]/g, (c) => '\\' + c) + '%');
+      const { data, error } = await q.order('item_id', { ascending: true }).range(from, from + 999);
+      if (error) throw error;
+      const rows = Array.isArray(data) ? data : [];
+      out.push(...rows); if (rows.length < 1000) break; from += 1000; // ★ 1 回 1000 行で切れる(tsumugi-fetch-limits)
+    }
+    return out;
+  } catch (e) { try { console.warn('[store_items] list failed', e && e.message ? e.message : e); } catch {} return null; }
+}
+// rows: [{ kind, id, data, base_rev, saved_at, deleted, by }]。40 行ずつ送る。返事は行ごとの { kind, id, ok, rev, ... } を並べたもの(通信の失敗は null)
+export async function storeItemsPut(storeId, rows) {
+  if (!supabase || !storeId || !Array.isArray(rows) || !rows.length) return Array.isArray(rows) && !rows.length ? [] : null;
+  const out = [];
+  try {
+    for (let i = 0; i < rows.length; i += 40) {
+      const { data, error } = await supabase.rpc('put_store_items', { p_store_id: String(storeId), p_rows: rows.slice(i, i + 40) });
+      if (error) throw error;
+      if (Array.isArray(data)) out.push(...data);
+    }
+    return out;
+  } catch (e) { try { console.warn('[store_items] put failed', e && e.message ? e.message : e); } catch {} return out.length ? out : null; }
+}
 export async function cloudUndoDelete(storeId, id) {
   if (!supabase || !storeId || id == null) return false;
   try { const { error } = await supabase.rpc('delete_undo_snapshot', { p_store_id: String(storeId), p_id: Number(id) }); if (error) throw error; return true; }
