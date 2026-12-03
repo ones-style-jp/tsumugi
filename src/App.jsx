@@ -11673,6 +11673,22 @@ const getPausePlanned = (p) => {
 // ★ 2026-10-14(ユーザー指摘「要介護も要支援と同じ1ヶ月周期になっている」): 体力測定の周期は介護度別設定(sameForAll=false)なら
 //   要介護=kaigo / 事業対象・要支援(経過的要介護を含む)=jigyo。全画面でこの関数を使う
 const fitCycleNumFor = (cycle, p) => { const cl = String(p?.careLevel || ''); const isKaigo = cl.includes('要介護') && !cl.includes('経過的'); return parseInt((cycle?.sameForAll === false ? (isKaigo ? cycle?.kaigo : cycle?.jigyo) : cycle?.jigyo) || '3', 10) || 3; };
+// ★ 2026-12-03 1203a(ユーザー「今月分の体力測定の方が、提供記録入力の名前の上に出なくなった」):
+//   体力測定の「当月の測定対象」を 1 か所で決める。体力測定の画面の「当月」と同じ決まり
+//   = 値の入った記録が無い方は対象・前回の測定日+周期の「月」が今月以前なら対象(期限切れを含む)。
+//   提供記録入力の印は「前回+周期の日が今日を過ぎた方」だけだったので、月の初めは今月の方に出なかった。
+//   サイドバーの数・ホームの「体力測定」も 30 日換算だったので、これにそろえる。
+const tsuFitHasVals = (r) => !!(r && r.values && Object.values(r.values).some(v => v !== '' && v != null && !isNaN(Number(v))));
+const tsuFitDueThisMonth = (appData, p, now = new Date()) => {
+  const cyc = appData?.systemSettings?.fitnessCycle;
+  if (!p || cyc?.disabled || cyc?.unit === '実施しない') return false;
+  const fr = (appData?.fitnessRecords || []).filter(r => r && r.patientId === p.id && r.date && tsuFitHasVals(r)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (!fr.length) return true;
+  const nd = new Date(fr[0].date); if (isNaN(nd)) return true;
+  const n = fitCycleNumFor(cyc, p), u = cyc?.unit || 'ヶ月';
+  if (u === 'ヶ月') nd.setMonth(nd.getMonth() + n); else if (u === '週') nd.setDate(nd.getDate() + n * 7); else if (u === '年') nd.setFullYear(nd.getFullYear() + n);
+  return (nd.getFullYear() - now.getFullYear()) * 12 + (nd.getMonth() - now.getMonth()) <= 0;
+};
 const isAbsentFromTokki = (tokkiText) => {
   if (!tokkiText || typeof tokkiText !== 'string') return false;
   const keywords = ["休み", "欠席", "退所", "終了", "開始前", "休業"];
@@ -13996,7 +14012,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           if (!ss.fitnessCycle?.disabled && !ss.sidebarHidden?.fitness) {
             const cyc = ss.fitnessCycle; const unit = cyc?.unit || 'ヶ月';
             const addC = (d, p) => { const nd = new Date(d); const n = fitCycleNumFor(cyc, p); if (unit === 'ヶ月') nd.setMonth(nd.getMonth() + n); else if (unit === '週') nd.setDate(nd.getDate() + n * 7); else if (unit === '年') nd.setFullYear(nd.getFullYear() + n); return nd; };
-            const isDue = (p) => { const pr = (appData.fitnessRecords||[]).filter(r => r && r.patientId === p.id && r.date).sort((a, b) => String(b.date).localeCompare(String(a.date))); if (!pr.length) return true; const nd = addC(new Date(pr[0].date), p); return Math.floor((nd - t0) / (86400000 * 30)) <= 0; };
+            const isDue = (p) => { void addC; return tsuFitDueThisMonth(appData, p, t0); }; // ★ 1203a: 体力測定の画面の「当月」と同じ決まり
             const duePats = pats.filter(p => isPatientListable(p) && isDue(p));
             const comingToday = new Set([...pats.filter(p => slotOf(p)).map(p => p.id), ...recs.filter(r => r.status === '振替' || r.status === '臨時').map(r => r.patientId)]); recs.forEach(r => { if (r.status === '欠席') comingToday.delete(r.patientId); });
             const comingWeek = new Set(); for (let k = 1; k <= 7; k++) { const dt = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + k); if (dt > weekEnd) break; if (!isBiz(dt)) continue; pats.forEach(p => { if (getScheduleOnDate(p, _isoOf(dt))[dt.getDay()]) comingWeek.add(p.id); /* ★ 1129a/trial660: その日の基本利用日 */ }); }
@@ -27483,10 +27499,7 @@ export default function App() {
                 // 体力測定が当月以内の対象者
                 const _fitnessBadge = (appData.patients||[]).filter(p=>{
                   if(!_presentIds.has(p.id)) return false;
-                  const due = _getNextDue(p);
-                  if(!due) return true; // 未測定 = 対象
-                  const diffMonths = Math.floor((due-_now)/(1000*60*60*24*30));
-                  return diffMonths <= 0; // 当月以内（期限超過含む）
+                  void _getNextDue; return tsuFitDueThisMonth(appData, p, _now); // ★ 1203a: 体力測定の画面の「当月」と同じ決まり(30 日換算をやめた)
                 }).length;
                 return <SidebarItem icon={<Activity size={18} />} label="体力測定" active={currentView === 'fitness'} onClick={() => _sideNav('fitness')} badge={_fitnessBadge||null} />;
               })()}
@@ -30823,23 +30836,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   )}
                   <td className={`font-bold sticky z-30 ${filterMode === 'month' ? 'left-[80px]' : 'left-0'} ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white group-hover:bg-yellow-50'}`} style={{padding:'3px 6px',height:54,verticalAlign:'middle',borderTop:'1px solid #cbd5e1',borderBottom:'1px solid #cbd5e1',borderRight:'1px solid #cbd5e1',borderLeft:isActiveRow?'3px solid #2563eb':(filterMode==='month'?'none':'1px solid #cbd5e1')}}>
                     {(()=>{
-                      const _cycle = appData.systemSettings?.fitnessCycle;
-                      // ★ 「体力測定を実施しない」設定なら常に非表示
-                      const _fitDisabled = !!(_cycle?.disabled) || _cycle?.unit === '実施しない';
-                      // ★ 値が入った記録だけを対象(空の記録=削除後は「記録なし」扱い)。 記録が無ければ初回として必ず表示。
-                      const _hasFitVals = (r) => !!(r && r.values && Object.values(r.values).some(v => v !== '' && v != null && !isNaN(Number(v))));
-                      const _fr = (appData.fitnessRecords||[]).filter(r=>r.patientId===masterData.id && _hasFitVals(r)).sort((a,b)=>b.date.localeCompare(a.date));
-                      const _cn = fitCycleNumFor(_cycle, masterData); // ★ 2026-10-14: 要介護は要介護の周期
-                      const _u = _cycle?.unit||'ヶ月';
-                      let _showBadge = false;
-                      if (!_fitDisabled) {
-                        if (!_fr.length) _showBadge = true; // 新規登録/削除後(記録なし)は初回として表示
-                        else {
-                          const _due = (()=>{ const d=new Date(_fr[0].date); if(_u==='ヶ月') d.setMonth(d.getMonth()+_cn); else if(_u==='週') d.setDate(d.getDate()+_cn*7); else if(_u==='年') d.setFullYear(d.getFullYear()+_cn); return d; })();
-                          const _now = new Date(); _now.setHours(0,0,0,0);
-                          _showBadge = _due <= _now;
-                        }
-                      }
+                      // ★ 1203a: 体力測定の画面の「当月」と同じ決まり(tsuFitDueThisMonth)。今月が期限の方は月の初めから出す
+                      const _showBadge = tsuFitDueThisMonth(appData, masterData);
                       return (
                         <div style={{position:'relative',width:'100%',height:'100%',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:3}}>
                           {(() => { const _rvMs = (masterData.id && tsuMemoIndex(appData, selectedDate)?.get(masterData.id)) || []; if (!_showBadge && !_rvMs.length) return null; return (
