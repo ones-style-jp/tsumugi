@@ -62478,7 +62478,9 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
 
   const getKey = (date, patId) => `${date}_${patId}`;
   // ★ 2026-11-10 trial545: 控えに項目が欠けていても(古い版・取り込み)画面が落ちないよう、既定と重ねて返す(checkboxes が無いと kyuukyuu の参照で落ちていた)
-  const getFax = (date, patId) => { const f = faxData[getKey(date, patId)]; const d = { checkboxes: { kyuukyuu: false, kakunin: false, orikaesu: false }, reporter: '', status: 'none' }; return f ? { ...d, ...f, checkboxes: { ...d.checkboxes, ...((f && f.checkboxes) || {}) } } : d; };
+  // ★ 2026-12-03 trial678(ユーザー「休み連絡は最初から『ご確認ください』にチェックを付けておいて・あとから変えられるように」): 既定の kakunin を true に。
+  //   外したときは控えに kakunin:false が残るので、そのまま外れて出る。前から控えにある連絡はその控えのとおり
+  const getFax = (date, patId) => { const f = faxData[getKey(date, patId)]; const d = { checkboxes: { kyuukyuu: false, kakunin: true, orikaesu: false }, reporter: '', status: 'none' }; return f ? { ...d, ...f, checkboxes: { ...d.checkboxes, ...((f && f.checkboxes) || {}) } } : d; };
 
   const openFax = (date, pat, tokki) => {
     setSelectedEntry({ date, patient: pat, tokki });
@@ -62503,15 +62505,18 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   //   status を printed にする handlePrint は使われていなかった。プレビュー画面の「印刷 / PDF保存」で
   //   window に 'tsumugi:printed' が飛ぶので、開いている送付状(selectedEntry)を「連絡済」にする。
   const _printedRef = React.useRef(null);
+  const _absMemoNowRef = React.useRef(null); // ★ trial678: 開いている送付状の今の文(出したときに控える)
   _printedRef.current = (method) => {
     if (!selectedEntry) return;
     const key = getKey(selectedEntry.date, selectedEntry.patient.id);
     const cur = getFax(selectedEntry.date, selectedEntry.patient.id);
-    if (cur.status === 'faxed' || cur.status === 'both') return;
+    // ★ 2026-12-03 trial678(ユーザー「ダウンロードしたら、次に開いたときに文が変わらないように」): 出したときの文を memoFixed に控える(状態=編集済/連絡済には数えない)
+    const _fix = (cur.memo === undefined && typeof cur.memoFixed !== 'string' && _absMemoNowRef.current && _absMemoNowRef.current.key === key) ? { memoFixed: _absMemoNowRef.current.text } : {};
+    if (cur.status === 'faxed' || cur.status === 'both') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
     // ★ 2026-10-04(ユーザー指摘「ダウンロードしても連絡済になる」): ダウンロード(PDF)は連絡済にしない。印刷は 'printed' = 「連絡済」
     // ★ 2026-11-10 trial545(ユーザー「連絡済にするボタンがあるので、ダウンロード済は不要」): ダウンロードでは状態を変えない(「DL済」は廃止・古い 'pdf' は編集済として扱う)
-    if (method === 'pdf') return;
-    updateFax(key, { status: 'printed' }, { autoSave: true });
+    if (method === 'pdf') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
+    updateFax(key, { status: 'printed', ..._fix }, { autoSave: true });
   };
   React.useEffect(() => {
     const h = (e) => { try { if (String(e?.detail?.title || '').startsWith('休み連絡')) _printedRef.current && _printedRef.current(e?.detail?.method); } catch {} };
@@ -62531,7 +62536,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   };
 
   const handlePrint = () => {
-    const doAfterPrint = () => { document.title='つむぎ｜デイサービス管理';setIsPrint(false);if(selectedEntry){const key=getKey(selectedEntry.date,selectedEntry.patient.id);updateFax(key,{status:'printed'},{autoSave:true});}};
+    const doAfterPrint = () => { document.title='つむぎ｜デイサービス管理';setIsPrint(false);if(selectedEntry){const key=getKey(selectedEntry.date,selectedEntry.patient.id);const _c=getFax(selectedEntry.date,selectedEntry.patient.id);const _nw=_absMemoNowRef.current;updateFax(key,{status:'printed',...((_c.memo===undefined&&typeof _c.memoFixed!=='string'&&_nw&&_nw.key===key)?{memoFixed:_nw.text}:{})},{autoSave:true});}};
     if(onShowPrintPreview){setIsPrint(true);setTimeout(()=>{onShowPrintPreview(`休み連絡_${selectedEntry?.patient?.name||''}`, 'A4 portrait', 'print-content-fax');doAfterPrint();},100);}
     else{setIsPrint(true);document.title=`休み連絡_${selectedEntry?.patient?.name||''}`;setTimeout(()=>{window.print();setTimeout(doAfterPrint,500);},100);}
   };
@@ -62580,7 +62585,11 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const _defaultMemoTemplate = (() => {
       const now = new Date();
       const absD = new Date(date + 'T00:00:00');
-      const sessionStart = new Date(absD.getFullYear(), absD.getMonth(), absD.getDate(), 9, 0, 0);
+      // ★ 2026-12-03 trial678(ユーザー「午後の方を午後の前に開いたら『お休みされます』、過ぎたら『お休みされました』に。1単位目と2単位目の開始時間で」):
+      //   その日の基本利用日が午後なら 2単位目、それ以外(午前・1日・不明)は 1単位目の開始時刻(事業所情報のサービス提供時間)。未入力なら 午前 9:00・午後 13:00
+      const _slot = (() => { try { return (getScheduleOnDate(patient, date) || [])[absD.getDay()] === 'PM' ? 'PM' : 'AM'; } catch { return 'AM'; } })();
+      const _hm = (() => { const fi = appData.systemSettings?.facilityInfo || {}; const m = String((_slot === 'PM' ? fi.serviceTimePM : fi.serviceTimeAM) || '').split(/[～〜~]/)[0].trim().match(/(\d{1,2})[:：](\d{2})/); return m ? [Number(m[1]), Number(m[2])] : (_slot === 'PM' ? [13, 0] : [9, 0]); })();
+      const sessionStart = new Date(absD.getFullYear(), absD.getMonth(), absD.getDate(), _hm[0], _hm[1], 0);
       const pastOrDuring = now >= sessionStart; // 通所開始を過ぎている(=通所中/後)
       // ★ 2026-11-21 trial606(ユーザー要望「大まかな理由の下に『いつもお世話になっております。〇〇のためお休みです』と詳しい理由を自然につなげる」):
       //   理由の詳しい方(「通院（整形外科）」なら 整形外科)を文に入れる。詳しい方が無ければ大まかな理由、それも無ければ従来の「上記理由で」
@@ -62600,7 +62609,9 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       }
       return lines.join('\n');
     })();
-    const defaultMemo = fax.memo !== undefined ? fax.memo : _defaultMemoTemplate;
+    // ★ trial678: ダウンロード・印刷・連絡済にしたときの文(memoFixed)は、次に開いても変えない。手で直した文(memo)がいちばん先
+    const defaultMemo = fax.memo !== undefined ? fax.memo : (typeof fax.memoFixed === 'string' ? fax.memoFixed : _defaultMemoTemplate);
+    _absMemoNowRef.current = { key, text: defaultMemo };
     // ★ 2026-09-03/04: 連絡事項は枠を溢れたらスクロールでなく文字を自動縮小(印刷と同じ見た目で入力できる)。
     //   実測(_absMemoFit)を優先し、未計測時のみ文字数からの推定を使う
     const _memoFs = absMemoFit ?? (() => {
@@ -62686,7 +62697,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
                 ✓ 連絡済（取消）
               </button>
             ) : (
-              <button type="button" data-testid="abs-done-toggle" onClick={()=>updateFax(key, { status: 'printed' }, { autoSave: true })} title="印刷せずに連絡したときは、ここで連絡済にできます（印刷・PDF保存では自動で連絡済）" style={{background:'#f0fdf4',border:'1px solid #86efac',color:'#166534',borderRadius:8,padding:'6px 14px',fontWeight:'bold',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',gap:5}}>
+              <button type="button" data-testid="abs-done-toggle" onClick={()=>updateFax(key, { status: 'printed', ...((fax.memo === undefined && typeof fax.memoFixed !== 'string') ? { memoFixed: defaultMemo } : {}) }, { autoSave: true })} title="印刷せずに連絡したときは、ここで連絡済にできます（印刷・PDF保存では自動で連絡済）" style={{background:'#f0fdf4',border:'1px solid #86efac',color:'#166534',borderRadius:8,padding:'6px 14px',fontWeight:'bold',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',gap:5}}>
                 連絡済にする
               </button>
             )}
@@ -62900,7 +62911,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     if (typeof fd.reporter === 'string' && fd.reporter.trim() !== '') return true;
     if (typeof fd.memo === 'string' && fd.memo.trim() !== '') return true;
     const cb = fd.checkboxes || {};
-    if (cb.kyuukyuu || cb.kakunin || cb.orikaesu) return true;
+    if (cb.kyuukyuu || cb.orikaesu) return true; // ★ trial678: 「ご確認ください」は最初から付いているので、編集の印には数えない
     return false;
   };
 
@@ -64967,7 +64978,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
             // ★ 休み連絡の「下書き(編集済・未送付)」も表示(2026-08-25)。 カレンダーで「編集済」なのに
             //   ここに出ない(=送付履歴は印刷/PDF/送信時のみ記録)という食い違いを解消する。
             const _histDates = new Set(faxOf('absence').map(h=>h.dateIso||''));
-            const _fdEdited = (fd) => !!fd && ((typeof fd.reason==='string'&&fd.reason.trim()!=='')||(typeof fd.reporter==='string'&&fd.reporter.trim()!=='')||(typeof fd.memo==='string'&&fd.memo.trim()!=='')||((fd.checkboxes||{}).kyuukyuu||(fd.checkboxes||{}).kakunin||(fd.checkboxes||{}).orikaesu)||(fd.status&&fd.status!=='none'));
+            const _fdEdited = (fd) => !!fd && ((typeof fd.reason==='string'&&fd.reason.trim()!=='')||(typeof fd.reporter==='string'&&fd.reporter.trim()!=='')||(typeof fd.memo==='string'&&fd.memo.trim()!=='')||((fd.checkboxes||{}).kyuukyuu||(fd.checkboxes||{}).orikaesu)/* ★ trial678: ご確認くださいは既定で付くので数えない */||(fd.status&&fd.status!=='none'));
             const absDrafts = Object.entries(appData.faxDataStore||{})
               .map(([k,v])=>{ const m=k.match(/^(\d{4}-\d{2}-\d{2})_(.+)$/); return m?{date:m[1],pid:m[2],fd:v}:null; })
               .filter(Boolean)
