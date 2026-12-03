@@ -27,13 +27,26 @@ const DOW = ['日', '月', '火', '水', '木', '金', '土'];
 // 営業日(定休日・1日の休業日でない)。ctx = { closedDays, holidays }
 const fullHolidays = (hs) => { const s = new Set(); (Array.isArray(hs) ? hs : []).forEach(h => { const d = String((h && (h.date || h)) || ''); const ap = h && typeof h === 'object' ? h.ampm : ''; if (d && (!ap || ap === '1日')) s.add(d); }); return s; };
 const isBiz = (dstr, ctx) => { if (!ctx) return true; const closed = Array.isArray(ctx.closedDays) ? ctx.closedDays : [0]; const [y, m, d] = dstr.split('-').map(Number); if (closed.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay())) return false; if (!ctx._hol) ctx._hol = fullHolidays(ctx.holidays); return !ctx._hol.has(dstr); };
+const firstBizOfMonth = (y, m, ctx) => { const n = new Date(Date.UTC(y, m, 0)).getUTCDate(); for (let d = 1; d <= n; d++) { const s = `${y}-${pad2(m)}-${pad2(d)}`; if (isBiz(s, ctx)) return s; } return null; }; // ★ trial680
 const lastBizOfMonth = (y, m, ctx) => { for (let d = new Date(Date.UTC(y, m, 0)).getUTCDate(); d >= 1; d--) { const s = `${y}-${pad2(m)}-${pad2(d)}`; if (isBiz(s, ctx)) return s; } return null; };
 export const isTask = (e) => !!e && e.kind === 'task';
 export const taskDoneOn = (e, dstr) => { const x = e && e.done && e.done[dstr]; return !!x && !x.off; };
 // 画面(App.jsx tsuOccursOn)と同じ繰り返しの判定
+// ★ 2026-12-03 trial680: タスクの closedShift('before' 前の営業日 / 'after' 後の営業日)。毎週・毎月(同じ日)・毎月(第◯曜日)・毎年 に効く(App.jsx と同じ)
+const SHIFT_REPEATS = new Set(['weekly', 'monthly', 'monthly_nth', 'yearly']);
+export const shiftOf = (e) => (isTask(e) && SHIFT_REPEATS.has(e.repeat) && (e.closedShift === 'before' || e.closedShift === 'after')) ? e.closedShift : '';
 export function occursOn(e, dstr, ctx) {
   if (!e || !e.date) return false;
   if (Array.isArray(e.skipDates) && e.skipDates.includes(dstr)) return false; // ★ 2026-11-24 trial625: 「この日だけ消す」で消した日
+  const sh = shiftOf(e); if (!sh || !ctx) return occursRaw(e, dstr, ctx);
+  if (!isBiz(dstr, ctx)) return false;
+  if (occursRaw(e, dstr, ctx)) return true;
+  const st = sh === 'before' ? 1 : -1; let d = dstr;
+  for (let k = 0; k < 21; k++) { d = isoAdd(d, st); if (isBiz(d, ctx)) return false; if (occursRaw(e, d, ctx)) return true; }
+  return false;
+}
+function occursRaw(e, dstr, ctx) {
+  if (!e || !e.date) return false;
   if (e.date === dstr) return true;
   if (!e.repeat || e.repeat === 'none') return false;
   if (dstr < e.date) return false;
@@ -47,6 +60,7 @@ export function occursOn(e, dstr, ctx) {
   if (e.repeat === 'weekly') return diff > 0 && diff % (7 * every) === 0;
   if (e.repeat === 'monthly') { if (d1 !== d2) return false; const mo = (y2 - y1) * 12 + (m2 - m1); return mo > 0 && mo % every === 0; }
   if (e.repeat === 'monthly_lastbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return lastBizOfMonth(y2, m2, ctx) === dstr; }
+  if (e.repeat === 'monthly_firstbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return firstBizOfMonth(y2, m2, ctx) === dstr; } // ★ trial680
   if (e.repeat === 'yearly') { if (m1 !== m2 || d1 !== d2) return false; const yr = y2 - y1; return yr > 0 && yr % every === 0; }
   if (e.repeat === 'monthly_nth') {
     const bd = new Date(base).getUTCDay(), cd = new Date(cur).getUTCDay(); if (bd !== cd) return false;
@@ -83,10 +97,11 @@ const isoAdd = (dstr, n) => { const [y, m, d] = dstr.split('-').map(Number); con
 export function openTaskCounts(events, today, ctx) {
   let nToday = 0, nOver = 0; const from = isoAdd(today, -31); const todayTasks = []; // ★ trial645: 今日の回(中身つきの文に題名を出す)
   (Array.isArray(events) ? events : []).filter(isTask).filter(t => t.adminOnly !== true).forEach(t => {
-    if (!t.date || t.date > today) return;
+    const t0 = shiftOf(t) === 'before' ? isoAdd(t.date || '', -21) : t.date; // ★ trial680: 前へずらすタスクは最初の回が開始日より前に出ることがある
+    if (!t.date || t0 > today) return;
     if (!t.repeat || t.repeat === 'none') { if (!taskDoneOn(t, t.date)) { if (t.date === today) { nToday++; todayTasks.push(t); } else nOver++; } return; }
-    let d = t.date > from ? t.date : from; let g = 0;
-    while (d <= today && g++ < 400) { if (occursOn(t, d, ctx) && !taskDoneOn(t, d)) { if (d === today) { nToday++; todayTasks.push(t); } else nOver++; } d = isoAdd(d, 1); }
+    let d = t0 > from ? t0 : from; let g = 0;
+    while (d <= today && g++ < 430) { if (occursOn(t, d, ctx) && !taskDoneOn(t, d)) { if (d === today) { nToday++; todayTasks.push(t); } else nOver++; } d = isoAdd(d, 1); }
   });
   return { nToday, nOver, todayTasks };
 }

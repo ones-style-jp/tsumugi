@@ -14389,7 +14389,7 @@ const tsuEvAdminOnly = (e) => !!e && e.adminOnly === true;
 const tsuEvHidden = (e) => tsuEvAdminOnly(e) && !tsuIsAdminNow(true);
 const TsuAdminOnlyTag = ({ big }) => <span data-testid="ev-adminonly" style={{flexShrink:0,display:'inline-block',fontSize:big?13:10,fontWeight:'bold',color:'#b45309',background:'#fffbeb',border:'1px solid #f59e0b',borderRadius:4,padding:big?'1px 8px':'0 5px',marginLeft:big?0:6,whiteSpace:'nowrap',verticalAlign:'middle'}}>管理者だけ</span>;
 const TSU_ADMINONLY_CHIP = { outline: '2px dashed #f59e0b', outlineOffset: -2 };
-const TSU_REP_LABEL = { daily: '毎日', weekly: '毎週', monthly: '毎月(同じ日)', monthly_nth: '毎月(第◯曜日)', monthly_lastbiz: '毎月(最終営業日)', yearly: '毎年' };
+const TSU_REP_LABEL = { daily: '毎日', weekly: '毎週', monthly: '毎月(同じ日)', monthly_nth: '毎月(第◯曜日)', monthly_firstbiz: '毎月(最初の営業日)', monthly_lastbiz: '毎月(最終営業日)', yearly: '毎年' };
 const tsuMemoOnDay = (m, iso) => !!m && !!iso && String(m.date || '') <= String(iso) && String(iso) <= String(tsuMemoEndOf(m)) && !tsuSkipOn(m, iso);
 const tsuIsoAdd = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() + n); return _isoOf(d); };
 const tsuNextOpenIso = (appData, iso) => forwardOpenDate(tsuIsoAdd(iso, 1), appData?.systemSettings?.facilityInfo?.closedDays || [0], appData?.holidays);
@@ -14453,6 +14453,7 @@ const tsuMemoCopyTo = (appData, onSave, m, iso) => {
 const TSU_TASK_COLOR = '#059669';
 const tsuIsTask = (e) => !!e && e.kind === 'task';
 const tsuIsBizIso = (appData, iso) => { const closed = appData?.systemSettings?.facilityInfo?.closedDays || [0]; const d = new Date(`${iso}T00:00:00`); if (closed.includes(d.getDay())) return false; return !fullHolidaySet(appData?.holidays).has(iso); };
+const tsuFirstBizOfMonth = (appData, y, m) => { const n = new Date(y, m, 0).getDate(); for (let d = 1; d <= n; d++) { const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; if (tsuIsBizIso(appData, iso)) return iso; } return null; }; // ★ trial680
 const tsuLastBizOfMonth = (appData, y, m) => { for (let d = new Date(y, m, 0).getDate(); d >= 1; d--) { const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; if (tsuIsBizIso(appData, iso)) return iso; } return null; };
 // カレンダー(ScheduleView)の繰り返しの判定と同じ＋毎月（最終営業日）・タスクの毎日は営業日だけ
 // ★ 2026-11-07 trial529(ユーザー「3日続く予定などは、何月何日何時〜何月何日何時の期間で入れたい」): 何日か続く予定 = endDate(終わりの日)。
@@ -14486,9 +14487,24 @@ const tsuEvApplyWithoutDay = (appData, onSave, ev, iso) => {
   onSave({ ...appData, scheduleEvents: list.map(x => x.id === ev.id ? { ...nx, _savedAt: syncNow() } : x) }, { manual: true, message: `✓ ${tsuMemoDayLabel(iso)}の分だけ消しました` });
   return true;
 };
+// ★ 2026-12-03 trial680(ユーザー「タスクを毎月同じ日などにしたとき、その日が定休日なら前に出すか・後に出すか・そのままかを決めたい」):
+//   タスクの closedShift = 'before'(前の営業日)/'after'(後の営業日)/なし(そのまま)。毎週・毎月(同じ日)・毎月(第◯曜日)・毎年 に効く
+//   (毎日・毎月(最初/最終営業日)は、はじめから営業日だけ)。ずらした回の済み・「この日だけ消す」は、出ている日(ずらした先)で持つ
+const TSU_SHIFT_REPEATS = new Set(['weekly', 'monthly', 'monthly_nth', 'yearly']);
+const tsuShiftOf = (e) => (tsuIsTask(e) && TSU_SHIFT_REPEATS.has(e.repeat) && (e.closedShift === 'before' || e.closedShift === 'after')) ? e.closedShift : '';
 const tsuOccursOn = (e, dstr, appData) => {
   if (!e || !e.date) return false;
   if (tsuSkipOn(e, dstr)) return false; // ★ trial625: 「この日だけ消す」で消した日
+  const sh = tsuShiftOf(e); if (!sh) return tsuOccursOnRaw(e, dstr, appData);
+  if (!tsuIsBizIso(appData, dstr)) return false;
+  if (tsuOccursOnRaw(e, dstr, appData)) return true;
+  return !!tsuShiftSource(e, dstr, appData, sh);
+};
+// ずらした回のもとの日(休みが続くあいだだけさかのぼる/先を見る)。ずらしていなければ ''
+const tsuShiftSource = (e, dstr, appData, sh) => { const st = sh === 'before' ? 1 : -1; let d = dstr; for (let k = 0; k < 21; k++) { d = tsuAddDaysIso(d, st); if (tsuIsBizIso(appData, d)) return ''; if (tsuOccursOnRaw(e, d, appData)) return d; } return ''; };
+const tsuTaskShiftedFrom = (e, dstr, appData) => { if (!e) return ''; const b = e._occ ? { ...e, date: e._baseDate } : e; const sh = tsuShiftOf(b); if (!sh || tsuOccursOnRaw(b, dstr, appData)) return ''; return tsuShiftSource(b, dstr, appData, sh); };
+const tsuOccursOnRaw = (e, dstr, appData) => {
+  if (!e || !e.date) return false;
   if (e.date === dstr) return true;
   if (tsuEvMulti(e) && dstr > e.date && dstr <= String(e.endDate)) return true;
   if (!e.repeat || e.repeat === 'none') return false;
@@ -14502,6 +14518,7 @@ const tsuOccursOn = (e, dstr, appData) => {
   if (e.repeat === 'weekly') { const diff = Math.round((cur - base) / 86400000); return diff > 0 && diff % (7 * every) === 0; }
   if (e.repeat === 'monthly') { if (d1 !== d2) return false; const mo = (y2 - y1) * 12 + (m2 - m1); return mo > 0 && mo % every === 0; }
   if (e.repeat === 'monthly_lastbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return tsuLastBizOfMonth(appData, y2, m2) === dstr; }
+  if (e.repeat === 'monthly_firstbiz') { const mo = (y2 - y1) * 12 + (m2 - m1); if (!(mo > 0 && mo % every === 0)) return false; return tsuFirstBizOfMonth(appData, y2, m2) === dstr; } // ★ trial680
   if (e.repeat === 'yearly') { if (m1 !== m2 || d1 !== d2) return false; const yr = y2 - y1; return yr > 0 && yr % every === 0; }
   if (e.repeat === 'monthly_nth') { // 第◯曜日(例: 第2・第4 火曜日)。 曜日は開始日から。
     if (cur.getDay() !== base.getDay()) return false;
@@ -14530,10 +14547,11 @@ const tsuTaskToggle = (appData, onSave, t, iso, on) => {
 const tsuTaskOpenOccurrences = (appData, fromIso, toIso, todayIso) => {
   const out = []; const today = todayIso || tsuTodayIso();
   (Array.isArray(appData?.scheduleEvents) ? appData.scheduleEvents : []).filter(tsuIsTask).filter(t => !tsuEvHidden(t)).forEach(t => {
-    if (!t.date || t.date > toIso) return;
+    if (!t.date || (tsuShiftOf(t) === 'before' ? tsuAddDaysIso(t.date, -21) : t.date) > toIso) return;
     if (!t.repeat || t.repeat === 'none') { if (!tsuTaskDoneOn(t, t.date)) out.push({ t, iso: t.date }); return; }
-    let iso = t.date > fromIso ? t.date : fromIso; let guard = 0;
-    while (iso <= toIso && guard++ < 400) { if (tsuOccursOn(t, iso, appData)) { if (iso > today) { if (t.repeat !== 'daily' && !tsuTaskDoneOn(t, iso)) out.push({ t, iso }); break; } if (!tsuTaskDoneOn(t, iso)) out.push({ t, iso }); } iso = tsuIsoAdd(iso, 1); }
+    const _t0 = tsuShiftOf(t) === 'before' ? tsuAddDaysIso(t.date, -21) : t.date; // ★ trial680
+    let iso = _t0 > fromIso ? _t0 : fromIso; let guard = 0;
+    while (iso <= toIso && guard++ < 430) { if (tsuOccursOn(t, iso, appData)) { if (iso > today) { if (t.repeat !== 'daily' && !tsuTaskDoneOn(t, iso)) out.push({ t, iso }); break; } if (!tsuTaskDoneOn(t, iso)) out.push({ t, iso }); } iso = tsuIsoAdd(iso, 1); }
   });
   return out.sort((a, b) => a.iso.localeCompare(b.iso) || String(a.t.start || '99').localeCompare(String(b.t.start || '99')));
 };
@@ -15258,7 +15276,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
       {memoEd && <TsuMemoEditor appData={appData} onSave={onSave} init={memoEd} onClose={()=>setMemoEd(null)} />}
       {/* 予定 追加/編集モーダル */}
       {/* ★ 予定の確認ポップアップ: クリック→内容確認→編集/削除(2026-08-21) */}
-      {evDetail && (()=>{ const e=evDetail; const REP={daily:'毎日',weekly:'毎週',monthly:'毎月(同じ日)',monthly_nth:'毎月(第◯曜日)',monthly_lastbiz:'毎月(最終営業日)',yearly:'毎年'}; return (
+      {evDetail && (()=>{ const e=evDetail; const REP=TSU_REP_LABEL; return (
         <div style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.45)',zIndex:100,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={()=>setEvDetail(null)}>
           {/* ★ ポップアップ拡大(2026-08-28 店舗要望): 幅560・文字/ボタンを大きく */}
           <div onClick={ev=>ev.stopPropagation()} style={{background:'white',borderRadius:18,width:560,maxWidth:'100%',boxShadow:'0 20px 60px rgba(0,0,0,0.3)',overflow:'hidden'}}>
@@ -15267,7 +15285,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               <div style={{fontSize:23,fontWeight:'bold',color:'#1e293b',lineHeight:1.4}}>{e.title||'（無題の予定）'}</div>
               {tsuEvAdminOnly(e) && <div style={{marginTop:6}}><TsuAdminOnlyTag big /></div>}{/* ★ trial670 */}
               <div style={{fontSize:16,color:'#475569',marginTop:10,display:'flex',alignItems:'center',gap:8}}><Clock size={17}/>{tsuEvMulti(e) ? `${fmtJp(e._baseDate || e.date)}${e.start ? ` ${e.start}` : ''} 〜 ${fmtJp(e.endDate)}${e.end ? ` ${e.end}` : ''}` : <>{fmtJp(e.date)}　{timeLabel(e)}</>}</div>
-              {e.repeat && e.repeat!=='none' && <div style={{fontSize:14,color:'#64748b',marginTop:6}}>繰り返し: {REP[e.repeat]||e.repeat}{e.repeatEvery>1?`（${e.repeatEvery}ごと）`:''}</div>}
+              {e.repeat && e.repeat!=='none' && <div style={{fontSize:14,color:'#64748b',marginTop:6}}>繰り返し: {REP[e.repeat]||e.repeat}{e.repeatEvery>1?`（${e.repeatEvery}ごと）`:''}{tsuShiftOf(e._occ ? { ...e, date: e._baseDate } : e) ? `・休みの日は${tsuShiftOf(e._occ ? { ...e, date: e._baseDate } : e)==='before'?'前':'後'}の営業日` : ''}</div>}
+              {(() => { const sf = tsuTaskShiftedFrom(e, e.date, appData); return sf ? <div data-testid="sch-evd-shifted" style={{fontSize:13,color:'#047857',marginTop:4}}>この回は、もとは {tsuEvMd(sf)}（休みのためずらしています）</div> : null; })()}
               {Array.isArray(e.skipDates) && e.skipDates.length > 0 && <div data-testid="sch-evd-skipped" style={{fontSize:13,color:'#9a3412',marginTop:4}}>消した日: {e.skipDates.map(tsuEvMd).join('・')}</div>}{/* ★ trial625 */}
               {patName(e) && <div style={{fontSize:16,color:'#4338ca',marginTop:6,display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}><Users size={17}/>
                 {/* ★ 利用者名タップで利用者マスタへ(2026-08-28) */}
@@ -15355,20 +15374,21 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               {!isTask && row('終日', toggle(allDay, (v)=>setModal(m=>({...m,_allDay:v,...(v?{start:'',end:''}:{})})), 'sch-allday'))}
               {isTask && <div style={{fontSize:11,color:'#64748b',padding:'0 0 8px',borderBottom:'1px solid #eef0f3'}}>時刻は決めなくてもかまいません。</div>}
               {row('繰り返し', <>
-                <select data-testid="sch-repeat" value={modal.repeat||'none'} onChange={e=>setModal(m=>{ const rp2=e.target.value; const upd={...m, repeat:rp2, repeatEvery:m.repeatEvery||1, ...(rp2 !== 'none' ? { endDate: '' } : {})}; if(rp2==='monthly_lastbiz' && m.date){ const [yy,mm]=m.date.split('-').map(Number); const lb=tsuLastBizOfMonth(appData,yy,mm); if(lb) upd.date=lb; } /* ★ 2026-10-30: 毎月（最終営業日）はその月の最終営業日から */ if(rp2==='monthly_nth' && (!m.monthlyNthWeeks||!m.monthlyNthWeeks.length) && m.date){ upd.monthlyNthWeeks=[nthOfMonth(m.date)]; } return upd; })} style={{...pill,paddingRight:28,appearance:'auto',WebkitAppearance:'menulist'}}>
+                <select data-testid="sch-repeat" value={modal.repeat||'none'} onChange={e=>setModal(m=>{ const rp2=e.target.value; const upd={...m, repeat:rp2, repeatEvery:m.repeatEvery||1, ...(rp2 !== 'none' ? { endDate: '' } : {})}; if(rp2==='monthly_lastbiz' && m.date){ const [yy,mm]=m.date.split('-').map(Number); const lb=tsuLastBizOfMonth(appData,yy,mm); if(lb) upd.date=lb; } if(rp2==='monthly_firstbiz' && m.date){ const [yy,mm]=m.date.split('-').map(Number); const fb=tsuFirstBizOfMonth(appData,yy,mm); if(fb) upd.date=fb; } if(m.kind==='task' && TSU_SHIFT_REPEATS.has(rp2) && m.closedShift===undefined && !m.id) upd.closedShift='before'; /* ★ trial680: 新しいタスクは「前の営業日」から */ /* ★ 2026-10-30: 毎月（最終営業日）はその月の最終営業日から */ if(rp2==='monthly_nth' && (!m.monthlyNthWeeks||!m.monthlyNthWeeks.length) && m.date){ upd.monthlyNthWeeks=[nthOfMonth(m.date)]; } return upd; })} style={{...pill,paddingRight:28,appearance:'auto',WebkitAppearance:'menulist'}}>
                   <option value="none">しない</option>
                   <option value="daily">毎日</option>
                   <option value="weekly">毎週</option>
                   <option value="monthly">毎月（同じ日）</option>
                   <option value="monthly_nth">毎月（第◯曜日）</option>
+                  <option value="monthly_firstbiz">毎月（最初の営業日）</option>
                   <option value="monthly_lastbiz">毎月（最終営業日）</option>
                   <option value="yearly">毎年</option>
                 </select>
               </>, { last: !rep })}
               {rep && modal.repeat!=='monthly_nth' && row('間隔', <>
                 <input type="number" min={1} max={99} value={modal.repeatEvery ?? 1} onChange={e=>setModal(m=>({...m,repeatEvery:e.target.value === '' ? '' : Math.max(1,Math.min(99,Number(e.target.value)||1))}))} onBlur={()=>setModal(m=>(m && m.repeatEvery === '' ? {...m,repeatEvery:1} : m))} style={{...pill,width:64,textAlign:'center'}}/>
-                <span style={{fontSize:14,color:'#475569',fontWeight:'bold'}}>{modal.repeat==='daily'?'日':modal.repeat==='weekly'?'週':(modal.repeat==='monthly'||modal.repeat==='monthly_lastbiz')?'月':'年'}ごと</span>
-              </>, { last: modal.repeat!=='monthly_lastbiz' && !(isTask && modal.repeat==='daily') })}
+                <span style={{fontSize:14,color:'#475569',fontWeight:'bold'}}>{modal.repeat==='daily'?'日':modal.repeat==='weekly'?'週':(modal.repeat==='monthly'||modal.repeat==='monthly_lastbiz'||modal.repeat==='monthly_firstbiz')?'月':'年'}ごと</span>
+              </>, { last: modal.repeat!=='monthly_lastbiz' && modal.repeat!=='monthly_firstbiz' && !(isTask && modal.repeat==='daily') && !(isTask && TSU_SHIFT_REPEATS.has(modal.repeat)) })}
               {modal.repeat==='monthly_nth' && (
                 <div style={{padding:'6px 0 10px'}}>
                   <div style={{fontSize:11,color:'#64748b',marginBottom:6}}>毎月の「第◯ <b style={{color:'#4338ca'}}>{modal.date?dowLabel(modal.date):''}曜日</b>」に繰り返します（複数選択可・例: 第2と第4）</div>
@@ -15380,6 +15400,11 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                   </div>
                 </div>
               )}
+              {isTask && TSU_SHIFT_REPEATS.has(modal.repeat) && row('休みの日に当たったら', <div data-testid="sch-shift" style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'flex-start'}}>
+                {[['before','前の営業日'],['after','後の営業日'],['none','そのまま']].map(([v,lbl])=>{ const cur = modal.closedShift === 'before' || modal.closedShift === 'after' ? modal.closedShift : 'none'; const on = cur === v; return <button key={v} type="button" data-testid={`sch-shift-${v}`} aria-pressed={on} onClick={()=>setModal(m=>({...m, closedShift: v}))} style={{minHeight:40,padding:'0 12px',borderRadius:10,border:on?'2px solid #059669':'1px solid #cbd5e1',background:on?'#ecfdf5':'white',color:on?'#065f46':'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer',whiteSpace:'nowrap'}}>{lbl}</button>; })}
+              </div>, { last: true })}
+              {isTask && TSU_SHIFT_REPEATS.has(modal.repeat) && <div style={{fontSize:11,color:'#047857',padding:'0 0 10px'}}>定休日・1日の休業日に当たった回を{modal.closedShift==='before'?'その前の営業日に出します':modal.closedShift==='after'?'その後の営業日に出します':'その日のまま出します'}</div>}
+              {modal.repeat==='monthly_firstbiz' && <div data-testid="sch-firstbiz-note" style={{fontSize:11,color:'#047857',padding:'4px 0 10px'}}>毎月、定休日と休業日を除いた月の最初の日に出ます（今の期日: {modal.date ? fmtJp(modal.date) : '-'}）</div>}
               {modal.repeat==='monthly_lastbiz' && <div data-testid="sch-lastbiz-note" style={{fontSize:11,color:'#047857',padding:'4px 0 10px'}}>毎月、定休日と休業日を除いた月の最後の日に出ます（今の期日: {modal.date ? fmtJp(modal.date) : '-'}）</div>}
               {isTask && modal.repeat==='daily' && <div style={{fontSize:11,color:'#047857',padding:'4px 0 10px'}}>タスクの「毎日」は営業日だけ出ます（定休日・休業日は出ません）</div>}
             </div>
@@ -15483,7 +15508,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             {(() => {
               const reps = events.filter(e => e.repeat && e.repeat !== 'none');
               if (!reps.length) return <div style={{fontSize:13,color:'#64748b',padding:'16px 0',textAlign:'center'}}>繰り返し予定はありません。</div>;
-              const groups = [['daily','毎日'],['weekly','毎週'],['monthly','毎月（同じ日）'],['monthly_nth','毎月（第◯曜日）'],['yearly','毎年']];
+              const groups = [['daily','毎日'],['weekly','毎週'],['monthly','毎月（同じ日）'],['monthly_nth','毎月（第◯曜日）'],['monthly_firstbiz','毎月（最初の営業日）'],['monthly_lastbiz','毎月（最終営業日）'],['yearly','毎年']];
               return groups.map(([key,label]) => {
                 const list = reps.filter(e => e.repeat === key).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
                 if (!list.length) return null;
