@@ -204,8 +204,11 @@ function TsuFitInput({ basePx = 17, minPx = 9, style, ...rest }) { const ref = R
 // ★ 2026-11-19 trial601(ユーザー「スマホの日誌などのカレンダーも左右スワイプで月が変わるように。カレンダーのような所には同じく付けて」):
 //   横スワイプ(60px 以上・縦の2倍以上・0.9秒以内)で onDir(+1=次／-1=前)。開始位置は要素の dataset に控える(描き直しをまたいでも消えない)。
 //   画面の切り替え(左端=戻る 等)には渡さない(_tsuConsumed)。使い方: <div {...tsuHSwipeHandlers(d => d > 0 ? next() : prev())}>
+const tsuInHScroller = (target, root) => { try { for (let n = target; n && n !== root && n.nodeType === 1; n = n.parentElement) { if (n.dataset && n.dataset.tsuNoswipe != null) return true; if (n.scrollWidth > n.clientWidth + 2) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'scroll') return true; } } } catch {} return false; };
 const tsuHSwipeHandlers = (onDir) => ({
-  onTouchStart: (e) => { try { const el = e.currentTarget; const t = e.touches && e.touches[0]; if (!el) return; if (t && e.touches.length === 1) el.dataset.tsuSw = `${t.clientX},${t.clientY},${Date.now()}`; else delete el.dataset.tsuSw; } catch {} },
+  // ★ 2026-12-03 1203b(ユーザー「スマホの勤務表で、日付を見ようと表を横にスライドすると月まで変わる」): 指を置いた所が、横に流れる枠(表など)の中なら月を変えない(表だけ流れる)。
+  //   枠の外(見出し・余白など)の横スワイプはこれまでどおり月を変える。data-tsu-noswipe の中も変えない
+  onTouchStart: (e) => { try { const el = e.currentTarget; const t = e.touches && e.touches[0]; if (!el) return; if (t && e.touches.length === 1 && !tsuInHScroller(e.target, el)) el.dataset.tsuSw = `${t.clientX},${t.clientY},${Date.now()}`; else delete el.dataset.tsuSw; } catch {} },
   onTouchEnd: (e) => { try { const el = e.currentTarget; const s = el && el.dataset.tsuSw; if (el) delete el.dataset.tsuSw; const t = e.changedTouches && e.changedTouches[0]; if (!s || !t) return; const [x, y, t0] = s.split(',').map(Number); if (Date.now() - t0 > 900) return; const dx = t.clientX - x, dy = t.clientY - y; if (Math.abs(dx) >= 60 && Math.abs(dx) >= Math.abs(dy) * 2) { try { e.nativeEvent._tsuConsumed = true; } catch {} onDir(dx < 0 ? 1 : -1); } } catch {} },
 });
 const AutoFitLine = ({ children, style }) => {
