@@ -26,6 +26,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -1382,6 +1383,10 @@ const secondBpVisible = (appData, recs) => (appData?.systemSettings?.secondBpMod
 //   特記(tokki)には書かない: 特記はご家族画面の「今回の様子」に出るため。スタッフ向けの画面・印刷でこのログを表示する。
 const bpReList = (r, ampm) => (Array.isArray(r?.bpRe) ? r.bpRe : []).filter(e => e && (!ampm || !e.ampm || e.ampm === ampm));
 const bpReHas = (r, phase, ampm) => bpReList(r, ampm).some(e => e.phase === phase);
+// ★ 2026-12-03 1203e(ユーザー「店舗によって再検査は血圧だけ・脈だけのことがある。脈だけ入れると提供記録の血圧が空・提供票も1回目が出たり空だったり」):
+//   再測定で片方だけ測り直したら、測り直さなかった方は前の回(最後の控え)の値を使う(自動・選ぶ設定はなし)。
+//   欄の片方だけに値がある(もう片方が空)ときに、空の方へ控えの値を入れ、控えに carry = 'bp'(血圧は前の値=脈だけ再検) / 'pl'(脈は前の値=血圧だけ再検) を付ける。
+//   両方空(測り直しの途中)・両方ある(両方測り直した)ときは何もしない。あとで空だった方を入れ直したら印は外す(tsuBpCarryClear)
 // ★ 待ち合わせ場所の印(2026-10-13 ユーザー要望「手を挙げた人だけ」「線画はダサい」): 案内標識風の塗りピクトグラム(頭・胴・両脚＋上げた腕)。色は文字色(currentColor)。
 function TsuHailIcon({ size = 18, className = '' }) {
   return (
@@ -1402,7 +1407,7 @@ function BpReMini({ entries, canEdit, onDelete, big = false }) {
     <div className="mt-0.5 flex flex-col items-start" style={{lineHeight:1.1}} data-testid="bp-re-mini">
       {list.map(e => (
         <div key={e.at || e.n} className={`${big ? 'text-[15px] gap-2 mt-1' : 'text-[9px] gap-1'} font-bold text-amber-800 whitespace-nowrap flex items-center`} data-testid="bp-re-row">
-          <span>{e.n || 1}回目</span><span>{e.time || ''}</span><span>{e.up || '－'}/{e.dn || '－'}</span><span>脈{e.pl || '－'}</span>
+          <span>{e.n || 1}回目</span><span>{e.time || ''}</span><span>{e.up || '－'}/{e.dn || '－'}</span><span>脈{e.pl || '－'}</span>{tsuBpCarryLabel(e) ? <span data-testid="bp-re-carry" className="text-emerald-800">{tsuBpCarryLabel(e)}</span> : null}
           {canEdit && <button type="button" data-testid="bp-re-del" onClick={() => onDelete(e.at)} className={`whitespace-nowrap ${big ? 'text-[13px] px-2 py-0.5' : 'text-[9px] px-1'} font-bold text-blue-700 border border-blue-300 bg-white rounded leading-tight`} title="この回の値に戻します（今の値は消えます）">戻す</button>}
         </div>
       ))}
@@ -1410,7 +1415,7 @@ function BpReMini({ entries, canEdit, onDelete, big = false }) {
     </div>
   );
 }
-const bpReLines = (r, ampm) => bpReList(r, ampm).map(e => `${e.phase === 'En' ? '終了' : '開始'} ${e.n || 1}回目 ${e.time || ''} ${e.up || '－'}/${e.dn || '－'} 脈${e.pl || '－'}`);
+const bpReLines = (r, ampm) => bpReList(r, ampm).map(e => `${e.phase === 'En' ? '終了' : '開始'} ${e.n || 1}回目 ${e.time || ''} ${e.up || '－'}/${e.dn || '－'} 脈${e.pl || '－'}${tsuBpCarryLabel(e) ? `（${tsuBpCarryLabel(e)}）` : ''}`);
 
 
 // セル幅に収まる最大フォントで表示し、はみ出す場合は自動縮小する (折り返さない)
@@ -25715,6 +25720,35 @@ export default function App() {
     const _msg = [h.fixed.length ? `休止の期間外に残っていた「休止」の記録を出席に戻しました（${h.fixed.length}件）` : '', h2.fixed.length ? `休止の期間に入っている日の記録を「休止」にそろえました（${h2.fixed.length}件）` : ''].filter(Boolean).join('・');
     handleSaveToCloud({ ...appData, ticketRecords: next }, { manual: true, message: `✓ ${_msg}` });
   } catch (e) { try { console.warn('[提供記録の修復] 失敗', e); } catch {} } }, [appData && appData.ticketRecords, appData && appData.patients, staffSession, _healTick]);
+  // ★ 2026-12-03 1203e: 前の日までの提供記録で、再測定のあと片方(血圧か脈)だけ入っていた記録を、前の回の値で補う(起動ごとに 1 回・店舗のデータを読み終えてから)。
+  //   今日の記録は入力・保存のときに補う(他の端末が入力中のことがあるので、ここでは触らない)。古い形のまとめの値(bpUpSt など)も、控えのある時間帯の値にそろえる
+  const _bpHealRef = React.useRef('');
+  React.useEffect(() => { try {
+    const _demo = String(import.meta.env.VITE_E2E_DEMO || '') === '1';
+    const sid = (staffSession && staffSession.storeId) || (_demo ? 'demo' : ''); if (!sid) return;
+    if (isSupabaseEnabled && !_demo && (dataLoadedForStoreRef.current !== sid || appData._sbStoreId !== sid || appData._bootCache)) return;
+    if (_bpHealRef.current === sid) return;
+    const recs = appData && appData.ticketRecords; if (!Array.isArray(recs) || !recs.length) return;
+    _bpHealRef.current = sid;
+    const today = tsuTodayIso(); const nowTs = syncNow(); let n = 0;
+    const isoOfRec = (r) => { const m = String(r.date || '').match(/(\d+)月(\d+)日/); const y = Number(r.year) || 0; return (m && y) ? `${y}-${String(m[1]).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}` : ''; };
+    const next = recs.map(r => {
+      if (!r || !Array.isArray(r.bpRe) || !r.bpRe.length) return r;
+      const iso = isoOfRec(r); if (!iso || iso >= today) return r;
+      let c = tsuBpCarry(r);
+      // まとめの値: 控えのある時間帯が 1 つなら、その時間帯の値にそろえる(提供票・分析・ご家族画面が読む)
+      ['St', 'En'].forEach(ph => { const ams = [...new Set(r.bpRe.filter(e => e && e.phase === ph).map(e => e.ampm || 'AM'))]; if (ams.length !== 1) return; const am = ams[0];
+        const want = { [`bpUp${ph}`]: c[`bpUp${ph}_${am}`] ?? '', [`bpDn${ph}`]: c[`bpDn${ph}_${am}`] ?? '', [`pl${ph}`]: c[`pl${ph}_${am}`] ?? '' };
+        if (Object.keys(want).some(k => String(c[k] ?? '') !== String(want[k]))) c = { ...c, ...want }; });
+      if (c === r) return r;
+      const keys = Object.keys(c).filter(k => c[k] !== r[k]); if (!keys.length) return r;
+      keys.forEach(k => { try { obsMarkRecEditRec(r, k); } catch {} });
+      n++; return { ...c, _savedAt: nowTs };
+    });
+    if (!n) return;
+    try { console.warn('[提供記録の修復] 再測定で片方だけ入っていた記録', n); } catch {}
+    handleSaveToCloud({ ...appData, ticketRecords: next }, { manual: true, message: `✓ 再測定の記録を${n}件そろえました（測り直さなかった方に前の回の値）` });
+  } catch (e) { try { console.warn('[提供記録の修復] 失敗', e); } catch {} } }, [appData && appData.ticketRecords, staffSession, appData && appData._bootCache]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSaveToCloud = (newData, options = {}) => {
     // ★ 古い端末のpushで新しいデータが巻き戻る問題への対策:
     //   「変更された利用者マスタ」「編集された月間シフト」にだけ更新時刻を刻む。
@@ -28711,6 +28745,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
              pData.kibunDeparture = existingRecord.kibunDeparture || "";
              pData.kibunDepartureReason = existingRecord.kibunDepartureReason || "";
              pData.done = existingRecord.done || false;
+             { const _c = tsuBpCarry(pData); if (_c !== pData) Object.assign(pData, _c); } // ★ 1203e: 片方だけ測り直した記録は前の回の値で補って見せる
          } else {
              pData.temp_AM = ""; pData.temp_PM = "";
              pData.bpUpSt_AM = ""; pData.bpUpSt_PM = ""; pData.bpDnSt_AM = ""; pData.bpDnSt_PM = "";
@@ -28854,8 +28889,11 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     // ★ 2026-10-02(ユーザー要望「1回目の計測時刻も覚えたい」): 血圧(上)を空から最初に入れた時刻を bpTSt_AM / bpTEn_PM 等に残す(印刷の血圧欄に小さく表示)。空に戻したら消す
     const _bpT = (p) => { const m = String(field).match(/^bpUp(St|En)_(AM|PM)$/); if (!m) return null; const was = String(p[field] ?? ''); const nw = String(value ?? ''); const tk = `bpT${m[1]}_${m[2]}`; if (!was && nw) { const d = new Date(); return { [tk]: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }; } if (was && !nw) return { [tk]: '' }; return null; };
     const _bpTk = String(field).match(/^bpUp(St|En)_(AM|PM)$/); if (_bpTk) { if (filterMode === 'single') obsMarkRecEdit(id, selectedDate, `bpT${_bpTk[1]}_${_bpTk[2]}`); else obsMarkRecEditRec((localTicketRecords||[]).find(x=>x.id===id), `bpT${_bpTk[1]}_${_bpTk[2]}`); }
-    if (filterMode === 'single') { obsMarkRecEdit(id, selectedDate, field); setLocalPatients(prev => prev.map(p => p.id === id ? { ...p, [field]: value, ...(_bpT(p) || {}) } : p)); }
-    else { obsMarkRecEditRec((localTicketRecords||[]).find(x=>x.id===id), field); setLocalTicketRecords(prev => prev.map(p => p.id === id ? { ...p, [field]: value, ...(_bpT(p) || {}) } : p)); }
+    // ★ 1203e: 血圧・脈に値を入れたら、再測定で空のままの方へ前の回の値を入れる(tsuBpCarry)。入れたのが空だった方なら印を外す
+    const _vitalF = /^(bpUp|bpDn|pl)(St|En)_(AM|PM)$/.test(String(field)) && String(value ?? '') !== '';
+    const _carry = (p) => { if (!_vitalF) return p; const c = tsuBpCarry(tsuBpCarryClear(p, field)); if (c !== p) { const m = String(field).match(/^(?:bpUp|bpDn|pl)(St|En)_(AM|PM)$/); [`bpUp${m[1]}_${m[2]}`, `bpDn${m[1]}_${m[2]}`, `pl${m[1]}_${m[2]}`, 'bpRe'].forEach(k => { if (c[k] !== p[k]) { if (filterMode === 'single') obsMarkRecEdit(id, selectedDate, k); else obsMarkRecEditRec((localTicketRecords||[]).find(x=>x.id===id), k); } }); } return c; };
+    if (filterMode === 'single') { obsMarkRecEdit(id, selectedDate, field); setLocalPatients(prev => prev.map(p => p.id === id ? _carry({ ...p, [field]: value, ...(_bpT(p) || {}) }) : p)); }
+    else { obsMarkRecEditRec((localTicketRecords||[]).find(x=>x.id===id), field); setLocalTicketRecords(prev => prev.map(p => p.id === id ? _carry({ ...p, [field]: value, ...(_bpT(p) || {}) }) : p)); }
     if (dirtyRef) dirtyRef.current = true;
   };
 
