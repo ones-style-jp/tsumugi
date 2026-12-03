@@ -1,6 +1,6 @@
 // 2026-12-03 段 2(月ごとの控え → store_items)の見本データでの検査。見本(置き場なし)は今までどおり店舗データの中で動く
 //   (月ごとの控えの一覧は 2026-06-29 c45ad773 から画面に出していない = 個人ファイルの「サービス提供記録」は年月で開く方式)
-//   ① 起動すると、先月の記録がある方に先月分の控えが店舗データの中にできる(今まで通り) ② 前からある控えは残る ③ 画面が落ちない
+//   ① 起動しても、先月分の控えは作らない(2026-12-04 trial685・本部「見えない写しは不要」) ② 前からある控えは残る ③ 画面が落ちない
 //   実行: node chk/chk_1203msr.mjs [port]
 import { chromium } from 'playwright';
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175';
@@ -18,6 +18,6 @@ const pid = await page.evaluate(({ mOld, mPrev, py, pmo }) => { const d = JSON.p
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); localStorage.setItem('tsumugiSidebarOpen', '0'); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'dashboard', pid: null, t: Date.now() })); return p.id; }, { mOld, mPrev, py: pm.getFullYear(), pmo: pm.getMonth() + 1 });
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
 const saved = await page.evaluate((pid) => ((JSON.parse(localStorage.getItem('daycareAppData_v3')).patients.find(p => p.id === pid).personalFile || {}).monthlyServiceRecords || []).map(s => s.month).sort(), pid);
-ok(saved.includes(mPrev), `① 先月分(${mPrev})の控えができる (${saved.join(',')})`);
+ok(!saved.includes(mPrev), `① 先月分(${mPrev})の控えは作らない (${saved.join(',')})`);
 ok(saved.includes(mOld), `② 前からある控え(${mOld})は残る`);
 await b.close(); console.log(fails ? `FAIL ${fails}` : 'ALL PASS'); process.exit(fails ? 1 : 0);

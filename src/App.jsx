@@ -24501,6 +24501,7 @@ export default function App() {
     const monthStart = `${yyyymm}-01`;
     const monthEnd = `${yyyymm}-${String(new Date(prevMonth.getFullYear(), prevMonth.getMonth()+1, 0).getDate()).padStart(2,'0')}`;
     // 既にこの月のスナップショットがある利用者はスキップ
+    if (!TSU_MSR_AUTO) return; // ★ 2026-12-04 trial685(本部「見えない写しは意味がないなら不要」): 月ごとの写しは作らない(一覧は 6/29 から画面に出していない)
     if (tsuMsrStorageOn(appData._sbStoreId)) return; // ★ 段 2: 置き場の店舗は、下の「月ごとの控えを置き場へ」で作る
     const patientsToSnap = (appData.patients || []).filter(p => {
       const snaps = p.personalFile?.monthlyServiceRecords || [];
@@ -63927,7 +63928,9 @@ const tsuCmCardStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId;
 // ★ 2026-12-03 段 2(店舗データを軽くする設計・11/30 本部承認): 月ごとの提供記録の控え(個人ファイル → 月ごとの記録)を新しい表 store_items へ。
 //   読む側(個人ファイルの表示・置き場の行が同じ月では正)はどの店舗でも。書く側(移す・月初めの自動・作る・消す)は、はじめはテスト店舗だけ。
 //   全店へ広げるときは: 読む側の入った版を両方の版に入れてから、この絞りを外す・minVersion を上げる(古い端末が店舗データの中に控えを作り続けないように)。
-const TSU_MSR_STORES = ['store_test'];
+// ★ 2026-12-04 trial685: 本部の判断で月ごとの写しは作らない → 置き場(store_items)へも作らない・移さない(店舗データの中にある写しを外すのは次の段)
+const TSU_MSR_AUTO = false;
+const TSU_MSR_STORES = [];
 const TSU_MSR_LIST_SHOWN = false; // 個人ファイルの月ごとの控えの一覧を出しているか(今は出していない)
 const tsuMsrStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId && TSU_MSR_STORES.includes(String(storeId));
 const tsuMsrSortRecs = (recs) => [...recs].sort((a, b) => parseInt((a.date || '').match(/(\d+)日/)?.[1] || '0', 10) - parseInt((b.date || '').match(/(\d+)日/)?.[1] || '0', 10));
