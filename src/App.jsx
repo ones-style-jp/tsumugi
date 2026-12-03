@@ -1653,6 +1653,8 @@ function KanaInput({ value, onChangeText, ...rest }) {
 //   スマホ(幅640未満)は下からの紙。指で使う端末では検索欄へ自動で入らない(キーボードで一覧が隠れるため・KeikakuPatientSelect と同じ)
 const TSU_PICK_ROWS = ['あ', 'か', 'さ', 'た', 'な', 'は', 'ま', 'や', 'ら', 'わ', 'その他'];
 const tsuPickKey = (o) => String((o && (o.kana || o.label)) || '').trim();
+// ★ 2026-12-03 trial679(ユーザー「利用者の名前を選ぶプルダウンは全部、カレンダーの予定と同じ検索とあいうえおの区切りに」): 利用者の候補。休止中は右に印
+const tsuPatientPickOpts = (list, extra) => (Array.isArray(list) ? list : []).filter(p => p && p.id != null).map(p => ({ value: p.id, label: p.name || '', kana: p.kana || '', note: (() => { try { return getPatientDisplayStatus(p) === '休止' ? '休止中' : ''; } catch { return ''; } })(), ...((extra && extra(p)) || {}) }));
 const tsuOfficePickOpts = (offices) => (Array.isArray(offices) ? offices : []).filter(x => x && String(x.name || '').trim()).map(x => ({ value: x.name, label: x.name, kana: x.kana || '', sub: x.corporateName || '' }));
 function TsuSearchPick({ value, options, onChange, noneLabel, tail, title = '選ぶ', searchPh = 'ふりがな・漢字で検索', unit = '件', testid = 'tsu-pick', className, style, disabled }) {
   const [open, setOpen] = React.useState(false);
@@ -13093,43 +13095,9 @@ function FamilyPreviewTab({ patients, appData, onSave, previewPid, setPreviewPid
         {/* ★ 2026-10-09(ユーザー要望「利用者を選択・検索・ログイン画面を開くを1行に。検索はどちらか決めて」):
              選ぶ前 = 下の一覧から選ぶので「利用者を選択」ボタンは出さず、常に出ている検索欄で一覧を絞る。
              選んだ後 = 名前のボタンを押すと、検索つきの一覧から別の方に切り替えられる(検索欄は出さない) */}
-        {patient && <div style={{position:'relative'}} className="shrink-0">
-          <button onClick={()=>{setPatDropOpen(v=>!v); setPatSearch('');}}
-            className="bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-3 py-2 rounded-lg font-bold text-base flex items-center gap-2 text-emerald-700">
-            <span className="truncate flex-1 text-left" style={{maxWidth:160}}>{patient ? patient.name : '利用者を選択'}</span>
-            <ChevronDown size={14} className="shrink-0"/>
-          </button>
-          {patDropOpen && (
-            <>
-              <div data-tsu-nolock="1" style={{position:'fixed',inset:0,zIndex:9998}} onClick={()=>setPatDropOpen(false)}/>{/* ★ 2026-10-29: 透明の幕は後ろの画面を止めない(サービス提供記録の名前の選択と同じ直し) */}
-              <div style={{position:'absolute',top:'calc(100% + 4px)',left:0,background:'white',border:'1px solid #e2e8f0',borderRadius:12,boxShadow:'0 8px 32px rgba(0,0,0,0.15)',zIndex:9999,minWidth:260,maxHeight:380,display:'flex',flexDirection:'column'}}>
-                <div style={{padding:'8px 8px 4px'}}>
-                  <div style={{display:'flex',alignItems:'center',gap:6,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:8,padding:'6px 10px'}}>
-                    <Search size={14} color="#94a3b8"/>
-                    <input {...TSU_NOFILL} autoFocus={!tsuTouchDev()} type="text" value={patSearch} onChange={e=>setPatSearch(e.target.value)}
-                      placeholder="氏名・フリガナで検索..." style={{border:'none',background:'transparent',outline:'none',fontSize:tsuTouchDev() ? 16 : 13,fontWeight:'bold',flex:1,width:0}}/>
-                    {patSearch && <button onClick={()=>setPatSearch('')} style={{color:'#64748b',lineHeight:1}}><X size={13}/></button>}
-                  </div>
-                </div>
-                <div style={{overflowY:'auto',flex:1}}>
-                  {filteredPatients.map(p => (
-                    <button key={p.id} onClick={()=>{setPreviewPid(p.id); setPatDropOpen(false); setPatSearch('');}}
-                      style={{width:'100%',padding:'8px 14px',display:'flex',alignItems:'center',gap:10,textAlign:'left',background:p.id===previewPid?'#f5f3ff':'transparent',cursor:'pointer',border:'none',fontSize:14,fontWeight:'bold',color:p.id===previewPid?'#6d28d9':'#1e293b'}}
-                      className="hover:bg-slate-50">
-                      {p.id===previewPid && <span style={{width:6,height:6,borderRadius:'50%',background:'#7c3aed',flexShrink:0}}/>}
-                      <div style={{flex:1,minWidth:0}}>
-                        <div style={{fontSize:14,fontWeight:'bold'}}>{p.name}</div>
-                        {p.kana && <div style={{fontSize:10,color:'#64748b',lineHeight:1.2}}>{p.kana}</div>}
-                      </div>
-                    </button>
-                  ))}
-                  {filteredPatients.length === 0 && (
-                    <div style={{padding:'16px',textAlign:'center',fontSize:12,color:'#64748b'}}>該当する利用者が見つかりません</div>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
+        {patient && <div className="shrink-0">
+          <TsuSearchPick testid="fp-patient" title="利用者を選ぶ" unit="名" value={previewPid ?? ''} options={tsuPatientPickOpts(patients)} onChange={v=>{ setPreviewPid(v); setPatSearch(''); }}
+            className="bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-3 py-2 rounded-lg font-bold text-base text-emerald-700" style={{maxWidth:220}}/>
         </div>}
         {/* ★ 検索欄を同じ行に(2026-09-29 ユーザー指示: 利用者を選択 → 検索 → ログイン画面を開く の順) */}
         {!patient && (
@@ -30209,14 +30177,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                 const closed=(appData.systemSettings?.facilityInfo?.closedDays||[0]);
                 setSelectedDate(nearestOpenDate(e.target.value, closed, []));
               }} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
-                <select value={monthPatientId || ((appData.patients||[])[0]?.id) || ''} onChange={e=>setMonthPatientId(Number(e.target.value))} className="text-center bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700">
-                  {/* 利用者プルダウン: かな昇順 + ア行/カ行... の optgroup でラベル付け */}
-                  {groupPatientsByKanaRow((appData.patients||[]).filter(p=>p.status!=='退所')).map(g => (
-                    <optgroup key={g.label} label={g.label}>
-                      {g.items.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </optgroup>
-                  ))}
-                </select>
+                <TsuSearchPick testid="rv-month-patient" title="利用者を選ぶ" unit="名" value={monthPatientId || ((appData.patients||[])[0]?.id) || ''} options={tsuPatientPickOpts((appData.patients||[]).filter(p=>p.status!=='退所'))} onChange={v=>setMonthPatientId(v)}
+                  className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700" style={{minWidth:150,maxWidth:220}}/>
                 <button onClick={() => setIsMonthEditMode(!isMonthEditMode)} className={`flex items-center px-4 py-2 rounded-xl text-sm font-bold transition-all border ${isMonthEditMode ? 'bg-blue-100 text-blue-700 border-blue-300' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
                   {isMonthEditMode ? <><Unlock size={16} className="mr-1.5"/>編集中</> : <><Lock size={16} className="mr-1.5"/>編集する</>}
                 </button>
@@ -31859,7 +31821,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   React.useEffect(() => { if (targetPatientId != null && targetPatientId !== selectedPatientId) setSelectedPatientId(targetPatientId); }, [targetPatientId]);
   const [patientSearch, setPatientSearch] = useState('');
   // 3ヶ月超の場合の表示モード: 'auto'=自動(月平均)、'daily'=毎日表示
-  const [displayMode, setDisplayMode] = useState(externalDisplayMode || 'auto');
+  const [displayMode, setDisplayMode] = useState(externalDisplayMode || 'daily'); // ★ 2026-12-03 trial679(ユーザー「半年などでも、最初は日にちごと。月平均はあとから選ぶ」): 既定を毎日に
   // ★ 気分の理由ツールチップ(iPad対応: ホバーとタップの両方で表示)。 {text,x,y}
   const [moodTip, setMoodTip] = useState(null);
   React.useEffect(() => {
@@ -32369,14 +32331,9 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           {!hidePatientSelector && (
             <>
               {/* ★ 利用者の検索欄は廃止 (プルダウンから選択)。 */}
-              <select className="tsu-o-pt" value={selectedPatientId||""} onChange={e=>{const id=Number(e.target.value);setSelectedPatientId(id);onPatientChange&&onPatientChange(id);}}
-                style={{background:'rgba(255,255,255,0.5)',border:'1px solid rgba(255,255,255,0.7)',color:'#1e293b',borderRadius:10,padding:'6px 12px',fontSize:13,fontWeight:'bold',outline:'none',cursor:'pointer'}}>
-                {groupPatientsByKanaRow(filteredPatientsForSelector).map(g => (
-                  <optgroup key={g.label} label={g.label}>
-                    {g.items.map(p => <option key={p.id} value={p.id} style={{color:'#1e293b'}}>{p.name}</option>)}
-                  </optgroup>
-                ))}
-              </select>
+              <TsuSearchPick testid="pd-patient" title="利用者を選ぶ" unit="名" className="tsu-o-pt" value={selectedPatientId ?? ''} options={tsuPatientPickOpts(filteredPatientsForSelector)}
+                onChange={v=>{ const id = v; setSelectedPatientId(id); onPatientChange && onPatientChange(id); }}
+                style={{background:'rgba(255,255,255,0.5)',border:'1px solid rgba(255,255,255,0.7)',color:'#1e293b',borderRadius:10,padding:'6px 12px',fontSize:13,fontWeight:'bold',outline:'none',cursor:'pointer',maxWidth:220}}/>
             </>
           )}
           {/* ★ 期間ボタン: 全部黒文字に統一 (compactMode = 家族/ケアマネ では親ヘッダの期間セレクタを使うので非表示) */}
@@ -32412,8 +32369,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                 「日別・○○/月平均・○○」の選択が組み込まれており、このトグルは重複だった。 */}
           {!compactMode && (period==='all' || parseInt(period,10)>=6) && (
             <div className="tsu-o-dm" style={{display:'flex',background:'rgba(255,255,255,0.15)',borderRadius:10,overflow:'hidden',border:'1px solid rgba(255,255,255,0.3)'}}>
-              {[['auto','月平均'],['daily','毎日']].map(([v,l])=>(
-                <button key={v} onClick={()=>setDisplayMode(v)}
+              {[['daily','毎日'],['auto','月平均']].map(([v,l])=>(
+                <button key={v} data-testid={`pd-mode-${v}`} onClick={()=>setDisplayMode(v)}
                   style={{padding:'6px 10px',fontSize:11,fontWeight:'bold',color:displayMode===v?(familyMode?'#3d5021':'#1e40af'):'white',background:displayMode===v?'white':'transparent',border:'none',cursor:'pointer'}}>{l}</button>
               ))}
             </div>
@@ -35779,10 +35736,8 @@ function JissekiView({ appData, onSave, onShowPrintPreview }) {
         {tab==='patient' && (
         <div style={{background:'white',borderRadius:14,border:'1px solid #e2e8f0',boxShadow:'0 1px 6px rgba(0,0,0,0.06)',padding:16}}>
           <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',marginBottom:12}}>
-            <select value={selPid ?? ''} onChange={e=>setSelPid(e.target.value?Number(e.target.value)||e.target.value:null)} style={{padding:'8px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,fontWeight:'bold',outline:'none',background:'white',minWidth:200}}>
-              <option value="">利用者を選択…</option>
-              {rows.map(({p})=>(<option key={p.id} value={p.id}>{p.name}</option>))}
-            </select>
+            <TsuSearchPick testid="jisseki-patient" title="利用者を選ぶ" unit="名" value={selPid ?? ''} noneLabel="利用者を選択…" options={tsuPatientPickOpts(rows.map(({p})=>p))} onChange={v=>setSelPid((v===''||v==null)?null:v)}
+              style={{padding:'8px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,fontWeight:'bold',outline:'none',background:'white',minWidth:200}}/>
             {selRow && <span style={{fontSize:12,color:'#64748b'}}>実績 <b style={{color:'#4338ca',fontSize:15}}>{selRow.jisseki}</b> 回（{jy}年{jm}月）</span>}
           </div>
           {!selRow ? (
@@ -37497,44 +37452,9 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
       <div className="thp bg-white px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0 sticky top-0 z-30" style={{minWidth:0}}>
         <div className="flex flex-wrap items-center gap-3">
           {navigateTo && <button onClick={goBackFromTicket} className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-3 py-2 rounded-xl font-bold text-sm flex items-center gap-1 shrink-0" title="戻る">戻る</button>}
-          <div style={{position:'relative'}}>
-            <button onClick={()=>{setPatDropOpen(v=>!v);setPatSearch('');}} className="bg-slate-50 border border-slate-300 hover:border-blue-400 px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 min-w-[160px] max-w-[220px]">
-              <span className="truncate flex-1 text-left">{sp?.name || '利用者を選択'}</span>
-              <ChevronDown size={15} className="shrink-0 text-slate-400"/>
-            </button>
-            {patDropOpen && (
-              <div style={{position:'absolute',top:'calc(100% + 4px)',left:0,background:'white',border:'1px solid #e2e8f0',borderRadius:12,boxShadow:'0 8px 32px rgba(0,0,0,0.15)',zIndex:9999,minWidth:240,maxHeight:360,display:'flex',flexDirection:'column'}}>
-                <div style={{padding:'8px 8px 4px'}}>
-                  <div style={{display:'flex',alignItems:'center',gap:6,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:8,padding:'6px 10px'}}>
-                    <Search size={14} color="#94a3b8"/>
-                    <input {...TSU_NOFILL} autoFocus={!tsuTouchDev()} type="text" value={patSearch} onChange={e=>setPatSearch(e.target.value)}
-                      placeholder="氏名で検索..." style={{border:'none',background:'transparent',outline:'none',fontSize:tsuTouchDev() ? 16 : 13,fontWeight:'bold',flex:1,width:0}}/>
-                    {patSearch && <button onClick={()=>setPatSearch('')} style={{color:'#64748b',lineHeight:1}}><X size={13}/></button>}
-                  </div>
-                </div>
-                <div style={{overflowY:'auto',flex:1}}>
-                  {[...appData.patients].filter(p=>getPatientDisplayStatus(p)==='利用中'&&tsuSearchHit(patSearch, p.name, p.kana)).sort((a,b)=>(a.kana||a.name||'').localeCompare(b.kana||b.name||'','ja')).map(p=>(
-                    <button key={p.id} onClick={()=>{const id=p.id;setSelId(id);onPatientChange&&onPatientChange(id);setPatDropOpen(false);setPatSearch('');}}
-                      style={{width:'100%',padding:'8px 14px',display:'flex',alignItems:'center',gap:10,textAlign:'left',background:p.id===selId?'#eff6ff':'transparent',cursor:'pointer',border:'none',fontSize:14,fontWeight:'bold',color:p.id===selId?'#1d4ed8':'#1e293b'}}
-                      className="hover:bg-slate-50">
-                      {p.id===selId && <span style={{width:6,height:6,borderRadius:'50%',background:'#3b82f6',flexShrink:0}}/>}
-                      <div style={{flex:1,minWidth:0}}>
-                        <div style={{fontSize:14,fontWeight:'bold',truncate:true}}>{p.name}</div>
-                        {p.kana && <div style={{fontSize:10,color:'#64748b',lineHeight:1.2}}>{p.kana}</div>}
-                      </div>
-                      {p.careLevel && <span style={{fontSize:10,fontWeight:'bold',color:'#3b82f6',background:'#eff6ff',padding:'1px 5px',borderRadius:4,flexShrink:0}}>{p.careLevel}</span>}
-                    </button>
-                  ))}
-                  {[...appData.patients].filter(p=>getPatientDisplayStatus(p)==='利用中'&&tsuSearchHit(patSearch, p.name, p.kana)).length===0 && (
-                    <div style={{padding:'16px',textAlign:'center',fontSize:12,color:'#64748b'}}>見つかりません</div>
-                  )}
-                </div>
-              </div>
-            )}
-            {/* ★ 2026-10-29(ユーザー報告「スマホ・タブレットの縦で、下まで行って名前を押すと一瞬出てすぐ消え、画面が固まる」): 外側を押したら閉じるための透明の幕。
-                 小窓ではないので、後ろの画面を止める仕組み(tsuInstallAutoBackLock)の対象にしない(data-tsu-nolock)。止めるとスマホでは上の帯が固定されなくなり、
-                 下まで送っていると帯と一覧が画面の外へ消えていた。開いたときに検索欄へ自動で入らない(キーボードで画面が動く)のは指で操作する端末だけ */}
-            {patDropOpen && <div data-tsu-nolock="1" style={{position:'fixed',inset:0,zIndex:9998}} onClick={()=>setPatDropOpen(false)}/>}
+          <div>
+            <TsuSearchPick testid="ticket-patient" title="利用者を選ぶ" unit="名" value={sp?.id ?? ''} options={tsuPatientPickOpts((appData.patients||[]).filter(p=>getPatientDisplayStatus(p)==='利用中'), p => p.careLevel ? { sub: p.careLevel } : null)} onChange={v=>{ setSelId(v); onPatientChange && onPatientChange(v); }}
+              className="bg-slate-50 border border-slate-300 hover:border-blue-400 px-4 py-2 rounded-xl font-bold text-sm min-w-[160px] max-w-[240px]"/>
           </div>
           <input type="month" value={curMonth} onChange={e=>setCurMonth(e.target.value)} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
         </div>
@@ -38099,9 +38019,8 @@ function RenrakuModal({ appData, patientId, dayPatientIds, onClose, onSave, sele
           {curPid && pat && renderSection({
             title:"個別の連絡事項", sub:"選んだ方の連絡帳のみ", st:pat, set:setPat, editorKey:curPid, onRegister:(fn)=>{patInsertRef.current=fn;},
             headerExtra: (
-              <select value={curPid} onChange={e=>setCurPid(Number(e.target.value)||e.target.value)} className="ml-auto px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 outline-none bg-white cursor-pointer max-w-[180px]">
-                {[...patientList].sort((a,b)=>(renrakuHasText(patMap[b.id])?1:0)-(renrakuHasText(patMap[a.id])?1:0)).map(p => <option key={p.id} value={p.id}>{renrakuHasText(patMap[p.id])?'● ':'　'}{p.name}{renrakuHasText(patMap[p.id])?'（入力済）':''}</option>)}
-              </select>
+              <TsuSearchPick testid="renraku-patient" title="利用者を選ぶ" unit="名" value={curPid ?? ''} options={tsuPatientPickOpts(patientList, p => renrakuHasText(patMap[p.id]) ? { note: '入力済' } : null)} onChange={v=>setCurPid(v)}
+                className="ml-auto px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 outline-none bg-white cursor-pointer max-w-[180px]"/>
             )
           })}
           {/* ★ 2026-10-29(ユーザー要望): 前の日の連絡帳は、出力したときの連絡事項のまま(ここで直しても前の日の連絡帳は変わらない) */}
@@ -49518,10 +49437,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               </div>
               <div>
                 <label className="block text-sm font-bold text-slate-600 mb-1.5">担当者</label>
-                <select value={cmChangeModal.name} onChange={e=>setCmChangeModal({...cmChangeModal,name:e.target.value})}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none">
-                  <option value="">未選択</option>{(appData.systemSettings?.careManagers||[]).filter(c=>c.office===cmChangeModal.office).slice().sort((a,b)=>(a.kana||a.name||'').localeCompare(b.kana||b.name||'','ja')).map((c,i)=><option key={i} value={c.name}>{c.name}</option>)}
-                </select>
+                <TsuSearchPick testid="cm-change-name" title="担当者を選ぶ" unit="名" value={cmChangeModal.name || ''} noneLabel="未選択" options={(appData.systemSettings?.careManagers||[]).filter(c=>c && c.office===cmChangeModal.office && c.name).map(c=>({ value:c.name, label:c.name, kana:c.kana||'' }))} onChange={v=>setCmChangeModal({...cmChangeModal,name:v||''})}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none"/>{/* ★ 2026-12-03 trial679: 名前を選ぶ欄は TsuSearchPick に統一 */}
               </div>
               <div>
                 <label className="block text-sm font-bold text-slate-600 mb-1.5">担当開始日</label>
@@ -49588,11 +49505,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">事業所</label>
                   <TsuSearchPick testid="hist-cm-office" title="事業所を選ぶ" value={_curOff} noneLabel="選んでください" options={[...((_curOff && !_offNames.includes(_curOff)) ? [{ value:_curOff, label:_curOff, note:'名簿にありません', pin:true }] : []), ...tsuOfficePickOpts(_offs)]} onChange={v=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,office:v||'',name:''}})} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none" style={{minHeight:44}}/>{/* ★ trial654 */}</div>
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">担当者</label>
-                  <select data-testid="hist-cm-name" value={_curNm} onChange={e=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,name:e.target.value}})} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none" style={{minHeight:44}}>
-                    <option value="">選んでください</option>
-                    {_curNm && !_ppl.some(c=>c.name===_curNm) && <option value={_curNm}>{_curNm}（名簿にありません）</option>}
-                    {_ppl.map((c,i)=><option key={i} value={c.name}>{c.name}</option>)}
-                  </select></div>
+                  <TsuSearchPick testid="hist-cm-name" title="担当者を選ぶ" unit="名" value={_curNm || ''} noneLabel="選んでください" options={[...((_curNm && !_ppl.some(c=>c.name===_curNm)) ? [{ value:_curNm, label:_curNm, note:'名簿にありません', pin:true }] : []), ..._ppl.filter(c=>c && c.name).map(c=>({ value:c.name, label:c.name, kana:c.kana||'' }))]} onChange={v=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,name:v||''}})}
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none" style={{minHeight:44}}/></div>
                 </>); })() : editHistModal.type==='changeLog' ? (
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">変更内容</label>
                   <input value={editHistModal.entry.newValue||''} onChange={e=>setEditHistModal({...editHistModal,entry:{...editHistModal.entry,newValue:e.target.value}})} className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none"/></div>
@@ -55906,52 +55820,10 @@ const _kpNorm = (v) => String(v || '').normalize('NFKC').replace(/[ァ-ヶ]/g, c
 const kpCareGroup = (p) => { const cl = String(p?.careLevel || ''); if (cl.includes('要介護') && !cl.includes('経過的')) return 'kaigo'; if (cl.includes('要支援') || cl.includes('事業対象') || cl.includes('経過的')) return 'shien'; return 'none'; };
 const KP_GROUPS = [['kaigo','要介護'],['shien','要支援・事業対象者'],['none','介護度が未登録']];
 function KeikakuPatientSelect({ patients, pid, onChange }) {
-  const [open, setOpen] = React.useState(false);
-  const [q, setQ] = React.useState('');
-  const boxRef = React.useRef(null);
-  const inRef = React.useRef(null);
-  const list = patients || [];
-  const cur = list.find(p => p.id === pid);
-  React.useEffect(() => {
-    if (!open) return;
-    const h = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', h); document.addEventListener('touchstart', h);
-    // ★ 2026-10-29(ユーザー「計画書などの名前の選択も同じことが起きているかも」): 指で操作する端末では検索欄へ自動で入らない(キーボードが出て画面が動き、一覧が押しにくくなる)
-    const t = tsuTouchDev() ? null : setTimeout(() => { try { if (inRef.current) inRef.current.focus(); } catch {} }, 30);
-    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('touchstart', h); if (t) clearTimeout(t); };
-  }, [open]);
-  const nq = _kpNorm(q);
-  const hits = list.filter(p => !nq || _kpNorm(p.name).includes(nq) || _kpNorm(p.kana).includes(nq));
-  const pick = (id) => { setOpen(false); setQ(''); if (id !== pid) onChange(id); };
-  return (
-    <div ref={boxRef} className="relative">
-      <button type="button" data-testid="kk-patient" onClick={() => setOpen(o => !o)} aria-haspopup="listbox" aria-expanded={open}
-        className="flex items-center justify-between gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none w-[11em] hover:bg-slate-100">
-        <span className={`truncate ${cur ? '' : 'text-slate-400'}`}>{cur ? cur.name : '利用者を選ぶ'}</span>
-        <ChevronDown size={14} className="shrink-0 text-slate-400"/>
-      </button>
-      {open && (
-        <div className="absolute left-0 top-full mt-1 z-50 w-72 max-w-[85vw] bg-white border border-slate-300 rounded-xl shadow-xl overflow-hidden" data-testid="kk-patient-pop">
-          <div className="p-2 border-b border-slate-100">
-            <input {...TSU_NOFILL} ref={inRef} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setOpen(false); if (e.key === 'Enter' && hits.length && !e.nativeEvent.isComposing) pick(hits[0].id); }}
-              data-testid="kk-patient-q" placeholder="名前・ふりがなで検索" className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-400"/>
-          </div>
-          <div className="max-h-[55vh] overflow-y-auto py-1" role="listbox">
-            {hits.length === 0 ? <div className="px-3 py-3 text-xs text-slate-400">該当する利用者がいません</div> :
-              KP_GROUPS.map(([g, lb]) => { const ps = hits.filter(p => kpCareGroup(p) === g); if (!ps.length) return null; return (
-                <div key={g}>
-                  <div className="px-3 pt-2 pb-1 text-[11px] font-bold text-slate-400">{lb}<span className="ml-1 font-normal">{ps.length}名</span></div>
-                  {ps.map(p => (
-                    <button key={p.id} type="button" role="option" aria-selected={p.id === pid} data-testid="kk-patient-opt" onClick={() => pick(p.id)}
-                      className={`w-full text-left px-3 py-2 flex items-center gap-2 text-sm ${p.id === pid ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 hover:bg-slate-50'}`}>
-                      <span className="flex-1 min-w-0 truncate">{p.name}</span>
-                      <span className="shrink-0 text-[11px] text-slate-400">{p.careLevel || ''}</span>
-                    </button>))}
-                </div>); })}
-          </div>
-        </div>)}
-    </div>
-  );
+  // ★ 2026-12-03 trial679: カレンダーの予定と同じ選ぶ欄(TsuSearchPick)に統一。介護度は名前の下に小さく(検索にも使える)。印の名前(kk-patient・-q・-opt・-pop)は前と同じ
+  const opts = tsuPatientPickOpts(patients, p => p.careLevel ? { sub: p.careLevel } : null);
+  return <TsuSearchPick testid="kk-patient" title="利用者を選ぶ" unit="名" value={pid ?? ''} options={opts} onChange={v => onChange(v)} noneLabel={null}
+    className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none w-[11em] hover:bg-slate-100"/>;
 }
 // ★ 2026-10-14: 「利用者ごと」の画面。その方の「次にやること」と、書類(3-3/3-2/3-1/ADL評価)の一覧。作るときは「評価・計画を始める」1つ
 // ★ 2026-10-14(ユーザー要望「下は閲覧が目的」): 書類は日付ごとの履歴に「ダウンロード(PDF)」「編集」。
@@ -63255,15 +63127,8 @@ function GeneralFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
         {/* 利用者 */}
         <label className="tsu-gf-pt" style={{display:'flex',alignItems:'center',gap:6,whiteSpace:'nowrap'}}>
           <span className="tsu-gf-lbl" style={{fontSize:12,fontWeight:'bold',color:'#cbd5e1'}}>利用者:</span>
-          <select value={selectedPatientId||''} onChange={e=>pickPatient(Number(e.target.value)||null)}
-                  style={{padding:'5px 8px',border:'1px solid rgba(255,255,255,0.25)',borderRadius:6,fontSize:13,fontWeight:'bold',outline:'none',background:'rgba(255,255,255,0.1)',color:'white',minWidth:160,textAlign:'center',textAlignLast:'center'}}>
-            <option value="" style={{color:'#1e293b'}}>— 利用者なし —</option>
-            {groupPatientsByKanaRow(patients).map(g => (
-              <optgroup key={g.label} label={g.label}>
-                {g.items.map(p => <option key={p.id} value={p.id} style={{color:'#1e293b'}}>{p.name}</option>)}
-              </optgroup>
-            ))}
-          </select>
+          <TsuSearchPick testid="gf-patient" title="利用者を選ぶ" unit="名" value={selectedPatientId ?? ''} noneLabel="— 利用者なし —" options={tsuPatientPickOpts(patients)} onChange={v=>pickPatient((v===''||v==null)?null:v)}
+                  style={{padding:'5px 8px',border:'1px solid rgba(255,255,255,0.25)',borderRadius:6,fontSize:13,fontWeight:'bold',outline:'none',background:'rgba(255,255,255,0.1)',color:'white',minWidth:160,maxWidth:240}}/>
         </label>
         {/* 送付件数 */}
         <label style={{display:'flex',alignItems:'center',gap:4,whiteSpace:'nowrap'}}>

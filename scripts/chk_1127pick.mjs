@@ -6,6 +6,7 @@
 //   E 利用者マスタ: 担当を変更の事業所・変更履歴の編集で名簿にない事業所は上に「名簿にありません」
 //   使い方: node chk/chk_1127pick.mjs 4175
 import { chromium } from 'playwright';
+const _pickTexts = async (page, tid) => { await page.getByTestId(tid).click(); await page.waitForTimeout(300); const t = await page.locator(`[data-testid="${tid}-opt"]`).allInnerTexts(); await page.getByTestId(`${tid}-close`).click(); await page.waitForTimeout(200); return t; }; // ★ trial679: 担当者も検索つきの選ぶ欄
 const PORT = process.argv[2] || '4175'; const BASE = `http://localhost:${PORT}`;
 const OUT = process.env.S || '/private/tmp/claude-502/-Users-masabou/fa482dc7-6256-4b2b-92db-cbf4767db5bd/scratchpad';
 const b = await chromium.launch(); const R = []; const ok = (n, c, d) => { R.push([n, !!c]); console.log((c ? 'PASS ' : 'FAIL ') + n + (d !== undefined ? ' ' + JSON.stringify(d) : '')); };
@@ -175,7 +176,7 @@ const opt = (page, id, v) => page.locator(`[data-testid="${id}-opt"][data-value=
   const bt = page.getByTestId('cm-change-office'); ok('E1 担当を変更の事業所は選ぶ欄(今の事業所が出ている)', await bt.count() === 1 && (await bt.getAttribute('data-value')) === 'さくら居宅');
   await bt.click(); await page.waitForTimeout(350); await page.getByTestId('cm-change-office-q').fill('ちゅうおう'); await page.waitForTimeout(250);
   await opt(page, 'cm-change-office', '中央ケアプラン').click(); await page.waitForTimeout(300);
-  const names = await page.evaluate(() => { const b = document.querySelector('[data-testid="cm-change-office"]'); let m = b; for (let i = 0; i < 8 && m; i++, m = m.parentElement) { const s = m.querySelectorAll('select'); if (s.length) return [...s[0].options].map(o => o.textContent); } return null; });
+  const names = await _pickTexts(page, 'cm-change-name'); // ★ trial679: 担当者も検索つきの選ぶ欄
   ok('E2 事業所を選ぶと、担当者はその事業所の人に変わる', (await bt.getAttribute('data-value')) === '中央ケアプラン' && !!names && names.some(t => /阿佐田 実/.test(t)) && !names.some(t => /齋藤/.test(t)), names);
   await page.locator('button:visible', { hasText: /^(キャンセル|やめる|閉じる)$/ }).last().click(); await page.waitForTimeout(400);
   await page.locator('button:visible', { hasText: /変更履歴/ }).first().click(); await page.waitForTimeout(700);
@@ -190,7 +191,7 @@ const opt = (page, id, v) => page.locator(`[data-testid="${id}-opt"][data-value=
     await h.click(); await page.waitForTimeout(350); const v = await vals(page, 'hist-cm-office');
     ok('E5 一覧のいちばん上(「選んでください」の次)に名簿にない今の事業所', v[0] === '' && v[1] === '旧あさひ事業所' && v.length === 13, v.slice(0, 3));
     await opt(page, 'hist-cm-office', 'さくら居宅').click(); await page.waitForTimeout(300);
-    ok('E6 名簿の事業所に選び直せる(担当者はその事業所の人)', (await h.getAttribute('data-value')) === 'さくら居宅' && (await page.getByTestId('hist-cm-name').locator('option').allInnerTexts()).some(t => /齋藤/.test(t))); }
+    ok('E6 名簿の事業所に選び直せる(担当者はその事業所の人)', (await h.getAttribute('data-value')) === 'さくら居宅' && (await _pickTexts(page, 'hist-cm-name')).some(t => /齋藤/.test(t))); }
   await ctx.close(); }
 // ===== F お知らせの投稿(ケアマネあて・個別) =====
 { const { page, ctx } = await boot(PC, 'family_admin', null);
