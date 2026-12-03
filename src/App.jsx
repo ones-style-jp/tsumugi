@@ -27,6 +27,7 @@ import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, dec
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -67,6 +68,7 @@ import {
   supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
   cloudUndoPush, cloudUndoList, cloudUndoDelete,
+  storeItemsList, storeItemsPut, // ★ 2026-12-03 段 2: 新しい表 store_items
   supabaseLoadDiseaseMaster,
   supabaseSaveDiseaseMaster,
 } from './lib/supabase';
@@ -24499,6 +24501,7 @@ export default function App() {
     const monthStart = `${yyyymm}-01`;
     const monthEnd = `${yyyymm}-${String(new Date(prevMonth.getFullYear(), prevMonth.getMonth()+1, 0).getDate()).padStart(2,'0')}`;
     // 既にこの月のスナップショットがある利用者はスキップ
+    if (tsuMsrStorageOn(appData._sbStoreId)) return; // ★ 段 2: 置き場の店舗は、下の「月ごとの控えを置き場へ」で作る
     const patientsToSnap = (appData.patients || []).filter(p => {
       const snaps = p.personalFile?.monthlyServiceRecords || [];
       return !snaps.some(s => s.month === yyyymm);
@@ -26420,6 +26423,63 @@ export default function App() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSupabaseEnabled, staffSession?.storeId, appData._sbStoreId, appData._bootCache, appData.systemSettings?.careManagers]);
+
+  // ★ 2026-12-03 段 2: 月ごとの提供記録の控えを store_items へ(起動ごとに 1 回・店舗のデータを読み終えてから)。
+  //   ① 前の月の控え(月初めの自動)を置き場に作る(置き場にも店舗データにも無い方だけ・消した月は作らない)
+  //   ② 店舗データの中の控えを置き場へ書き、置き場にあると確かめた月だけ店舗データから外す(同じ月がすでにあれば作った日時の新しい方)
+  //   外した保存は personalFile の項目時刻(pf:monthlyServiceRecords)が刻まれるので、古い端末の保存で戻らない。ログ msr-move {made, moved, left}
+  const msrMigRef = React.useRef('');
+  useEffect(() => {
+    const sid = staffSession?.storeId;
+    if (!isSupabaseEnabled || !sid || !tsuMsrStorageOn(sid)) return;
+    if (dataLoadedForStoreRef.current !== sid || appData._sbStoreId !== sid || appData._bootCache) return;
+    if (msrMigRef.current === sid) return;
+    msrMigRef.current = sid;
+    const _alive = () => { const a = appDataRef.current; return !!a && a._sbStoreId === sid && !a._bootCache && dataLoadedForStoreRef.current === sid; };
+    const _wait = (ms) => new Promise(r => setTimeout(r, ms));
+    (async () => {
+      let made = 0, moved = 0, left = 0, err = '';
+      try {
+        await _wait(10000 + Math.floor(Math.random() * 20000)); // 起動直後の読み込みと重ねない・2 台が同時に始めない
+        if (!_alive()) return;
+        const by = String(_effDevRef.current || '').slice(0, 80);
+        const existing = await storeItemsList(sid, MSR_KIND, { cols: 'item_id, rev, deleted_at' });
+        if (existing === null) { err = 'list'; return; } // 表が無い・読めない → 何もしない(店舗データの中のまま)
+        const exIds = new Set(existing.map(r => String(r.item_id)));
+        // ①
+        const now = new Date(); const pm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const month = `${pm.getFullYear()}-${String(pm.getMonth() + 1).padStart(2, '0')}`;
+        const cur0 = appDataRef.current;
+        const recordsOf = (p) => tsuMsrSortRecs((cur0.ticketRecords || []).filter(t => t.patientId === p.id && recMatchesYearMonth(t, pm.getFullYear(), pm.getMonth() + 1)));
+        const autoRows = msrAutoRows(cur0.patients || [], month, recordsOf, exIds, new Date().toISOString(), by);
+        if (autoRows.length) { const res = await storeItemsPut(sid, autoRows); made = (res || []).filter(x => x && x.ok).length; if (!res) err = 'put-auto'; }
+        // ②
+        for (let round = 0; round < 6 && _alive(); round++) {
+          const rows = msrInlineToRows(appDataRef.current.patients || [], by).slice(0, 80);
+          if (!rows.length) break;
+          let res = await storeItemsPut(sid, rows);
+          if (!res) { err = 'put'; left += rows.length; break; }
+          const retry = msrNewerRetry(rows, res);
+          if (retry.length) { const r2 = await storeItemsPut(sid, retry); if (r2) res = [...res.filter(x => !retry.some(y => String(y.id) === String(x && x.id))), ...r2]; }
+          const present = msrPresentIds(res);
+          left += rows.length - rows.filter(r => present.has(String(r.id))).length;
+          if (!present.size) break;
+          if (!_alive()) break;
+          try { if (_pullNowRef.current) { await Promise.race([Promise.resolve().then(() => _pullNowRef.current()), _wait(10000)]); await _wait(300); } } catch {}
+          if (!_alive()) break;
+          const cur = appDataRef.current;
+          const next = msrStripInline(cur.patients || [], present);
+          if (next === cur.patients) break;
+          moved += present.size;
+          const save = _noticeSaveRef.current || handleSaveToCloud;
+          save({ ...cur, patients: next }, { silent: true });
+          await _wait(4000); // 保存が流れるのを待ってから次の組へ
+        }
+      } catch (e) { err = String((e && e.message) || e).slice(0, 80); console.warn('[msr-move] failed', err); }
+      finally { try { syncLog('msr-move', { made, moved, left, ...(err ? { err } : {}) }); } catch {} }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSupabaseEnabled, staffSession?.storeId, appData._sbStoreId, appData._bootCache]);
 
   // ★ ゴミ箱の自動完全削除: 削除から7日を過ぎた個人ファイルを Storage ごと完全削除 (起動時1回)
   const trashPurgedRef = React.useRef(false);
@@ -63864,6 +63924,13 @@ function StoredImage({ file, alt, className, style, onClick }) {
 //   (それより古い版の端末は、写真置き場の名刺を出せず、保存のたびに写真の中身を書き戻すため)。
 const TSU_CM_CARD_PREFIX = 'misc/cm';
 const tsuCmCardStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId;
+// ★ 2026-12-03 段 2(店舗データを軽くする設計・11/30 本部承認): 月ごとの提供記録の控え(個人ファイル → 月ごとの記録)を新しい表 store_items へ。
+//   読む側(個人ファイルの表示・置き場の行が同じ月では正)はどの店舗でも。書く側(移す・月初めの自動・作る・消す)は、はじめはテスト店舗だけ。
+//   全店へ広げるときは: 読む側の入った版を両方の版に入れてから、この絞りを外す・minVersion を上げる(古い端末が店舗データの中に控えを作り続けないように)。
+const TSU_MSR_STORES = ['store_test'];
+const TSU_MSR_LIST_SHOWN = false; // 個人ファイルの月ごとの控えの一覧を出しているか(今は出していない)
+const tsuMsrStorageOn = (storeId) => !!isSupabaseEnabled && !!storeId && TSU_MSR_STORES.includes(String(storeId));
+const tsuMsrSortRecs = (recs) => [...recs].sort((a, b) => parseInt((a.date || '').match(/(\d+)日/)?.[1] || '0', 10) - parseInt((b.date || '').match(/(\d+)日/)?.[1] || '0', 10));
 // 名刺を押したとき: 写真は画面に収まるビューア・PDF は別の画面
 const tsuOpenCmCard = async (file) => {
   if (!file) return;
@@ -64474,7 +64541,20 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
 
   const filesInCat = (personalFile.files || []).filter(f => f.categoryId === activeCat);
   const meetings = personalFile.meetings || [];
-  const monthlyServiceRecords = personalFile.monthlyServiceRecords || [];
+  // ★ 2026-12-03 段 2: 置き場(store_items)の控えも合わせて出す(同じ月は置き場が正)。どの店舗でも読む(表が無ければ店舗データの中だけ)
+  const _msrSid = appData._sbStoreId;
+  const [msrRows, setMsrRows] = useState(null); // Map<月, 行> | null
+  const [msrBusy, setMsrBusy] = useState(false);
+  const _msrLoad = React.useCallback(async () => {
+    if (!_msrSid || patient?.id == null) { setMsrRows(null); return; }
+    const rows = await storeItemsList(_msrSid, MSR_KIND, { idPrefix: `${patient.id}_` });
+    if (!rows) return; // 読めない → 前のまま
+    const m = msrRowsByPatient(rows).get(String(patient.id)) || new Map();
+    setMsrRows(m);
+  }, [_msrSid, patient?.id]);
+  // 月ごとの控えの一覧は 2026-06-29(c45ad773)から画面に出していない(isServiceTab && false)→ 一覧を出すようにしたら TSU_MSR_LIST_SHOWN を true に(それまでは読みに行かない)
+  React.useEffect(() => { setMsrRows(null); if (TSU_MSR_LIST_SHOWN) _msrLoad(); }, [_msrLoad]);
+  const monthlyServiceRecords = msrMergeForView(personalFile.monthlyServiceRecords || [], msrRows || new Map());
   const faceSheet = personalFile.faceSheet || {};
   const isBasicTab = activeCat === 'cat_1';
   const isAssessmentTab = activeCat === 'cat_4'; // ★ アセスメント (アセスメントシート/生活機能/興味関心)
@@ -64612,9 +64692,50 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       records,
       generatedAt: new Date().toISOString(),
     };
+    // ★ 段 2: 置き場の店舗は置き場に書く(同じ月は置き場の版の上に)。書けなかったときは店舗データの中へ(次の起動で移る)
+    if (tsuMsrStorageOn(_msrSid)) {
+      setMsrBusy(true);
+      (async () => {
+        try {
+          const id = msrItemId(patient.id, yyyymm);
+          const by = (() => { try { return localStorage.getItem('tsumugiDeviceName') || ''; } catch { return ''; } })().slice(0, 80);
+          let base = Number((msrRows && msrRows.get(yyyymm) && msrRows.get(yyyymm).rev) || 0);
+          let res = await storeItemsPut(_msrSid, [{ kind: MSR_KIND, id, data: entry, base_rev: base, saved_at: Date.now(), by }]);
+          let x = res && res[0];
+          if (x && !x.ok && Number(x.rev) > 0) { base = Number(x.rev); res = await storeItemsPut(_msrSid, [{ kind: MSR_KIND, id, data: entry, base_rev: base, saved_at: Date.now(), by }]); x = res && res[0]; } // 別の端末が先に作っていた → 確かめ済み(上書き)なので版を合わせてもう一度
+          if (x && x.ok) {
+            const inl = personalFile.monthlyServiceRecords || [];
+            if (inl.some(s => s && s.month === yyyymm)) updatePatient({ monthlyServiceRecords: inl.filter(s => s.month !== yyyymm) });
+            await _msrLoad();
+            return;
+          }
+          const inl = (personalFile.monthlyServiceRecords || []).filter(s => s.month !== yyyymm).concat(entry);
+          updatePatient({ monthlyServiceRecords: inl });
+          alert('通信がうまくいかなかったため、この端末の店舗データに作りました（あとで自動で移ります）');
+        } finally { setMsrBusy(false); }
+      })();
+      return;
+    }
     // 同じ月のスナップショットは置き換え
-    const next = monthlyServiceRecords.filter(s => s.month !== yyyymm).concat(entry);
+    const next = (personalFile.monthlyServiceRecords || []).filter(s => s.month !== yyyymm).concat(entry);
     updatePatient({ monthlyServiceRecords: next });
+  };
+  // ★ 段 2: 1 か月分を消す(置き場の行は消した印・店舗データの中の同じ月も外す)
+  const deleteMonthlySnapshot = async (s) => {
+    const inl = personalFile.monthlyServiceRecords || [];
+    if (s && s._msr && _msrSid) {
+      setMsrBusy(true);
+      try {
+        const { _msr, ...data } = s;
+        const res = await storeItemsPut(_msrSid, [{ kind: MSR_KIND, id: msrItemId(patient.id, s.month), data, base_rev: Number(_msr.rev) || 0, deleted: true, saved_at: Date.now() }]);
+        const x = res && res[0];
+        if (!(x && x.ok)) { alert('消せませんでした。通信を確かめて、もう一度お試しください'); await _msrLoad(); return; }
+        if (inl.some(v => v && v.month === s.month)) updatePatient({ monthlyServiceRecords: inl.filter(v => v.month !== s.month) }, { manual: true, message: '✓ 削除しました' });
+        await _msrLoad();
+      } finally { setMsrBusy(false); }
+      return;
+    }
+    updatePatient({ monthlyServiceRecords: inl.filter(x => x.id !== s.id) }, { manual: true, message: '✓ 削除しました' });
   };
 
   return (
@@ -65300,7 +65421,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                       </div>
                       <div className="flex gap-1">
                         <button onClick={()=>setPdfPreviewMonthly(s)} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold">ダウンロード</button>
-                        <button onClick={(e)=>{ if (!tsuPfGate(() => { try { e.target.click(); } catch {} }, '月のスナップショットの削除')) return; if(window.confirm('この月のスナップショットを削除しますか?')) updatePatient({ monthlyServiceRecords: monthlyServiceRecords.filter(x => x.id !== s.id) }, { manual: true, message: '✓ 削除しました' }); }}
+                        <button onClick={(e)=>{ if (!tsuPfGate(() => { try { e.target.click(); } catch {} }, '月のスナップショットの削除')) return; if(window.confirm('この月のスナップショットを削除しますか?')) deleteMonthlySnapshot(s); }} disabled={msrBusy} data-testid={`msr-del-${s.month}`}
                           className="px-2 py-1 bg-red-100 hover:bg-red-200 text-red-600 rounded text-[11px] font-bold">削除</button>
                       </div>
                     </div>
