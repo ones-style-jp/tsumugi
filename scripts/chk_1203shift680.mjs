@@ -20,14 +20,24 @@ await page.evaluate(({ B }) => { const d = JSON.parse(localStorage.getItem('dayc
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); localStorage.setItem('tsumugiSidebarOpen', '0'); }, { B });
 await page.evaluate(() => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'schedule', pid: null, t: Date.now() })));
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1500); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
-await page.getByTestId('sch-view-list').click(); await page.waitForTimeout(600);
-const inSat = await page.locator(`[data-testid="sch-list-day-${Sat}"] [data-testid="sch-list-task-tsk_shift"]`).count();
-const inSun = await page.locator(`[data-testid="sch-list-day-${Tiso}"] [data-testid="sch-list-task-tsk_shift"]`).count();
-const lbl = await page.getByTestId('sch-list-shifted-tsk_shift').innerText().catch(() => '');
-ok(inSat === 1 && inSun === 0, `① 日曜(${Tiso})の回が前の土曜(${Sat})に出る`);
-ok(/もとは/.test(lbl), `① 「もとは」の印 (${lbl})`);
+if (await page.getByTestId('sch-view-list').count()) { // 試験版(一覧あり)
+  await page.getByTestId('sch-view-list').click(); await page.waitForTimeout(600);
+  const inSat = await page.locator(`[data-testid="sch-list-day-${Sat}"] [data-testid="sch-list-task-tsk_shift"]`).count();
+  const inSun = await page.locator(`[data-testid="sch-list-day-${Tiso}"] [data-testid="sch-list-task-tsk_shift"]`).count();
+  const lbl = await page.getByTestId('sch-list-shifted-tsk_shift').innerText().catch(() => '');
+  ok(inSat === 1 && inSun === 0, `① 日曜(${Tiso})の回が前の土曜(${Sat})に出る`);
+  ok(/もとは/.test(lbl), `① 「もとは」の印 (${lbl})`);
+} else { // 安定版(一覧なし): 月の表のマス目
+  const cell = (ds) => page.locator(`[data-ds="${ds}"]`).first();
+  if (!(await cell(Sat).count())) console.log('INFO 月の表に土曜のマスが無い(次の月)');
+  else { const tSat = await cell(Sat).innerText(), tSun = await cell(Tiso).innerText().catch(() => '');
+    ok(tSat.includes('検査 月の業務') && !tSun.includes('検査 月の業務'), `① 日曜(${Tiso})の回が前の土曜(${Sat})のマスに出る`);
+    await cell(Sat).locator('text=検査 月の業務').first().click(); await page.waitForTimeout(500);
+    const lbl = await page.getByTestId('sch-evd-shifted').innerText().catch(() => '');
+    ok(/もとは/.test(lbl), `① 確認の小窓に「もとは」 (${lbl})`); await page.keyboard.press('Escape'); await page.mouse.click(5, 5); await page.waitForTimeout(300); }
+}
 // ②
-await page.getByTestId('sch-view-month').click(); await page.waitForTimeout(300);
+if (await page.getByTestId('sch-view-month').count()) { await page.getByTestId('sch-view-month').click(); await page.waitForTimeout(300); }
 await page.getByTestId('sch-event-add').click(); await page.waitForTimeout(500);
 await page.getByTestId('sch-kind-task').click(); await page.waitForTimeout(400);
 const TITLE = `検査 680 ${Date.now() % 10000}`;
