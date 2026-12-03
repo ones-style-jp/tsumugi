@@ -36,7 +36,7 @@ const data = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('dayc
 const go = async (page, view) => { await page.evaluate((v) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: v, pid: null, t: Date.now() })), view); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(7000); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 500 }).catch(() => {}); };
 const errs = [];
 const A = await open('A', 'dashboard'); A.page.on('pageerror', e => errs.push(e.message.slice(0, 160)));
-const ver = await A.page.evaluate(async () => { try { return (await (await fetch('/version.json?t=' + Date.now())).json()).version; } catch { return null; } }); r.v_680 = /trial(68\d|69\d)/.test(String(ver));
+const ver = await A.page.evaluate(async () => { try { return (await (await fetch('/version.json?t=' + Date.now())).json()).version; } catch { return null; } }); r.v_680 = /trial(6[89]\d)|upd-2026-12(03[c-z]|0[4-9]|[1-3]\d)/.test(String(ver)); console.log('version', ver);
 const TITLE = `検査 680 タスク ${Date.now() % 100000}`;
 await go(A.page, 'schedule');
 await A.page.getByTestId('sch-event-add').click(); await A.page.waitForTimeout(500);
