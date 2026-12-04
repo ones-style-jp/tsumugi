@@ -26,7 +26,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -505,6 +505,7 @@ ${body}</body></html>`;
                 const isF = (() => { try { return new Date(tY, tM-1, r.dayNum) > new Date(); } catch { return false; } })();
                 const mt = isF && r.status==='出席';
                 const v = (x) => (isA||mt) ? '' : (x||'');
+                const _b = tsuBpTicketCells(r); // ★ 2026-12-04 trial689: 開始・終了の欄は 1 回目・再検は 2 回目から(測り直した方だけ)
                 const sl = isF ? (r.status==='出席'?'予定':r.status) : r.status;
                 const slColor = sl==='出席'?'#1d4ed8':sl==='予定'?'#94a3b8':sl==='欠席'?'#dc2626':sl==='振替'?'#059669':sl==='臨時'?'#0e7490':'#64748b';
                 const slWeight = (sl==='出席'||sl==='欠席'||sl==='振替'||sl==='臨時')?'bold':'normal';
@@ -539,14 +540,14 @@ ${body}</body></html>`;
                     <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:${slWeight};color:${slColor};padding:1px;">${sl}</td>
                     <td style="border:1px solid #94a3b8;text-align:center;padding:1px;">${kibunHtml}</td>
                     <td style="border:1px solid #94a3b8;text-align:center;font-size:12px;font-weight:bold;padding:1px;">${v(r.temp) ? `${r.temp}℃` : ''}</td>
-                    <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(r.bpUpSt) ? `${r.bpUpSt}/${r.bpDnSt}${v(r.plSt)?`<br/><span style='color:#475569;font-size:10px;'>(${r.plSt})</span>`:''}` : ''}</td>
-                    <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(r.bpUpEn) ? `${r.bpUpEn}/${r.bpDnEn}${v(r.plEn)?`<br/><span style='color:#475569;font-size:10px;'>(${r.plEn})</span>`:''}` : ''}</td>
+                    <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(_b.upSt) ? `${_b.upSt}/${_b.dnSt}${v(_b.plSt)?`<br/><span style='color:#475569;font-size:10px;'>(${_b.plSt})</span>`:''}` : ''}</td>
+                    <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(_b.upEn) ? `${_b.upEn}/${_b.dnEn}${v(_b.plEn)?`<br/><span style='color:#475569;font-size:10px;'>(${_b.plEn})</span>`:''}` : ''}</td>
                     ${exCells}
                     <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;">${v(r.massage)}</td>
                   </tr>
                   <tr style="height:30px;background:${rowBg};">
                     <td style="border:1px solid #94a3b8;background:#f1f5f9;text-align:center;font-size:10px;font-weight:bold;color:#64748b;padding:1px;">特記</td>
-                    <td colspan="${5 + exerciseItems.length + 1}" style="border:1px solid #94a3b8;text-align:left;font-size:10px;color:#1e293b;padding:1px 4px;background:${rowBg};">${(v(r.tokki)||'').replace(/</g,'&lt;').replace(/\n/g,'<br/>')}</td>
+                    <td colspan="${5 + exerciseItems.length + 1}" style="border:1px solid #94a3b8;text-align:left;font-size:10px;color:#1e293b;padding:1px 4px;background:${rowBg};">${((isA||mt) ? (v(r.tokki)||'') : [v(r.tokki)||'', ..._b.lines].filter(Boolean).join('\n')).replace(/</g,'&lt;').replace(/\n/g,'<br/>')}</td>
                   </tr>`;
               }).join('');
               // 空行 (常に8行になるよう埋める)
@@ -37470,6 +37471,7 @@ function buildAllPeriodTicketHtml(appData, patient) {
         const isA = r.status==='欠席' || r.status==='休業' || r.status==='休止';
         const isF = (() => { try { return new Date(tY, tM-1, r.dayNum) > new Date(); } catch { return false; } })();
         const mt = isF && r.status==='出席';
+        const _b = tsuBpTicketCells(r); // ★ 2026-12-04 trial689: 開始・終了の欄は 1 回目・再検は 2 回目から(測り直した方だけ)
         const v = (x) => (isA||mt) ? '' : (x||'');
         const sl = isF ? (r.status==='出席'?'予定':r.status) : r.status;
         const slColor = sl==='出席'?'#1d4ed8':sl==='予定'?'#94a3b8':sl==='欠席'?'#dc2626':sl==='振替'?'#059669':sl==='臨時'?'#0e7490':'#64748b';
@@ -37494,12 +37496,12 @@ function buildAllPeriodTicketHtml(appData, patient) {
             <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:${slWeight};color:${slColor};padding:1px;">${sl}</td>
             ${_kOnP ? `<td style="border:1px solid #94a3b8;text-align:center;padding:1px;">${kibunHtml}</td>` : ''}
             <td style="border:1px solid #94a3b8;text-align:center;font-size:12px;font-weight:bold;padding:1px;">${v(r.temp) ? `${r.temp}℃` : ''}</td>
-            <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(r.bpUpSt) ? `${r.bpUpSt}/${r.bpDnSt}${v(r.plSt)?`<br/><span style='color:#475569;font-size:10px;'>(${r.plSt})</span>`:''}` : ''}</td>
-            ${_showEnP ? `            <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(r.bpUpEn) ? `${r.bpUpEn}/${r.bpDnEn}${v(r.plEn)?`<br/><span style='color:#475569;font-size:10px;'>(${r.plEn})</span>`:''}` : ''}</td>` : ''}
+            <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(_b.upSt) ? `${_b.upSt}/${_b.dnSt}${v(_b.plSt)?`<br/><span style='color:#475569;font-size:10px;'>(${_b.plSt})</span>`:''}` : ''}</td>
+            ${_showEnP ? `            <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;line-height:1.15;">${v(_b.upEn) ? `${_b.upEn}/${_b.dnEn}${v(_b.plEn)?`<br/><span style='color:#475569;font-size:10px;'>(${_b.plEn})</span>`:''}` : ''}</td>` : ''}
             ${exCells}
             <td style="border:1px solid #94a3b8;text-align:center;font-size:11px;font-weight:bold;padding:1px;">${v(r.massage)}</td>
           </tr>
-          <tr style="height:30px;background:${rowBg};"><td style="border:1px solid #94a3b8;background:#f1f5f9;text-align:center;font-size:10px;font-weight:bold;color:#64748b;padding:1px;">特記</td><td colspan="${(_kOnP ? 5 : 4) - (_showEnP ? 0 : 1) + exerciseItems.length + 1}" style="border:1px solid #94a3b8;text-align:left;font-size:10px;color:#1e293b;padding:1px 4px;background:${rowBg};">${((isA||mt) ? '' : [v(r.tokki)||'', ...bpReLines(r)].filter(Boolean).join('\n')).replace(/</g,'&lt;').replace(/\n/g,'<br/>')}</td></tr>`;
+          <tr style="height:30px;background:${rowBg};"><td style="border:1px solid #94a3b8;background:#f1f5f9;text-align:center;font-size:10px;font-weight:bold;color:#64748b;padding:1px;">特記</td><td colspan="${(_kOnP ? 5 : 4) - (_showEnP ? 0 : 1) + exerciseItems.length + 1}" style="border:1px solid #94a3b8;text-align:left;font-size:10px;color:#1e293b;padding:1px 4px;background:${rowBg};">${((isA||mt) ? '' : [v(r.tokki)||'', ..._b.lines].filter(Boolean).join('\n')).replace(/</g,'&lt;').replace(/\n/g,'<br/>')}</td></tr>`;
       }).join('');
       const emptyRows = Math.max(0, PER_PAGE - rows.length);
       const emptyRowsHtml = Array.from({length: emptyRows}).map(() => `<tr style="height:38px;"><td rowspan="2" style="border:1px solid #475569;background:#f8fafc;height:74px;"></td>${Array.from({length: 5 + exerciseItems.length + 1}).map(() => '<td style="border:1px solid #94a3b8;"></td>').join('')}</tr><tr style="height:30px;"><td style="border:1px solid #94a3b8;background:#f1f5f9;text-align:center;font-size:10px;color:#cbd5e1;padding:1px;">特記</td><td colspan="${(_kOnP ? 5 : 4) - (_showEnP ? 0 : 1) + exerciseItems.length + 1}" style="border:1px solid #94a3b8;"></td></tr>`).join('');
@@ -37838,8 +37840,8 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                     const sl=isF?(r.status==='出席'?'予定':r.status):r.status;
                     const sc=sl==='出席'?'text-blue-700 font-bold':sl==='予定'?'text-slate-400':sl==='欠席'?'text-red-600 font-bold':sl==='振替'?'text-violet-700 font-bold':sl==='臨時'?'text-cyan-700 font-bold':'text-slate-500';
                     const rc=isA?'bg-slate-50 text-slate-400':'';
-                    const _reL = (isA||mt) ? [] : bpReLines(r);
-                    const _bpT = (ph) => (isA||mt) ? '' : String(r[`bpT${ph}_AM`] || r[`bpT${ph}_PM`] || '');
+                    const _b = tsuBpTicketCells(r); // ★ 2026-12-04 trial689(本部): 開始・終了の欄は 1 回目・再検の欄は 2 回目から(脈だけ/血圧だけは測り直した方だけ)
+                    const _reL = (isA||mt) ? [] : _b.lines;
                     const _exCell = (it) => {
                       if (it.id === '__massage') return (<td key="__massage" className="border border-slate-400 px-0.5 text-center font-bold"><div className="cell-wrap" style={{justifyContent:'center',whiteSpace:'nowrap',fontSize:(v(r.massage)||'').length>4?9:(v(r.massage)||'').length>3?10:12}}>{v(r.massage)}</div></td>);
                       const raw = r.exercises?.[it.id];
@@ -37867,7 +37869,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                               <div className="font-normal leading-tight" style={{fontSize:11,color:'#475569'}}>（{r.dayOfWeek}）</div>
                             </div>
                           </td>
-                          {_th('状態', SP1.st, 'h1')}{_kOnR && _th('体調', SP1.ki, 'h2')}{_th('体温', SP1.tp, 'h3')}{_th('開始 血圧（脈）', SP1.st1, 'h4')}{_showEnT && _th(`${secondBpLabel(appData)} 血圧（脈）`, SP1.en, 'h5')}{_th('再検（○回目 時刻 血圧 脈）', SP1.re, 'h6')}{_th('記録者', SP1.rec, 'h7')}{_th('個別（実施担当）', SP1.kin, 'h8')}
+                          {_th('状態', SP1.st, 'h1')}{_kOnR && _th('体調', SP1.ki, 'h2')}{_th('体温', SP1.tp, 'h3')}{_th('開始 血圧（脈）', SP1.st1, 'h4')}{_showEnT && _th(`${secondBpLabel(appData)} 血圧（脈）`, SP1.en, 'h5')}{_th('再検（②=2回目 時刻 血圧 脈）', SP1.re, 'h6')}{_th('記録者', SP1.rec, 'h7')}{_th('個別（実施担当）', SP1.kin, 'h8')}
                         </tr>
                         <tr className={`data-row ${rc}`}>
                           <td colSpan={SP1.st} className={`border border-slate-400 px-0.5 text-center text-[10px] ${sc}`}><div className="cell-wrap" style={{justifyContent:'center'}}>{sl}</div></td>
@@ -37886,14 +37888,14 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                           <td colSpan={SP1.tp} className="border border-slate-400 px-0.5 text-center font-bold text-[12px]"><div className="cell-wrap" style={{justifyContent:'center'}}>{v(r.temp)?`${r.temp}℃`:''}</div></td>
                           {/* ★ 2026-10-02: 1回目の計測時刻(bpTSt/bpTEn: 血圧を最初に入れた時刻)を小さく添える */}
                           <td colSpan={SP1.st1} className="border border-slate-400 px-0 text-center font-bold text-[10px]" style={{lineHeight:1.05}}>
-                            <div className="cell-wrap" style={{justifyContent:'center',gap:0,rowGap:0,flexWrap:'wrap',alignContent:'center'}}>{v(r.bpUpSt) ? <><span style={{whiteSpace:'nowrap'}}>{r.bpUpSt}/{r.bpDnSt}{v(r.plSt)?<span className="text-slate-700" style={{fontSize:9}}>({r.plSt})</span>:''}</span>{_bpT('St') && <span style={{fontSize:7,fontWeight:'normal',color:'#64748b',width:'100%',lineHeight:1}}>{_bpT('St')}</span>}</> : ''}</div>
+                            <div className="cell-wrap" style={{justifyContent:'center',gap:0,rowGap:0,flexWrap:'wrap',alignContent:'center'}}>{v(_b.upSt) ? <><span style={{whiteSpace:'nowrap'}}>{_b.upSt}/{_b.dnSt}{v(_b.plSt)?<span className="text-slate-700" style={{fontSize:9}}>({_b.plSt})</span>:''}</span>{v(_b.tSt) && <span style={{fontSize:7,fontWeight:'normal',color:'#64748b',width:'100%',lineHeight:1}}>{_b.tSt}</span>}</> : ''}</div>
                           </td>
                           {_showEnT && (
                           <td colSpan={SP1.en} className="border border-slate-400 px-0 text-center font-bold text-[10px]" style={{lineHeight:1.05}}>
-                            <div className="cell-wrap" style={{justifyContent:'center',gap:0,rowGap:0,flexWrap:'wrap',alignContent:'center'}}>{v(r.bpUpEn) ? <><span style={{whiteSpace:'nowrap'}}>{r.bpUpEn}/{r.bpDnEn}{v(r.plEn)?<span className="text-slate-700" style={{fontSize:9}}>({r.plEn})</span>:''}</span>{_bpT('En') && <span style={{fontSize:7,fontWeight:'normal',color:'#64748b',width:'100%',lineHeight:1}}>{_bpT('En')}</span>}</> : ''}</div>
+                            <div className="cell-wrap" style={{justifyContent:'center',gap:0,rowGap:0,flexWrap:'wrap',alignContent:'center'}}>{v(_b.upEn) ? <><span style={{whiteSpace:'nowrap'}}>{_b.upEn}/{_b.dnEn}{v(_b.plEn)?<span className="text-slate-700" style={{fontSize:9}}>({_b.plEn})</span>:''}</span>{v(_b.tEn) && <span style={{fontSize:7,fontWeight:'normal',color:'#64748b',width:'100%',lineHeight:1}}>{_b.tEn}</span>}</> : ''}</div>
                           </td>
                           )}
-                          <td colSpan={SP1.re} className="border border-slate-400 px-1 text-left text-slate-700"><div className="cell-wrap" style={{justifyContent:'flex-start',textAlign:'left',flexWrap:'wrap',gap:'0 6px',fontSize:_reL.length>2?7:_reL.length>1?8:9,lineHeight:1.1}}>{_reL.map((t, i) => <span key={i} style={{whiteSpace:'nowrap'}}>{t}</span>)}</div></td>
+                          <td colSpan={SP1.re} className="border border-slate-400 px-1 text-left text-slate-700"><div className="cell-wrap" style={{justifyContent:'flex-start',textAlign:'left',flexWrap:'wrap',gap:'0 6px',fontSize:_reL.length>4?7:_reL.length>2?8:9,lineHeight:1.1}}>{_reL.map((t, i) => <span key={i} style={{whiteSpace:'nowrap'}}>{t}</span>)}</div></td>
                           <td colSpan={SP1.rec} className="border border-slate-400 px-0.5 text-center"><div className="cell-wrap" style={{justifyContent:'center'}}>{r.recorder ? <AutoFitText text={r.recorder} max={10} min={6} bold color="#475569"/> : ''}</div></td>
                           <td colSpan={SP1.kin} className="border border-slate-400 px-0.5 text-center"><div className="cell-wrap" style={{justifyContent:'center'}}>{(r.kinouStaff && !isA && !mt) ? <AutoFitText text={r.kinouStaff} max={10} min={6} bold color="#047857"/> : ''}</div></td>
                         </tr>
@@ -37920,7 +37922,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                       {(pr.length + i) > 0 && <tr className="day-gap"><td colSpan={N + 1}></td></tr>}
                       <tr className="hd-row">
                         <td rowSpan={3 + bands.length * 2} className="border border-slate-400 px-1" style={{background:'#f8fafc'}}></td>
-                        {[['状態',SP1.st],..._kOnR?[['体調',SP1.ki]]:[],['体温',SP1.tp],['開始 血圧（脈）',SP1.st1],...(_showEnT?[[`${secondBpLabel(appData)} 血圧（脈）`,SP1.en]]:[]),['再検（○回目 時刻 血圧 脈）',SP1.re],['記録者',SP1.rec],['個別（実施担当）',SP1.kin]].map(([lb, sp2], k) => <th key={k} colSpan={sp2} className="border border-slate-400 overflow-hidden" style={{background:'#e2e8f0',color:'#1e293b'}}><AutoFitText text={lb} max={9} min={5} bold/></th>)}
+                        {[['状態',SP1.st],..._kOnR?[['体調',SP1.ki]]:[],['体温',SP1.tp],['開始 血圧（脈）',SP1.st1],...(_showEnT?[[`${secondBpLabel(appData)} 血圧（脈）`,SP1.en]]:[]),['再検（②=2回目 時刻 血圧 脈）',SP1.re],['記録者',SP1.rec],['個別（実施担当）',SP1.kin]].map(([lb, sp2], k) => <th key={k} colSpan={sp2} className="border border-slate-400 overflow-hidden" style={{background:'#e2e8f0',color:'#1e293b'}}><AutoFitText text={lb} max={9} min={5} bold/></th>)}
                       </tr>
                       <tr className="data-row">
                         <td colSpan={SP1.st} className="border border-slate-400"></td>
