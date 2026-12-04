@@ -26,3 +26,33 @@ export const tsuBpCarryClear = (rec, field) => {
   return { ...rec, bpRe: rec.bpRe.map(e => (e === last ? (({ carry, ...x }) => { void carry; return x; })(e) : e)) };
 };
 export const tsuBpCarryLabel = (e) => (e && e.carry === 'bp' ? '脈だけ再検' : e && e.carry === 'pl' ? '血圧だけ再検' : '');
+// ★ 2026-12-04 trial690(本部「提供票は、開始時の血圧に 1 回目を書き、2 回目からは右の再検の欄に。脈だけなら『2回目 脈』、血圧だけなら『2回目 血圧』」):
+//   提供票(サービス提供記録)の表示用。開始・終了の欄 = 1 回目の値、lines = 2 回目以降(測り直した方だけ)。再測定の無い記録は今までどおり今の値。
+//   どちらを測り直したかは、その前の回の印(carry: 'bp'=血圧は前の回のまま=脈だけ / 'pl'=脈は前の回のまま=血圧だけ)、印が無ければ前の回と比べる
+export const tsuBpTicketCells = (rec) => {
+  const r = rec || {};
+  const s = (x) => (x == null ? '' : String(x));
+  const out = { upSt: s(r.bpUpSt), dnSt: s(r.bpDnSt), plSt: s(r.plSt), tSt: s(r.bpTSt_AM || r.bpTSt_PM), upEn: s(r.bpUpEn), dnEn: s(r.bpDnEn), plEn: s(r.plEn), tEn: s(r.bpTEn_AM || r.bpTEn_PM), lines: [] };
+  const log = Array.isArray(r.bpRe) ? r.bpRe.filter(Boolean) : [];
+  ['St', 'En'].forEach(ph => {
+    const es = log.filter(e => e.phase === ph); if (!es.length) return;
+    const ams = [...new Set(es.map(e => e.ampm || 'AM'))];
+    let am = ams[0];
+    if (ams.length > 1) { const hit = ams.find(a => s(r[`bpUp${ph}_${a}`]) === s(r[`bpUp${ph}`])); if (hit) am = hit; }
+    const L = es.filter(e => (e.ampm || 'AM') === am).sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
+    const g = (f) => { const x = r[`${f}_${am}`]; return x !== undefined ? s(x) : s(r[f]); };
+    const meas = L.map(e => ({ up: s(e.up), dn: s(e.dn), pl: s(e.pl), time: s(e.time), carry: s(e.carry) }));
+    const cur = { up: g(`bpUp${ph}`), dn: g(`bpDn${ph}`), pl: g(`pl${ph}`), time: s(r[`bpT${ph}_${am}`]) };
+    if (cur.up || cur.dn || cur.pl) meas.push(cur);
+    const f = meas[0]; out[`up${ph}`] = f.up; out[`dn${ph}`] = f.dn; out[`pl${ph}`] = f.pl; out[`t${ph}`] = f.time;
+    const lab = ph === 'En' ? '終了' : '開始';
+    for (let k = 1; k < meas.length; k++) {
+      const m = meas[k], p = meas[k - 1];
+      let kind = p.carry === 'bp' ? 'pl' : p.carry === 'pl' ? 'bp' : '';
+      if (!kind) { const bpSame = m.up === p.up && m.dn === p.dn, plSame = m.pl === p.pl; kind = (bpSame && !plSame) ? 'pl' : (plSame && !bpSame) ? 'bp' : 'both'; }
+      const body = kind === 'pl' ? `脈${m.pl || '－'}` : kind === 'bp' ? `血圧${m.up || '－'}/${m.dn || '－'}` : `${m.up || '－'}/${m.dn || '－'} 脈${m.pl || '－'}`;
+      out.lines.push(`${lab} ${k + 1}回目${m.time ? ` ${m.time}` : ''} ${body}`);
+    }
+  });
+  return out;
+};

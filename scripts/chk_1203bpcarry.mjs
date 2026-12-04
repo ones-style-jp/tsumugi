@@ -2,7 +2,7 @@
 //   見本の 1 人を毎日午後の利用に。前の日と今日の記録を「1 回目を控えて欄を空にしたあと、脈だけ入れた」形にする
 //   ① 起動すると 前の日の記録の血圧に 1 回目の値が入り、控えに「脈だけ再検」の印・まとめの値もそろう
 //   ② 今日の提供記録入力(午後)の開始の血圧に 1 回目の値が出て、「脈だけ再検」と出る
-//   ③ 提供票に 前の日の 108/68 と「脈だけ再検」が出る
+//   ③ 提供票: 開始の欄は 1 回目(108/68 脈91)・再検の欄に「開始 2回目 脈82」(2026-12-04 trial689・本部「2回目は再検の欄に、脈だけなら2回目 脈」)
 //   実行: node chk/chk_1203bpcarry.mjs [port]
 import { chromium } from 'playwright';
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4173';
@@ -44,6 +44,6 @@ ok(/120\s*\/\s*70/.test(cell2) && lbl2 === '脈だけ再検', `④ 再検のあ�
 await page.evaluate((pid) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'ticket', pid, t: Date.now() })), P.id);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
 const body = await page.locator('body').innerText();
-ok(/108\/68/.test(body), '③ 提供票に 前の日の血圧 108/68');
-ok(/脈だけ再検/.test(body), '③ 提供票に「脈だけ再検」');
+ok(/108\/68\s*\(91\)/.test(body), '③ 提供票の開始の欄は 1 回目 108/68(91)');
+ok(/開始 2回目[^\n]*脈82/.test(body) && !/2回目[^\n]*108\/68/.test(body), '③ 提供票の再検の欄に「開始 2回目 … 脈82」(血圧は書かない)');
 await b.close(); console.log(fails ? `FAIL ${fails}` : 'ALL PASS'); process.exit(fails ? 1 : 0);
