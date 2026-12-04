@@ -48,6 +48,7 @@ export function syncLog(ev, detail) {
     const hh = String(d.getHours()).padStart(2,'0'), mm = String(d.getMinutes()).padStart(2,'0'), ss = String(d.getSeconds()).padStart(2,'0');
     arr.push({ t: `${hh}:${mm}:${ss}`, n: (arr.length ? (Number(arr[arr.length-1].n)||0) + 1 : 1), ev, d: detail || null });
     _perfNote(ev, detail || {}); // ★ trial656
+    _impNote(ev, detail); // ★ 2026-12-04 失敗の記録は別に残す
     try {
       localStorage.setItem(_SYNCLOG_KEY, JSON.stringify(arr.slice(-120)));
     } catch {
@@ -58,6 +59,23 @@ export function syncLog(ev, detail) {
   } catch {}
 }
 export function getSyncLog() { try { return JSON.parse(localStorage.getItem(_SYNCLOG_KEY) || '[]'); } catch { return []; } }
+// ★ 2026-12-04(扇橋店 12/3 午前の iPad の調べ): ふつうの記録は末尾 20 件しか送らず、失敗の記録が「alive」などで数分で流れて、
+//   あとから原因が分からなかった。失敗・容量・止まりの記録だけを日付つきで別に 40 件残し、診断(diag)に imp として載せる(名前や中身は入らない)
+const _SYNCIMP_KEY = 'tsumugiSyncImp_v1';
+const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale/;
+let _impMem = null;
+function _impNote(ev, detail) {
+  try {
+    if (!_IMP_RE.test(String(ev))) return;
+    if (!_impMem) { try { _impMem = JSON.parse(localStorage.getItem(_SYNCIMP_KEY) || '[]'); } catch { _impMem = []; } if (!Array.isArray(_impMem)) _impMem = []; }
+    const x = new Date(); const p2 = (v) => String(v).padStart(2, '0');
+    let d = ''; try { d = detail ? JSON.stringify(detail).slice(0, 120) : ''; } catch { d = ''; }
+    _impMem.push({ t: `${x.getMonth() + 1}/${x.getDate()} ${p2(x.getHours())}:${p2(x.getMinutes())}:${p2(x.getSeconds())}`, ev, ...(d ? { d } : {}) });
+    _impMem = _impMem.slice(-40);
+    try { localStorage.setItem(_SYNCIMP_KEY, JSON.stringify(_impMem)); } catch {}
+  } catch {}
+}
+export function getSyncImpLog() { if (_impMem) return _impMem.slice(); try { const a = JSON.parse(localStorage.getItem(_SYNCIMP_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
 // ★ 2026-11-27 trial656(扇橋 iPad「保存・更新が重い」の調べ): かかった時間のまとめ(その日と、その前に使った日)。
 //   ふつうの記録は末尾 20 件しか送らず「alive」で流れてしまうので、保存・取り込み・更新・起動の時間だけを回数/合計/最大/直近で別に残す。数字だけ(名前や中身は入らない)
 const _PERF_KEY = 'tsumugiPerfSum';
@@ -233,7 +251,8 @@ export async function supabaseUploadSyncDiag(storeId, name, ver, use) { // ★ 2
       // ★ 2026-11-08 trial530: 設定で名前を変えた端末は、名前の割当表(__names)も今の名前にする(前の「店舗名N」の番号が空く。空いた番号は次の端末が使う)
       if (d.__names && typeof d.__names === 'object' && d.__names[id] && d.__names[id] !== nm) d.__names = { ...d.__names, [id]: nm };
       const perf = getPerfSum(); // ★ trial656: かかった時間のまとめ(数字だけ)
-      d[id] = { at: now, logs, sb, name: nm, ver: vr, ...((use && typeof use === 'object' && Object.keys(use).length) ? { use } : {}), ...(perf ? { perf } : {}) };
+      const imp = getSyncImpLog().slice(-40); // ★ 2026-12-04
+      d[id] = { at: now, logs, sb, name: nm, ver: vr, ...(imp.length ? { imp } : {}), ...((use && typeof use === 'object' && Object.keys(use).length) ? { use } : {}), ...(perf ? { perf } : {}) };
       return d;
     }, { maxRetries: 1 });
     if (r && r.ok) { _diagLastSig = _sig; _diagLastAt = Date.now(); }
