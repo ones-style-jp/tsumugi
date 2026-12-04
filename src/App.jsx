@@ -27827,8 +27827,9 @@ export default function App() {
               return (
                 <div
                   className="hidden lg:flex items-center gap-1.5 shrink-0 mr-3 text-[11px] text-slate-400 whitespace-nowrap cursor-pointer hover:text-slate-600"
-                  title={isSelf ? 'この端末で最後に更新しました（最新です）' : `最新の更新は「${ls.device || '名称未設定の端末'}」（この端末にも反映済み）。端末名は 設定→システム で変えられます。`}
-                  onClick={() => navigateTo && navigateTo('settings', null, 'device')}>
+                  data-testid="hdr-last-sync"
+                  title={(isSelf ? 'この端末で最後に更新しました（最新です）' : `最新の更新は「${ls.device || '名称未設定の端末'}」（この端末にも反映済み）`) + '。押すと変更ログが開きます。端末名は 設定→システム で変えられます。'}
+                  onClick={() => setAuditLogOpen(true)}>{/* ★ 2026-12-04 trial687(本部「最終更新を押したら変更ログが開くように」): 前は端末名の設定へ移っていた */}
                   <span className={`inline-block w-1.5 h-1.5 rounded-full ${isSelf ? 'bg-emerald-400' : 'bg-blue-400'}`}></span>
                   <span>最終更新: {ls.device || '名称未設定の端末'} · {atStr}</span>
                 </div>
@@ -62633,7 +62634,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     if (cur.status === 'faxed' || cur.status === 'both') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
     // ★ 2026-10-04(ユーザー指摘「ダウンロードしても連絡済になる」): ダウンロード(PDF)は連絡済にしない。印刷は 'printed' = 「連絡済」
     // ★ 2026-11-10 trial545(ユーザー「連絡済にするボタンがあるので、ダウンロード済は不要」): ダウンロードでは状態を変えない(「DL済」は廃止・古い 'pdf' は編集済として扱う)
-    if (method === 'pdf') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
+    // ★ 2026-12-04 trial688(本部「休み連絡でダウンロードしたら連絡済に自動でなるように」): ダウンロード(PDF)も印刷と同じく「連絡済」にする(10/4・11/10 の決まりを改める)
     updateFax(key, { status: 'printed', ..._fix }, { autoSave: true });
   };
   React.useEffect(() => {
