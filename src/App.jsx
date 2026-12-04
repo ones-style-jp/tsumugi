@@ -81,7 +81,7 @@ import {
   queueRecordDiff,
   diffRecordRows,
   upsertTicketRows,
-  restorePendingTicketRows,
+  restorePendingTicketRows, restorePendingTicketRowsIdb, pendingTicketRowCount, pendingTicketRowsSince, // ★ 2026-12-04 送れなかった行の控え(IndexedDB にも)・未送信の表示
   deleteTicketRecords,
   TABLE_ENABLED,
   fetchTicketRecords,
@@ -23599,6 +23599,14 @@ export default function App() {
   //   ※ 読み取り専用(既存の値を見るだけ)。 同期の書き込み/マージには一切触れない。
   const _lastTblPollOkRef = React.useRef(0);     // ★ 2026-10-02: 提供記録テーブルの受信(6秒ごと)が最後に成功した時刻(受信停止の検知用)
   const [syncStale, setSyncStale] = useState(false);
+  // ★ 2026-12-04(扇橋店 12/3 午前に iPad で入れた体温・気分がクラウドに届かないまま消えた): 送れていない提供記録がある間は、上にオレンジの印を出す。
+  //   押すとすぐ送り直す(再読み込みはしない)。30 秒以上送れていないときだけ出す(ふつうの保存の一瞬では出さない)
+  const [pendRows, setPendRows] = useState({ n: 0, since: 0 });
+  useEffect(() => {
+    const tick = () => { try { const n = pendingTicketRowCount(), since = pendingTicketRowsSince(); setPendRows(prev => (prev.n === n && prev.since === since) ? prev : { n, since }); } catch {} };
+    tick(); const t = setInterval(tick, 5000); return () => clearInterval(t);
+  }, []);
+  const _pendSendNow = () => { try { const sid = staffSession && staffSession.storeId; if (sid) { syncLog('pend-send-tap', { n: pendingTicketRowCount() }); upsertTicketRows(sid, []); } } catch {} };
   const [auditLogOpen, setAuditLogOpen] = useState(false); // ★ 変更ログ(監査)ビューア
   const [auditLogCat, setAuditLogCat] = useState('全て');  // 変更ログのカテゴリ絞り込み
   useEffect(() => {
@@ -23667,6 +23675,8 @@ export default function App() {
       const _restored = restorePendingTicketRows();
       if (_restored > 0) { syncLog('pending-rows-restored', { n: _restored }); upsertTicketRows(storeId, []); }
     } catch {}
+    // ★ 2026-12-04: 端末の保存場所が満杯で localStorage に書けなかった分は IndexedDB から戻して送る
+    restorePendingTicketRowsIdb().then(n => { if (n > 0 && !stopped) { syncLog('pending-rows-restored-idb', { n }); upsertTicketRows(storeId, []); } }).catch(() => {});
 
     // ★ 項目単位・時刻つきマージ: 受信した行(incoming=テーブル)と手元(base)を項目ごとに比較する。
     //   ・_fieldTs(項目の更新時刻)が新しい方を採用 → 「意図的に空にした(明示クリア)」も他端末へ伝わる。
@@ -27753,8 +27763,14 @@ export default function App() {
               <div data-testid="boot-cache-banner" className="flex items-center gap-1 shrink-0 mr-2 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-full px-2.5 py-1 whitespace-nowrap"><BusySpin/><span>最新の内容を確かめています…</span></div>
             ) : null}{/* ★ 2026-11-22 trial610: 起動直後は端末の控えを見せている(見るだけ)。クラウドの取り込みが終わると消える */}
             {/* ★ 控えめバナー: 自動同期が止まっている(最新未反映の可能性)ときだけ表示。 タップで再読み込み。 */}
+            {pendRows.n > 0 && pendRows.since && (Date.now() - pendRows.since > 30000) ? (
+              <div data-testid="pend-rows-banner" onClick={_pendSendNow} title="この端末で入れた提供記録が、まだクラウドに届いていません。電波を確かめてください。アプリを閉じたり再読み込みしたりしないでください。押すと送り直します。"
+                className="flex items-center gap-1 shrink-0 mr-2 text-[11px] font-bold text-white bg-orange-500 border border-orange-600 rounded-full px-2.5 py-1 cursor-pointer hover:bg-orange-600 whitespace-nowrap active:scale-95">
+                <span>未送信 {pendRows.n}件</span><span className="hidden sm:inline">· {Math.max(1, Math.round((Date.now() - pendRows.since) / 60000))}分 · 押すと送り直す</span>
+              </div>
+            ) : null}
             {syncStale && (
-              <div onClick={()=>window.location.reload()} title="自動同期が止まっています。入力の前に再読み込みしてください。"
+              <div onClick={()=>{ if (pendingTicketRowCount() > 0) { _pendSendNow(); return; } window.location.reload(); }} title="自動同期が止まっています。入力の前に再読み込みしてください。"
                 className="flex items-center gap-1 shrink-0 mr-2 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-300 rounded-full px-2.5 py-1 cursor-pointer hover:bg-amber-100 whitespace-nowrap active:scale-95">
                 <span>⚠ 未同期</span><span className="hidden sm:inline">· タップで再読み込み</span>
               </div>
