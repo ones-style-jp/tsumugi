@@ -65,7 +65,7 @@ if (late) console.log('SKIP ④⑤ (23:58 以降)'); else {
   await setTimes('0:01～3:00', '0:01～3:00'); await openDay(today);
   const m2 = await memoText(); ok(/お休みされます。/.test(m2), `⑤ ダウンロードしたあとは、開始を過ぎても同じ文 (${m2.replace(/\n/g, '／').slice(0, 60)})`);
   const st = await page.evaluate(({ pid, today }) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const f = (d.faxDataStore || {})[`${today}_${pid}`] || {}; return { fixed: typeof f.memoFixed === 'string', memo: f.memo, status: f.status || 'none' }; }, { pid: seed.pid, today });
-  ok(st.fixed && st.memo === undefined && st.status === 'none', `⑤ 控えは memoFixed だけ(手で直した文・状態は変えない) ${JSON.stringify(st)}`);
+  ok(st.fixed && st.memo === undefined && st.status === 'printed', `⑤ 文を memoFixed に控え、ダウンロードで「連絡済」になる(2026-12-04 trial688) ${JSON.stringify(st)}`);
   // 控えが無い別の日(きのう・午後の方の欠席は過ぎている)は「ました」
   await page.evaluate(({ pid, today }) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); delete d.faxDataStore[`${today}_${pid}`]; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); }, { pid: seed.pid, today });
   await openDay(today);

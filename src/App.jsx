@@ -62593,7 +62593,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     if (cur.status === 'faxed' || cur.status === 'both') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
     // ★ 2026-10-04(ユーザー指摘「ダウンロードしても連絡済になる」): ダウンロード(PDF)は連絡済にしない。印刷は 'printed' = 「連絡済」
     // ★ 2026-11-10 trial545(ユーザー「連絡済にするボタンがあるので、ダウンロード済は不要」): ダウンロードでは状態を変えない(「DL済」は廃止・古い 'pdf' は編集済として扱う)
-    if (method === 'pdf') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
+    // ★ 2026-12-04 trial688(本部「休み連絡でダウンロードしたら連絡済に自動でなるように」): ダウンロード(PDF)も印刷と同じく「連絡済」にする(10/4・11/10 の決まりを改める)
     updateFax(key, { status: 'printed', ..._fix }, { autoSave: true });
   };
   React.useEffect(() => {
