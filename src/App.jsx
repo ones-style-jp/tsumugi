@@ -27787,8 +27787,9 @@ export default function App() {
               return (
                 <div
                   className="hidden lg:flex items-center gap-1.5 shrink-0 mr-3 text-[11px] text-slate-400 whitespace-nowrap cursor-pointer hover:text-slate-600"
-                  title={isSelf ? 'この端末で最後に更新しました（最新です）' : `最新の更新は「${ls.device || '名称未設定の端末'}」（この端末にも反映済み）。端末名は 設定→システム で変えられます。`}
-                  onClick={() => navigateTo && navigateTo('settings', null, 'device')}>
+                  data-testid="hdr-last-sync"
+                  title={(isSelf ? 'この端末で最後に更新しました（最新です）' : `最新の更新は「${ls.device || '名称未設定の端末'}」（この端末にも反映済み）`) + '。押すと変更ログが開きます。端末名は 設定→システム で変えられます。'}
+                  onClick={() => setAuditLogOpen(true)}>{/* ★ 2026-12-04 trial687(本部「最終更新を押したら変更ログが開くように」): 前は端末名の設定へ移っていた */}
                   <span className={`inline-block w-1.5 h-1.5 rounded-full ${isSelf ? 'bg-emerald-400' : 'bg-blue-400'}`}></span>
                   <span>最終更新: {ls.device || '名称未設定の端末'} · {atStr}</span>
                 </div>
