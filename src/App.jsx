@@ -26493,6 +26493,45 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSupabaseEnabled, staffSession?.storeId, appData._sbStoreId, appData._bootCache]);
 
+  // ★ 2026-12-04 trial686(本部「見えない写しは不要・営業時間外に外す」): 店舗データの中に残っている月ごとの提供記録の写し
+  //   (personalFile.monthlyServiceRecords・6/29 から画面に出していない)を外す。起動ごとに 1 回・店舗のデータを読み終えてから。
+  //   提供記録そのもの(ticket_records)と「提供記録を年月で開く」には触れない。外した保存で pf:monthlyServiceRecords の項目時刻が刻まれ、
+  //   古い端末の保存では戻らない(写しを作り直す古い版は minVersion で止める)。ログ msr-drop {patients, items, kb}
+  const msrDropRef = React.useRef('');
+  useEffect(() => {
+    if (TSU_MSR_AUTO) return;
+    const _demo = String(import.meta.env.VITE_E2E_DEMO || '') === '1';
+    const sid = (staffSession && staffSession.storeId) || (_demo ? 'demo' : ''); if (!sid) return;
+    if (isSupabaseEnabled && !_demo && (dataLoadedForStoreRef.current !== sid || appData._sbStoreId !== sid || appData._bootCache)) return;
+    if (msrDropRef.current === sid) return;
+    const _has = (ps) => (ps || []).some(p => p && p.personalFile && Array.isArray(p.personalFile.monthlyServiceRecords) && p.personalFile.monthlyServiceRecords.length);
+    if (!_has(appData.patients)) { msrDropRef.current = sid; return; }
+    msrDropRef.current = sid;
+    const _alive = () => { const a = appDataRef.current; return !!a && (_demo || (a._sbStoreId === sid && !a._bootCache && dataLoadedForStoreRef.current === sid)); };
+    const _wait = (ms) => new Promise(r => setTimeout(r, ms));
+    (async () => {
+      let patients = 0, items = 0, kb = 0, err = '';
+      try {
+        await _wait(8000 + Math.floor(Math.random() * 10000)); // 起動直後の読み込みと重ねない・2 台が同時に始めない
+        if (!_alive()) return;
+        try { if (!_demo && _pullNowRef.current) { await Promise.race([Promise.resolve().then(() => _pullNowRef.current()), _wait(10000)]); await _wait(300); } } catch {}
+        if (!_alive()) return;
+        const cur = appDataRef.current;
+        if (!_has(cur.patients)) return;
+        const next = (cur.patients || []).map(p => {
+          const pf = p && p.personalFile; const L = pf && Array.isArray(pf.monthlyServiceRecords) ? pf.monthlyServiceRecords : null;
+          if (!L || !L.length) return p;
+          patients++; items += L.length; try { kb += JSON.stringify(L).length / 1024; } catch {}
+          return { ...p, personalFile: { ...pf, monthlyServiceRecords: [] } };
+        });
+        const save = _noticeSaveRef.current || handleSaveToCloud;
+        save({ ...cur, patients: next }, { silent: true });
+      } catch (e) { err = String((e && e.message) || e).slice(0, 80); console.warn('[msr-drop] failed', err); }
+      finally { try { if (patients || err) syncLog('msr-drop', { patients, items, kb: Math.round(kb), ...(err ? { err } : {}) }); } catch {} }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSupabaseEnabled, staffSession?.storeId, appData._sbStoreId, appData._bootCache, appData.patients]);
+
   // ★ ゴミ箱の自動完全削除: 削除から7日を過ぎた個人ファイルを Storage ごと完全削除 (起動時1回)
   const trashPurgedRef = React.useRef(false);
   useEffect(() => {

@@ -58,7 +58,7 @@ await openFax(C.page, P.id); r.a4_other_device_unchecked = !(await checked(C.pag
 await A.page.evaluate(() => window.dispatchEvent(new CustomEvent('tsumugi:printed', { detail: { title: '休み連絡_検査', method: 'pdf' } }))); await A.page.waitForTimeout(9000);
 const D = await open('D', 'dashboard'); const dd = await data(D.page); const f = (dd.faxDataStore || {})[KEY] || {};
 r.b1_memo_fixed_in_cloud = typeof f.memoFixed === 'string' && /お休みされ/.test(f.memoFixed);
-r.b2_status_unchanged = !f.status || f.status === 'none' || f.status === (prev && prev.status);
+r.b2_status_printed = f.status === 'printed' || f.status === 'faxed' || f.status === 'both'; // ★ 2026-12-04 trial688: ダウンロードで連絡済
 r.c1_tickets_untouched = JSON.stringify((dd.ticketRecords || []).filter(x => x.patientId === P.id)) === tk0;
 r.no_pageerror = errs.length === 0; if (errs.length) console.log('PAGEERROR', errs);
 await b.close();
