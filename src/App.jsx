@@ -37870,7 +37870,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                               <div className="font-normal leading-tight" style={{fontSize:11,color:'#475569'}}>（{r.dayOfWeek}）</div>
                             </div>
                           </td>
-                          {_th('状態', SP1.st, 'h1')}{_kOnR && _th('体調', SP1.ki, 'h2')}{_th('体温', SP1.tp, 'h3')}{_th('開始 血圧（脈）', SP1.st1, 'h4')}{_showEnT && _th(`${secondBpLabel(appData)} 血圧（脈）`, SP1.en, 'h5')}{_th('再検（○回目 時刻 血圧 脈）', SP1.re, 'h6')}{_th('記録者', SP1.rec, 'h7')}{_th('個別（実施担当）', SP1.kin, 'h8')}
+                          {_th('状態', SP1.st, 'h1')}{_kOnR && _th('体調', SP1.ki, 'h2')}{_th('体温', SP1.tp, 'h3')}{_th('開始 血圧（脈）', SP1.st1, 'h4')}{_showEnT && _th(`${secondBpLabel(appData)} 血圧（脈）`, SP1.en, 'h5')}{_th('再検（②=2回目 時刻 血圧 脈）', SP1.re, 'h6')}{_th('記録者', SP1.rec, 'h7')}{_th('個別（実施担当）', SP1.kin, 'h8')}
                         </tr>
                         <tr className={`data-row ${rc}`}>
                           <td colSpan={SP1.st} className={`border border-slate-400 px-0.5 text-center text-[10px] ${sc}`}><div className="cell-wrap" style={{justifyContent:'center'}}>{sl}</div></td>
@@ -37896,7 +37896,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                             <div className="cell-wrap" style={{justifyContent:'center',gap:0,rowGap:0,flexWrap:'wrap',alignContent:'center'}}>{v(_b.upEn) ? <><span style={{whiteSpace:'nowrap'}}>{_b.upEn}/{_b.dnEn}{v(_b.plEn)?<span className="text-slate-700" style={{fontSize:9}}>({_b.plEn})</span>:''}</span>{v(_b.tEn) && <span style={{fontSize:7,fontWeight:'normal',color:'#64748b',width:'100%',lineHeight:1}}>{_b.tEn}</span>}</> : ''}</div>
                           </td>
                           )}
-                          <td colSpan={SP1.re} className="border border-slate-400 px-1 text-left text-slate-700"><div className="cell-wrap" style={{justifyContent:'flex-start',textAlign:'left',flexWrap:'wrap',gap:'0 6px',fontSize:_reL.length>2?7:_reL.length>1?8:9,lineHeight:1.1}}>{_reL.map((t, i) => <span key={i} style={{whiteSpace:'nowrap'}}>{t}</span>)}</div></td>
+                          <td colSpan={SP1.re} className="border border-slate-400 px-1 text-left text-slate-700"><div className="cell-wrap" style={{justifyContent:'flex-start',textAlign:'left',flexWrap:'wrap',gap:'0 6px',fontSize:_reL.length>4?7:_reL.length>2?8:9,lineHeight:1.1}}>{_reL.map((t, i) => <span key={i} style={{whiteSpace:'nowrap'}}>{t}</span>)}</div></td>
                           <td colSpan={SP1.rec} className="border border-slate-400 px-0.5 text-center"><div className="cell-wrap" style={{justifyContent:'center'}}>{r.recorder ? <AutoFitText text={r.recorder} max={10} min={6} bold color="#475569"/> : ''}</div></td>
                           <td colSpan={SP1.kin} className="border border-slate-400 px-0.5 text-center"><div className="cell-wrap" style={{justifyContent:'center'}}>{(r.kinouStaff && !isA && !mt) ? <AutoFitText text={r.kinouStaff} max={10} min={6} bold color="#047857"/> : ''}</div></td>
                         </tr>
@@ -37923,7 +37923,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                       {(pr.length + i) > 0 && <tr className="day-gap"><td colSpan={N + 1}></td></tr>}
                       <tr className="hd-row">
                         <td rowSpan={3 + bands.length * 2} className="border border-slate-400 px-1" style={{background:'#f8fafc'}}></td>
-                        {[['状態',SP1.st],..._kOnR?[['体調',SP1.ki]]:[],['体温',SP1.tp],['開始 血圧（脈）',SP1.st1],...(_showEnT?[[`${secondBpLabel(appData)} 血圧（脈）`,SP1.en]]:[]),['再検（○回目 時刻 血圧 脈）',SP1.re],['記録者',SP1.rec],['個別（実施担当）',SP1.kin]].map(([lb, sp2], k) => <th key={k} colSpan={sp2} className="border border-slate-400 overflow-hidden" style={{background:'#e2e8f0',color:'#1e293b'}}><AutoFitText text={lb} max={9} min={5} bold/></th>)}
+                        {[['状態',SP1.st],..._kOnR?[['体調',SP1.ki]]:[],['体温',SP1.tp],['開始 血圧（脈）',SP1.st1],...(_showEnT?[[`${secondBpLabel(appData)} 血圧（脈）`,SP1.en]]:[]),['再検（②=2回目 時刻 血圧 脈）',SP1.re],['記録者',SP1.rec],['個別（実施担当）',SP1.kin]].map(([lb, sp2], k) => <th key={k} colSpan={sp2} className="border border-slate-400 overflow-hidden" style={{background:'#e2e8f0',color:'#1e293b'}}><AutoFitText text={lb} max={9} min={5} bold/></th>)}
                       </tr>
                       <tr className="data-row">
                         <td colSpan={SP1.st} className="border border-slate-400"></td>

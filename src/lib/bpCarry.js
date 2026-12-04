@@ -45,13 +45,14 @@ export const tsuBpTicketCells = (rec) => {
     const cur = { up: g(`bpUp${ph}`), dn: g(`bpDn${ph}`), pl: g(`pl${ph}`), time: s(r[`bpT${ph}_${am}`]) };
     if (cur.up || cur.dn || cur.pl) meas.push(cur);
     const f = meas[0]; out[`up${ph}`] = f.up; out[`dn${ph}`] = f.dn; out[`pl${ph}`] = f.pl; out[`t${ph}`] = f.time;
-    const lab = ph === 'En' ? '終了' : '開始';
     for (let k = 1; k < meas.length; k++) {
       const m = meas[k], p = meas[k - 1];
       let kind = p.carry === 'bp' ? 'pl' : p.carry === 'pl' ? 'bp' : '';
       if (!kind) { const bpSame = m.up === p.up && m.dn === p.dn, plSame = m.pl === p.pl; kind = (bpSame && !plSame) ? 'pl' : (plSame && !bpSame) ? 'bp' : 'both'; }
-      const body = kind === 'pl' ? `脈${m.pl || '－'}` : kind === 'bp' ? `血圧${m.up || '－'}/${m.dn || '－'}` : `${m.up || '－'}/${m.dn || '－'} 脈${m.pl || '－'}`;
-      out.lines.push(`${lab} ${k + 1}回目${m.time ? ` ${m.time}` : ''} ${body}`);
+      // ★ 2026-12-04 trial691(本部「長いと提供票に入りきらない」): 短く「②9:31 脈96」。回数は丸数字・「開始」は書かない(終了だけ「終了」)・血圧は「上/下」だけ
+      const body = kind === 'pl' ? `脈${m.pl || '－'}` : kind === 'bp' ? `${m.up || '－'}/${m.dn || '－'}` : `${m.up || '－'}/${m.dn || '－'} 脈${m.pl || '－'}`;
+      const no = (k + 1) <= 20 ? String.fromCharCode(0x2460 + k) : `${k + 1}回目`;
+      out.lines.push(`${ph === 'En' ? '終了' : ''}${no}${m.time ? `${m.time}` : ''} ${body}`);
     }
   });
   return out;

@@ -31,7 +31,11 @@ describe('再測定で片方だけ測り直す(1203e)', () => {
   it('控えの無い記録はそのまま', () => { const r = { id: 'x', plSt_AM: '80' }; expect(tsuBpCarry(r)).toBe(r); });
 });
 
-describe('tsuBpTicketCells(提供票: 開始=1回目・再検=2回目から測り直した方だけ)', () => {
+describe('tsuBpTicketCells(提供票: 開始=1回目・再検=2回目から測り直した方だけ・短く)', () => {
+  it('終了は「終了」を付ける', () => {
+    const r = { bpUpEn_AM: '120', bpDnEn_AM: '70', plEn_AM: '66', bpTEn_AM: '15:10', bpRe: [{ phase: 'En', ampm: 'AM', n: 1, up: '120', dn: '70', pl: '98', time: '15:00', carry: 'bp' }] };
+    expect(tsuBpTicketCells(r).lines).toEqual(['終了②15:10 脈66']);
+  });
   it('再測定なしは今の値', () => {
     const c = tsuBpTicketCells({ bpUpSt: '130', bpDnSt: '80', plSt: '70' });
     expect([c.upSt, c.dnSt, c.plSt, c.lines.length]).toEqual(['130', '80', '70', 0]);
@@ -40,11 +44,11 @@ describe('tsuBpTicketCells(提供票: 開始=1回目・再検=2回目から測�
     const r = { bpUpSt_AM: '150', bpDnSt_AM: '90', plSt_AM: '72', bpTSt_AM: '9:40', bpUpSt: '150', bpDnSt: '90', plSt: '72', bpRe: [{ phase: 'St', ampm: 'AM', n: 1, up: '150', dn: '90', pl: '110', time: '9:20', carry: 'bp' }] };
     const c = tsuBpTicketCells(r);
     expect([c.upSt, c.dnSt, c.plSt, c.tSt]).toEqual(['150', '90', '110', '9:20']);
-    expect(c.lines).toEqual(['開始 2回目 9:40 脈72']);
+    expect(c.lines).toEqual(['②9:40 脈72']);
   });
   it('血圧だけ測り直し(印 carry=pl)→「2回目 血圧」', () => {
     const r = { bpUpSt_AM: '138', bpDnSt_AM: '82', plSt_AM: '70', bpRe: [{ phase: 'St', ampm: 'AM', n: 1, up: '170', dn: '95', pl: '70', time: '9:10', carry: 'pl' }] };
-    expect(tsuBpTicketCells(r).lines).toEqual(['開始 2回目 血圧138/82']);
+    expect(tsuBpTicketCells(r).lines).toEqual(['② 138/82']);
   });
   it('印が無いときは前の回と比べる・両方なら両方・3 回目まで', () => {
     const r = { bpUpSt_AM: '128', bpDnSt_AM: '78', plSt_AM: '68', bpTSt_AM: '10:00', bpRe: [
@@ -52,7 +56,7 @@ describe('tsuBpTicketCells(提供票: 開始=1回目・再検=2回目から測�
       { phase: 'St', ampm: 'AM', n: 2, up: '150', dn: '88', pl: '90', time: '9:30' }] };
     const c = tsuBpTicketCells(r);
     expect([c.upSt, c.plSt]).toEqual(['170', '90']);
-    expect(c.lines).toEqual(['開始 2回目 9:30 血圧150/88', '開始 3回目 10:00 128/78 脈68']);
+    expect(c.lines).toEqual(['②9:30 150/88', '③10:00 128/78 脈68']);
   });
   it('再を押して まだ入れていない回は出さない', () => {
     const r = { bpUpSt_AM: '', bpDnSt_AM: '', plSt_AM: '', bpRe: [{ phase: 'St', ampm: 'AM', n: 1, up: '160', dn: '90', pl: '80', time: '9:00' }] };
