@@ -266,17 +266,51 @@ export const mergeTaskDone = (win, lose) => {
   });
   return changed ? { ...win, done: out } : win;
 };
+// ★ 2026-12-05 trial695: 連絡帳で入れた次回の時間(_cbT: { pid: 時間 }・_cbTAt: { pid: 入れた時刻 })も方ごとに新しい方を残す。
+//   採用した側のコマが、その時間を入れた時刻より前に保存されたものなら、乗っている方の時間(m.t)にも入れる
+//   (採用した側のコマの方が後に保存されていれば、並びを直した人の時間を残し、_cbT だけ控える = 送迎表に「連絡帳と違う」と出る)。
+//   変化が無ければ同じ参照を返す(取り込みの側が「変わったか」を参照で見ている)
+const _tpCbApply = (pl, pid, t) => {
+  const hit = (m) => m && String(m.pid) === String(pid);
+  const fix = (arr) => (Array.isArray(arr) && arr.some(m => hit(m) && m.t !== t)) ? arr.map(m => (hit(m) && m.t !== t) ? { ...m, t } : m) : arr;
+  let out = pl;
+  if (pl.cars && typeof pl.cars === 'object') {
+    let cars = pl.cars;
+    Object.keys(pl.cars).forEach(c => { const n = fix(pl.cars[c]); if (n !== pl.cars[c]) { if (cars === pl.cars) cars = { ...pl.cars }; cars[c] = n; } });
+    if (cars !== pl.cars) out = { ...out, cars };
+  }
+  const w = fix(pl.walkers); if (w !== pl.walkers) out = { ...out, walkers: w };
+  return out;
+};
 export const mergeTpTelDone = (win, lose) => {
-  const b = lose && lose._telDone;
-  if (!win || !b || typeof b !== 'object') return win;
-  const out = { ...((win._telDone && typeof win._telDone === 'object') ? win._telDone : {}) };
-  let changed = false;
-  Object.keys(b).forEach(pid => {
-    const y = b[pid], x = out[pid];
-    const ty = (y && typeof y === 'object' && Number(y.t)) || 0, tx = (x && typeof x === 'object' && Number(x.t)) || 0;
-    if (y && typeof y === 'object' && (!x || ty > tx)) { out[pid] = y; changed = true; }
-  });
-  return changed ? { ...win, _telDone: out } : win;
+  if (!win || typeof win !== 'object' || !lose || typeof lose !== 'object') return win;
+  let res = win;
+  const b = lose._telDone;
+  if (b && typeof b === 'object') {
+    const out = { ...((win._telDone && typeof win._telDone === 'object') ? win._telDone : {}) };
+    let changed = false;
+    Object.keys(b).forEach(pid => {
+      const y = b[pid], x = out[pid];
+      const ty = (y && typeof y === 'object' && Number(y.t)) || 0, tx = (x && typeof x === 'object' && Number(x.t)) || 0;
+      if (y && typeof y === 'object' && (!x || ty > tx)) { out[pid] = y; changed = true; }
+    });
+    if (changed) res = { ...res, _telDone: out };
+  }
+  const ca = lose._cbTAt;
+  if (ca && typeof ca === 'object' && lose._cbT && typeof lose._cbT === 'object') {
+    const wAt = (win._cbTAt && typeof win._cbTAt === 'object') ? win._cbTAt : {};
+    const sv = Number(win._savedAt) || 0;
+    let cbT = null, cbTAt = null, body = res;
+    Object.keys(ca).forEach(pid => {
+      const ty = Number(ca[pid]) || 0, tx = Number(wAt[pid]) || 0; const t = lose._cbT[pid];
+      if (!ty || ty <= tx || t == null || t === '') return;
+      cbT = cbT || { ...((win._cbT && typeof win._cbT === 'object') ? win._cbT : {}) }; cbTAt = cbTAt || { ...wAt };
+      cbT[pid] = t; cbTAt[pid] = ty;
+      if (ty > sv) body = _tpCbApply(body, pid, t);
+    });
+    if (cbT) res = { ...body, _cbT: cbT, _cbTAt: cbTAt };
+  }
+  return res;
 };
 
 // ★ 2026-10-30(扇橋店: 利用者マスタの CSV 取込のあと、提供記録入力に一人しか出ない・年齢が出ない):

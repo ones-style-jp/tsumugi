@@ -422,6 +422,8 @@ export async function supabaseCreateInvite(invite, opts) {
     } });
     return j.invite || null;
   } catch (e) {
+    // ★ 2026-12-05 trial695: opts.dupInfo のときは「同じコードがもうある」を呼び出し元へ伝える(送り直しで、前の回が届いていたと分かる)
+    if (opts && opts.dupInfo && e && e.status === 409 && e.reason === 'duplicate') return { _dup: true, code: invite.code };
     if (!_inviteFallbackOk(e)) { console.warn('[invite-api] create failed', e?.message); return null; }
   }
   try {
@@ -441,6 +443,7 @@ export async function supabaseCreateInvite(invite, opts) {
       .select()
       .maybeSingle();
     if (error) {
+      if (opts && opts.dupInfo && String(error.code || '') === '23505') return { _dup: true, code: invite.code };
       console.warn('[supabase] createInvite error', error);
       return null;
     }
@@ -1871,6 +1874,13 @@ export async function supabaseLoadGlobalPolicies() {
     if (error) { console.warn('[supabase] loadGlobalPolicies error', error); return null; }
     return (data && data.data && data.data.policies) ? data.data.policies : null;
   } catch (e) { console.warn('[supabase] loadGlobalPolicies exception', e); return null; }
+}
+// ★ 2026-12-05 trial695: 保存の直前の読み直し用。読めなかったときは「空」を返さずに止める(空に今回の 1 項目だけ足して保存すると、ほかの全店共通の設定が消える)
+export async function supabaseLoadGlobalPoliciesStrict() {
+  if (!supabase) throw new Error('クラウドに接続できません');
+  const { data, error } = await supabase.from('app_state').select('data').eq('key', GLOBAL_STATE_KEY).maybeSingle();
+  if (error) throw new Error('全店共通の設定を読めませんでした（通信エラー）。電波のよいところで、もう一度お試しください');
+  return (data && data.data && data.data.policies) ? data.data.policies : null;
 }
 export async function supabaseSaveGlobalPolicies(policies) {
   if (!supabase) return false;

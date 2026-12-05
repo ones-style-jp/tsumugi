@@ -183,6 +183,51 @@ describe('施設休業日の同期(pickHolidays・2026-10-28)', () => {
   });
 });
 
+describe('送迎表のコマの合わせ方(2 台＋クラウドの通し)', () => {
+  // 送る側(lib/supabase.js)と取り込む側(App.jsx)の決まりをそのまま写す
+  const pushMerge = (lv, cv) => { if (!cv) return lv; const lt = Number(lv && lv._savedAt) || 0, ct = Number(cv && cv._savedAt) || 0; return (lt >= ct) ? mergeTpTelDone(lv, cv) : mergeTpTelDone(cv, lv); };
+  const pullMerge = (lv, cv) => { if (!lv) return cv; if (!cv) return lv; const lt = Number(lv._savedAt) || 0, ct = Number(cv._savedAt) || 0; if (lt > ct) return mergeTpTelDone(lv, cv); const w = mergeTpTelDone(cv, lv); return w; };
+  it('並びを直す・連絡済・連絡帳の時間を 2 台でばらばらに行っても、送り合えば同じ内容にそろい、方ごとのいちばん新しい連絡済と時間が残る', () => {
+    let seed = 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const pick = (n) => Math.floor(rnd() * n);
+    for (let round = 0; round < 400; round++) {
+      let clock = 1000; const tick = () => (clock += 1 + pick(5));
+      const base = { cars: { c1: [{ pid: 1, t: '9:00' }, { pid: 2, t: '9:10' }] }, walkers: [{ pid: 3, t: '9:30' }], _savedAt: tick() };
+      let cloud = base; const dev = [base, base];
+      const lastTel = {}, lastCb = {};
+      const steps = 6 + pick(10);
+      for (let i = 0; i < steps; i++) {
+        const d = pick(2); const op = pick(6); const cur = dev[d];
+        if (op === 0) { // 並びを直す(丸ごと保存)
+          const at = tick(); const order = pick(2) ? [1, 2] : [2, 1];
+          const tOf = (pid) => { const m = [...Object.values(cur.cars || {}).flat(), ...(cur.walkers || [])].find(x => x.pid === pid); return (m && m.t) || ''; };
+          dev[d] = { ...cur, cars: { c1: order.map(pid => ({ pid, t: tOf(pid) })) }, _savedAt: at };
+        } else if (op === 1) { // 連絡済を付ける/外す
+          const pid = 1 + pick(3); const at = tick(); const v = { ck: '0', on: !!pick(2), t: at };
+          dev[d] = { ...cur, _telDone: { ...(cur._telDone || {}), [pid]: v } }; lastTel[pid] = v;
+        } else if (op === 2) { // 連絡帳で次回の時間
+          const pid = 1 + pick(3); const at = tick(); const t = `${8 + pick(3)}:${String(pick(6) * 10).padStart(2, '0')}`;
+          const pl = JSON.parse(JSON.stringify(cur));
+          Object.keys(pl.cars || {}).forEach(c => pl.cars[c].forEach(m => { if (m.pid === pid) m.t = t; })); (pl.walkers || []).forEach(m => { if (m.pid === pid) m.t = t; });
+          pl._cbT = { ...(pl._cbT || {}), [pid]: t }; pl._cbTAt = { ...(pl._cbTAt || {}), [pid]: at };
+          dev[d] = pl; lastCb[pid] = { t, at };
+        } else if (op === 3) { cloud = pushMerge(dev[d], cloud); dev[d] = cloud; } // 送る
+        else { dev[d] = pullMerge(dev[d], cloud); } // 取り込む
+      }
+      // 送り合う(取り込む→送る を 2 台で 2 巡)
+      for (let k = 0; k < 2; k++) for (let d = 0; d < 2; d++) { dev[d] = pullMerge(dev[d], cloud); cloud = pushMerge(dev[d], cloud); dev[d] = cloud; }
+      for (let d = 0; d < 2; d++) dev[d] = pullMerge(dev[d], cloud);
+      expect(dev[0]).toEqual(cloud); expect(dev[1]).toEqual(cloud);
+      Object.keys(lastTel).forEach(pid => { expect(cloud._telDone[pid]).toEqual(lastTel[pid]); });
+      Object.keys(lastCb).forEach(pid => { expect(cloud._cbT[pid]).toBe(lastCb[pid].t); expect(cloud._cbTAt[pid]).toBe(lastCb[pid].at);
+        // コマの保存より後に入れた時間は、乗っている方の時間にも入っている
+        if (lastCb[pid].at > cloud._savedAt) { const m = [...Object.values(cloud.cars || {}).flat(), ...(cloud.walkers || [])].find(x => x.pid === Number(pid)); expect(m.t).toBe(lastCb[pid].t); } });
+      // 3 人とも 1 回ずつ乗っている(並びが壊れていない)
+      expect([...Object.values(cloud.cars).flat(), ...cloud.walkers].map(x => x.pid).sort()).toEqual([1, 2, 3]);
+    }
+  });
+});
+
 describe('送迎表の連絡済の同期(mergeTpTelDone)', () => {
   it('新しい方のコマを採用しても、もう一方で付けた連絡済は残る', () => {
     const a = { cars: {}, _savedAt: 200, _telDone: { 1: { ck: '10', on: true, t: 100 } } };
@@ -199,6 +244,41 @@ describe('送迎表の連絡済の同期(mergeTpTelDone)', () => {
     const c = { _savedAt: 150, _telDone: { 1: { ck: '10', on: false, t: 50 } } };
     expect(mergeTpTelDone(a, c)).toBe(a);
     expect(mergeTpTelDone(a, { _savedAt: 1 })).toBe(a);
+  });
+  it('連絡帳で入れた次回の時間は方ごとに新しい方(2026-12-05)。コマの保存より後に入れた時間は、乗っている方の時間にも入る', () => {
+    // 端末 A: 並びを直した(保存 200)。端末 B: 古い並び(保存 150)のまま、連絡帳で 1 番の方の時間を入れた(300)
+    const a = { cars: { c1: [{ pid: 1, t: '9:00' }, { pid: 2, t: '9:10' }] }, walkers: [{ pid: 3, t: '9:30' }], _savedAt: 200 };
+    const b = { cars: { c1: [{ pid: 2, t: '9:10' }, { pid: 1, t: '8:45' }] }, walkers: [], _savedAt: 150, _cbT: { 1: '8:45' }, _cbTAt: { 1: 300 } };
+    const m = mergeTpTelDone(a, b);
+    expect(m.cars.c1.map(x => x.pid)).toEqual([1, 2]); // 並びは A のまま
+    expect(m.cars.c1[0].t).toBe('8:45'); expect(m.cars.c1[1].t).toBe('9:10');
+    expect(m._cbT[1]).toBe('8:45'); expect(m._cbTAt[1]).toBe(300); expect(m._savedAt).toBe(200);
+    expect(a.cars.c1[0].t).toBe('9:00'); // 元は書き換えない
+    // 徒歩の方も同じ
+    const m2 = mergeTpTelDone(a, { _savedAt: 150, _cbT: { 3: '9:20' }, _cbTAt: { 3: 300 } });
+    expect(m2.walkers[0].t).toBe('9:20'); expect(m2.cars).toBe(a.cars);
+  });
+  it('採用した側のコマの方が後に保存されていれば、時間は直した人のまま(控えだけ残す)。古い控え・同じ控えでは同じ参照', () => {
+    const a = { cars: { c1: [{ pid: 1, t: '9:00' }] }, _savedAt: 400 };
+    const b = { cars: { c1: [{ pid: 1, t: '8:45' }] }, _savedAt: 150, _cbT: { 1: '8:45' }, _cbTAt: { 1: 300 } };
+    const m = mergeTpTelDone(a, b);
+    expect(m.cars).toBe(a.cars); expect(m._cbT[1]).toBe('8:45'); expect(m._cbTAt[1]).toBe(300);
+    // もう一度合わせても変わらない(同じ参照)
+    expect(mergeTpTelDone(m, b)).toBe(m);
+    // 負けた側の控えの方が古い → 何もしない
+    const a2 = { cars: { c1: [{ pid: 1, t: '9:00' }] }, _savedAt: 100, _cbT: { 1: '9:00' }, _cbTAt: { 1: 500 } };
+    expect(mergeTpTelDone(a2, b)).toBe(a2);
+    // 時刻の無い古い控え(_cbTAt なし)は合わせない
+    expect(mergeTpTelDone(a, { _savedAt: 1, _cbT: { 1: '7:00' } })).toBe(a);
+  });
+  it('連絡済と連絡帳の時間が両方あっても、両方残る', () => {
+    const a = { cars: { c1: [{ pid: 1, t: '9:00' }] }, _savedAt: 200, _telDone: { 1: { ck: '10', on: true, t: 100 } } };
+    const b = { cars: { c1: [{ pid: 1, t: '9:00' }] }, _savedAt: 200, _telDone: { 2: { ck: '0', on: true, t: 250 } }, _cbT: { 1: '8:30' }, _cbTAt: { 1: 260 } };
+    const m = mergeTpTelDone(a, b);
+    expect(m._telDone[1].on).toBe(true); expect(m._telDone[2].on).toBe(true); expect(m.cars.c1[0].t).toBe('8:30');
+    // 逆向きに合わせても同じ結果(どちらの端末が先に送っても同じになる)
+    const m3 = mergeTpTelDone(b, a);
+    expect(m3._telDone[1].on).toBe(true); expect(m3._telDone[2].on).toBe(true); expect(m3._cbT[1]).toBe('8:30');
   });
 });
 

@@ -7,6 +7,7 @@
 //   ・1 つの値・並び(配列)は、項目の時刻が新しい方。時刻が分からなければ後から来た方 b
 //   ・消した印('')も 1 つの値として残す(サーバーで消すため)
 //   ・項目の時刻(_fieldTs)は新しい方
+//   ・2026-12-05: 鍵ごとの時刻(_fieldTs の「項目名#鍵」)が両方にある鍵は、その時刻が新しい方。鍵ごとの時刻も新しい方を残す
 const _isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const _ts = (row, k) => { const t = row && row.data && row.data._fieldTs ? Number(row.data._fieldTs[k]) : NaN; return Number.isFinite(t) ? t : null; };
 
@@ -18,10 +19,15 @@ export function mergePendingRow(a, b) {
     if (k === '_fieldTs' || !(k in db)) return;
     const ta = _ts(a, k), tb = _ts(b, k);
     const aNewer = ta != null && tb != null && ta > tb;
-    if (_isObj(da[k]) && _isObj(db[k])) d[k] = aNewer ? { ...db[k], ...da[k] } : { ...da[k], ...db[k] };
+    if (_isObj(da[k]) && _isObj(db[k])) {
+      const m = aNewer ? { ...db[k], ...da[k] } : { ...da[k], ...db[k] };
+      Object.keys(da[k]).forEach(kk => { if (!(kk in db[k])) return; const sa = _ts(a, k + '#' + kk), sb = _ts(b, k + '#' + kk); if (sa != null && sb != null) m[kk] = sa > sb ? da[k][kk] : db[k][kk]; });
+      d[k] = m;
+    }
     else if (aNewer) d[k] = da[k];
     if (ta != null && (tb == null || ta > tb)) ft[k] = da._fieldTs[k];
   });
+  Object.keys(da._fieldTs || {}).forEach(x => { if (x.indexOf('#') > 0 && Number(da._fieldTs[x]) > (Number(ft[x]) || 0)) ft[x] = da._fieldTs[x]; });
   if (Object.keys(ft).length) d._fieldTs = ft; else delete d._fieldTs;
   return { ...(a || {}), ...(b || {}), data: d };
 }

@@ -49,6 +49,36 @@ describe('mergePendingRow(未送信の行をまとめる)', () => {
     const m = mergePendingRow(a, b);
     expect(m.data.list).toEqual([3]); expect(m.date).toBe('12月4日'); expect(m.id).toBe('t1');
   });
+  it('鍵ごとの時刻(項目名#鍵)がある行: 同じ鍵は鍵の時刻が新しい方・鍵の時刻は大きい方を残す', () => {
+    const a = row({ exercises: { u1: '○', u2: '△' }, _fieldTs: { exercises: 20, 'exercises#u1': 20, 'exercises#u2': 10 } });
+    const b = row({ exercises: { u1: '', u3: '○' }, _fieldTs: { exercises: 15, 'exercises#u1': 15, 'exercises#u3': 15 } });
+    const m = mergePendingRow(a, b);       // 後から来た行(b)の方が、u1 については古い
+    expect(m.data.exercises).toEqual({ u1: '○', u2: '△', u3: '○' });
+    expect(m.data._fieldTs).toEqual({ exercises: 20, 'exercises#u1': 20, 'exercises#u2': 10, 'exercises#u3': 15 });
+    const n = mergePendingRow(b, a);       // 逆の順でも同じ
+    expect(n.data.exercises).toEqual({ u1: '○', u2: '△', u3: '○' });
+    expect(n.data._fieldTs).toEqual(m.data._fieldTs);
+  });
+  it('鍵の時刻が同じなら後から来た方・片方にしか鍵の時刻が無ければ項目の時刻で比べる', () => {
+    const a = row({ exercises: { u1: '○' }, _fieldTs: { exercises: 30, 'exercises#u1': 30 } });
+    expect(mergePendingRow(a, row({ exercises: { u1: '△' }, _fieldTs: { exercises: 30, 'exercises#u1': 30 } })).data.exercises).toEqual({ u1: '△' });
+    // 鍵の時刻の無い行(古い版の控えから戻した行)との合成は、これまでどおり項目の時刻
+    const old = row({ exercises: { u1: '', u2: '○' }, _fieldTs: { exercises: 10 } });
+    const m = mergePendingRow(old, a);
+    expect(m.data.exercises).toEqual({ u1: '○', u2: '○' });
+    expect(m.data._fieldTs).toEqual({ exercises: 30, 'exercises#u1': 30 });
+    const n = mergePendingRow(a, old);
+    expect(n.data.exercises).toEqual({ u1: '○', u2: '○' });
+    expect(n.data._fieldTs).toEqual({ exercises: 30, 'exercises#u1': 30 });
+  });
+  it('送り直しの行(鍵の時刻を 1 つ進めた行)を重ねても、ほかの鍵と時刻はそのまま', () => {
+    const q = row({ exercises: { u2: '○' }, temp_AM: '36.5', _fieldTs: { exercises: 40, 'exercises#u2': 40, temp_AM: 40 } });
+    const ra = row({ exercises: { u1: '○' }, _fieldTs: { exercises: 50, 'exercises#u1': 31 } });
+    const m = mergePendingRow(q, ra);
+    expect(m.data.exercises).toEqual({ u1: '○', u2: '○' }); expect(m.data.temp_AM).toBe('36.5');
+    expect(m.data._fieldTs).toEqual({ exercises: 50, 'exercises#u1': 31, 'exercises#u2': 40, temp_AM: 40 });
+    Object.values(m.data._fieldTs).forEach(t => expect(Number.isInteger(t)).toBe(true));
+  });
   it('片方が空でも落ちない・元の行を書き換えない', () => {
     const b = row({ exercises: { a: '○' }, _fieldTs: { exercises: 1 } });
     expect(mergePendingRow(null, b).data.exercises).toEqual({ a: '○' });
