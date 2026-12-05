@@ -133,7 +133,7 @@ import {
   supabaseListAllSystemNotices,
   supabaseCreateSystemNotice,
   supabaseDeleteSystemNotice,
-  supabaseLoadGlobalPolicies,
+  supabaseLoadGlobalPolicies, supabaseLoadGlobalPoliciesStrict,
   supabaseSaveGlobalPolicies,
   supabaseCreateStaff, supabaseHqAccountsList, supabaseHqAccountCreate, supabaseHqAccountSetActive, // ★ 2026-11-01 本部のアカウント
   supabaseListStaff,
@@ -3015,6 +3015,38 @@ let _tsuInvTombMem = null; const _tsuInvTomb = () => (_tsuInvTombMem || (_tsuInv
 const tsuInvTombAdd = (codes) => { const o = _tsuInvTomb(); (codes || []).filter(Boolean).forEach(c => { o[String(c).toUpperCase()] = Date.now(); }); try { localStorage.setItem(_TSU_INV_TOMB_KEY, JSON.stringify(o)); } catch {} };
 const tsuInvTombDel = (codes) => { const o = _tsuInvTomb(); (codes || []).filter(Boolean).forEach(c => { delete o[String(c).toUpperCase()]; }); try { localStorage.setItem(_TSU_INV_TOMB_KEY, JSON.stringify(o)); } catch {} };
 const tsuInvTombHas = (code) => !!code && !!_tsuInvTomb()[String(code).toUpperCase()];
+// ★ 2026-12-05 trial695(電波が無いときの総点検): 招待コードをサーバーに登録できたかを確かめる。
+//   今までは登録に失敗しても何も出ず、コードを渡したあと相手の画面で「コードが違います」になっていた。
+//   登録できなかったら知らせ、つむぎを開いているあいだは電波が戻ったときに登録し直す(取り消した・削除したコードは登録しない)
+const _tsuInvRegCancelled = new Set(); const _tsuInvRegActive = new Set();
+const tsuInviteRegCancel = (code) => { if (code) _tsuInvRegCancelled.add(String(code).toUpperCase()); };
+const tsuInviteRegister = (payload, opts, onOk) => {
+  const code = String((payload && payload.code) || '').toUpperCase(); if (!code || _tsuInvRegActive.has(code)) return;
+  _tsuInvRegActive.add(code);
+  const st = { tries: 0, warned: false, timer: null, busy: false, done: false };
+  const gone = () => _tsuInvRegCancelled.has(code) || tsuInvTombHas(code);
+  const stop = () => { st.done = true; _tsuInvRegActive.delete(code); if (st.timer) { clearTimeout(st.timer); st.timer = null; } try { window.removeEventListener('online', attempt); } catch {} };
+  async function attempt() {
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    if (st.done || st.busy) return;
+    if (gone()) { stop(); return; }
+    st.busy = true; st.tries++;
+    let row = null;
+    try { row = await supabaseCreateInvite(payload, { ...(opts || {}), dupInfo: true }); } catch { row = null; }
+    st.busy = false;
+    if (st.done) return;
+    if (gone()) { stop(); if (row && !row._dup) { try { supabaseDeleteInviteByCode(payload.code, (opts && opts.famId) ? { famId: opts.famId } : undefined).catch(() => {}); } catch {} } return; }
+    // 1 回目から「同じコードがある」= 別の招待と番号が重なった(2 回目以降は、前の回が届いていたということ)
+    if (row && row._dup && st.tries === 1 && !(opts && opts.dupOk)) { stop(); try { alert(`招待コード ${payload.code} は、ほかの招待と番号が重なったため登録できませんでした。\nお手数ですが、この招待を削除して、もう一度作り直してください。`); } catch {} return; }
+    if (row) { stop(); try { if (onOk) onOk(row); } catch {} if (st.warned) { try { alert(`招待コード ${payload.code} をサーバーに登録できました。このコードで登録できます。`); } catch {} } return; }
+    if (st.tries >= 40) { stop(); return; }
+    if (!st.warned) { st.warned = true; try { window.addEventListener('online', attempt); } catch {} try { alert(`招待コード ${payload.code} をサーバーに登録できませんでした（電波が弱いか、サーバーが混み合っています）。\n\nこのままでは、このコードを使って登録できません。\nつむぎを開いたままにしておくと、電波が戻ったときに自動で登録し直し、登録できたらお知らせします。\n\nお知らせが出ないまま閉じたときは、この招待を削除して、もう一度作り直してください。`); } catch {} }
+    if (!st.done && !st.timer) st.timer = setTimeout(attempt, 45000);
+  }
+  attempt();
+};
+// ★ 2026-12-05 trial695: ご家族・ケアマネの画面の保存。事業所へ送れなかったときは「保存しました」と出さず、入力を残してこの文を出す
+const TSU_PORTAL_SAVE_NG = '事業所へ送れませんでした（電波が弱いようです）。\n入力した内容は残っています。電波のよいところで、もう一度「保存」を押してください。';
 if (typeof window !== 'undefined' && !window.__tsuInvTombBound) { window.__tsuInvTombBound = true; window.addEventListener('storage', (e) => { if (e && e.key === _TSU_INV_TOMB_KEY) _tsuInvTombMem = null; }); }
 // 招待の経路ラベル(一覧・担当者カード用)
 const inviteChannelLabel = (inv) => { const ch = inv?.channel || (inv?.email ? 'mail' : 'code'); if (ch === 'paper') return inv.printedAt ? '紙（DL済）' : '紙（DL待ち）'; if (ch === 'mail') return 'メール'; return 'コード'; };
@@ -11426,10 +11458,12 @@ const tsuCbTimeToTransport = (plans, pat, forDate, selectedDate, timeStr, appDat
   const t = `${+tm[1]}:${tm[2] != null && tm[2] !== '' ? String(tm[2]).padStart(2, '0') : '--'}`;
   let slot = null; for (const sl of ['AM', 'PM']) { const pl = plans[`${iso}_${sl}`]; if (pl && (Object.values(pl.cars || {}).flat().some(m => m && m.pid === pat.id) || (pl.walkers || []).some(m => m && m.pid === pat.id))) { slot = sl; break; } }
   if (!slot) { const base = (getScheduleOnDate(pat, iso) || {})[new Date(iso + 'T00:00:00').getDay()] || ''; slot = base === 'PM' ? 'PM' : 'AM'; }
-  const k = `${iso}_${slot}`; const pl = plans[k] ? JSON.parse(JSON.stringify(plans[k])) : { cars: {}, walkers: [], others: [], un: [], memo: '' };
+  const k = `${iso}_${slot}`; const pl = plans[k] ? JSON.parse(JSON.stringify(plans[k])) : { cars: {}, walkers: [], others: [], un: [], memo: '', _savedAt: 0 };
   Object.keys(pl.cars || {}).forEach(cid => { (pl.cars[cid] || []).forEach(m => { if (m && m.pid === pat.id) m.t = t; }); });
   (pl.walkers || []).forEach(m => { if (m && m.pid === pat.id) m.t = t; });
-  pl._cbT = { ...(pl._cbT || {}), [pat.id]: t }; pl._savedAt = now;
+  // ★ 2026-12-05 trial695: コマ全体の時刻(_savedAt)は進めない。進めると、古い並びのままの端末が連絡帳で時間を入れただけで、ほかの端末が直した並びを丸ごと消した。
+  //   時間は方ごとの時刻(_cbTAt)で合わせる(lib/logic.js mergeTpTelDone)
+  pl._cbT = { ...(pl._cbT || {}), [pat.id]: t }; pl._cbTAt = { ...(pl._cbTAt || {}), [pat.id]: now };
   return { ...plans, [k]: pl };
 };
 const getTransportTimeFor = (patientId, nextDateDisplay, yearHint, appData) => {
@@ -18699,12 +18733,15 @@ function CmDocsModal({ patient, storeId, byName, onSaved, onClose }) {
     const pf = patient.personalFile || {};
     const asmt = { ...(pf.assessment || {}), text: asmtText, files: asmtFiles, updatedAt: now, updatedBy: byName };
     const np = { ...patient, docInsurance: ins, docBurden: bur, careLevel: mCareLevel, careLevelFrom: mCareFrom, careLevelTo: mCareTo, costBurden: mCostBurden, costBurdenFrom: mCostFrom, costBurdenTo: mCostTo, personalFile: { ...pf, assessment: asmt } };
-    onSaved(np);
+    // ★ 2026-12-05 trial695: 先に事業所へ送る。送れなかったら「保存しました」と出さず、画面も閉じない(入力はそのまま)
+    let _okCm = true;
     if (isSupabaseEnabled && storeId) {
-      try { await supabaseMergePatientDocsFromCM(storeId, patient.id, { docInsurance: newIns, docBurden: newBur, master: { careLevel: mCareLevel, careLevelFrom: mCareFrom, careLevelTo: mCareTo, costBurden: mCostBurden, costBurdenFrom: mCostFrom, costBurdenTo: mCostTo }, assessmentText: asmtText, assessmentFiles: newAsmtFiles }, { byName }); }
-      catch (e) { console.warn('[cmDocs] cloud sync failed', e); }
+      try { _okCm = (await supabaseMergePatientDocsFromCM(storeId, patient.id, { docInsurance: newIns, docBurden: newBur, master: { careLevel: mCareLevel, careLevelFrom: mCareFrom, careLevelTo: mCareTo, costBurden: mCostBurden, costBurdenFrom: mCostFrom, costBurdenTo: mCostTo }, assessmentText: asmtText, assessmentFiles: newAsmtFiles }, { byName })) === true; }
+      catch (e) { console.warn('[cmDocs] cloud sync failed', e); _okCm = false; }
     }
     setSaving(false);
+    if (!_okCm) { alert(TSU_PORTAL_SAVE_NG); return; }
+    onSaved(np);
     onClose();
     alert('保存しました。事業所側の個人ファイル（介護保険証・負担割合証・アセスメント）に反映されます。');
   };
@@ -19542,12 +19579,15 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               doctor:(fsData.chronicDiseases ?? patient.doctor), medicalInstitution:(fsData.medicalInstitution ?? patient.medicalInstitution), medicalContact:(fsData.medicalContact ?? patient.medicalContact),
               docUpdates: appendDocUpdate(patient, _kind, _by, _fsItems, _fsChanges), personalFile: { ...pf, faceSheet: newFs, faceSheetHistory: hist } };
             const updated = { ...data, patients: (data.patients||[]).map(p => p.id === patient.id ? newPatient : p) };
-            try { localStorage.setItem(FAM_LS_KEY, JSON.stringify(updated)); } catch {}
-            setData(updated);
+            // ★ 2026-12-05 trial695: 先に事業所へ送る。送れなかったら「保存しました」と出さず、入力の画面を開いたままにする
+            let _fsOk = true;
             if (isSupabaseEnabled) {
               const _storeId = loggedAcc?.storeId || loggedAcc?.store_id || familyStoreId || null;
-              if (_storeId) { try { await supabaseMergeFaceSheetFromCM(_storeId, patient.id, fsData, { updatedBy:_by, source:_kind, items:_fsItems, changes:_fsChanges }); } catch(e){ console.warn('[facesheet] cloud sync failed', e); } }
+              if (_storeId) { try { _fsOk = (await supabaseMergeFaceSheetFromCM(_storeId, patient.id, fsData, { updatedBy:_by, source:_kind, items:_fsItems, changes:_fsChanges })) === true; } catch(e){ console.warn('[facesheet] cloud sync failed', e); _fsOk = false; } }
             }
+            if (!_fsOk) { setCmFaceSheetSaving(false); alert(TSU_PORTAL_SAVE_NG); return; }
+            try { localStorage.setItem(FAM_LS_KEY, JSON.stringify(updated)); } catch {}
+            setData(updated);
             setCmFaceSheetSaving(false);
             setCmFaceSheetOpen(false);
             alert('フェイスシートを保存しました。事業所側の個人ファイルに反映されます。');
@@ -19771,6 +19811,11 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               ご家族の連絡先情報です。<br/>
               <b>変更すると事業所側の利用者マスタにも自動反映</b>されます。
             </div>
+            {myInfoForm.saveErr && (
+              <div data-testid="myinfo-save-err" style={{background:'#fff7ed',border:'1px solid #fdba74',borderRadius:10,padding:'8px 12px',marginBottom:12,fontSize:13,color:'#9a3412',fontWeight:'bold',whiteSpace:'pre-wrap'}}>
+                {myInfoForm.saveErr}
+              </div>
+            )}
             {myInfoForm.savedMsg && (
               <div style={{background:'#f0fdf4',border:'1px solid #86efac',borderRadius:10,padding:'8px 12px',marginBottom:12,fontSize:12,color:'#166534',fontWeight:'bold'}}>
                 ✓ {myInfoForm.savedMsg}
@@ -19862,7 +19907,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               <button onClick={()=>setMyInfoOpen(false)} disabled={myInfoForm.saving}
                 style={{flex:1,padding:'11px',background:'#f1f5f9',color:'#475569',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:myInfoForm.saving?'not-allowed':'pointer'}}>閉じる</button>
               <button onClick={async ()=>{
-                setMyInfoForm(f=>({...f, saving:true, savedMsg:''}));
+                setMyInfoForm(f=>({...f, saving:true, savedMsg:'', saveErr:''}));
                 const isParent = loggedAcc?.role === 'parent';
                 // ★ 続柄「本人」は代表家族(緊急連絡先)に書かない(2026-08-11)。 ご本人の閲覧用アカウントが
                 //   緊急連絡先に載るのを防ぐ(表示側 getAllContacts でもガード済み)。
@@ -19933,14 +19978,15 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                   ...data,
                   patients: (data.patients||[]).map(p => p.id === patient.id ? updatedPatient : p),
                 };
-                try { localStorage.setItem(FAM_LS_KEY, JSON.stringify(updated)); } catch {}
-                setData(updated);
+                // ★ 2026-12-05 trial695: 画面に入れるのは、事業所へ送れたのを確かめてから(送れなかったのに「保存しました」と出さない)
+                const _applyLocal = () => { try { localStorage.setItem(FAM_LS_KEY, JSON.stringify(updated)); } catch {} setData(updated); };
                 // Supabase 反映 (staff 側にも反映されるように)。 ★ ネットワーク停滞でも「保存中」で固まらないよう最大10秒で打ち切り
-                let _synced = false;
+                let _synced = false, _tried = false;
                 if (isSupabaseEnabled) {
                   const _storeId = loggedAcc?.storeId || loggedAcc?.store_id || familyStoreId || null;
                   if (_storeId) {
                     try {
+                      _tried = true;
                       const _p = supabaseMergePatientFromFamily(_storeId, patient.id, isParent ? {
                         familyName: updatedPatient.familyName,
                         familyLastName: updatedPatient.familyLastName,
@@ -19965,11 +20011,13 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                         docUpdates: updatedPatient.docUpdates,
                       });
                       const _r = await Promise.race([ _p, new Promise((res)=>setTimeout(()=>res('timeout'), 10000)) ]);
-                      _synced = _r !== 'timeout';
+                      _synced = _r === true;
                     } catch (e) { console.warn('[supabase] myInfo sync failed', e); }
                   }
                 }
-                setMyInfoForm(f=>({...f, saving:false, savedMsg: _synced ? '保存しました。事業所側に反映されました。' : '保存しました（端末に保存。通信状況により事業所への反映が遅れる場合があります）。'}));
+                if (_tried && !_synced) { setMyInfoForm(f=>({...f, saving:false, savedMsg:'', saveErr: TSU_PORTAL_SAVE_NG})); return; }
+                _applyLocal();
+                setMyInfoForm(f=>({...f, saving:false, saveErr:'', savedMsg: _synced ? '保存しました。事業所側に反映されました。' : '保存しました（この端末に保存）。'}));
               }} disabled={myInfoForm.saving}
                 style={{flex:1,padding:'11px',background:myInfoForm.saving?'#94a3b8':'#7daa3d',color:'white',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:myInfoForm.saving?'not-allowed':'pointer'}}>
                 {myInfoForm.saving ? <><BusySpin/>保存中...</> : '保存'}
@@ -20191,7 +20239,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
           const inv = (data.familyInvites || []).find(i => i.id === inviteId);
           if (isSupabaseEnabled && inv) {
             try {
-              if (inv.code) await supabaseDeleteInviteByCode(inv.code, { famId: familyCloudAccountId() });
+              if (inv.code) { tsuInviteRegCancel(inv.code); await supabaseDeleteInviteByCode(inv.code, { famId: familyCloudAccountId() }); }
             } catch (e) { console.warn('[family] supabase invite delete failed', e); }
           }
           const updated = {
@@ -20396,7 +20444,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                     setData(updated);
                     if (isSupabaseEnabled) {
                       const _storeId = _inviteStoreId;
-                      supabaseCreateInvite({
+                      tsuInviteRegister({ // ★ 2026-12-05 trial695: 登録できたかを確かめる
                         patientId: patient.id,
                         storeId: _storeId,
                         code,
@@ -20406,7 +20454,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                         patientName: patient.name || '',
                         facilityPhone: facility?.phone || '',
                         expiresAt: newInvite.expiresAt,
-                      }, { famId: familyCloudAccountId() }).catch(err => console.warn('[supabase] invite push failed', err));
+                      }, { famId: familyCloudAccountId() });
                       // ★ 招待発行の通知を事業所へ確実に同期
                       if (_storeId) supabaseAppendDocUpdate(_storeId, patient.id, _invDu).catch(err => console.warn('[supabase] invite notify failed', err));
                     }
@@ -20601,7 +20649,9 @@ function AdminAuthModal({ mode, adminName, existingHash, onSuccess, onCancel, on
         const em = (email||'').trim();
         if (!em || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { setErr('再設定用メールアドレスを正しく入力してください（必須）'); setBusy(false); return; }
         const hash = await sha256Hex(pw);
-        await onSetAuth({ passwordHash: hash, email: em });
+        // ★ 2026-12-05 trial695: クラウドに書けたのを確かめてから進む(電波が無いときに、この端末だけ設定済みになって他の端末と食い違うのを防ぐ)
+        const _okSet = await onSetAuth({ passwordHash: hash, email: em }, { wait: true, timeoutMs: 20000 });
+        if (_okSet === false) { setErr('保存できませんでした（電波が弱いようです）。電波のよいところで、もう一度お試しください。'); setBusy(false); return; }
         onSuccess();
       } else {
         const hash = await sha256Hex(pw);
@@ -21294,7 +21344,7 @@ function GlobalAiBonusPanel({ stores }) {
   // 保存の直前に読み直して、その店舗・月だけ書き換える(ほかの設定を古い内容で上書きしない)
   const put = async (storeId, month, count, text) => {
     setBusy(true); setMsg('');
-    try { const cur = await load(); const bonus = { ...((cur && cur.aiBonus && typeof cur.aiBonus === 'object') ? cur.aiBonus : {}) }; const one = { ...(bonus[String(storeId)] || {}) };
+    try { const cur = _tsuGpMock() || (await supabaseLoadGlobalPoliciesStrict()) || {}; const bonus = { ...((cur && cur.aiBonus && typeof cur.aiBonus === 'object') ? cur.aiBonus : {}) }; const one = { ...(bonus[String(storeId)] || {}) };
       if (count > 0) one[month] = count; else delete one[month];
       if (Object.keys(one).length) bonus[String(storeId)] = one; else delete bonus[String(storeId)];
       const policies = { ...cur, aiBonus: bonus };
@@ -21339,7 +21389,7 @@ function GlobalPinDeadlinePanel() {
   const save = async (v) => {
     if (v && !window.confirm(`${v} から、全店で本人登録（PIN）が済んでいない職員は担当者として選べなくなります。よろしいですか？`)) return;
     setBusy(true); setMsg('');
-    try { const cur = (await supabaseLoadGlobalPolicies()) || {}; const policies = { ...cur, pinDeadline: v || '' }; const ok = await supabaseSaveGlobalPolicies(policies); if (!ok) { alert('保存に失敗しました(通信エラー)'); setBusy(false); return; }
+    try { const cur = (await supabaseLoadGlobalPoliciesStrict()) || {}; /* ★ 1205: 読めなかったら保存しない */ const policies = { ...cur, pinDeadline: v || '' }; const ok = await supabaseSaveGlobalPolicies(policies); if (!ok) { alert('保存に失敗しました(通信エラー)'); setBusy(false); return; }
       setGlobalPolicyCache(policies); setVal(v || ''); setMsg(v ? `✓ 保存しました（${v} から全店で PIN が必要になります）` : '✓ 期限を外しました（PIN でも名前の選択でも入れます）'); }
     catch (e) { alert('保存に失敗: ' + ((e && e.message) || '')); }
     setBusy(false);
@@ -21364,7 +21414,7 @@ function GlobalKkPresetsPanel() {
   React.useEffect(() => { let alive = true; (async () => { try { const gp = await supabaseLoadGlobalPolicies(); if (!alive) return; const g = (gp && gp.kkPresets && typeof gp.kkPresets === 'object') ? gp.kkPresets : {}; const v = {}; KK_PRESET_LABELS.forEach(([k]) => { v[k] = (Array.isArray(g[k]) && g[k].length ? g[k] : KK_PRESETS_DEFAULT[k]).join('\n'); }); setVals(v); } catch { const v = {}; KK_PRESET_LABELS.forEach(([k]) => { v[k] = KK_PRESETS_DEFAULT[k].join('\n'); }); setVals(v); } })(); return () => { alive = false; }; }, []);
   const save = async () => {
     setBusy(true); setMsg('');
-    try { const cur = (await supabaseLoadGlobalPolicies()) || {}; const kk = {}; KK_PRESET_LABELS.forEach(([k]) => { const lines = String((vals || {})[k] || '').split('\n').map(x => x.trim()).filter(Boolean); if (lines.length) kk[k] = lines; });
+    try { const cur = (await supabaseLoadGlobalPoliciesStrict()) || {}; /* ★ 1205: 読めなかったら保存しない */ const kk = {}; KK_PRESET_LABELS.forEach(([k]) => { const lines = String((vals || {})[k] || '').split('\n').map(x => x.trim()).filter(Boolean); if (lines.length) kk[k] = lines; });
       const policies = { ...cur, kkPresets: kk }; const ok = await supabaseSaveGlobalPolicies(policies); if (!ok) { alert('保存に失敗しました(通信エラー)'); setBusy(false); return; }
       setGlobalPolicyCache(policies); setMsg('✓ 保存しました（全店の計画書に反映されます）'); }
     catch (e) { alert('保存に失敗: ' + ((e && e.message) || '')); }
@@ -21425,7 +21475,7 @@ function GlobalPolicyPanel({ staffSession }) {
     if (!String(st.version).trim()) { alert('版(バージョン)を入力してください'); return; }
     setBusy(`${kind}:save`); setMsg(m=>({ ...m, [kind]:'' }));
     try {
-      const cur = (await supabaseLoadGlobalPolicies()) || {};
+      const cur = (await supabaseLoadGlobalPoliciesStrict()) || {}; /* ★ 1205: 読めなかったら保存しない */
       const verChanged = String(st.version).trim() !== String(origRef.current[kind]||'');
       let newHist = Array.isArray(hist) ? hist.slice() : [];
       if (verChanged) newHist = [{ version:String(st.version).trim(), date:st.date||'', text:st.text, savedAt:new Date().toISOString(), savedBy: staffSession?.username||'honbu' }, ...newHist].slice(0, 50);
@@ -25661,6 +25711,9 @@ export default function App() {
   };
   // ★ 2026-10-23: 削除の関所が店舗の設定(管理者パスワード・譲渡)を読めるように
   React.useEffect(() => { try { window.__tsuGateSS = appData.systemSettings || null; } catch {} });
+  // ★ 2026-12-05 trial695: 自動で書き込む処理(送迎表の配布の控え・休みの自動反映)が、古い内容のまま書かないための確かめ。
+  //   45 秒以内にクラウドと同じ版だと確かめられた端末だけ true(電波が無い・開いた直後・店舗を切り替えた直後は false)
+  React.useEffect(() => { try { window.__tsuInSyncNow = () => { if (!isSupabaseEnabled || !staffSession?.storeId) return true; if (typeof navigator !== 'undefined' && navigator.onLine === false) return false; const a = lastInSyncAtRef.current || {}; return a.sid === staffSession.storeId && Date.now() - Number(a.at || 0) < 45000 && !appData._bootCache && !(appData._sbStoreId && appData._sbStoreId !== staffSession.storeId); }; } catch {} });
   // スタッフ確定 (管理者=正規 or 期間内の譲渡先 なら認証済みフラグON、それ以外は解除)
   const commitRecorder = (m) => {
     const isAdminMember = isMemberAdmin(m, appData.systemSettings);
@@ -41059,7 +41112,7 @@ const tpNoticeListOn = (appData, iso) => {
 const tpTelDoneSet = (appData, iso, sl, pid, on) => {
   const k = `${iso}_${sl}`; const plans = appData.transportPlans || {}; const pl = plans[k]; if (!pl || typeof pl !== 'object') return null;
   const td = { ...(pl._telDone || {}), [pid]: { ck: String(((pl._chgAt || {})[pid]) || '0'), on: !!on, t: syncNow() } };
-  return { ...appData, transportPlans: { ...plans, [k]: { ...pl, _telDone: td, _savedAt: syncNow() } } };
+  return { ...appData, transportPlans: { ...plans, [k]: { ...pl, _telDone: td } } };
 };
 const tpSeatRows = (cap) => { const n = Math.max(0, (Number(cap) || 0) - 1); const rows = []; let r = n; while (r > 0) { const k = (r % 3 === 0 || r > 4) ? Math.min(3, r) : Math.min(2, r); rows.push(k); r -= k; } return rows.reverse(); };
 // 車の席の割り当て(送りの一覧 list=[{pid, seat}] の並び順=送りの順番)。席が無い・重なる・定員外の方は「席未定」
@@ -41647,8 +41700,12 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   const mutate = (iso, sl, fn, extra) => { const cur = getPlan(iso, sl); const next = JSON.parse(JSON.stringify({ ...cur })); delete next._draft; fn(next); savePlan(iso, sl, next, extra); };
   // ★ 2026-10-26(ユーザー要望): 運行表を出した(ダウンロードした)ときに、そのコマの配置を「配布の控え(_base)」として残す(初めて出したときだけ)。以後の変更は赤枠・変更n件・要連絡に出る
   // ★ 2026-10-26(ユーザー「店舗によっては運行表を月1回しか出さないので、ダウンロード時点ではなく日付で」): 送迎日の7日前(それより前に開いていなければ、初めて開いた時点)の配置を自動で控える
-  React.useEffect(() => { try { const t0 = new Date(); t0.setHours(0, 0, 0, 0); const isos = []; for (let i = 0; i <= 7; i++) { const d = new Date(t0); d.setDate(t0.getDate() + i); isos.push(_iso(d)); } _stampHanded(isos); } catch {} }, [plans]); // eslint-disable-line react-hooks/exhaustive-deps
-  const _stampHanded = (isos) => { try { const at = syncNow(); let np = null; (isos || []).forEach(iso => ['AM','PM'].forEach(sl => { const k = `${iso}_${sl}`; const pl = plans[k]; if (!pl || pl._base) return; if (![...Object.values(pl.cars || {}).flat(), ...(pl.walkers || []), ...(pl.others || [])].length) return; const { _draft, ...rest } = pl; np = np || { ...plans }; np[k] = { ...rest, _base: _snapPlan(pl, iso, sl), _baseAt: at, _baseId: at, _savedAt: at }; })); if (np) onSave({ ...appData, transportPlans: np }, { silent: true }); } catch {} };
+  // ★ 2026-12-05 trial695: 自動の書き込みは、クラウドと同じ内容だと確かめられた端末だけ(電波が無い端末・しばらく眠っていた端末が、古い並びを「いちばん新しい」として書いて、ほかの端末の変更を消さない)。
+  //   確かめられないあいだは 5 秒おきに見直す。手で押す操作(反映・保存)は今までどおり
+  const _tpInSync = () => { try { return typeof window.__tsuInSyncNow !== 'function' || !!window.__tsuInSyncNow(); } catch { return true; } };
+  const [_tpSyncTick, _setTpSyncTick] = useState(0);
+  React.useEffect(() => { let tm = null; try { const t0 = new Date(); t0.setHours(0, 0, 0, 0); const isos = []; for (let i = 0; i <= 7; i++) { const d = new Date(t0); d.setDate(t0.getDate() + i); isos.push(_iso(d)); } if (_tpInSync()) _stampHanded(isos); else if (_stampHanded(isos, { dry: true })) tm = setTimeout(() => _setTpSyncTick(x => x + 1), 5000); } catch {} return () => { if (tm) clearTimeout(tm); }; }, [plans, _tpSyncTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const _stampHanded = (isos, opt) => { try { const at = syncNow(); let np = null; (isos || []).forEach(iso => ['AM','PM'].forEach(sl => { const k = `${iso}_${sl}`; const pl = plans[k]; if (!pl || pl._base) return; if (![...Object.values(pl.cars || {}).flat(), ...(pl.walkers || []), ...(pl.others || [])].length) return; const { _draft, ...rest } = pl; np = np || { ...plans }; np[k] = { ...rest, _base: _snapPlan(pl, iso, sl), _baseAt: at, _baseId: at, _savedAt: at }; })); if (np && !(opt && opt.dry)) onSave({ ...appData, transportPlans: np }, { silent: true }); return !!np; } catch { return false; } };
   const _pname = (pid) => (appData.patients||[]).find(p => p.id === pid)?.name || '';
   const _noWhy = (m) => { const { why, ...rest } = m || {}; return rest; }; // ★ 2026-10-01: その他の理由は「その他」から出たら消す
   const _otherLabel = (m) => `${_pname(m.pid)}${m && m.why ? `（${m.why}）` : ''}`;
@@ -41799,7 +41856,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const k = `${iso}_${sl}`; const pl = plans[k]; if (!pl) return;
     // { ck=その変更の時刻, on=連絡済か, t=付けた/外した時刻 }。外したときも消さずに on:false を残す(他の端末の「付けた」と時刻で比べるため)
     const td = { ...(pl._telDone || {}), [pid]: { ck: String(((pl._chgAt || {})[pid]) || '0'), on: !!on, t: syncNow() } };
-    onSave({ ...appData, transportPlans: { ...plans, [k]: { ...pl, _telDone: td, _savedAt: syncNow() } } }, { silent: true });
+    onSave({ ...appData, transportPlans: { ...plans, [k]: { ...pl, _telDone: td } } }, { silent: true });
   };
   const _finalAtOfWeek = () => { if (TSU_TP_FINAL_OFF) return ''; let best = ''; days.forEach(d => ['AM','PM'].forEach(sl => { const f = plans[`${_iso(d)}_${sl}`]?._finalAt; if (f && String(f) > String(best)) best = f; })); return best; };
   const _fmtStamp = (v) => { try { const d = new Date(v); if (isNaN(d)) return ''; return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; } catch { return ''; } };
@@ -41877,10 +41934,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   useEffect(() => {
     if (!(appData.patients || []).length) return;
     const today = _iso(new Date()); const list = _staleOfWeek().filter(x => x.iso >= today); if (!list.length) return;
+    if (!_tpInSync()) { const tm = setTimeout(() => _setTpSyncTick(x => x + 1), 5000); return () => clearTimeout(tm); } // ★ 2026-12-05 trial695: クラウドと同じ内容だと確かめられてから
     const key = list.map(x => `${x.iso}_${x.sl}:${x.ids.map(String).sort().join(',')}`).join(';'); if (_staleAskedRef.current === key) return; _staleAskedRef.current = key;
     reflectStale(list);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tpIsoOf(_mon), appData.transportPlans, appData.ticketRecords, appData.monthlyShifts, appData.patients, appData.holidays]);
+  }, [tpIsoOf(_mon), appData.transportPlans, appData.ticketRecords, appData.monthlyShifts, appData.patients, appData.holidays, _tpSyncTick]);
   const _isFurikae = (iso, sl, pid) => { const a = _attendees(iso, sl).find(x => x.pid === pid); return !!(a && a.furikae); };
   // ★ 初回利用の自動判定(2026-09-12d): その日より前に出席/振替の記録が1件も無ければ初回。
   //   グレーは「休み」の印象があるとの指摘で水色(空色)を採用。
@@ -49185,7 +49243,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     // ★ Supabase 同期 (家族が別端末から登録できるように)。 紙の招待は「印刷する」が押された時に登録する(deferCloud)
                     if (isSupabaseEnabled && !opts.deferCloud) {
                       const _staffSess = (()=>{ try { return JSON.parse(sessionStorage.getItem('tsumugiStaffSession')||'null'); } catch { return null; } })();
-                      supabaseCreateInvite({
+                      tsuInviteRegister({ // ★ 2026-12-05 trial695: 登録できたかを確かめる
                         patientId: pat.id,
                         storeId: _staffSess?.storeId || null,
                         code,
@@ -49195,7 +49253,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         patientName: pat.name || '',
                         facilityPhone: appData.systemSettings?.facilityInfo?.phone || '',
                         expiresAt: newInvite.expiresAt,
-                      }).catch(err => console.warn('[supabase] invite push failed', err));
+                      });
                     }
                     return newInvite;
                   };
@@ -49253,7 +49311,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     onSave({ ...cur, familyInvites: (cur.familyInvites||[]).map(i => i.code === inv.code ? next : i) });
                     if (isSupabaseEnabled && !target._cloud) {
                       const _staffSess = (()=>{ try { return JSON.parse(sessionStorage.getItem('tsumugiStaffSession')||'null'); } catch { return null; } })();
-                      supabaseCreateInvite({ patientId: pat.id, storeId: _staffSess?.storeId || null, code: inv.code, email: target.email || '', relation: target.relation || '', facilityName: appData.systemSettings?.facilityInfo?.name || '', patientName: pat.name || '', facilityPhone: appData.systemSettings?.facilityInfo?.phone || '', expiresAt: target.expiresAt }).catch(err => console.warn('[supabase] invite push failed', err));
+                      tsuInviteRegister({ patientId: pat.id, storeId: _staffSess?.storeId || null, code: inv.code, email: target.email || '', relation: target.relation || '', facilityName: appData.systemSettings?.facilityInfo?.name || '', patientName: pat.name || '', facilityPhone: appData.systemSettings?.facilityInfo?.phone || '', expiresAt: target.expiresAt }, { dupOk: true }); // ★ 2026-12-05 trial695: 登録できたかを確かめる(もう登録済みでもよい)
                     }
                   };
                   const printInviteSheet = (inv) => {
@@ -52708,7 +52766,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                               const newInvite = { id:`inv_${Date.now()}`, code, patientId: target.id, createdAt:new Date().toISOString(), usedBy:null, usedAt:null, email: email||'', relation:'ケアマネージャー', note:`担当者招待: ${p.office}/${p.name}`, cmOffice:p.office, cmName:p.name, channel: opts.channel || (email ? 'mail' : 'code'), expiresAt: inviteExpiresAtIso() };
                               onSave({ ...appData, familyInvites: [...(appData.familyInvites||[]), newInvite] });
                               // ★ クラウド登録(patient_name に担当者タグを入れ、再読み込み後も「招待済み」を判定できるようにする)。紙は印刷時に登録
-                              const _pushCloud = () => { if (!isSupabaseEnabled) return; supabaseCreateInvite({ patientId: target.id, storeId: _staffSess?.storeId || null, code, email: email||'', relation:'ケアマネージャー', facilityName: appData.systemSettings?.facilityInfo?.name || '', patientName: `担当者招待: ${p.office}/${p.name}`, facilityPhone: appData.systemSettings?.facilityInfo?.phone || '', expiresAt: newInvite.expiresAt }).then(row => { if (row) setSbCmInvites(prev => [...(prev||[]).filter(x => x.code !== row.code), row]); }).catch(err => console.warn('[supabase] cm invite push failed', err)); };
+                              let _pushN = 0; const _pushCloud = () => { if (!isSupabaseEnabled) return; _pushN++; tsuInviteRegister({ patientId: target.id, storeId: _staffSess?.storeId || null, code, email: email||'', relation:'ケアマネージャー', facilityName: appData.systemSettings?.facilityInfo?.name || '', patientName: `担当者招待: ${p.office}/${p.name}`, facilityPhone: appData.systemSettings?.facilityInfo?.phone || '', expiresAt: newInvite.expiresAt }, { dupOk: _pushN > 1 }, row => { if (row && row.code && !row._dup) setSbCmInvites(prev => [...(prev||[]).filter(x => x.code !== row.code), row]); }); }; // ★ 2026-12-05 trial695: 登録できたかを確かめる(印刷を押し直したときは登録済みでもよい)
                               if (!opts.deferCloud) _pushCloud();
                               const _fi = appData.systemSettings?.facilityInfo || {};
                               const _base = window.location.origin + window.location.pathname.replace(/\/+$/, '');

@@ -349,6 +349,14 @@ describe('diffRecordRows: 入れ物の項目', () => {
     // 空の鍵しか無ければ、その項目は送らない
     expect(diffRecordRows(prev, [R({ tokki: 'x', exercises: { u1: '' } })])).toEqual([]);
   });
+  it('手元に前の版が無い行だけ fresh の印が付き、未送信の行にまとめても残る(2026-12-05)', () => {
+    const r1 = diffRecordRows([], [R({ tokki: 'a' })])[0];
+    expect(r1.fresh).toBe(true);
+    const r2 = diffRecordRows([R({ tokki: 'a' })], [R({ tokki: 'b' })])[0];
+    expect('fresh' in r2).toBe(false);
+    expect(mergePendingRow(r1, r2).fresh).toBe(true); expect(mergePendingRow(r1, r2).data.tokki).toBe('b');
+    expect('fresh' in mergePendingRow(r2, r2)).toBe(false);
+  });
 });
 
 // ---------- 何台かの端末とサーバーを、にせもので動かす ----------
