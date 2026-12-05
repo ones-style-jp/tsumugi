@@ -3020,6 +3020,10 @@ const tsuInvTombHas = (code) => !!code && !!_tsuInvTomb()[String(code).toUpperCa
 //   登録できなかったら知らせ、つむぎを開いているあいだは電波が戻ったときに登録し直す(取り消した・削除したコードは登録しない)
 const _tsuInvRegCancelled = new Set(); const _tsuInvRegActive = new Set();
 const tsuInviteRegCancel = (code) => { if (code) _tsuInvRegCancelled.add(String(code).toUpperCase()); };
+// ★ 2026-12-05 trial696: 「クラウドと同じ内容だと確かめられたか」を聞く関数は、画面が組み上がる前から置いておく(確かめる前は「まだ」と答える)。
+//   App の中の effect で置くと、子の画面(送迎表)の effect の方が先に走り、開いた瞬間だけ「確かめられた」扱いになる
+const _tsuInSyncHolder = { fn: null };
+if (typeof window !== 'undefined') { try { window.__tsuInSyncNow = () => { if (!isSupabaseEnabled) return true; try { return _tsuInSyncHolder.fn ? !!_tsuInSyncHolder.fn() : false; } catch { return false; } }; } catch {} }
 const tsuInviteRegister = (payload, opts, onOk) => {
   const code = String((payload && payload.code) || '').toUpperCase(); if (!code || _tsuInvRegActive.has(code)) return;
   _tsuInvRegActive.add(code);
@@ -25713,7 +25717,7 @@ export default function App() {
   React.useEffect(() => { try { window.__tsuGateSS = appData.systemSettings || null; } catch {} });
   // ★ 2026-12-05 trial695: 自動で書き込む処理(送迎表の配布の控え・休みの自動反映)が、古い内容のまま書かないための確かめ。
   //   45 秒以内にクラウドと同じ版だと確かめられた端末だけ true(電波が無い・開いた直後・店舗を切り替えた直後は false)
-  React.useEffect(() => { try { window.__tsuInSyncNow = () => { if (!isSupabaseEnabled || !staffSession?.storeId) return true; if (typeof navigator !== 'undefined' && navigator.onLine === false) return false; const a = lastInSyncAtRef.current || {}; return a.sid === staffSession.storeId && Date.now() - Number(a.at || 0) < 45000 && !appData._bootCache && !(appData._sbStoreId && appData._sbStoreId !== staffSession.storeId); }; } catch {} });
+  _tsuInSyncHolder.fn = () => { if (!isSupabaseEnabled || !staffSession?.storeId) return true; if (typeof navigator !== 'undefined' && navigator.onLine === false) return false; const a = lastInSyncAtRef.current || {}; return a.sid === staffSession.storeId && Date.now() - Number(a.at || 0) < 45000 && !appData._bootCache && !(appData._sbStoreId && appData._sbStoreId !== staffSession.storeId); };
   // スタッフ確定 (管理者=正規 or 期間内の譲渡先 なら認証済みフラグON、それ以外は解除)
   const commitRecorder = (m) => {
     const isAdminMember = isMemberAdmin(m, appData.systemSettings);

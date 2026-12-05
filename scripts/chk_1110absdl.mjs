@@ -30,13 +30,14 @@ ok(!(await page.getByText('DL（ダウンロード）済', { exact: false }).cou
 const tg = page.getByTestId('abs-done-toggle');
 ok(await tg.count() === 1, '送付状に「連絡済にする」の切り替えがある');
 ok(/連絡済にする/.test(await tg.innerText()), '最初は「連絡済にする」');
-// ダウンロード(PDF)の合図 → 状態は変わらない
+// ダウンロード(PDF)の合図 → 2026-12-04 trial688 から「連絡済」になる(本部の決定)。「DL済」という状態は作らない
 await page.evaluate((nm) => window.dispatchEvent(new CustomEvent('tsumugi:printed', { detail: { title: `休み連絡_${nm}`, method: 'pdf' } })), names[0]); await page.waitForTimeout(600);
-ok(/連絡済にする/.test(await tg.innerText()), 'ダウンロードしても「連絡済にする」のまま(DL済にならない)');
+ok(/連絡済（取消）/.test(await tg.innerText()), 'ダウンロードすると「連絡済（取消）」(trial688・DL済にはならない)');
 const st1 = await page.evaluate((nm) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = (d.patients || []).find(x => x.name === nm); const t = new Date(); const iso = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; const f = (d.faxDataStore || {})[`${iso}_${p.id}`]; return f ? f.status : 'none'; }, names[0]);
 ok(st1 !== 'pdf' && st1 !== 'both', `保存される状態に DL済('pdf')は入らない (status=${st1})`);
 ok(!(await page.getByText('DL済', { exact: true }).count()), '画面に「DL済」の文字がない');
-// 印刷の合図 → 連絡済
+// 取り消してから、印刷の合図 → 連絡済
+await tg.click(); await page.waitForTimeout(500); ok(/連絡済にする/.test(await tg.innerText()), '取り消すと「連絡済にする」に戻る');
 await page.evaluate((nm) => window.dispatchEvent(new CustomEvent('tsumugi:printed', { detail: { title: `休み連絡_${nm}`, method: 'print' } })), names[0]); await page.waitForTimeout(600);
 ok(/連絡済（取消）/.test(await tg.innerText()), '印刷すると「連絡済（取消）」');
 await page.screenshot({ path: `${OUT}/abs_after_print.png` });
