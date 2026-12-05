@@ -82,9 +82,11 @@ import {
   pendingCount,
   queueRecordDiff,
   diffRecordRows,
+  recDateOf,
   upsertTicketRows,
-  restorePendingTicketRows, restorePendingTicketRowsIdb, pendingTicketRowCount, pendingTicketRowsSince, // ★ 2026-12-04 送れなかった行の控え(IndexedDB にも)・未送信の表示
+  restorePendingTicketRows, restorePendingTicketRowsIdb, pendingTicketRowCount, pendingTicketRowsSince, pendingTicketDeletes, // ★ 2026-12-04 送れなかった行の控え(IndexedDB にも)・未送信の表示
   deleteTicketRecords,
+  subPendGet, subPendPut, subPendSave, subPendIds, subPendRestoreIdb, pendingTicketRowOf,
   TABLE_ENABLED,
   fetchTicketRecords,
   fetchTicketRecordsRecent,
@@ -98,6 +100,7 @@ import {
   applyOps,
   senderId as opSenderId,
 } from './lib/syncOps';
+import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
   supabaseLoadStateForStore,
   supabaseStoreStateExists,
@@ -2127,6 +2130,24 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
 //   処理中・読み込み中の共通の回る輪。文字の大きさ・色に合わせて回る(見た目は src/index.css の .tsumugi-busy-spin)。
 //   「保存中…」「読み込み中…」など処理中の表示を新しく作るときは、文字の前に <BusySpin/> を付けること。
 const BusySpin = ({ style }) => <span aria-hidden="true" className="tsumugi-busy-spin" style={style} />;
+// ★ 2026-12-05(通信が無いときの総点検): 通信が無いまま開くと「最新の内容を確かめています…」が回り続け、なぜ押せないのか分からなかった。
+//   通信が無い・15 秒たっても確かめられないときは、そのとおりに書く(前回の内容・見るだけ)。押すと説明を出す
+const TsuBootCacheBanner = ({ onTap }) => {
+  const [st, setSt] = React.useState(() => ({ off: typeof navigator !== 'undefined' && navigator.onLine === false, slow: false }));
+  React.useEffect(() => {
+    const on = () => setSt(v => ({ ...v, off: false })), off = () => setSt(v => ({ ...v, off: true }));
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    const t = setTimeout(() => setSt(v => ({ ...v, slow: true })), 15000);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); clearTimeout(t); };
+  }, []);
+  if (st.off || st.slow) return (
+    <div data-testid="boot-cache-banner" data-offline={st.off ? '1' : 'slow'} onClick={() => { try { onTap && onTap(st.off); } catch {} }}
+      className="flex items-center gap-1 shrink-0 mr-2 text-[11px] font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-full px-2.5 py-1 whitespace-nowrap cursor-pointer active:scale-95">
+      <BusySpin/><span>{st.off ? '通信なし' : 'つながりません'}<span className="hidden sm:inline">・前回の内容（見るだけ）</span></span>
+    </div>
+  );
+  return (<div data-testid="boot-cache-banner" className="flex items-center gap-1 shrink-0 mr-2 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-full px-2.5 py-1 whitespace-nowrap"><BusySpin/><span>最新の内容を確かめています…</span></div>);
+};
 // ★ 2026-11-27 trial656: 「今すぐ更新」の途中の文(どの段階か・5 秒を過ぎたら秒)。秒はこの部品の中だけで数える(アプリ全体を毎秒描き直さない)
 function TsuUpdLabel({ stage }) {
   const [, tick] = React.useState(0);
@@ -23058,7 +23079,9 @@ const _pendIdb = {
 };
 // ★ 2026-11-27 trial651(ユーザー「削除してすぐ再読み込みすると戻る。削除中・更新中と出るように」):
 //   送信の途中の控え(kind:'inflight')は、まる1日を過ぎたら送らずに捨てる(古い画面の内容を後から混ぜない)。送信に失敗した控え(kind:'failed')は今までどおり期限なし
-const TSU_PEND_INFLIGHT_MAX_MS = 24 * 3600000;
+// ★ 2026-12-05(通信が無いときの総点検): まる1日だと、土曜の夕方に通信が無いまま保存してすぐ閉じ、月曜の朝に開いたときに捨ててしまう。8 日に延ばす(年末年始の休みもまたげる)。
+//   通信が無いと分かっているときの控えは、最初から「送れなかった控え」(期限なし)にする(_pendKeep)
+const TSU_PEND_INFLIGHT_MAX_MS = 8 * 24 * 3600000;
 // 送信中の印(右上の小さな「保存中…」→「保存済み」)。画面全体を描き直さないよう、印だけが自分で合図を聞く
 const tsuPushPillEmit = (st) => { try { window.dispatchEvent(new CustomEvent('tsumugi-push-pill', { detail: { st } })); } catch {} };
 function TsuPushPill({ hidden }) {
@@ -23444,12 +23467,13 @@ export default function App() {
   const _saveStageRef = React.useRef(null); // ★ trial561: 手で保存したときの段階の表示(最新の確かめ→送信・経過秒)
   // ★ 2026-11-27 trial651: 保存の送信を始める前に、その内容を端末に控える(_pendKeep)。送信の途中で再読み込み・アプリ終了しても、次に開いたときに送る。
   //   送れたら控えを消す。控えは店舗ごと(別店舗の控えは送らない)・全店リセットより前の控えは送らない・送信の途中の控えはまる1日で捨てる
-  const _pendKeptRef = React.useRef(null); const _pendKeepPRef = React.useRef(null); const _pendSeqRef = React.useRef(0); const _pendLaterRef = React.useRef(null); const _pendResendBusyRef = React.useRef(false); const _pendFailedRef = React.useRef(false); // _pendFailedRef: 送信に失敗した控えがある間は、差し替えても「失敗した控え」(期限なし)のまま
+  const _pendKeptRef = React.useRef(null); const _pendKeepPRef = React.useRef(null); const _pendSeqRef = React.useRef(0); const _pendLaterRef = React.useRef(null); const _pendResendBusyRef = React.useRef(false); const _pendMemRef = React.useRef(null); const _pendFailedRef = React.useRef(false); // _pendFailedRef: 送信に失敗した控えがある間は、差し替えても「失敗した控え」(期限なし)のまま
   const _pendKeep = (sid, data) => {
     if (!sid || !data) return Promise.resolve(false);
     if (_pendKeptRef.current === data && _pendKeepPRef.current) return _pendKeepPRef.current;
     _pendKeptRef.current = data; _pendSeqRef.current++;
-    const pr = _pendIdb.put(sid, data, _pendFailedRef.current ? 'failed' : 'inflight').then(k => { if (k) _pendPushRef.current = true; return k; }).catch(() => false);
+    const _off = (() => { try { return typeof navigator !== 'undefined' && navigator.onLine === false; } catch { return false; } })(); // ★ 2026-12-05: 通信が無いと分かっているときは、最初から期限なしの控えに
+    const pr = _pendIdb.put(sid, data, (_pendFailedRef.current || _off) ? 'failed' : 'inflight').then(k => { if (k) _pendPushRef.current = true; return k; }).catch(() => false);
     _pendKeepPRef.current = pr; return pr;
   };
   // 送信中に次の保存が来たとき: 0.6秒 入力が止まったら、いちばん新しい内容に控えを差し替える(1文字ごとに数MBを書かない)
@@ -23493,9 +23517,11 @@ export default function App() {
       if (stopped) return;
       // ★ trial651: 再送した内容は、この端末の画面にはまだ無いことがある(再読み込みのあと)。版を進めた印(_tsuAdoptOwnPush)は付けず、必ず取り直す
       if (r === 'sent' || r === 'sent-inflight') { _pendToast(r); try { _pullNowRef.current && _pullNowRef.current(); } catch {} }
+      // ★ 2026-12-05: 端末に控えを書けなかった保存は、いまの画面の内容をそのまま送り直す(ふつうの保存と同じ道=先に最新を取り込む・合成・関所)
+      else if (r === 'none' && _pendMemRef.current === sid && !_pushBusyRef.current) { syncLog('pend-mem-retry', { tag }); try { _noticeSaveRef.current && _noticeSaveRef.current(appDataRef.current, { silent: true, _memRetry: true }); } catch {} }
     };
     t = setTimeout(() => tryResend('timer'), 5000);
-    const iv = setInterval(() => { try { if (_pendPushRef.current && !_pushBusyRef.current && navigator.onLine !== false) tryResend('retry'); } catch {} }, 60000); // 送信に失敗した控えは、1分ごとに送り直す
+    const iv = setInterval(() => { try { if ((_pendPushRef.current || _pendMemRef.current === sid) && !_pushBusyRef.current && navigator.onLine !== false) tryResend('retry'); } catch {} }, 60000); // 送信に失敗した控えは、1分ごとに送り直す
     const onOnline = () => setTimeout(() => tryResend('online'), 1500);
     window.addEventListener('online', onOnline);
     return () => { stopped = true; clearTimeout(t); clearInterval(iv); window.removeEventListener('online', onOnline); };
@@ -23772,40 +23798,35 @@ export default function App() {
     //     手元に残った古い値が次の保存で復活する(体温を触ると気分・運動が蘇る)不具合の根本原因だった。
     //   ・時刻が無い/同じ場合は従来どおり非空を優先(事故的な空欄で入力を消さない=安全側)。
     //   ・オブジェクト(exercises等)は時刻が新しい側を丸ごと採用(○の削除も反映)。時刻不明ならキー単位で非空統合。
-    const _mergeRecTs = (base, incoming) => {
-      const b = base || {}, inc = incoming || {};
-      const bF = (b._fieldTs && typeof b._fieldTs === 'object') ? b._fieldTs : {};
-      const iF = (inc._fieldTs && typeof inc._fieldTs === 'object') ? inc._fieldTs : {};
-      const out = { ...b };
-      Object.keys(inc).forEach(k => {
-        if (k === 'id' || k === '_savedAt' || k === '_fieldTs') return;
-        const iv = inc[k], bv = b[k];
-        const ift = Number(iF[k]) || 0, bft = Number(bF[k]) || 0;
-        const iObj = iv && typeof iv === 'object' && !Array.isArray(iv);
-        const bObj = bv && typeof bv === 'object' && !Array.isArray(bv);
-        if (iObj || bObj) {
-          const bo = bObj ? bv : {}, io = iObj ? iv : {};
-          if (ift > bft) {
-            // 受信が新しい → 受信に含まれるキーだけ上書き(空=明示クリアも反映)。
-            // 受信は「変更したキーだけ」の部分オブジェクトなので、触れていない○は手元を維持する
-            // (丸ごと置換だと、1タップの部分更新が他のキーを全滅させる)。
-            const m = { ...bo }; Object.keys(io).forEach(kk => { m[kk] = io[kk]; });
-            out[k] = m; return;
-          }
-          if (bft > ift) return;                                   // 手元が新しい→維持
-          const m = { ...bo };                                     // 時刻不明→キー単位で非空統合(安全側)
-          Object.keys(io).forEach(kk => { const v2 = io[kk]; if (v2 !== undefined && v2 !== '') m[kk] = v2; else if (!(kk in m)) m[kk] = v2; });
-          out[k] = m; return;
-        }
-        if (ift > bft) { out[k] = iv; return; }                    // 新しい方が勝つ(明示クリア含む)
-        if (bft > ift) return;                                      // 手元が新しい→維持
-        if (iv !== undefined && iv !== '') out[k] = iv;             // 時刻不明→非空優先(従来どおり)
-      });
-      // _fieldTs はキー単位で大きい方を保持(次のマージ判定に使う)
-      const mf = { ...bF };
-      Object.keys(iF).forEach(k => { const t = Number(iF[k]) || 0; if (t > (Number(mf[k]) || 0)) mf[k] = t; });
-      if (Object.keys(mf).length) out._fieldTs = mf;
-      return out;
+    // ★ 2026-12-05: 計算は lib/recSubTs.js へ(入れ物の項目=運動の○などは鍵ごとの時刻で合わせる。鍵の時刻が無い記録はこれまでと同じ動き)
+    // ★ 2026-12-05: この端末が送った鍵は、クラウドの行で届いたと確かめるまで控えに持つ(syncOps の subPend)。
+    //   通信が切れていたあいだに付けた ○ を、サーバーが「古い行」として受け取らなかった(鍵の時刻だけ記録されて値が入っていない)ときは、
+    //   その鍵だけ送り直す。同じ内容は 30 秒あけ、届いた行と同じになれば何も送らない
+    const _raQueue = []; const _raSeen = new Map();
+    let _spTouched = false;
+    // ★ 2026-12-05: 前に読んだクラウドの行の「項目の時刻」(鍵の時刻がある項目だけ。開いているあいだだけ持つ)。
+    //   リアルタイムの知らせと定期の読み込みが前後して、前に読んだ行より古い状態の行が後から届いても、その項目は手元のままにする
+    const _srvSeen = new Map();
+    const _seenOf = (id) => { let sn = _srvSeen.get(id); if (!sn) { sn = {}; _srvSeen.set(id, sn); } return sn; };
+    const _noteSeen = (rec) => { const f = rec && rec._fieldTs; if (!f || rec.id == null) return; for (const x in f) { if (x.indexOf('#') > 0) { noteSeen(_seenOf(String(rec.id)), rec); return; } } };
+    // クラウドの行(server)を手元(local。無ければ null)に合わせる。serverBase = 起動時の読み込み(クラウドの行が土台)
+    const _recv = (local, server, serverBase) => {
+      const id = String(server.id);
+      let pe = null; try { pe = subPendGet(storeId, id); } catch {}
+      const r = receiveRow(local, server, pe, { serverBase: !!serverBase, queued: pe ? pendingTicketRowOf(storeId, id) : null, now: Date.now(), seen: _seenOf(id) });
+      if (r.pendChanged) { subPendPut(storeId, id, r.pend); _spTouched = true; }
+      if (r.reassert) { r.reassert.recDate = recDateOf(r.merged); _raQueue.push(r.reassert); }
+      return r.merged;
+    };
+    const _spFlush = () => { if (_spTouched) { _spTouched = false; subPendSave(); } };
+    const _raFlush = () => {
+      if (stopped || !_raQueue.length) return;
+      const byId = new Map(); _raQueue.splice(0).forEach(row => byId.set(row.id, row));
+      const send = [];
+      byId.forEach(row => { let sig = ''; try { sig = JSON.stringify(row.data); } catch {} const p0 = _raSeen.get(row.id); if (p0 && p0.sig === sig && Date.now() - p0.at < 30000) return; _raSeen.set(row.id, { sig, at: Date.now() }); send.push(row); });
+      if (!send.length) return;
+      try { syncLog('rows-reassert', { n: send.length, id: String(send[0].id).slice(-14), k: Object.keys(send[0].data._fieldTs || {}).filter(x => x.indexOf('#') > 0).slice(0, 4).join(',') }); } catch {}
+      try { upsertTicketRows(storeId, send); } catch {}
     };
     // テーブルの行を appData.ticketRecords へ反映する。 手元の入力は空で消さない(非空優先マージ)。
     const applyRows = (items) => {
@@ -23816,6 +23837,7 @@ export default function App() {
       setAppData(prev => {
         const map = new Map((Array.isArray(prev.ticketRecords) ? prev.ticketRecords : []).map(r => [String(r.id), r]));
         const _tombRec = (prev.deletedIds && prev.deletedIds.ticketRecords) || {};
+        const _pdel = pendingTicketDeletes(storeId); // ★ 2026-12-05: まだクラウドに届いていない削除(通信が無いときの取り消し)。読み込み直しても戻さない
         let changed = false;
         items.forEach(({ rec, deleted, updated_at }) => {
           const id = String(rec.id);
@@ -23829,18 +23851,18 @@ export default function App() {
             if (ex) {
               const _delT = updated_at ? Date.parse(updated_at) || 0 : 0;
               const _keep = ticketHasClinicalData(ex) && (Number(ex._savedAt) || 0) > _delT;
-              if (!_keep) { map.delete(id); changed = true; }
+              if (!_keep) { map.delete(id); changed = true; _srvSeen.delete(id); if (subPendGet(storeId, id)) { subPendPut(storeId, id, null); _spTouched = true; } }
             }
             return;
           }
           // ★ 墓石ガード(2026-08-10): この端末で削除済み(墓石が行の更新時刻より新しい)の行は受け入れない。
           //   削除を知らない他端末の再upsertで、取り消した振替が蘇るのを防ぐ。 墓石より新しい行=意図的な
           //   再作成は通常どおり受け入れる。
-          const _tT = Number(_tombRec[id]) || 0;
+          const _tT = Math.max(Number(_tombRec[id]) || 0, Number(_pdel[id]) || 0);
           if (_tT && (!updated_at || _tT >= (Date.parse(updated_at) || 0))) return;
           const ex = map.get(id);
-          if (!ex) { map.set(id, rec); changed = true; return; }
-          const m = _mergeRecTs(ex, rec);
+          if (!ex) { if (subPendGet(storeId, id)) map.set(id, _recv(null, rec, false)); else { map.set(id, rec); _noteSeen(rec); } changed = true; return; }
+          const m = _recv(ex, rec, false); // ★ 2026-12-05: 入れ物の項目は鍵ごと。この端末が送ってまだ届いていない鍵(○ など)は残し、入らなかった分は送り直す
           m._savedAt = Math.max(Number(ex._savedAt) || 0, Number(rec._savedAt) || 0);
           let differs; try { differs = JSON.stringify(m) !== JSON.stringify(ex); } catch { differs = true; }
           if (differs) { map.set(id, m); changed = true; }
@@ -23849,9 +23871,13 @@ export default function App() {
         applyingRemoteRef.current = true;   // pull 由来と同じ = 巨大JSONへ押し戻さない
         return { ...prev, ticketRecords: [...map.values()] };
       });
+      setTimeout(() => { _spFlush(); _raFlush(); }, 400);
     };
 
     const boot = async () => {
+      // ★ 2026-12-05: 端末の保存場所が満杯で localStorage に書けなかった「届いたか確かめる鍵」の控えを IndexedDB から先に戻す(待つのは 1.5 秒まで)
+      try { await Promise.race([subPendRestoreIdb(), new Promise(res => setTimeout(res, 1500))]); } catch {}
+      if (stopped) return;
       try {
         // ★ 2段階取得(2026-09-01・起動高速化): まず「直近75日分」だけを取得して画面を即表示し、
         //   全量(過去分)は続けて裏で取得・統合する。 記録が何年分に増えても初期表示の待ちは一定
@@ -23879,13 +23905,16 @@ export default function App() {
         //   実証済みの経路だけを使う。 論理削除(deleted)はここで除外する。
         const _all = await fetchTicketRecordsSince(storeId, '1970-01-01T00:00:00+00:00');
         if (_all.length >= 5000) syncLog('boot-fetch-cap', { n: _all.length });   // 上限到達の検知(将来の増量時)
-        const rows = _all.filter(x => x && !x.deleted && x.rec).map(x => x.rec);
+        // ★ 2026-12-05: 通信が無いときに取り消した記録(削除がまだ届いていない)は、読み込み直しても戻さない(削除より後に書かれた行=作り直しは受け入れる)
+        const _pdel0 = pendingTicketDeletes(storeId);
+        const rows = _all.filter(x => x && !x.deleted && x.rec && !(_pdel0[String(x.rec.id)] && _pdel0[String(x.rec.id)] >= (Date.parse(x.updated_at || '') || 0))).map(x => x.rec);
         if (stopped) return;
         oplogState.readable = true;
         oplogState.tableFailed = false;   // テーブルが読めた → 凍結・pullガードを継続
         markOplogWritable();
         // ★ trial627: 起動時の印はサーバーの updated_at(マイクロ秒つき)から。_savedAt のミリ秒の文字列だと、同じミリ秒の行を毎回取り直す
         _lastTblSyncRef.current = _all.reduce((m, x) => (x && x.updated_at && _tblNewer(x.updated_at, m)) ? x.updated_at : m, rows.reduce((m, r) => { const t = r._savedAt ? new Date(r._savedAt).toISOString() : null; return (t && _tblNewer(t, m)) ? t : m; }, null));
+        try { rows.forEach(_noteSeen); } catch {}
         setAppData(prev => {
           applyingRemoteRef.current = true;
           // ★ テーブルを土台にしつつ、手元(localStorage由来)の記録も非空優先で統合する。
@@ -23895,15 +23924,20 @@ export default function App() {
           //   テーブルでは deleted_at 済みでも、localStorage由来の手元に残った行がここで再統合され、
           //   取り消した振替が再読み込み後も表示され続けるのを防ぐ。
           const _tombRec2 = (prev.deletedIds && prev.deletedIds.ticketRecords) || {};
+          const _bootSeen = new Set();
           (Array.isArray(prev.ticketRecords) ? prev.ticketRecords : []).forEach(lr => {
             if (!lr || lr.id == null) return;
             if (_tombRec2[String(lr.id)]) return;
+            if (_pdel0[String(lr.id)] && _pdel0[String(lr.id)] >= (Number(lr._savedAt) || 0)) return; // ★ 2026-12-05: 届いていない削除
             const ex = map.get(String(lr.id));
             if (!ex) { map.set(String(lr.id), lr); return; }
-            const m = _mergeRecTs(ex, lr);         // 手元(lr)を項目時刻つきで重ねる(新しい方が勝つ)
+            const m = _recv(lr, ex, true);         // 手元(lr)を項目時刻つきで重ねる(新しい方が勝つ)。★ 2026-12-05: 入れ物の項目は鍵ごと・届いていない鍵は送り直す
             m._savedAt = Math.max(Number(ex._savedAt) || 0, Number(lr._savedAt) || 0);
+            _bootSeen.add(String(lr.id));
             map.set(String(lr.id), m);
           });
+          // ★ 2026-12-05: 手元の控えに無い記録(控えは直近分だけ)でも、この端末が送ってまだ届いていない鍵があれば合わせる
+          try { subPendIds(storeId).forEach(pid => { if (_bootSeen.has(pid)) return; const ex = map.get(pid); if (!ex) return; if (_tombRec2[pid] || _pdel0[pid]) { subPendPut(storeId, pid, null); _spTouched = true; return; } map.set(pid, _recv(null, ex, true)); }); } catch {}
           const _out = [...map.values()];
           // ★診断: boot(初回テーブル読込)マージの入出力件数。 rows=テーブル行数 / prev=手元記録数 / out=マージ後
           try { syncLog('boot-merge', { rows: rows.length, prev: (Array.isArray(prev.ticketRecords)?prev.ticketRecords.length:0), out: _out.length, pat: (Array.isArray(prev.patients)?prev.patients.length:0) }); } catch {}
@@ -23912,6 +23946,7 @@ export default function App() {
         opsReadyRef.current = true;
         _recsOkAtRef.current = { sid: storeId, at: Date.now() }; // ★ 1127d
         setOpsLoading(false);
+        setTimeout(() => { _spFlush(); _raFlush(); }, 1500);
         syncLog('table-initial', { n: rows.length, v: 10 });  // v:10 = deviceName未定義エラー修正(復元の根本原因)入りビルド
       } catch (e) {
         console.warn('[ticket_records] 初回取得に失敗(従来方式で継続)', e);
@@ -23936,7 +23971,7 @@ export default function App() {
         _recsOkAtRef.current = { sid: storeId, at: Date.now() }; // ★ 1127d
         if (items.length) applyRows(items);
       } catch (e) { try { syncLog('rows-poll-error', { err: String(e && e.message || e).slice(0, 60) }); } catch {} }
-      finally { _pollBusy = false; }
+      finally { _pollBusy = false; try { _spFlush(); _raFlush(); } catch {} }
     }, 6000);
     _lastTblPollOkRef.current = Date.now();
 
@@ -25891,6 +25926,7 @@ export default function App() {
     //   マージ側(mergePatientBackfill / monthlyShifts)は _savedAt/_msSavedAt の新しい方を採用するため、
     //   これにより古い端末が保存しても最新の値が勝つ。 参照が同一の(未変更の)利用者には刻まないので、
     //   古い端末が「1人だけ編集」しても他の全員を最新扱いにしてしまうことはない。
+    let _stampAt = 0; // ★ 2026-12-05: この保存で刻んだ時刻(下の try の中で決まる)。提供記録の行を送るときに「届いたと確かめる鍵」の控えに使う
     try {
       const prev = appData || {};
       // ★ 変更ログ(監査): この保存で変わったカテゴリを「端末名・変更内容・時刻」で最新300件記録する。
@@ -26092,6 +26128,7 @@ export default function App() {
       //   マージ(mergeById)は _savedAt の新しい方を採用するので、体力測定・モニタリング・スケジュール・計画書・
       //   お知らせ 等も、古い端末の保存で新しい入力が巻き戻らなくなる(全データに時刻を付ける一括対応)。
       const _now2 = syncNow();
+      _stampAt = _now2;
       // ★ 提供記録/日誌は「フィールド単位マージ」対象。 変更した項目だけ _fieldTs=now を刻む(空にした=意図的削除も含む)。
       //   これで「意図的に空にした→反映」「触っていない空欄→他端末の入力を消さない(バイタル復活の事故防止)」を両立。
       const _FIELD_TS_KEYS = new Set(['ticketRecords','dailyLogs']);
@@ -26144,7 +26181,12 @@ export default function App() {
               // ★ 実編集の有効期限30分(2026-08-25): 編集はautosave(1.2秒)や保存ボタンで速やかに刻印されるため、
               //   30分より古い編集記録は「過去の編集の残骸」。 期限を切らないと、数日前に振替を設定した端末の
               //   古い下書きが、他端末で行った振替取消を「新編集」として何度でも巻き戻せてしまう。
-              if (!_gatedField || (_obsGate[k] != null && (Date.now() - _obsGate[k]) < 30*60*1000)) { _fts[k] = _now2; }
+              if (!_gatedField || (_obsGate[k] != null && (Date.now() - _obsGate[k]) < 30*60*1000)) {
+                // ★ 2026-12-05: 入れ物の項目(運動の○など)は、変えた鍵ごとにも時刻を刻む(2 台で別の運動に ○ を付けたとき、通信が切れていた端末の ○ が消えないように)。
+                //   空↔未入力しか違わない(どの鍵も変わっていない)ときは、項目の時刻も刻まない(項目の時刻だけ進むと「丸ごと書いた」扱いになり、ほかの端末の鍵を受け取らなくなる)
+                if (_key === 'ticketRecords' && _nv && typeof _nv === 'object' && !Array.isArray(_nv)) { if (stampSubKeys(_fts, k, _ov, _nv, _now2)) _fts[k] = _now2; }
+                else _fts[k] = _now2;
+              }
               else { _blk.push(k); }
               if (_key === 'ticketRecords' && !OBS_IGNORE_FIELDS.has(k)) _stamped.push(k);
             }
@@ -26267,7 +26309,14 @@ export default function App() {
               if (k === '_fieldTs' || !_REC_GATED(k) || OBS_IGNORE_FIELDS.has(k)) return;
               const v = d[k]; const emptyish = (v == null || v === '' || v === false || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0));
               const edited = obs[k] != null && (Date.now() - obs[k]) < 30*60*1000;
-              if (!edited && emptyish) { delete d[k]; if (ft) delete ft[k]; drop++; }
+              if (!edited && emptyish) { delete d[k]; if (ft) { delete ft[k]; Object.keys(ft).forEach(x => { if (x.indexOf(k + '#') === 0) delete ft[x]; }); } drop++; }
+              // ★ 2026-12-05: 入れ物の項目(運動の○など)も同じ。この端末がさわっていないのに「空にする鍵」が入っているのは、
+              //   ほかの端末の ○ が届く前の古い下書きとの差 → その鍵は送らない(送ると、同じ時刻の行としてサーバーに入り、ほかの端末の ○ を消す)
+              else if (!edited && v && typeof v === 'object' && !Array.isArray(v)) {
+                const v2 = {}; let cut = 0;
+                Object.keys(v).forEach(kk => { if (v[kk] == null || v[kk] === '') { cut++; if (ft) delete ft[k + '#' + kk]; } else v2[kk] = v[kk]; });
+                if (cut) { if (Object.keys(v2).length) d[k] = v2; else { delete d[k]; if (ft) { delete ft[k]; Object.keys(ft).forEach(x => { if (x.indexOf(k + '#') === 0) delete ft[x]; }); } } drop++; }
+              }
             });
             if (!drop) return row;
             _gateDrop += drop; if (!_gateEx) _gateEx = `${r.name || r.patientId} ${r.date}`;
@@ -26275,13 +26324,21 @@ export default function App() {
             return Object.keys(d).some(k => k !== '_fieldTs') ? { ...row, data: d } : null;
           }).filter(Boolean);
           if (_gateDrop) syncLog('rows-gate', { drop: _gateDrop, ex: _gateEx });
-          if (_rows.length) { _rowsBusyRef.current++; _rowsPromise = upsertTicketRows(staffSession.storeId, _rows).catch(() => ({ ok: false })).finally(() => { _rowsBusyRef.current = Math.max(0, _rowsBusyRef.current - 1); }); } // ★ trial656: 書いている途中の数
+          if (_rows.length) { _rowsBusyRef.current++; _rowsPromise = upsertTicketRows(staffSession.storeId, _rows, { subAt: _stampAt }).catch(() => ({ ok: false })).finally(() => { _rowsBusyRef.current = Math.max(0, _rowsBusyRef.current - 1); }); } // ★ trial656: 書いている途中の数
           // ★ 削除の反映(2026-08-10): 「明示的に指定された記録idだけ」テーブルにも削除(deleted_at)を立てる。
           //   配列差分からの推測削除は誤爆リスクがあるため従来どおり行わない。 これが無いと、振替の
           //   取り消し等で墓石に積んでもテーブルの行が生き残り、数秒後の受信や再読み込みで必ず復活していた
           //   (取り消しが効かない事象の根本原因)。 呼び出し元が options.deleteRecordIds で明示する。
           const _delIds = Array.isArray(options.deleteRecordIds) ? options.deleteRecordIds.filter(x => x != null).map(String) : [];
-          if (_delIds.length) { deleteTicketRecords(staffSession.storeId, _delIds); syncLog('rows-delete', { n: _delIds.length, id: _delIds[0] }); }
+          // ★ 2026-12-05(通信が無いときの総点検): 削除は送りっぱなしで、通信が無いと届かないまま「削除しました」と出ていた(読み込み直すと取り消した記録が戻る)。
+          //   削除も端末に控えて、つながったら送り直す(lib/ticketQueue.js)。届いたかどうかを保存の表示にも入れる
+          if (_delIds.length) {
+            syncLog('rows-delete', { n: _delIds.length, id: _delIds[0] });
+            _rowsBusyRef.current++;
+            const _delP = deleteTicketRecords(staffSession.storeId, _delIds).catch(() => ({ ok: false })).finally(() => { _rowsBusyRef.current = Math.max(0, _rowsBusyRef.current - 1); });
+            const _rp0 = _rowsPromise;
+            _rowsPromise = _rp0 ? Promise.all([_rp0, _delP]).then(([a, b]) => ({ ok: !(a && a.ok === false) && !(b && b.ok === false) })) : _delP;
+          }
         } catch (e) { console.warn('[ticket_records] 書き込みに失敗', e); syncLog('rows-write-error', { err: String(e && e.message || e).slice(0,120) }); }
       }
       if (_canPush) {
@@ -26347,11 +26404,15 @@ export default function App() {
                 // ★ 失敗した内容を IndexedDB に控える → 再読み込み後・オンライン復帰後に自動再送(2026-09-21)
                 try { await _keepP; } catch {} _pendSeqRef.current++; _pendFailedRef.current = true;
                 const _kept = await _pendIdb.put(staffSession.storeId, cur, 'failed'); _pendPushRef.current = !!_kept;
-                setToastMsg(_kept ? '⚠ 同期に失敗しました。変更は端末に控え、通信が戻ると自動で送ります（再読み込みしても消えません）' : '⚠ 同期に失敗しました。入力は端末に残っています。通信を確認して、もう一度保存してください');
-                setShowToast(true); setTimeout(()=>setShowToast(false),8000);
+                // ★ 2026-12-05: 端末に控えを書けなかったとき(保存場所が満杯・プライベートブラウズ)も、画面を開いている間は 1 分ごと・通信が戻ったときに自動で送り直す
+                _pendMemRef.current = _kept ? null : staffSession.storeId; if (!_kept) syncLog('pend-keep-fail', {});
+                if (!options._memRetry) {
+                  setToastMsg(_kept ? '⚠ 同期に失敗しました。変更は端末に控え、通信が戻ると自動で送ります（再読み込みしても消えません）' : '⚠ 同期に失敗しました。入力はこの画面に残っており、通信が戻ると自動で送ります（送れるまで、画面を閉じたり読み込み直したりしないでください）');
+                  setShowToast(true); setTimeout(()=>setShowToast(false),8000);
+                }
               } else { // ★ trial651: 送れた → 控えを消す(次の保存が待っているときは消さない=次の回が控えを差し替える)
                 try { await _keepP; } catch {}
-                _pendFailedRef.current = false;
+                _pendFailedRef.current = false; _pendMemRef.current = null;
                 if (!_pushNextRef.current) { _pendKeptRef.current = null; _pendSeqRef.current++; _pendPushRef.current = false; _pendIdb.del(staffSession.storeId); }
               }
               cur = _pushNextRef.current; _pushNextRef.current = null;
@@ -26396,9 +26457,11 @@ export default function App() {
         }
       } else {
         if (options.manual) {
-          setToastMsg(options.message || '保存されました');
+          // ★ 2026-12-05: 店舗のデータの読み込み前・店舗の切り替え中は、クラウドへ送っていない。「保存されました」と出さない
+          const _notYet = !!(isSupabaseEnabled && staffSession?.storeId);
+          setToastMsg(_notYet ? '⚠ 店舗のデータを読み込んでいる途中のため、まだクラウドへ保存していません。数秒待ってから、もう一度保存してください' : (options.message || '保存されました'));
           setShowToast(true);
-          setTimeout(() => setShowToast(false), 3000);
+          setTimeout(() => setShowToast(false), _notYet ? 8000 : 3000);
         }
       }
     }
@@ -27887,7 +27950,7 @@ export default function App() {
               </h1>
             </div>
             {(!appData._sbStoreId && appData._bootCache) ? (
-              <div data-testid="boot-cache-banner" className="flex items-center gap-1 shrink-0 mr-2 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-full px-2.5 py-1 whitespace-nowrap"><BusySpin/><span>最新の内容を確かめています…</span></div>
+              <TsuBootCacheBanner onTap={(off) => { setToastMsg((off ? '通信がつながっていないため、' : '最新の内容をまだ確かめられていないため（電波を確かめてください）、') + 'この端末に残っている前回の内容を表示しています。いまは見るだけで、入力はできません。通信が戻ると自動で最新の内容になり、入力できるようになります'); setShowToast(true); setTimeout(() => setShowToast(false), 9000); }}/>
             ) : null}{/* ★ 2026-11-22 trial610: 起動直後は端末の控えを見せている(見るだけ)。クラウドの取り込みが終わると消える */}
             {/* ★ 控えめバナー: 自動同期が止まっている(最新未反映の可能性)ときだけ表示。 タップで再読み込み。 */}
             {pendRows.n > 0 && pendRows.since && (Date.now() - pendRows.since > 30000) ? (
@@ -29329,9 +29392,19 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     // ★ 復元は全項目の _fieldTs も「今」で刻む。 これをしないと、クラウド側に付いた「空にした削除フラグ
     //   (新しい _fieldTs)」がフィールド単位マージで勝ち、復元しても血圧/体温が空のまま戻らない。
     const _rnow = syncNow();
-    const restored = snap.recs.map(r => {
+    // ★ 2026-12-05: 入れ物の項目(運動の○など)で、いまの記録にあって控えに無い鍵は「空」として入れる。
+    //   サーバーは入れ物を鍵ごとに重ねるので、書かない鍵は残る(控えより後に付けた ○ が、元に戻しても残る)
+    const _curById = new Map((appData.ticketRecords||[]).filter(r => r && r.id != null && recMatchesDateYear(r, _dateStr, _yr)).map(r => [String(r.id), r]));
+    const restored = snap.recs.map(r0 => {
+      let r = r0; const _cur = r0 && r0.id != null ? _curById.get(String(r0.id)) : null;
+      if (_cur) Object.keys(_cur).forEach(k => {
+        const cv = _cur[k], rv = r0[k];
+        if (k === '_fieldTs' || !cv || typeof cv !== 'object' || Array.isArray(cv) || !rv || typeof rv !== 'object' || Array.isArray(rv)) return;
+        const add = {}; Object.keys(cv).forEach(kk => { if (cv[kk] != null && cv[kk] !== '' && !(kk in rv)) add[kk] = ''; });
+        if (Object.keys(add).length) r = { ...r, [k]: { ...rv, ...add } };
+      });
       const _fts = { ...(r._fieldTs || {}) };
-      Object.keys(r).forEach(k => { if (k !== '_savedAt' && k !== '_fieldTs' && k !== 'id') _fts[k] = _rnow; });
+      Object.keys(r).forEach(k => { if (k !== '_savedAt' && k !== '_fieldTs' && k !== 'id') { _fts[k] = _rnow; const v = r[k]; if (v && typeof v === 'object' && !Array.isArray(v)) Object.keys(v).forEach(kk => { _fts[k + '#' + kk] = _rnow; }); } }); // ★ 2026-12-05: 入れ物の項目は鍵ごとの時刻も「今」に
       return { ...r, _savedAt: _rnow, _fieldTs: _fts };
     }); // 復元＝全項目を最新として保存(他端末にも反映・削除フラグに勝つ)
     syncLog('restore', { n: restored.length, t: snap.t });   // ★診断: 元に戻すを実行した
@@ -29347,7 +29420,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           d._fieldTs = { ...(r._fieldTs || {}) };
           return { id: String(r.id), patientId: r.patientId ?? null, recDate: null, data: d };
         });
-        if (_rows.length) { upsertTicketRows(appData._sbStoreId, _rows); syncLog('restore-full', { n: _rows.length }); }
+        if (_rows.length) { upsertTicketRows(appData._sbStoreId, _rows, { subAt: _rnow }); syncLog('restore-full', { n: _rows.length }); }
       }
     } catch (e) { console.warn('[restore] full upsert failed', e); }
     // ★ 復元は「編集中(dirty)」でも必ず画面へ反映させる。 dirtyRef を落とさないと、
