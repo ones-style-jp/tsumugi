@@ -70,6 +70,8 @@ html, body, #root {
    !important はインラインstyleのvh上限を上書きするために必要(非対応ブラウザは従来のvhのまま)。 */
 @supports (height: 100dvh) {
   .tsu-cap-dvh { max-height: calc(100dvh - 12px) !important; }
+  /* ★ 2026-12-04 trial693: 上の位置を決めた小窓(カレンダーの入力画面)。上の余白 max(16px, 6vh) と下の余白 16px を引く */
+  .tsu-cap-dvh-top { max-height: calc(100dvh - max(16px, 6dvh) - 16px) !important; }
   .tsu-h-dvh { height: calc(100dvh - 0px) !important; max-height: 100dvh !important; }
   @media (min-width: 640px) {
     .tsu-h-dvh { height: calc(100dvh - 16px) !important; max-height: calc(100dvh - 16px) !important; }

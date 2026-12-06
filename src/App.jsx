@@ -18,6 +18,8 @@ import { ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 //   端末の定期確認(1分ごと×3か所)も小さな /version.json(版・最低版・表示範囲・更新内容の印)を読む。更新内容の本体(update-notes.json)は印が変わったときだけ読む
 const __builtUpdateNotes = { version: (typeof __TSU_APP_VERSION__ !== 'undefined' ? String(__TSU_APP_VERSION__ || '') : '') };
 const tsuSwallowEvent = (e) => { try { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } catch {} }; // ★ trial610: 読み込み前の控えは見るだけ(押せない)
+// ★ 2026-12-04 trial693: カレンダーの入力画面(予定・タスク・申し送り)の上の位置。真ん中寄せだと種類を切り替えるたびに上の段が動く → 上を決めて下へ伸ばす(index.css の .tsu-cap-dvh-top と同じ値)
+const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 12px)'; // スマホは下から出す紙。高さの上限(.tsu-cap-dvh)と同じにして、中身の量で上の位置が動かないようにする
 // ★ 2026-11-22 trial608(ユーザー「スマホのアプリのように、更新しないと進めない画面を」): update-notes.json の minVersion(最低版)より古い版は、
 //   画面全体を覆って「更新してください」を出し、更新するまで操作できない(同期や記録の決まりが変わる配信のとき、本部が minVersion を上げる)。
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
@@ -12823,7 +12825,7 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#047857', marginBottom: 4 }}>タスク（済んでいないもの）{tasks.length ? `${tasks.length}件` : ''}</div>
-            {tasks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{tasks.map(({ t, iso }) => row(`t${t.id}_${iso}`, TSU_TASK_COLOR, iso < sel ? `期限切れ ${tsuEvMd(iso)}` : (t.start || ''), (t.title || 'タスク') + (tsuEvAdminOnly(t) ? '（管理者だけ）' : ''), pname(t.patientId), () => goCal(iso)))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>ありません</div>}
+            {tasks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{tasks.map(({ t, iso }) => <div key={`t${t.id}_${iso}`} data-testid={`tsu-today-task-${t.id}`} style={{ display: 'flex', flexDirection: 'column' }}>{row(`t${t.id}_${iso}`, TSU_TASK_COLOR, iso < sel ? `期限切れ ${tsuEvMd(iso)}` : (t.start || ''), (t.title || 'タスク') + (tsuEvAdminOnly(t) ? '（管理者だけ）' : ''), pname(t.patientId), () => goCal(iso))}<TsuTaskSubChecks appData={appData} onSave={onSave} taskId={t.id} iso={iso} tid={`tsu-today-task-${t.id}`} phone style={{ margin: '2px 0 2px 14px' }}/></div>)}{/* ★ trial693: 下にチェック項目 */}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>ありません</div>}
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#c2410c', marginBottom: 4 }}>申し送り {memos.length ? `${memos.length}件` : ''}</div>
@@ -14039,7 +14041,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           // ★ 2026-10-30: カレンダーのタスク(kind:'task')。済んでいない回を期日で 本日(期限切れを含む)/今週/今月 に。左の四角で済みにする
           try { const _toIso = isoOf(weekEnd > monthEnd ? weekEnd : monthEnd); tsuTaskOpenOccurrences(appData, tsuIsoAdd(todayIso, -31), _toIso, todayIso).forEach(({ t, iso }) => { const d = new Date(`${iso}T00:00:00`); const pt = (t.patientId !== '' && t.patientId != null) ? (appData.patients||[]).find(p => p.id === t.patientId) : null; const md = `${d.getMonth()+1}/${d.getDate()}`;
             add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}${tsuEvAdminOnly(t) ? '（管理者だけ）' : ''}${(() => { const c = tsuTaskCheckCount(t, iso); return c.all ? `（${c.n}/${c.all}）` : ''; })()}${tsuTaskWho(t) ? `　担当: ${tsuTaskWho(t)}` : ''}`, // ★ trial682: チェックの進み・担当 sub2: iso < todayIso ? `期限切れ（${md}）` : '', color: TSU_TASK_COLOR, view: 'schedule',
-              check: onSave ? () => tsuTaskToggle(appData, onSave, t, iso, true) : null, onOpen: () => { try { sessionStorage.setItem('tsumugiSchDay', iso); } catch {} navigateTo('schedule'); } }); }); } catch {}
+              check: onSave ? () => tsuTaskToggle(appData, onSave, t, iso, true) : null, subs: { id: t.id, iso }, onOpen: () => { try { sessionStorage.setItem('tsumugiSchDay', iso); } catch {} navigateTo('schedule'); } }); }); } catch {}
           // 日誌(午前/午後の未入力・未確認)=本日。休業日/定休日のコマは出さない
           if (!(diarySlotKyugyo(appData, todayIso, dowN, 'AM') && diarySlotKyugyo(appData, todayIso, dowN, 'PM'))) {
             const seg = (ap) => { if (diarySlotKyugyo(appData, todayIso, dowN, ap)) return null; const l = (appData.diaryLogs||{})[`${todayIso}_${ap}`]; const it = diaryPendingItems(l, todayIso, appData.diarySettings?.cars, appData); const missing = !l; return (missing || (it && it.length)) ? `${ap === 'AM' ? '午前' : '午後'}${missing ? '（未入力）' : `（${it.join('・')} 未確認）`}` : null; };
@@ -14084,12 +14086,15 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             </button>);
           // ★ 2026-10-30: タスクは左に四角(押すと済み・ホームから消える)。右は押すとカレンダーのその日
           const taskBtn = (t, big) => !t.check ? _taskBtnPlain(t, big) : (
-            <div key={t.key} data-testid={`home-task-${t.key}`} style={{display:'flex',alignItems:'stretch',width:'100%',maxWidth:'100%',background:'white',border:'1px solid #e2e8f0',borderLeft:`4px solid ${t.color}`,borderRadius:8,overflow:'hidden'}}>
+            <div key={t.key} data-testid={`home-task-${t.key}`} style={{display:'flex',flexDirection:'column',width:'100%',maxWidth:'100%',background:'white',border:'1px solid #e2e8f0',borderLeft:`4px solid ${t.color}`,borderRadius:8,overflow:'hidden'}}>{/* ★ trial693: 下にチェック項目を並べる */}
+            <div style={{display:'flex',alignItems:'stretch'}}>
               <button type="button" role="checkbox" aria-checked="false" data-testid={`home-task-check-${t.key}`} onClick={t.check} title="済んだら押します" style={{flex:'none',width:_ph3?48:40,minHeight:_ph3?44:0,display:'flex',alignItems:'center',justifyContent:'center',background:'transparent',border:'none',borderRight:'1px solid #f1f5f9',cursor:'pointer',padding:0}}><span style={{width:20,height:20,border:`2px solid ${TSU_TASK_COLOR}`,borderRadius:5,display:'block',background:'white'}}/></button>
               <button type="button" onClick={() => t.onOpen && t.onOpen()} style={{flex:1,minWidth:0,textAlign:'left',background:'transparent',border:'none',padding: big ? '8px 12px' : '6px 10px',cursor:'pointer',display:'flex',flexDirection:'column',alignItems:'flex-start',gap:1}}>
                 <span style={{fontSize: big ? 14 : 12.5,fontWeight:'bold',color:'#1e293b',overflowWrap:'anywhere'}}>{t.label}</span>
                 {t.sub2 && <span style={{fontSize:11,fontWeight:'bold',color:'#c2410c'}}>{t.sub2}</span>}
               </button>
+            </div>
+              {t.subs && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={t.subs.id} iso={t.subs.iso} tid={`home-task-${t.key}`} phone={_ph3} style={{marginLeft:_ph3?14:12}}/>}
             </div>);
           const section = (tier, title, tid, big) => (
             <div key={tier} data-testid={tid} style={{flex: '1 1 320px',minWidth:0}}>{/* ★ 2026-11-04 trial518: 本日(左)と1週間(右)の2列 */}
@@ -14592,7 +14597,78 @@ const tsuTaskCheckToggle = (appData, onSave, t, iso, cid, on) => {
   onSave({ ...appData, scheduleEvents: list.map(e => e.id === t.id ? { ...cur, done, _savedAt: now } : e) }, { manual: true, message: allOn ? `✓ 「${cur.title || 'タスク'}」の項目がすべて済みました` : '✓ 保存しました' });
 };
 // ★ trial682: タスクの担当者(名前)。いま入っている人なら「あなた」
-const tsuTaskWho = (t) => { const a = String((t && t.assignee) || '').trim(); if (!a) return ''; const me = String(getActiveRecorderName() || '').trim(); return me && tsuNameSpace(me) === tsuNameSpace(a) ? `${a}（あなた）` : a; };
+const tsuTaskWho = (t) => { if (t && t.adminOnly === true) return ''; /* ★ trial693: 管理者だけのタスクは担当を出さない(担当は管理者) */ const a = String((t && t.assignee) || '').trim(); if (!a) return ''; const me = String(getActiveRecorderName() || '').trim(); return me && tsuNameSpace(me) === tsuNameSpace(a) ? `${a}（あなた）` : a; };
+// ★ 2026-12-04 trial693(ユーザー「担当の名前が重なっている・日誌でその日だけ足した方も入っている。各種設定の日誌で決めた自分の店舗の職員だけに。ほかの方は『その他』で足して、あとで入れたり消したりできるように」)
+//   一覧 = 各種設定の日誌の職員(いま在籍・その日だけの方 _tempHelp と管理局は出さない・同じ名前は 1 つ) ＋ 「その他」で足した方(systemSettings.taskOtherStaff: 名前の並び)
+//   同じ名前の見分けは 全角/半角・空白のちがいを無視(tsuTaskNameKey)
+const TSU_TASK_OTHER = '__task_other'; const TSU_TASK_OTHER_MAX = 20; const TSU_TASK_OTHER_LIMIT = 30;
+const tsuTaskNameKey = (x) => normalizeName(String(x || '')).replace(/[\s　]+/g, '');
+const tsuTaskOthers = (appData) => { const seen = new Set(); const a = appData && appData.systemSettings && appData.systemSettings.taskOtherStaff; return (Array.isArray(a) ? a : []).map(x => tsuNameSpace(x)).filter(n => { const k = tsuTaskNameKey(n); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
+const tsuTaskStaffOpts = (appData) => { const seen = new Set(); const out = [];
+  tsuStaffAsOf((appData && appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).forEach(st => { if (!st || st._tempHelp) return; if (st.id === 'hq_viewer' || st.id === 'ds_sync_hq_viewer' || st._syncedFromMemberId === 'hq_viewer') return; const nm = tsuNameSpace(st.name); const k = tsuTaskNameKey(nm); if (!k || nm === '管理局' || seen.has(k)) return; seen.add(k); out.push({ value: nm, label: nm, kana: st.kana || '' }); });
+  return out; };
+// 選ぶ欄に出す一覧と、いまの値(名簿の書き方にそろえる)。名簿にも「その他」にも無い今の担当は、上に「名簿にありません」で残す(だまって消さない)
+const tsuTaskAssigneeOpts = (appData, cur) => { const out = tsuTaskStaffOpts(appData); const seen = new Set(out.map(o => tsuTaskNameKey(o.value)));
+  tsuTaskOthers(appData).forEach(nm => { const k = tsuTaskNameKey(nm); if (seen.has(k)) return; seen.add(k); out.push({ value: nm, label: nm, note: 'その他' }); });
+  const ck = tsuTaskNameKey(cur); let value = '';
+  if (ck) { const hit = out.find(o => tsuTaskNameKey(o.value) === ck); if (hit) value = hit.value; else { const c = String(cur).trim(); out.unshift({ value: c, label: c, note: '名簿にありません', pin: true }); value = c; } }
+  return { options: out, value }; };
+// 「その他」の方を足す・消す小窓。足すとその場で保存(設定の項目 taskOtherStaff は項目ごとの時刻で同期)。消しても、もうその方を担当にしたタスクはそのまま
+function TsuTaskOtherBox({ appData, onSave, current, onPick, onRemoved, onClose }) {
+  useTsuBackLock(true);
+  const [txt, setTxt] = React.useState(''); const [msg, setMsg] = React.useState('');
+  const others = tsuTaskOthers(appData);
+  React.useEffect(() => { const k = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); onClose(); } }; window.addEventListener('keydown', k, true); return () => window.removeEventListener('keydown', k, true); }, [onClose]);
+  const saveList = (next) => { const ss = appData.systemSettings || {}; onSave({ ...appData, systemSettings: { ...ss, taskOtherStaff: next, _fieldTs: { ...(ss._fieldTs || {}), taskOtherStaff: syncNow() } } }, { silent: true }); };
+  const nm = tsuNameSpace(String(txt || '')).slice(0, TSU_TASK_OTHER_MAX).trim(); const key = tsuTaskNameKey(nm);
+  const add = () => { if (!key) return;
+    const reg = tsuTaskStaffOpts(appData).find(o => tsuTaskNameKey(o.value) === key); if (reg) { onPick(reg.value); return; } // 名簿にいる方は足さずにそのまま選ぶ
+    const had = others.find(o => tsuTaskNameKey(o) === key); if (had) { onPick(had); return; }
+    if (others.length >= TSU_TASK_OTHER_LIMIT) { setMsg(`「その他」は ${TSU_TASK_OTHER_LIMIT} 名までです。使わない方を消してから足してください。`); return; }
+    saveList([...others, nm]); onPick(nm); };
+  const del = (o) => { saveList(others.filter(x => tsuTaskNameKey(x) !== tsuTaskNameKey(o))); if (onRemoved) onRemoved(o); };
+  return (
+    <div data-testid="sch-other-box" onClick={onClose} style={{position:'fixed',inset:0,zIndex:10100,background:'rgba(15,23,42,0.5)',display:'flex',alignItems:'flex-start',justifyContent:'center',padding:16,paddingTop:TSU_SCH_TOP}}>
+      <div onClick={e => e.stopPropagation()} role="dialog" aria-label="その他の方（担当）" className="tsu-cap-dvh-top" style={{background:'white',borderRadius:16,width:420,maxWidth:'100%',maxHeight:'86vh',overflow:'auto',overscrollBehavior:'contain',padding:'16px 16px 14px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+        <div style={{display:'flex',alignItems:'center',gap:6}}>
+          <div style={{fontSize:17,fontWeight:'bold',color:'#1e293b'}}>その他の方（担当）</div>
+          <TsuHint>各種設定の「日誌」にいない方（応援の方・本部の方など）を、タスクの担当に選べるようにします。足した方は、どのタスクでも選べます。「消す」を押すと一覧から外れます（もうその方を担当にしたタスクは、そのまま残ります）。</TsuHint>
+          <button type="button" aria-label="閉じる" data-testid="sch-other-close" onClick={onClose} style={{marginLeft:'auto',width:44,height:44,border:'none',background:'transparent',color:'#64748b',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}><X size={20}/></button>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:8}}>
+          <input {...TSU_NOFILL} autoFocus value={txt} maxLength={TSU_TASK_OTHER_MAX} onChange={e => { setTxt(e.target.value); setMsg(''); }} placeholder="足す方を入力" data-testid="sch-other-input"
+            onKeyDown={e => { if (e.key === 'Enter' && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); add(); } }}
+            style={{flex:1,minWidth:0,boxSizing:'border-box',padding:'10px 12px',border:'2px solid #a7f3d0',borderRadius:10,fontSize:16,fontWeight:'bold',color:'#1e293b',outline:'none',userSelect:'text'}}/>
+          <button type="button" data-testid="sch-other-add" onClick={add} disabled={!key} style={{flexShrink:0,minHeight:44,padding:'0 16px',borderRadius:10,border:'none',background:key?'#16a34a':'#bbf7d0',color:'white',fontWeight:'bold',fontSize:15,cursor:key?'pointer':'default',whiteSpace:'nowrap'}}>足して選ぶ</button>
+        </div>
+        {msg && <div data-testid="sch-other-msg" style={{fontSize:13,fontWeight:'bold',color:'#c2410c',marginTop:6}}>{msg}</div>}
+        <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',margin:'14px 0 4px'}}>足した方{others.length ? `（${others.length}名）` : ''}</div>
+        {others.length === 0 ? <div style={{fontSize:13,color:'#94a3b8',padding:'6px 0'}}>まだいません</div> : (
+          <div data-testid="sch-other-list" style={{border:'1px solid #e2e8f0',borderRadius:12,overflow:'hidden'}}>
+            {others.map((o, i) => { const on = tsuTaskNameKey(o) === tsuTaskNameKey(current); return (
+              <div key={o} data-testid="sch-other-row" style={{display:'flex',alignItems:'center',gap:8,minHeight:48,padding:'2px 6px 2px 12px',borderTop:i ? '1px solid #f1f5f9' : 'none'}}>
+                <button type="button" data-testid="sch-other-pick" onClick={() => onPick(o)} title="この方を担当にする" style={{flex:1,minWidth:0,minHeight:44,textAlign:'left',background:'transparent',border:'none',padding:0,fontSize:15,fontWeight:on?800:'bold',color:on?'#065f46':'#1e293b',cursor:'pointer',overflowWrap:'anywhere'}}>{on ? '✓ ' : ''}{o}</button>
+                <button type="button" data-testid="sch-other-del" onClick={() => del(o)} style={{flexShrink:0,minHeight:40,padding:'0 12px',borderRadius:8,border:'1px solid #fdba74',background:'white',color:'#c2410c',fontWeight:'bold',fontSize:13,cursor:'pointer',whiteSpace:'nowrap'}}>消す</button>
+              </div>); })}
+          </div>)}
+      </div>
+    </div>);
+}
+// ★ 2026-12-04 trial693(ユーザー「月初業務の中に細かい業務がいくつかあるときは、その下に並べて、それぞれチェックして、できたかがパッと見でわかるように」)
+//   タスクの行のすぐ下に、チェック項目を 1 行ずつ(いつも開いたまま)。押すと その回の印を付け外し(全部付くとタスクが済みになる = tsuTaskCheckToggle)
+function TsuTaskSubChecks({ appData, onSave, taskId, iso, tid, phone, style }) {
+  const cur = (Array.isArray(appData && appData.scheduleEvents) ? appData.scheduleEvents : []).find(x => x && x.id === taskId);
+  const L = tsuTaskChecks(cur); if (!cur || !L.length || !onSave) return null;
+  const c0 = tsuTaskCheckCount(cur, iso);
+  return (
+    <div data-testid={`${tid}-subs`} data-done={`${c0.n}/${c0.all}`} style={{display:'flex',flexDirection:'column',margin:'2px 8px 6px 16px',paddingLeft:6,borderLeft:'3px solid #bbf7d0',...(style || {})}}>
+      {L.map(c => { const on = tsuTaskCheckOn(cur, iso, c.id); return (
+        <button key={c.id} type="button" role="checkbox" aria-checked={on} data-testid={`${tid}-sub-${c.id}`} title={on ? '済んでいないに戻す' : '済みにする'} onClick={(ev) => { ev.stopPropagation(); tsuTaskCheckToggle(appData, onSave, { id: cur.id }, iso, c.id, !on); }} style={{display:'flex',alignItems:'center',gap:8,width:'100%',minHeight:phone ? 44 : 36,background:'transparent',border:'none',padding:'2px 4px',textAlign:'left',cursor:'pointer'}}>
+          <span aria-hidden="true" style={{flexShrink:0,width:20,height:20,borderRadius:5,border:`2px solid ${TSU_TASK_COLOR}`,background:on ? TSU_TASK_COLOR : 'white',color:'white',display:'flex',alignItems:'center',justifyContent:'center',fontSize:14,fontWeight:'bold',lineHeight:1}}>{on ? '✓' : ''}</span>
+          <span style={{flex:1,minWidth:0,fontSize:phone ? 16 : 13.5,fontWeight:'bold',color:on ? '#94a3b8' : '#1e293b',textDecoration:on ? 'line-through' : 'none',overflowWrap:'anywhere'}}>{c.text}</span>
+        </button>); })}
+    </div>);
+}
 const tsuTaskToggle = (appData, onSave, t, iso, on) => {
   const list = Array.isArray(appData.scheduleEvents) ? appData.scheduleEvents : []; const cur = list.find(e => e.id === t.id); if (!cur) return;
   const me = getActiveRecorderName() || ''; const now = syncNow();
@@ -14725,12 +14801,12 @@ function TsuMemoEditor({ appData, onSave, init, onClose, onSwitchKind }) {
   const applyScope = (list) => { const sc = scope; if (!sc) return; setScope(null); if (!tsuMemoSaveScoped(appData, onSave, sc.memo, tsuScopeSel(list))) tsuMemoSave(appData, onSave, sc.memo); onClose(); };
   const del = () => { if (!prev) return; if (viewDay && tsuEvHasDays(prev) && tsuMemoOnDay(prev, viewDay)) { setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${prev.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; tsuMemoDelete(appData, onSave, prev.id); onClose(); };
   return (
-    <div data-testid="memo-editor" style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: _ph ? 'flex-end' : 'center', justifyContent: 'center', padding: _ph ? 0 : 16 }}>
+    <div data-testid="memo-editor" style={{ position: 'fixed', inset: 0, zIndex: 90, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: _ph ? 'flex-end' : 'flex-start', justifyContent: 'center', padding: _ph ? 0 : 16, ...(_ph ? {} : { paddingTop: TSU_SCH_TOP }) }}>{/* ★ trial693: 予定・タスクの入力画面と同じ上の位置 */}
       {scope && <TsuEditScopeDialog kindLabel="申し送り" iso={scope.iso} cur={scope.iso ? `${scope.baseId}@${scope.iso}` : ''} occ={scope.occ} onDay={() => applyScope([{ id: scope.baseId, iso: scope.iso }])} onPick={applyScope} onAll={() => applyScope(scope.occ)} onClose={() => setScope(null)} />}
       {ask && prev && <TsuDelScopeDialog kindLabel="申し送り" iso={viewDay} spanLabel={tsuEvSpanLabel(prev)} note={prev.spId ? '支援経過表に残した行はそのまま残ります。' : ''} onDay={() => { setAsk(false); if (!tsuEvApplyWithoutDay(appData, onSave, prev, viewDay)) tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onAll={() => { setAsk(false); tsuMemoDelete(appData, onSave, prev.id); onClose(); }} onClose={() => setAsk(false)} />}
       {/* ★ 2026-12-02 trial676(ユーザー「申し送りの画面だけ作りが違い、タスクへ移れない」): 予定・タスクの入力画面と同じ作り(上の段 × ・種類 ・保存/白いカード)。
           カレンダーから新しく書くときは「予定」「タスク」を押すと、書きかけの内容と日付を持って そちらの入力画面へ移る(直すときは種類を変えない) */}
-      <div className="tsu-cap-dvh" onClick={e => e.stopPropagation()} style={{ background: '#f3f4f6', width: _ph ? '100%' : 470, maxWidth: '100%', borderRadius: _ph ? '20px 20px 0 0' : 20, boxShadow: '0 20px 60px rgba(0,0,0,0.3)', padding: _ph ? '10px 14px calc(18px + env(safe-area-inset-bottom))' : '14px 18px 18px', display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', maxHeight: _ph ? '94vh' : '90vh', boxSizing: 'border-box', textAlign: 'left' }}>
+      <div className={_ph ? 'tsu-cap-dvh' : 'tsu-cap-dvh-top'} data-testid="memo-modal" onClick={e => e.stopPropagation()} style={{ background: '#f3f4f6', width: _ph ? '100%' : 470, maxWidth: '100%', borderRadius: _ph ? '20px 20px 0 0' : 20, boxShadow: '0 20px 60px rgba(0,0,0,0.3)', padding: _ph ? '10px 14px calc(18px + env(safe-area-inset-bottom))' : '14px 18px 18px', display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', maxHeight: _ph ? '94vh' : '86vh', ...(_ph ? { minHeight: TSU_SCH_PHONE_MINH } : {}), boxSizing: 'border-box', textAlign: 'left' }}>
         {_ph && <div style={{ width: 40, height: 5, borderRadius: 3, background: '#cbd5e1', margin: '0 auto' }} />}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button type="button" onClick={onClose} aria-label="閉じる" data-testid="memo-close" style={{ width: _ph ? 44 : 42, height: _ph ? 44 : 42, borderRadius: 22, border: '1px solid #e2e8f0', background: 'white', fontSize: 22, lineHeight: 1, color: '#334155', cursor: 'pointer', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
@@ -14924,6 +15000,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   }, [viewMode]);
   const [dragEvId, setDragEvId] = useState(null); // ドラッグ移動中の予定ID
   const [ckNew, setCkNew] = useState(''); // ★ trial682: タスクのチェック項目を足す欄
+  const [taskOther, setTaskOther] = useState(false); // ★ trial693: 担当の「その他の方を足す・消す」の小窓
   const [evDetail, setEvDetail] = useState(null); // ★ 予定クリック時の確認ポップアップ(Googleカレンダー方式・2026-08-21)
   const [copySrc, setCopySrc] = useState(null); // ★ 2026-10-30: 複製中の予定・タスク {id}(日を押す・札をドラッグして写しを作る)
   const _copyBarRef = React.useRef(null);
@@ -14977,6 +15054,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
+    if (ev.kind === 'task' && ev.adminOnly === true && ev.assignee) ev.assignee = ''; // ★ trial693: 管理者だけのタスクは担当を持たない(担当は管理者)
     if (ev.adminOnly === true) ev.notify = false; else delete ev.adminOnly; // ★ trial670: 管理者だけの予定は ご家族へのお知らせにしない。全員に見せるものは印そのものを持たない
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
     // ★ trial667: 何日分かある予定・タスク(何日か続く／複製／繰り返し)の中身だけを直したときは、どの日の分かを聞く
@@ -15300,7 +15378,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 _cnt.all = _cnt.event + _cnt.task + _cnt.memo;
                 const _chip = (on) => ({ minHeight: _schPhone ? 40 : 34, padding: '0 14px', borderRadius: 18, border: on ? '2px solid #059669' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#475569', fontWeight: 'bold', fontSize: _schPhone ? 14 : 13, cursor: 'pointer', whiteSpace: 'nowrap' });
                 const _evRow = (e, ds, over) => { const _tk = tsuIsTask(e); const _bid = e._occ ? e._baseId : e.id; const _dn = _tk && tsuTaskDoneOn(e, ds); return (
-                  <div key={`${_bid}_${ds}`} data-testid={`sch-list-${_tk ? 'task' : 'event'}-${_bid}`} style={{ display: 'flex', alignItems: 'center', gap: _schPhone ? 6 : 10, background: _tk ? '#f0fdf4' : 'white', border: '1px solid #e2e8f0', borderLeft: `5px solid ${_tk ? TSU_TASK_COLOR : (e.color || '#6366f1')}`, borderRadius: 10, padding: _schPhone ? '6px 8px' : '6px 12px', minHeight: 44, boxSizing: 'border-box' }}>
+                  <div key={`${_bid}_${ds}`} style={{ display: 'flex', flexDirection: 'column' }}>{/* ★ trial693: タスクの下にチェック項目 */}
+                  <div data-testid={`sch-list-${_tk ? 'task' : 'event'}-${_bid}`} style={{ display: 'flex', alignItems: 'center', gap: _schPhone ? 6 : 10, background: _tk ? '#f0fdf4' : 'white', border: '1px solid #e2e8f0', borderLeft: `5px solid ${_tk ? TSU_TASK_COLOR : (e.color || '#6366f1')}`, borderRadius: 10, padding: _schPhone ? '6px 8px' : '6px 12px', minHeight: 44, boxSizing: 'border-box' }}>
                     {_tk && <button type="button" role="checkbox" aria-checked={_dn} data-testid={`sch-list-check-${_bid}`} onClick={() => tsuTaskToggle(appData, onSave, { id: _bid }, ds, !_dn)} title={_dn ? '済んでいないに戻す' : '済みにする'} style={{ flexShrink: 0, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}><span style={{ width: 22, height: 22, borderRadius: 6, border: `2px solid ${TSU_TASK_COLOR}`, background: _dn ? TSU_TASK_COLOR : 'white', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 'bold', lineHeight: 1 }}>{_dn ? '✓' : ''}</span></button>}
                     <button type="button" onClick={() => setEvDetail(e)} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, background: 'transparent', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', minHeight: 40 }}>
                       <span style={{ fontSize: 13, fontWeight: 'bold', color: '#334155', minWidth: _schPhone ? 44 : 92, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{over ? <span style={{ color: '#c2410c' }}>{tsuMemoDayLabel(ds)}</span> : (_tk ? (e.start || '') : (tsuEvMulti(e) ? tsuEvRangeLabel(e) : (e.start ? `${e.start}${e.end && !_schPhone ? `〜${e.end}` : ''}` : '終日')))}</span>
@@ -15315,6 +15394,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                         </span>}
                       </span>
                     </button>
+                  </div>
+                  {_tk && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={_bid} iso={ds} tid={`sch-list-task-${_bid}`} phone={_schPhone}/>}
                   </div>); };
                 return (
                   <div data-testid="sch-list" style={{ padding: _schPhone ? '0 8px 8px' : 0 }}>
@@ -15353,7 +15434,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               ) : (
                 <div style={{display:'flex',flexDirection:'column',gap:8}}>
                   {selEvents.map(e=>{ const _tk = tsuIsTask(e); const _bid = e._occ ? e._baseId : e.id; const _dn = _tk && tsuTaskDoneOn(e, selDay); const _dI = _tk && e.done && e.done[selDay]; return (
-                    <div key={e.id} data-testid={_tk ? `sch-task-${_bid}` : undefined} style={{display:'flex',alignItems:'center',gap:_schPhone?6:10,flexWrap:_schPhone?'wrap':'nowrap',background:'#f8fafc',border:'1px solid #e2e8f0',borderLeft:`5px solid ${e.color||'#6366f1'}`,borderRadius:10,padding:_schPhone?'8px 10px':'8px 12px'}}>
+                    <div key={e.id} style={{display:'flex',flexDirection:'column'}}>{/* ★ trial693: タスクの下にチェック項目 */}
+                    <div data-testid={_tk ? `sch-task-${_bid}` : undefined} style={{display:'flex',alignItems:'center',gap:_schPhone?6:10,flexWrap:_schPhone?'wrap':'nowrap',background:'#f8fafc',border:'1px solid #e2e8f0',borderLeft:`5px solid ${e.color||'#6366f1'}`,borderRadius:10,padding:_schPhone?'8px 10px':'8px 12px'}}>
                       {_tk && <button type="button" role="checkbox" aria-checked={_dn} data-testid={`sch-task-check-${_bid}`} onClick={()=>tsuTaskToggle(appData, onSave, { id: _bid }, selDay, !_dn)} title={_dn ? '済んでいないに戻す' : '済みにする'} style={{flexShrink:0,width:_schPhone?44:32,height:_schPhone?44:32,display:'flex',alignItems:'center',justifyContent:'center',background:'transparent',border:'none',cursor:'pointer',padding:0}}><span style={{width:22,height:22,borderRadius:6,border:`2px solid ${TSU_TASK_COLOR}`,background:_dn?TSU_TASK_COLOR:'white',color:'white',display:'flex',alignItems:'center',justifyContent:'center',fontSize:15,fontWeight:'bold',lineHeight:1}}>{_dn?'✓':''}</span></button>}
                       <span style={{fontSize:13,fontWeight:'bold',color:'#1e293b',minWidth:_schPhone?0:(_tk?64:96),fontVariantNumeric:'tabular-nums'}}>{_tk ? (e.start || 'タスク') : timeLabel(e)}</span>
                       <div style={{flex:_schPhone?'1 1 60%':1,minWidth:0}}>
@@ -15370,6 +15452,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                       <button type="button" data-testid={`sch-copy-${_bid}`} onClick={()=>startCopy(e)} title="ほかの日に同じ予定を作ります" style={{whiteSpace:'nowrap',background:'white',border:'1px solid #6ee7b7',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#047857',cursor:'pointer'}}>複製</button>
                       <button onClick={()=>editEvent(e)} style={{whiteSpace:'nowrap',background:'#e2e8f0',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>編集</button>
                       <button onClick={()=>delEvent(e)} style={{whiteSpace:'nowrap',background:'#fee2e2',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#b91c1c',cursor:'pointer'}}>削除</button>
+                    </div>
+                    {_tk && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={_bid} iso={selDay} tid={`sch-task-${_bid}`} phone={_schPhone}/>}
                     </div>); })}
                 </div>
               )}
@@ -15467,8 +15551,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         const setStartDate = (v) => setModal(m => ({ ...m, date: v, ...((m.endDate && v && String(m.endDate) <= String(v)) ? { endDate: '' } : {}) }));
         const setEndDate = (v) => setModal(m => ({ ...m, endDate: (v && m.date && String(v) > String(m.date)) ? v : '' }));
         return (
-        <div style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.55)',zIndex:100,display:'flex',alignItems:_schPhone?'flex-end':'center',justifyContent:'center',padding:_schPhone?0:16}}>{/* ★ 外側タップでは閉じない(入力が消えるため・×のみ) 2026-09-27 */}
-          <div className="tsu-cap-dvh" data-testid="sch-modal" onClick={e=>e.stopPropagation()} style={{background:'#f3f4f6',borderRadius:_schPhone?'20px 20px 0 0':20,width:_schPhone?'100%':470,maxWidth:'100%',maxHeight:_schPhone?'94vh':'90vh',overflow:'auto',padding:_schPhone?'10px 14px calc(18px + env(safe-area-inset-bottom))':'14px 18px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+        <div style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.55)',zIndex:100,display:'flex',alignItems:_schPhone?'flex-end':'flex-start',justifyContent:'center',padding:_schPhone?0:16,...(_schPhone?{}:{paddingTop:TSU_SCH_TOP})}}>{/* ★ 外側タップでは閉じない(入力が消えるため・×のみ) 2026-09-27 */}
+          {/* ★ 2026-12-04 trial693(ユーザー「予定→タスク→申し送りと切り替えると、真ん中寄せなので上の位置がずれる。上の高さは変えずに」): iPad/PC は上の位置を決めて下へ伸ばす。スマホは 3 つとも同じ高さの紙(上の段が動かない) */}
+          <div className={_schPhone?'tsu-cap-dvh':'tsu-cap-dvh-top'} data-testid="sch-modal" onClick={e=>e.stopPropagation()} style={{background:'#f3f4f6',borderRadius:_schPhone?'20px 20px 0 0':20,width:_schPhone?'100%':470,maxWidth:'100%',maxHeight:_schPhone?'94vh':'86vh',...(_schPhone?{minHeight:TSU_SCH_PHONE_MINH}:{}),overflow:'auto',padding:_schPhone?'10px 14px calc(18px + env(safe-area-inset-bottom))':'14px 18px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
             {_schPhone && <div style={{width:40,height:5,borderRadius:3,background:'#cbd5e1',margin:'0 auto 8px'}}/>}
             {/* 上の段: × ・ 予定／タスク ・ 保存 */}
             <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
@@ -15576,9 +15661,11 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             </div>}
             {/* ★ 2026-12-03 trial682: タスクの 担当・前の日にも知らせる・チェック項目 */}
             {isTask && <div style={card} data-testid="sch-task-extra">
-              {row('担当', <TsuSearchPick testid="sch-assignee" title="担当を選ぶ" unit="名" value={modal.assignee || ''} noneLabel="決めない（みんな）"
-                options={[...((modal.assignee && !(appData.diarySettings?.staff||[]).some(st=>st&&st.name===modal.assignee)) ? [{ value: modal.assignee, label: modal.assignee, note: '名簿にありません', pin: true }] : []), ...(appData.diarySettings?.staff||[]).filter(st=>st && st.name && tsuStaffActiveOn(st, todayStr)).map(st=>({ value: st.name, label: st.name, kana: st.kana || '' }))]}
-                onChange={v=>setModal(m=>({...m, assignee: v || ''}))} style={{...pill,maxWidth:'100%'}}/>)}
+              {/* ★ trial693: 一覧は 各種設定の日誌の職員(重なりは 1 つ・その日だけの方は出さない)＋「その他」。見せる範囲が「管理者だけ」のときは担当の行を出さない(担当は管理者) */}
+              {modal.adminOnly !== true && (() => { const _ao = tsuTaskAssigneeOpts(appData, modal.assignee); return row('担当', <TsuSearchPick testid="sch-assignee" title="担当を選ぶ" unit="名" value={_ao.value} noneLabel="決めない（みんな）"
+                options={_ao.options} tail={[{ value: TSU_TASK_OTHER, label: 'その他の方を足す・消す' }]}
+                onChange={v=>{ if (v === TSU_TASK_OTHER) { setTaskOther(true); return; } setModal(m=>({...m, assignee: v || ''})); }} style={{...pill,maxWidth:'100%'}}/>); })()}
+              {taskOther && ReactDOM.createPortal(<TsuTaskOtherBox appData={appData} onSave={onSave} current={modal.assignee || ''} onPick={(nm)=>{ setModal(m=>m ? ({...m, assignee: nm || ''}) : m); setTaskOther(false); }} onRemoved={(nm)=>setModal(m=>(m && tsuTaskNameKey(m.assignee) === tsuTaskNameKey(nm)) ? ({...m, assignee: ''}) : m)} onClose={()=>setTaskOther(false)}/>, document.body)}
               {row('前の日にも知らせる', toggle(!!modal.remindPrev, (v)=>setModal(m=>({...m, remindPrev: v})), 'sch-remindprev'), { last: true })}
               <div style={{fontSize:11,color:'#64748b',padding:'0 0 8px',marginTop:-4}}>前の日の朝の通知に「あすのタスク」として出します。</div>
               <div style={{borderTop:'1px solid #eef0f3',paddingTop:8}}>
