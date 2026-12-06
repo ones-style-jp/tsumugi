@@ -65,7 +65,7 @@ import {
   clearSyncLog,
   supabaseUploadSyncDiag,
   supabaseListSyncDiag, supabaseClaimDeviceName, supabaseClaimDeviceNameEx, supabaseDeleteSyncDiagDevices, // ★ 2026-11-08 trial530: 端末の控えを消す ★ ★ 2026-10-17 データ保護(段階2): 管理局の端末一覧・端末名の自動付与
-  deviceIdentityReady, kvSet, lsSetSmall, deviceStorageStatus, // ★ 2026-10-18: 端末ID・端末名の第2・第3の保存先(IndexedDB・Cookie)と保存の状態
+  deviceIdentityReady, kvGet, kvSet, lsSetSmall, deviceStorageStatus, // ★ 2026-10-18: 端末ID・端末名の第2・第3の保存先(IndexedDB・Cookie)と保存の状態
   setFilesContext, // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名はサーバー(/api/files)で
   supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
@@ -23220,6 +23220,7 @@ export default function App() {
   // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名 URL 用に、店舗IDとログインの証を部品側へ渡す
   useEffect(() => { try { setFilesContext({ storeId: staffSession?.storeId || null, staffToken: staffSession?.token || null }); } catch {} }, [staffSession?.storeId, staffSession?.token]);
   useEffect(() => { if (staffSession?.token && staffSession?.storeId) tsuPushRefresh(); }, [staffSession?.token, staffSession?.storeId]); // ★ 2026-10-27: 通知の登録を確かめ直す
+  useEffect(() => { const t = setTimeout(() => { tsuShellEnsure(); }, 4000); return () => clearTimeout(t); }, []); // ★ trial698: 電波が無いときに画面を開く控え(起動の読み込みと重ねない)
   // ★ 2026-11-27 trial645: 通知の中身は「つむぎを N 日開いていない端末」には伏せる(サーバーの seen)。開いたままの端末も、画面に戻ったとき6時間ごとに知らせる
   useEffect(() => { if (!staffSession?.token || !staffSession?.storeId) return;
     const on = () => { if (document.visibilityState !== 'visible') return; let last = 0; try { last = Number(localStorage.getItem('tsumugiPushSeenAt') || 0); } catch {} if (Date.now() - last < 6 * 3600000) return; tsuPushRefresh(); };
@@ -24020,10 +24021,15 @@ export default function App() {
         oplogState.tableFailed = true;   // ★ 凍結・pullガードを解除し、巨大JSONの従来マージで安全に継続する
         syncLog('table-initial-error', { err: String((e && e.message) || e).slice(0, 120) });
         setOpsLoading(false);
+        _bootFailed = true; // ★ 2026-12-07 trial698: 前は読み直さず、ほかの端末の記録が開き直すまで入らなかった → 電波が戻ったとき・30 秒おきに読み直す
       }
       if (stopped) return;
-      unsubscribe = subscribeTicketRecords(storeId, applyRows, (st) => { if (st === 'SUBSCRIBED') syncLog('rt-ok', {}); });
+      if (!unsubscribe) unsubscribe = subscribeTicketRecords(storeId, applyRows, (st) => { if (st === 'SUBSCRIBED') syncLog('rt-ok', {}); });
     };
+    let _bootFailed = false, _bootBusy = false;
+    const _bootRetry = async () => { if (stopped || !_bootFailed || _bootBusy || navigator.onLine === false) return; _bootBusy = true; _bootFailed = false; try { syncLog('table-initial-retry', {}); await boot(); } finally { _bootBusy = false; } };
+    const _bootRetryTimer = setInterval(_bootRetry, 30000);
+    window.addEventListener('online', _bootRetry);
     boot();
 
     // 保険: Realtime が届かない環境でも 6 秒ごとに差分を取りに行く
@@ -24049,7 +24055,7 @@ export default function App() {
     window.addEventListener('focus', onWake);
 
     return () => {
-      stopped = true; clearInterval(timer);
+      stopped = true; clearInterval(timer); clearInterval(_bootRetryTimer); window.removeEventListener('online', _bootRetry);
       try { unsubscribe && unsubscribe(); } catch {}
       document.removeEventListener('visibilitychange', onWake);
       window.removeEventListener('focus', onWake);
@@ -24976,6 +24982,48 @@ export default function App() {
     window.addEventListener('tsumugi-meeting-float', h);
     return () => window.removeEventListener('tsumugi-meeting-float', h);
   }, []);
+  // ★ 2026-12-07 trial698: 担当者会議記録の保存。電波が無いまま開き直した端末(見るだけ・店舗のデータをまだ読めていない)では、
+  //   ふつうの保存はクラウドへ送れず、読めた時点でクラウドの内容に置き換わって消えていた → 変わった記録だけ端末に控え(tsuMeetQ)、読めたら記録に入れて送る
+  const _meetSave = (nd, opts) => {
+    const a = appDataRef.current; const sid = staffSession && staffSession.storeId;
+    if (isSupabaseEnabled && sid && a && (a._bootCache || a._sbStoreId !== sid || dataLoadedForStoreRef.current !== sid)) {
+      try {
+        const old = new Map((a.patients || []).map(p => [String(p.id), p])); const items = []; const now = Date.now();
+        (nd.patients || []).forEach(p => { const o = old.get(String(p.id)); if (!p || p === o) return;
+          const om = new Map((((o && o.personalFile) || {}).meetings || []).map(m => [String(m && m.id), m]));
+          (((p.personalFile) || {}).meetings || []).forEach(m => { if (!m || m.id == null) return; let same = false; try { same = JSON.stringify(om.get(String(m.id))) === JSON.stringify(m); } catch {} if (same) return;
+            const it = { pid: p.id, m, at: now }; ['kiou', 'ryui'].forEach(k => { if (o && String(p[k] ?? '') !== String(o[k] ?? '')) it[k] = String(p[k] ?? ''); }); items.push(it); }); });
+        if (items.length) { tsuMeetQAdd(sid, items); syncLog('meet-offline-keep', { n: items.length }); handleSaveToCloud(nd, opts); return { tsuOfflineKept: true }; }
+      } catch {}
+    }
+    return handleSaveToCloud(nd, opts);
+  };
+  useEffect(() => {
+    const sid = staffSession && staffSession.storeId;
+    if (!isSupabaseEnabled || !sid || appData._bootCache || appData._sbStoreId !== sid) return;
+    let dead = false, busy = false, done = false;
+    const run = async () => {
+      if (dead || busy || done || dataLoadedForStoreRef.current !== sid) return; busy = true;
+      try { await runInner(); } finally { busy = false; } };
+    const runInner = async () => {
+      const q = await tsuMeetQGet(sid); done = true; if (dead || !q.length) return;
+      const cur = appDataRef.current; if (!cur || cur._bootCache || cur._sbStoreId !== sid) { done = false; return; }
+      const today = tsuTodayIso(); let n = 0; const left = [];
+      const has = new Set((cur.patients || []).map(p => String(p.id)));
+      q.forEach(x => { if (!has.has(String(x.pid))) left.push(x); });
+      const pts = (cur.patients || []).map(p => { const mine = q.filter(x => String(x.pid) === String(p.id)); if (!mine.length) return p;
+        const pf = p.personalFile || {}; const list = [...(pf.meetings || [])]; let np = p;
+        mine.forEach(x => { const i = list.findIndex(m => m && String(m.id) === String(x.m.id)); const exT = i < 0 ? -1 : Number(list[i]._savedAt) || 0; const inT = Number(x.m._savedAt) || Number(x.at) || 0;
+          if (i < 0) list.push(x.m); else if (inT >= exT) list[i] = x.m; else return; n++;
+          [['kiou', '既往歴'], ['ryui', '留意点']].forEach(([k, label]) => { if (x[k] == null) return; const ov = String(np[k] || ''); if (ov === x[k]) return; np = { ...np, [k]: x[k], changeLog: [...(np.changeLog || []), { date: today, field: k, label, oldValue: ov || '未設定', newValue: x[k] || '（空）', note: '担当者会議の記録から（電波が無いときに入力）' }] }; }); });
+        return { ...np, personalFile: { ...pf, meetings: list } }; });
+      if (n) { handleSaveToCloud({ ...cur, patients: pts }, { silent: true }); try { tsuPopNotice(`電波が無いときに書いた担当者会議記録を ${n} 件、記録に入れて送りました`, 3200); } catch {} }
+      await tsuMeetQSet(sid, left); syncLog('meet-offline-flush', { n, q: q.length, left: left.length });
+    };
+    run(); const t1 = setTimeout(run, 3000), t2 = setTimeout(run, 12000); // 読み終えた印が付くのを待つ
+    return () => { dead = true; clearTimeout(t1); clearTimeout(t2); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appData._sbStoreId, appData._bootCache, staffSession?.storeId]);
   // ★ 2026-10-17: 再読み込み(更新ボタン・ブラウザの再読み込みとも)の前に開いていた小窓を開き直す(12時間以内)。データが読み込まれてから
   React.useEffect(() => {
     try { const raw = sessionStorage.getItem('tsumugi_resume_meeting_float'); if (!raw) return; const o = JSON.parse(raw);
@@ -27220,7 +27268,7 @@ export default function App() {
         );
       })()}
       {/* グローバルプリントプレビュー */}
-      {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={handleSaveToCloud} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
+      {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
       {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); setPersonLocked(false); }} />}
       {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {} }} />}
       {/* ★ 2026-10-04: 直接ダウンロードの進行表示。iPad は「開く」(ユーザー操作)で新しいタブに表示 */}
@@ -50457,6 +50505,22 @@ function TsuSettingsSearch({ tabs, onPick }) {
 // ★ 2026-10-27(ユーザー「担当者会議を忘れるので通知を」): Web プッシュ通知(第1段階=カレンダーの予定を、その店舗で通知を許可した端末へ)。
 //   サーバー api/push.js・送る時刻の判定 api/_push_plan.js・端末側 public/sw-push.js。通知の文に利用者名・予定の題名は出さない
 const TSU_PUSH_SW = '/sw-push.js';
+// ★ 2026-12-07 trial698(本部「担当者会議を電波が無い所でも」): sw-push.js は「電波が無いときだけ画面の控えを返す」も受け持つ。
+//   通知を使わない端末にも登録し、画面の控えを作ってもらう(電波があるときは必ずサーバーから取るので、新しい版はすぐ効く)
+async function tsuShellEnsure() {
+  try {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
+    const reg = (await navigator.serviceWorker.getRegistration('/')) || (await navigator.serviceWorker.register(TSU_PUSH_SW, { scope: '/' }));
+    if (reg && reg.active) reg.active.postMessage({ type: 'tsu-shell-warm' });
+  } catch {}
+}
+// ★ trial698: 電波が無いまま開き直した(見るだけの)端末で保存した担当者会議記録の控え。IndexedDB(tsumugi-kv)と localStorage の両方に店舗ごと。
+//   店舗のデータが読めたら記録に入れて送り、控えを消す(App の useEffect)
+const TSU_MEETQ_KEY = (sid) => `tsuMeetQ:${sid}`;
+async function tsuMeetQGet(sid) { let a = null; try { a = await kvGet(TSU_MEETQ_KEY(sid)); } catch {} if (!Array.isArray(a)) { try { a = JSON.parse(localStorage.getItem(TSU_MEETQ_KEY(sid)) || 'null'); } catch { a = null; } } return Array.isArray(a) ? a : []; }
+async function tsuMeetQSet(sid, list) { const v = Array.isArray(list) ? list : []; let ok = false; try { ok = await kvSet(TSU_MEETQ_KEY(sid), v); } catch {} try { if (v.length) localStorage.setItem(TSU_MEETQ_KEY(sid), JSON.stringify(v)); else localStorage.removeItem(TSU_MEETQ_KEY(sid)); ok = true; } catch {} return ok; }
+async function tsuMeetQAdd(sid, items) { const cur = await tsuMeetQGet(sid); const key = (x) => `${x.pid}::${x.m && x.m.id}`; const map = new Map(cur.map(x => [key(x), x])); (items || []).forEach(x => map.set(key(x), x)); return tsuMeetQSet(sid, [...map.values()]); }
 const tsuPushSupported = () => { try { return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; } catch { return false; } };
 const tsuIsStandaloneApp = () => { try { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; } catch { return false; } };
 const tsuIsIOSDevice = () => { try { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); } catch { return false; } };
@@ -66387,7 +66451,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
     const pf = pt.personalFile || {};
     // ★ 2026-11-05: 新しい記録は小窓の「保存」で初めて記録に入れる(無ければ足す)。場所も入力画面と同じく残す
     const _loc = dr.locationType === 'その他' ? (dr.locationOther || 'その他') : (dr.locationType || '');
-    const _row = (m) => ({ ...m, ...dr, reason: tsuMeetReasonCompose(dr), dateLabel: toWarekiDateLabel(dr.date)||m.dateLabel||'', dayOfWeek: dayOfWeekJp(dr.date)||m.dayOfWeek||'', ...(_loc ? { location: _loc } : {}) });
+    const _row = (m) => ({ ...m, ...dr, reason: tsuMeetReasonCompose(dr), dateLabel: toWarekiDateLabel(dr.date)||m.dateLabel||'', dayOfWeek: dayOfWeekJp(dr.date)||m.dayOfWeek||'', ...(_loc ? { location: _loc } : {}), _savedAt: Date.now() }); // ★ trial698: 保存の時刻(電波が無いときの控えと、どちらが新しいかを見る)
     const _has = (pf.meetings||[]).some(m=>m.id===fl.meetingId);
     if (!_has && !fl.isNew && !fl.init) return;
     const list = _has ? (pf.meetings||[]).map(m => m.id===fl.meetingId ? _row(m) : m) : [...(pf.meetings||[]), _row({ id: fl.meetingId })];
@@ -66398,9 +66462,10 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
       if (dr[k] == null) return; const nv = String(dr[k]); const ov = String(pt[k] || ''); if (nv === ov) return;
       ptNext = { ...ptNext, [k]: nv, changeLog: [...(ptNext.changeLog || []), { date: _today, field: k, label, oldValue: ov || '未設定', newValue: nv || '（空）', note: '担当者会議の記録から' }] }; _synced.push(label);
     });
-    sv({ ...ad, patients: ad.patients.map(p=>p.id===pt.id?ptNext:p) }, { silent: true });
-    if (_synced.length) { try { tsuPopNotice(`${_synced.join('・')}をフェイスシートにも反映しました`, 2400); } catch {} }
+    const _rv = sv({ ...ad, patients: ad.patients.map(p=>p.id===pt.id?ptNext:p) }, { silent: true });
+    if (_synced.length && !(_rv && _rv.tsuOfflineKept)) { try { tsuPopNotice(`${_synced.join('・')}をフェイスシートにも反映しました`, 2400); } catch {} }
     setSavedAt(new Date()); tsuMeetDraftClear(fl.patientId, fl.meetingId);
+    return _rv;
   };
   // ★ 明示保存型(2026-08-28 店舗要望): 自動保存はせず、下部の「保存」で確定・「終了」で破棄。
   const savedOnceRef = React.useRef(false);
@@ -66409,7 +66474,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
       if (patch.date && patch.date !== (d||{}).date && !(d||{}).timeStart && !(d||{}).timeEnd) { const c = tsuMeetCalendarTimes(dataRef.current.appData, dataRef.current.float.patientId, patch.date); if (c) { n.timeStart = c.timeStart; n.timeEnd = c.timeEnd; } }
       tsuMeetDraftSave(dataRef.current.float.patientId, dataRef.current.float.meetingId, n); // ★ 2026-10-17: 打つたびに端末へ控える
       return n; }); setDirty(true); };
-  const doSave = (ev) => { if (!(draftRef.current && draftRef.current.date)) { alert('開催日を選択してください'); return false; } flush(); savedOnceRef.current = true; setDirty(false); tsuMeetDraftClear(float.patientId, float.meetingId); tsuPopNotice('保存しました', 1800, ev && ev.currentTarget); }; // ★ 2026-10-16: 保存したことが分かるようにポップ(保存ボタンの真上)
+  const doSave = (ev) => { if (!(draftRef.current && draftRef.current.date)) { alert('開催日を選択してください'); return false; } const _rv = flush(); savedOnceRef.current = true; setDirty(false); tsuMeetDraftClear(float.patientId, float.meetingId); if (_rv && _rv.tsuOfflineKept) tsuPopNotice('電波が無いため、この端末に控えました。電波が戻ると自動で記録に入れて送ります', 3600, ev && ev.currentTarget); else tsuPopNotice('保存しました', 1800, ev && ev.currentTarget); }; // ★ 2026-10-16: 保存したことが分かるようにポップ(保存ボタンの真上)
   const discardNew = () => {
     const { appData: ad, onSave: sv, float: fl } = dataRef.current;
     const pt = (ad.patients||[]).find(p=>p.id===fl.patientId); if (!pt) return;
