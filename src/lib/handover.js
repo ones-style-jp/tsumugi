@@ -34,6 +34,7 @@ export function handoverDecide(data, opts = {}) {
   const oldN = new Set((ho.oldMemberNames || []).map(x => normalize(x || '').trim()));
   const staff = (Array.isArray(ds.staff) ? ds.staff : []).map(st => {
     if (!st || !st.name || !roleChange) return st;
+    if (st._to && today && st._to < today) return st; // ★ trial697: もういない方(いつまで が過去)の役職は変えない
     const n = normalize(st.name).trim(); let role = null;
     if (_nn && n === _nn) role = '管理者';
     else if (oldN.has(n) && st.role === '管理者') role = ho.oldNewRole || '介護職員';
@@ -41,11 +42,17 @@ export function handoverDecide(data, opts = {}) {
     const nx = roleChange(st, 'role', role, today); if (!nx) return st;
     staffCh = true; return nx;
   });
+  // ★ 2026-12-07 trial697: 新しい管理者が日誌の担当職員にいなければ、今日から「管理者」で足す(送付状や計画書の名前の候補に出るように)
+  let staffOut = staff;
+  if (_nn && Array.isArray(ds.staff) && !staff.some(st => st && st.name && normalize(st.name).trim() === _nn && (!st._to || !today || st._to >= today))) {
+    staffOut = [...staff, { id: `ds${now}`, role: '管理者', name: String(ho.newMemberName || '').trim(), ...(today ? { _from: today } : {}) }];
+    staffCh = true;
+  }
   delete nextAuth.passwordHash; delete nextAuth.resetCodeHash; delete nextAuth.resetCodeExp;
   nextAuth.handover = { ...ho, status: 'approved', approvedAt: now };
   nextAuth.setAt = now;
   // 項目時刻を刻む(刻まないと、開いたままの店舗の端末の保存で前の内容に戻る)
-  const nextDs = Array.isArray(ds.staff) ? { ...ds, staff, ...(staffCh ? { _fieldTs: { ...(ds._fieldTs || {}), staff: ts } } : {}) } : ds;
+  const nextDs = Array.isArray(ds.staff) ? { ...ds, staff: staffOut, ...(staffCh ? { _fieldTs: { ...(ds._fieldTs || {}), staff: ts } } : {}) } : ds;
   return {
     ho: nextAuth.handover,
     data: {

@@ -13589,6 +13589,19 @@ const DIARY_SUB_CUTOFF = '2026-10-15';
 const tsuStaffActiveOn = (st, iso) => { if (!st) return false; const d = iso || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`; return (!st._from || st._from <= d) && (!st._to || st._to >= d); };
 const tsuStaffRoleOn = (st, iso0) => { const iso = iso0 || tsuTodayIso(); /* ★ trial663: 日付なしは今日(前は いちばん古い役職を返していた) */ const h = Array.isArray(st && st._roles) ? st._roles.filter(x => x && x.until && (!iso || x.until >= iso)).sort((a, b) => String(a.until).localeCompare(String(b.until))) : []; return h.length ? { role: h[0].role || '', role2: h[0].role2 || '' } : { role: (st && st.role) || '', role2: (st && st.role2) || '' }; };
 const tsuStaffAsOf = (arr, iso) => (arr || []).filter(st => st && tsuStaffActiveOn(st, iso)).map(st => { const r = tsuStaffRoleOn(st, iso); return (r.role === (st.role || '') && r.role2 === (st.role2 || '')) ? st : { ...st, role: r.role, role2: r.role2 }; });
+// ★ 2026-12-07 trial697(本部「管理者が変わったら送付状や計画書の名前を自動で変えてほしい」・計画書の提案 段 1):
+//   tsuMgrNow = 今の管理者(名簿の管理者 → 日誌の今日の管理者 → 事業所情報の管理者名。上の管理者名の自動連携と同じ順)
+//   tsuMgrOn  = その日の管理者(日誌の担当職員の役職の履歴 _roles・_from/_to で見る。分からないときは今の管理者)
+//   tsuDupPerson = 前の書類を写して作るときの人の名前: 前の書類の日の管理者で、今の管理者がちがう → 今の管理者。
+//                  今日の名簿(日誌・スタッフ切替)にいない方 → fallback(書類ごとに決める)。それ以外はそのまま
+const tsuPersonKey = (x) => normalizeName(String(x || '')).replace(/[\s　]+/g, '');
+const tsuMgrNow = (appData) => { const fi = (appData && appData.systemSettings && appData.systemSettings.facilityInfo) || {}; const sm = ((appData && appData.storeMembers) || []).find(m => m && m.isAdmin && m.name && String(m.name).trim()); const ds = tsuStaffAsOf((appData && appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && x.role === '管理者' && x.name && String(x.name).trim()); return String((sm && sm.name) || (ds && ds.name) || fi.manager || [fi.managerLast, fi.managerFirst].filter(Boolean).join(' ') || '').trim(); };
+const tsuMgrOn = (appData, iso) => { if (!iso || iso >= tsuTodayIso()) return tsuMgrNow(appData); const st = tsuStaffAsOf((appData && appData.diarySettings && appData.diarySettings.staff) || [], iso).find(x => x && x.role === '管理者' && x.name && String(x.name).trim()); return st ? String(st.name).trim() : tsuMgrNow(appData); };
+const tsuDupPerson = (appData, name, srcIso, fallback, mgrRule = true) => { const n = String(name || '').trim(); if (!n) return n; const k = tsuPersonKey(n);
+  if (mgrRule) { const now = tsuMgrNow(appData), was = tsuMgrOn(appData, srcIso); if (was && tsuPersonKey(was) === k && now && tsuPersonKey(now) !== k) return now; }
+  const today = tsuStaffAsOf((appData && appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()); const mem = ((appData && appData.storeMembers) || []).filter(m => m && m.name);
+  if ((today.length || mem.length) && !today.some(x => x && tsuPersonKey(x.name) === k) && !mem.some(m => tsuPersonKey(m.name) === k)) return fallback == null ? n : String(fallback || '');
+  return n; };
 // ★ 2026-11-29 trial663(ユーザー「スタッフの役職も 1月・2月から変わる所が多い」): 役職の変更を先の日付で入れると st.role はその場で新しい役職になる(前の役職は _roles に「その日まで」で残る)。
 //   日誌・送迎表は tsuStaffAsOf でその日の役職を見ていたが、各種設定の並び・スタッフ切替・勤務表・計画書の候補などは st.role をそのまま読み、その日が来る前から新しい役職になっていた。
 //   → 「今の役職」は必ず tsuStaffRoleOn(st)(日付なし=今日)で読む。st.role を直接読むのは「最後に決まっている役職」が要るときだけ。
@@ -25638,7 +25651,7 @@ export default function App() {
       if (!adminName) return;
       const fi = appData.systemSettings?.facilityInfo || {};
       const needMgr = (fi.manager||'').trim() !== adminName;
-      const needSR = !String(fi.serviceResponsible||'').trim();
+      const needSR = !String(fi.serviceResponsible||'').trim() || (needMgr && !!String(fi.manager||'').trim() && tsuPersonKey(fi.serviceResponsible) === tsuPersonKey(fi.manager)); // ★ trial697: 前の管理者の名前のままなら新しい管理者に(別の方を選んでいたらそのまま)
       if (!needMgr && !needSR) return;
       const pp = adminName.split(/[\s\u3000]+/); const last = pp[0]||adminName, first = pp.slice(1).join(' ');
       const nfi = { ...fi };
@@ -51587,9 +51600,10 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     const _smAdmin = (appData.storeMembers||[]).find(m => m && m.isAdmin && m.name && m.name.trim());
     const _adminName = ((_smAdmin?.name) || (_diaryAdmin?.name) || _fiMgr || '').trim();
     if (_adminName) {
+      const _srWasMgr = !!_fiMgr && _fiMgr !== _adminName && tsuPersonKey(_facilityInfo.serviceResponsible) === tsuPersonKey(_fiMgr); // ★ trial697: 提供責任者が前の管理者の名前のまま
       if (_fiMgr !== _adminName) { const _pp=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, manager: _adminName, managerLast: _pp[0]||_adminName, managerFirst: _pp.slice(1).join(' ') }; }
-      // ★ サービス提供責任者: 未設定なら管理者を既定にする(後から自由に変更可)
-      if (!String(_facilityInfo.serviceResponsible||'').trim()) { const _pp2=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, serviceResponsible: _adminName, serviceResponsibleLast: _pp2[0]||_adminName, serviceResponsibleFirst: _pp2.slice(1).join(' ') }; }
+      // ★ サービス提供責任者: 未設定なら管理者を既定にする(後から自由に変更可)・前の管理者の名前のままなら新しい管理者に(trial697)
+      if (!String(_facilityInfo.serviceResponsible||'').trim() || _srWasMgr) { const _pp2=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, serviceResponsible: _adminName, serviceResponsibleLast: _pp2[0]||_adminName, serviceResponsibleFirst: _pp2.slice(1).join(' ') }; }
       // 日誌: 管理者名の在籍者を「管理者」に(他は変更しない)
       // ★ 1202d: 副の役職が管理者の人も「管理者」とみなす(前は保存のたびに主の役職を管理者に書き換え、副の役職が「なし」に戻っていた)
       if (!_staff.some(s=>_nm(s.name)===_nm(_adminName) && (s.role==='管理者' || tsuStaffRoleOn(s).role==='管理者' || s.role2==='管理者' || tsuStaffRoleOn(s).role2==='管理者'))) { // ★ trial663: 今日 管理者なら そのまま(先の日からの変更を消さない)
@@ -56743,7 +56757,11 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
     if (!window.confirm('この計画書を削除しますか？')) return;
     onSave({ ...appData, undoukiRecords: (appData.undoukiRecords||[]).filter(r=>r.id!==id), deletedIds: addTombstone(appData,'undoukiRecords',id) }, { manual:true, message:'削除しました' });
   };
-  const dupRecord = (r) => { const today = tsuTodayIso(); setEditing({ ...r, id:`uk_${pid}_${Date.now()}`, createdAt: Date.now(), createdDate: toReiwa(today), planDate: '', draft: false, periodFrom: today, periodTo: _plusMonths(today, 3), fit: ukFitAuto(appData, pid), months: _monthsFrom(today).map((lb, i) => ({ ...blankMonth(lb), shortGoal: (r.months?.[i]?.shortGoal) || '', content: (r.months?.[i]?.content) || '', times: (r.months?.[i]?.times) || ['', '', ''], form: (r.months?.[i]?.form) || '個別' })), consentDate: '', reportDate: '', _savedAt: undefined }); markDirty(); };
+  const _ukDupPeople = (r) => { const src = dateIsoAny(r.planDate) || dateIsoAny(r.createdDate) || ''; const s0 = r.seals || {}; const kaigo = _byRole(/介護職員|介護福祉士|ヘルパー/);
+    const def = { manager: _byRole(/管理者/)[0] || '', soudan: _byRole(/生活相談員|相談員/)[0] || '', kinou: _byRole(/機能訓練指導員|機能訓練/)[0] || '', kaigo1: kaigo[0] || '', kaigo2: kaigo[1] || '', kaigo3: kaigo[2] || '', kaigo4: kaigo[3] || '' };
+    const seals = {}; Object.keys({ ...def, ...s0 }).forEach(k => { seals[k] = s0[k] ? tsuDupPerson(appData, s0[k], src, def[k] || '', k === 'manager') : (s0[k] || ''); });
+    return { seals, author: tsuDupPerson(appData, r.author, src, _recorderName()) }; }; // ★ trial697: 前の管理者・名簿にいない方の印は、今の名簿の方に
+  const dupRecord = (r) => { const today = tsuTodayIso(); setEditing({ ...r, ..._ukDupPeople(r), id:`uk_${pid}_${Date.now()}`, createdAt: Date.now(), createdDate: toReiwa(today), planDate: '', draft: false, periodFrom: today, periodTo: _plusMonths(today, 3), fit: ukFitAuto(appData, pid), months: _monthsFrom(today).map((lb, i) => ({ ...blankMonth(lb), shortGoal: (r.months?.[i]?.shortGoal) || '', content: (r.months?.[i]?.content) || '', times: (r.months?.[i]?.times) || ['', '', ''], form: (r.months?.[i]?.form) || '個別' })), consentDate: '', reportDate: '', _savedAt: undefined }); markDirty(); };
   const saveMenuDefault = () => { if (!editing) return; onSave({ ...appData, systemSettings: { ...(appData.systemSettings || {}), undoukiMenu: (editing.menu || []).map(x => String(x || '').trim()).filter(Boolean), undoukiTitle: editing.title || UK_TITLE_DEFAULT } }, { manual: true, message: '✓ 題名と運動メニューを店舗の既定にしました' }); };
   const _retRef = useKkReturn(!!editing, navigateTo, pid);
   React.useEffect(() => {
@@ -57071,7 +57089,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     onSave({ ...appData, kinouKeikakuRecords: (appData.kinouKeikakuRecords||[]).filter(r=>r.id!==id), deletedIds: addTombstone(appData,'kinouKeikakuRecords',id) }, { manual:true, message:'削除しました' });
     if (editing?.id === id) setEditing(null);
   };
-  const dupRecord = (r) => { const _lv = _kkFsAuto(patient); setEditing({ ...r, id:`kk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate: r.createdDate||'', createdDate: toReiwa(tsuTodayIso()), shortAchieve:'', longAchieve:'', henka:'', kadai:'', setsumeiDate:'', setsumeisha:'', jiritsuBody: _lv.jiritsuBody || r.jiritsuBody || '', jiritsuDementia: _lv.jiritsuDementia || r.jiritsuDementia || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */ }); };
+  const dupRecord = (r) => { const _lv = _kkFsAuto(patient); const _kkSrc = dateIsoAny(r.setsumeiDate) || dateIsoAny(r.createdDate) || ''; const _kkAu = tsuDupPerson(appData, r.author, _kkSrc, ''); /* ★ trial697 */ setEditing({ ...r, ...(tsuPersonKey(_kkAu) !== tsuPersonKey(r.author) ? { author: _kkAu } : {}), id:`kk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate: r.createdDate||'', createdDate: toReiwa(tsuTodayIso()), shortAchieve:'', longAchieve:'', henka:'', kadai:'', setsumeiDate:'', setsumeisha:'', jiritsuBody: _lv.jiritsuBody || r.jiritsuBody || '', jiritsuDementia: _lv.jiritsuDementia || r.jiritsuDementia || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */ }); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
@@ -58234,7 +58252,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   };
   React.useEffect(()=>{ if(!saveFnRef) return; saveFnRef.current=()=>{ if(editing) saveRecord(); }; });
   const delRecord=(id)=>{ if(!window.confirm('この計画書を削除します。よろしいですか？')) return; onSave({...appData, tsushoKeikakuRecords:(appData.tsushoKeikakuRecords||[]).filter(r=>r.id!==id), deletedIds: addTombstone(appData,'tsushoKeikakuRecords',id)}, {manual:true, message:'削除しました'}); if(editing?.id===id) setEditing(null); };
-  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
+  // ★ trial697: 説明・同意の日(なければ作成日)と、その日の管理者
+  const _tkIso = (r) => dateIsoAny(r && r.setsumeiDate) || dateIsoAny(r && r.createdDate) || '';
+  const _tkMgrAuto = (r) => tsuMgrOn(appData, _tkIso(r));
+  const _tkDupAuthor = (r) => { const nm = tsuDupPerson(appData, r.author, _tkIso(r), tsuMgrNow(appData)); if (tsuPersonKey(nm) === tsuPersonKey(r.author)) return {}; const st = tsuStaffAsOf((appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && tsuPersonKey(x.name) === tsuPersonKey(nm)); return { author: nm, authorJob: (st && st.role) || (nm ? '管理者' : '') }; };
+  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
@@ -58372,6 +58394,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">職種</label>
                   <input value={editing.authorJob||''} onChange={e=>upd({authorJob:e.target.value})} list="tk-staff-roles" data-testid="tk-author-job" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none"/>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1" style={{display:'flex',alignItems:'center',gap:4}}>管理者（印刷）<TsuHint>空のときは、説明・同意の日（まだ無いときは作成日）の管理者の名前が自動で入ります。管理者が変わっても、前に作った計画書はそのときの管理者のままです。ほかの名前にしたいときだけ入力してください。</TsuHint></label>
+                  <input {...TSU_NOFILL} value={editing.mgrName||''} maxLength={40} onChange={e=>upd({mgrName:e.target.value.slice(0,40)})} list="tk-staff-names" placeholder={_tkMgrAuto(editing) || '（名前）'} data-testid="tk-mgr" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none"/>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">共同作成者（多職種）</label>
@@ -58749,7 +58775,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           +`</tr></table>`;
         const _fzip=facility.zip||'';
         const _fno=facility.officeNo||'';
-        const _fmgr=facility.manager||[facility.managerLast,facility.managerFirst].filter(Boolean).join(' ')||'';
+        const _fmgr=String(rec.mgrName||'').trim()||_tkMgrAuto(rec)||facility.manager||[facility.managerLast,facility.managerFirst].filter(Boolean).join(' ')||''; // ★ trial697: 前に作った計画書を印刷し直しても、そのときの管理者
         const _faddr=[facility.address,facility.addressBuilding].filter(Boolean).join('');
         const footer=`<div style="flex:0 0 auto;border:${B};padding:2px 5px;font-size:8.5px;line-height:1.55;margin-top:1mm;">`
           +`<div>${_yoshien?'（総合事業）通所型サービス':'（地域密着型）通所介護'}　${esc(facility.name)||'　　　　'}　　　${_fzip?'〒'+esc(_fzip):''}　住所：${esc(_faddr)}　　　管理者：${esc(_fmgr)}</div>`
@@ -63446,7 +63472,8 @@ function GeneralFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   const defaultManagerKey = _mgrKey(_defMgr);
   const [selectedManager, setSelectedManager] = React.useState(() => {
     const d = draft.selectedManager || '';
-    if (d.includes('::')) return d;               // 既に複合キー
+    if (d === TSU_MGR_OTHER) return d;
+    if (d.includes('::')) return staffList.some(s => _mgrKey(s) === d) ? d : defaultManagerKey; // 既に複合キー ★ trial697: 今の名簿に無い(管理者が変わって前の方の役職が変わった・やめた)ときは既定に
     const m = d && staffList.find(s => s.name === d); // 旧形式(名前のみ)からの移行
     return m ? _mgrKey(m) : defaultManagerKey;
   });

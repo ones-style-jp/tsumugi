@@ -53,6 +53,23 @@ describe('管理者の交代の承認(1202a)', () => {
     const out = handoverDecide(c, { approve: true, now: 100, ts: 200, roleChange });
     expect(out.data.storeMembers.find(m => m.name === '職員C')).toMatchObject({ roleLabel: '管理者', isAdmin: true });
   });
+  it('trial697: 日誌の担当職員にいない新しい管理者は、今日から「管理者」で足す(前の管理者は申請の役職に)', () => {
+    const c = cloud(); c.systemSettings.adminAuth.handover.newMemberId = 'zz'; c.systemSettings.adminAuth.handover.newMemberName = '職員C';
+    const out = handoverDecide(c, { approve: true, now: 100, today: '2026-12-07', ts: 200, roleChange });
+    const st = out.data.diarySettings.staff;
+    expect(st.find(x => x.name === '職員C')).toMatchObject({ role: '管理者', _from: '2026-12-07' });
+    expect(st.find(x => x.name === '職員A').role).toBe('生活相談員');
+    expect(st.length).toBe(3);
+    expect(out.data.diarySettings._fieldTs.staff).toBe(200);
+  });
+  it('trial697: 日誌にもういる方は足さない(役職だけ変える)・やめた方(_to が過去)は足し直す', () => {
+    const out = handoverDecide(cloud(), { approve: true, now: 100, today: '2026-12-07', ts: 200, roleChange });
+    expect(out.data.diarySettings.staff.length).toBe(2);
+    const c = cloud(); c.diarySettings.staff[1]._to = '2026-11-30';
+    const out2 = handoverDecide(c, { approve: true, now: 100, today: '2026-12-07', ts: 200, roleChange });
+    expect(out2.data.diarySettings.staff.filter(x => x.name === '職員B').length).toBe(2);
+    expect(out2.data.diarySettings.staff.find(x => x.name === '職員B' && x._to).role).toBe('介護職員'); // もういない行の役職は変えない
+  });
   it('パスワードのリセット: ハッシュが消え、項目時刻が刻まれる', () => {
     const d = adminPwResetApply(cloud(), 300);
     expect(d.systemSettings.adminAuth.passwordHash).toBeUndefined();
