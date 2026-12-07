@@ -29,6 +29,7 @@ import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, dec
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { MEET_PACK_MIN_PIN, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote } from './lib/meetPack.js'; // ★ trial699 会議の控え
+import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
@@ -24892,6 +24893,8 @@ export default function App() {
   // ★ 担当者会議フロートメモ(2026-08-28): {patientId, meetingId}。 画面切替でも消えない小窓。
   const [meetingFloat, setMeetingFloat] = useState(null);
   const [meetPrep, setMeetPrep] = useState(null); // ★ trial699: 会議の準備の小窓 { pid }
+  const [photoPin, setPhotoPin] = useState(null); // ★ trial701: 会議の番号が要る写真 { n, bad }
+  const _photoRunRef = useRef(null); const _photoLaterRef = useRef(false);
   const [meetPackOpen, setMeetPackOpen] = useState(false); // ★ trial699: ログイン画面から開く「会議の控え」
   useEffect(() => { const h = (e) => { const d = (e && e.detail) || {}; if (d.pid != null) setMeetPrep({ pid: d.pid }); }; const o = () => setMeetPackOpen(true);
     window.addEventListener('tsumugi-meet-prep', h); window.addEventListener('tsumugi-meet-pack-open', o);
@@ -25039,6 +25042,56 @@ export default function App() {
     run(); const iv = setInterval(() => { if (!done) run(); }, 3000);
     window.addEventListener('online', kick); document.addEventListener('visibilitychange', onVis); window.addEventListener('tsumugi-meetq-changed', kick);
     return () => { dead = true; clearInterval(iv); window.removeEventListener('online', kick); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('tsumugi-meetq-changed', kick); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appData._sbStoreId, appData._bootCache, staffSession?.storeId]);
+  // ★ 2026-12-07 trial701: 送れなかった写真・書類(端末の控え photoQ)を、店舗のデータを読み終えて電波があるときに置き場へ送り、個人ファイルに足す
+  //   会議の控えの画面で撮った分は会議の番号で暗号 → 続けてログインしたときはメモリの番号で・無ければ番号を聞く(photoPin)
+  useEffect(() => {
+    const sid = staffSession && staffSession.storeId;
+    if (!isSupabaseEnabled || !sid || appData._bootCache || appData._sbStoreId !== sid) return;
+    let dead = false, busy = false;
+    const run = async (pinIn) => {
+      if (pinIn) { for (let i = 0; i < 60 && busy && !dead; i++) await new Promise(z => setTimeout(z, 500)); } // 番号を入れて押したときは、走っている分が終わるのを待つ
+      if (dead || busy || dataLoadedForStoreRef.current !== sid) return null;
+      try { if (navigator.onLine === false) return null; } catch {}
+      busy = true;
+      try {
+        await photoQPurge();
+        const q = await photoQList(sid); if (!q.length) { setPhotoPin(null); return { needPin: 0 }; }
+        const cur0 = appDataRef.current; const has = new Set(((cur0 && cur0.patients) || []).map(p => String(p.id)));
+        const mem = (_tsuMeetPinMem && Date.now() - _tsuMeetPinMem.at < 3 * 3600000) ? _tsuMeetPinMem.pin : '';
+        const sent = []; let needPin = 0, fail = 0, bad = false;
+        for (const it of q) {
+          if (dead) return null;
+          if (!has.has(String(it.pid))) continue; // ほかの店舗・消えた利用者の分は送らない(残す)
+          let o = null;
+          if (it.enc) { for (const pn of [pinIn, mem].filter(Boolean)) { o = await photoQOpen(it, pn); if (o) break; } if (!o) { needPin++; if (pinIn) bad = true; continue; } }
+          else { o = await photoQOpen(it); if (!o) { await photoQDel(it.id); continue; } }
+          let st = null; try { st = await supabaseUploadFile(new Blob([o.bytes], { type: o.mime }), { name: o.rec.name || 'photo.jpg', contentType: o.mime, prefix: `pf/${it.pid}` }); } catch {}
+          if (!st || !st.path) { fail++; continue; }
+          const r = { ...o.rec, storagePath: st.path }; delete r.data;
+          sent.push({ pid: it.pid, rec: r, qid: it.id });
+        }
+        if (sent.length) {
+          const cur = appDataRef.current;
+          if (cur && !cur._bootCache && cur._sbStoreId === sid) {
+            const res = photoQApply(cur, sent);
+            if (res.n) handleSaveToCloud(res.data, { silent: true });
+            const miss = new Set(res.missing.map(x => x.qid)); for (const x of sent) { if (!miss.has(x.qid)) await photoQDel(x.qid); }
+            if (res.n) { try { tsuPopNotice(`電波が無いときの写真・書類を ${res.n} 件、個人ファイルに送りました`, 3200); } catch {} }
+          }
+        }
+        syncLog('photo-offline-flush', { sent: sent.length, q: q.length, fail, needPin });
+        setPhotoPin(needPin && (pinIn || !_photoLaterRef.current) ? { n: needPin, bad } : null); // 「あとで」を押したら、開き直すまで聞かない
+        return { needPin, bad };
+      } finally { busy = false; }
+    };
+    _photoRunRef.current = run;
+    const kick = () => { run(); };
+    const onVis = () => { if (document.visibilityState === 'visible') kick(); };
+    const t0 = setTimeout(kick, 1500); const iv = setInterval(kick, 30000);
+    window.addEventListener('online', kick); document.addEventListener('visibilitychange', onVis); window.addEventListener('tsumugi-photoq-changed', kick);
+    return () => { dead = true; _photoRunRef.current = null; clearTimeout(t0); clearInterval(iv); window.removeEventListener('online', kick); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('tsumugi-photoq-changed', kick); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appData._sbStoreId, appData._bootCache, staffSession?.storeId]);
   // ★ 2026-10-17: 再読み込み(更新ボタン・ブラウザの再読み込みとも)の前に開いていた小窓を開き直す(12時間以内)。データが読み込まれてから
@@ -27288,6 +27341,7 @@ export default function App() {
       })()}
       {/* グローバルプリントプレビュー */}
       {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
+      {photoPin && staffSession && <TsuPhotoPinPrompt info={photoPin} storeId={staffSession.storeId} onSend={async (pn) => { const f = _photoRunRef.current; return f ? f(pn) : null; }} onLater={() => { _photoLaterRef.current = true; setPhotoPin(null); }} />}
       {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
       {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); setPersonLocked(false); }} />}
       {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {} }} />}
@@ -50554,6 +50608,20 @@ function tsuMeetDiffItems(oldAd, nd) {
   return items;
 }
 async function tsuMeetQAdd(sid, items) { const cur = await tsuMeetQGet(sid); const key = (x) => `${x.pid}::${x.m && x.m.id}`; const map = new Map(cur.map(x => [key(x), x])); (items || []).forEach(x => map.set(key(x), x)); return tsuMeetQSet(sid, [...map.values()]); }
+// ★ trial701: 会議の控えを開いた番号(画面を閉じるまでのメモリだけ)。続けてログインしたとき、控えの画面で撮った写真を番号を聞き直さずに送るため
+let _tsuMeetPinMem = null;
+// 送れていない写真・書類の数(この利用者・この端末)
+function useTsuPhotoQPending(storeId, pid) {
+  const [n, setN] = React.useState(0);
+  React.useEffect(() => { if (!storeId) { setN(0); return; } let dead = false;
+    const load = async () => { try { const a = await photoQList(storeId); if (!dead) setN(a.filter(x => String(x.pid) === String(pid)).length); } catch {} };
+    load(); window.addEventListener('tsumugi-photoq-changed', load); return () => { dead = true; window.removeEventListener('tsumugi-photoq-changed', load); }; }, [storeId, pid]);
+  return n;
+}
+function TsuPhotoQPendingLine({ storeId, pid }) {
+  const n = useTsuPhotoQPending(storeId, pid); if (!n) return null;
+  return <div data-testid="pf-photoq-pending" style={{fontSize:13,fontWeight:'bold',color:'#9a3412',background:'#fff7ed',border:'1px solid #fed7aa',borderRadius:10,padding:'8px 10px',margin:'4px 0 8px'}}>まだ送っていない写真・書類が {n} 件あります（この端末に控えています。電波が戻ると自動で送ります）</div>;
+}
 const tsuPushSupported = () => { try { return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; } catch { return false; } };
 const tsuIsStandaloneApp = () => { try { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; } catch { return false; } };
 const tsuIsIOSDevice = () => { try { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); } catch { return false; } };
@@ -64805,7 +64873,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     if (_skipped.length) alert(`対応していない形式のため ${_skipped.length} 件をスキップしました（画像とPDFのみ登録できます）`);
     if (files.length === 0) return;
     const _rot = await tsumugiAskRotations(files); if (!_rot) return; // ★ 写真の向きを確認(キャンセルで登録しない)
-    const newFiles = [];
+    const newFiles = []; let _queued = 0;
     for (const f of files) {
       const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
       const { blob, dataUrl, contentType } = await processUploadFile(f, undefined, undefined, _rot.get(f) || 0); // ★ 画像は圧縮(選んだ向きに回転)、PDFはそのまま
@@ -64826,10 +64894,16 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
         stored = await supabaseUploadFile(blob, { name: f.name, contentType, prefix: `pf/${patient.id}` });
       }
       if (stored?.path) { rec.storagePath = stored.path; } // ★ 非公開: パスのみ保持 (表示時に署名URL)
+      else if (isSupabaseEnabled && appData._sbStoreId) {
+        // ★ trial701: 送れなかったとき(電波が無い等)は店舗のデータに base64 で入れず、端末に控えて電波が戻ったら送る
+        try { await photoQPut(await photoQMake({ storeId: appData._sbStoreId, pid: patient.id, rec, bytes: await blob.arrayBuffer(), mime: contentType })); _queued++; continue; } catch { if (dataUrl) rec.data = dataUrl; }
+      }
       else if (dataUrl) { rec.data = dataUrl; }            // フォールバック (未接続/失敗時)
       if (!rec.storagePath && !rec.data) continue;
       newFiles.push(rec);
     }
+    if (_queued) { try { tsuPopNotice(`電波が無いため、写真・書類 ${_queued} 件をこの端末に控えました。電波が戻ると自動で送ります`, 4200); } catch {} }
+    if (!newFiles.length) return;
     // ★ 写真/書類は即時クラウド保存 (デバウンス頼みだと別端末に反映されない)
     if (opts.completeInitialReport && newFiles.length) {
       // 添付+初回報告の完了を1回の保存で行う(2回に分けると後の保存が先の内容を巻き戻すため)
@@ -65946,6 +66020,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
               <input type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={handleFileUpload}/>
             </label>
           </div>
+          <TsuPhotoQPendingLine storeId={appData._sbStoreId} pid={patient.id}/>
           <div className="mb-3 text-[10px] text-slate-400 text-right">フォルダやファイルは、この枠に<b>ドラッグ&ドロップ</b>でもまとめて追加できます（フォルダは中の画像/PDFを一括登録）</div>
           {filesInCat.length === 0 ? (
             <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-8 text-center">
@@ -66514,10 +66589,31 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
 }
 // ★ trial699: 会議の控えの画面(ログイン画面から・電波が無くても開ける)。番号で開き、分析(個人)を見る・担当者会議記録を書く(書いた分は tsuMeetQ に控え、ログインして店舗のデータが読めたら記録に入る)。
 //   10 分さわらないと閉じる(番号を入れ直す)。ここではクラウドに何も送らない
+// ★ trial701: 会議の控えの画面で撮った写真を送るとき、番号を聞く(続けてログインしなかったとき)
+function TsuPhotoPinPrompt({ info, storeId, onSend, onLater }) {
+  const [pin, setPin] = React.useState(''); const [busy, setBusy] = React.useState(false); const [msg, setMsg] = React.useState(info && info.bad ? '番号がちがいます' : '');
+  const send = async () => { if (!pin || busy) return; setBusy(true); setMsg(''); try { const r = await onSend(pin); if (r && r.bad) setMsg('番号がちがいます'); else if (r == null) setMsg('いまは送れません。電波を確かめてから、もう一度押してください'); } finally { setBusy(false); setPin(''); } };
+  const drop = async () => { if (!window.confirm(`電波が無い所で撮った写真 ${info.n} 件を、送らずにこの端末から消しますか？（元には戻せません）`)) return; try { const a = await photoQList(storeId); for (const x of a) { if (x && x.enc) await photoQDel(x.id); } } catch {} onLater(); };
+  return (
+    <div data-testid="photoq-pin" role="dialog" aria-label="写真を送る" style={{position:'fixed',left:'50%',transform:'translateX(-50%)',bottom:'max(16px, env(safe-area-inset-bottom))',zIndex:10090,width:'min(460px, calc(100% - 32px))',background:'white',borderRadius:16,border:'2px solid #fdba74',boxShadow:'0 12px 40px rgba(0,0,0,0.25)',padding:'14px 16px',boxSizing:'border-box'}}>
+      <div style={{fontSize:15,fontWeight:'bold',color:'#1e293b',lineHeight:1.5}}>電波が無い所で撮った写真・書類が {info.n} 件あります。会議の番号を入れると、個人ファイルに送ります</div>
+      <div style={{display:'flex',gap:8,marginTop:10}}>
+        <input type="password" inputMode="numeric" autoComplete="off" data-testid="photoq-pin-input" value={pin} maxLength={12} onChange={e => setPin(e.target.value.trim())} onKeyDown={e => { if (e.key === 'Enter') send(); }} placeholder="会議の番号"
+          style={{flex:1,minWidth:0,minHeight:44,boxSizing:'border-box',padding:'0 12px',border:'2px solid #a7f3d0',borderRadius:10,fontSize:16,fontWeight:'bold',letterSpacing:'2px',outline:'none',userSelect:'text'}}/>
+        <button type="button" data-testid="photoq-pin-send" disabled={busy || !pin} onClick={send} style={{minHeight:44,padding:'0 16px',borderRadius:10,border:'none',background:(busy || !pin) ? '#bbf7d0' : '#16a34a',color:'white',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>{busy ? '送っています…' : '送る'}</button>
+      </div>
+      {msg && <div data-testid="photoq-pin-msg" style={{fontSize:13,fontWeight:'bold',color:'#c2410c',marginTop:6}}>{msg}</div>}
+      <div style={{display:'flex',gap:8,marginTop:8,justifyContent:'space-between'}}>
+        <button type="button" data-testid="photoq-pin-drop" onClick={drop} style={{minHeight:44,padding:'0 10px',border:'none',background:'transparent',color:'#9a3412',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>送らずに消す</button>
+        <button type="button" data-testid="photoq-pin-later" onClick={onLater} style={{minHeight:44,padding:'0 14px',borderRadius:10,border:'1px solid #cbd5e1',background:'white',color:'#475569',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>あとで</button>
+      </div>
+    </div>);
+}
 function TsuMeetPackViewer({ onClose }) {
   const [stage, setStage] = React.useState('pin'); const [pin, setPin] = React.useState(''); const [msg, setMsg] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const [items, setItems] = React.useState([]); const [sel, setSel] = React.useState(0); const [tab, setTab] = React.useState('dash'); const [float, setFloat] = React.useState(null);
   const [count, setCount] = React.useState(null); const pinRef = React.useRef('');
+  const [photos, setPhotos] = React.useState([]); const [pCat, setPCat] = React.useState('cat_1'); const [pTitle, setPTitle] = React.useState(''); const [pBusy, setPBusy] = React.useState(''); // ★ trial701 写真・書類
   React.useEffect(() => { (async () => { try { await meetPackPurge(); setCount((await meetPackList()).length); } catch { setCount(0); } })(); }, []);
   const unlock = async () => {
     const st = meetPackFailState(localStorage); if (st.locked) { const w = new Date(st.waitUntil); setMsg(`番号を何回もまちがえたため、${w.getHours()}:${String(w.getMinutes()).padStart(2, '0')} まで待ってください`); return; }
@@ -66525,17 +66621,43 @@ function TsuMeetPackViewer({ onClose }) {
     try {
       const all = await meetPackList(); const out = [];
       for (const rec of all) { const o = await meetPackDecrypt(rec.blob, pin); if (o && o.meta && o.data) out.push({ rec, meta: o.meta, data: o.data }); }
-      if (!out.length) { const n = meetPackFailNote(localStorage, false); if (n >= 10) { await meetPackClear(); setCount(0); setMsg('番号を 10 回まちがえたため、この端末の会議の控えを消しました'); } else setMsg(`番号がちがいます（${n} 回目）`); return; }
-      meetPackFailNote(localStorage, true); pinRef.current = pin; setPin('');
+      if (!out.length) { const n = meetPackFailNote(localStorage, false); if (n >= 10) { await meetPackClear(); try { await photoQClearEnc(); } catch {} setCount(0); setMsg('番号を 10 回まちがえたため、この端末の会議の控えを消しました'); } else setMsg(`番号がちがいます（${n} 回目）`); return; }
+      meetPackFailNote(localStorage, true); pinRef.current = pin; _tsuMeetPinMem = { pin, at: Date.now() }; setPin('');
       out.sort((a, b) => String(a.meta.name || '').localeCompare(String(b.meta.name || ''), 'ja')); setItems(out); setSel(0); setTab('dash'); setStage('view');
     } finally { setBusy(false); }
   };
-  const lock = (m) => { setItems([]); setFloat(null); pinRef.current = ''; setStage('pin'); setMsg(m || ''); };
+  const lock = (m) => { setItems([]); setFloat(null); pinRef.current = ''; setPhotos(arr => { arr.forEach(x => { try { x.url && URL.revokeObjectURL(x.url); } catch {} }); return []; }); setStage('pin'); setMsg(m || ''); };
   React.useEffect(() => { if (stage !== 'view') return; let last = Date.now(); const touch = () => { last = Date.now(); };
     const t = setInterval(() => { if (Date.now() - last > 10 * 60000) lock('しばらく使わなかったため閉じました。番号を入れ直してください'); }, 15000);
     const evs = ['pointerdown', 'keydown', 'touchstart']; evs.forEach(ev => document.addEventListener(ev, touch, true));
     return () => { clearInterval(t); evs.forEach(ev => document.removeEventListener(ev, touch, true)); }; }, [stage]);
   const cur = items[sel] || null;
+  // ★ trial701: 写真・書類(会議の番号で暗号にして端末へ。電波が戻ってログインすると個人ファイルへ)
+  const loadPhotos = React.useCallback(async () => {
+    if (!cur) return; const all = await photoQList(cur.meta.storeId); const mine = all.filter(x => x && x.enc && String(x.pid) === String(cur.meta.pid)).sort((a, b) => a.at - b.at); const out = [];
+    for (const it of mine) { const o = await photoQOpen(it, pinRef.current); if (!o) continue; let url = ''; try { if (/^image\//.test(o.mime)) url = URL.createObjectURL(new Blob([o.bytes], { type: o.mime })); } catch {} out.push({ id: it.id, url, title: o.rec.title || o.rec.name || '', cat: o.rec.categoryId, pdf: !/^image\//.test(o.mime) }); }
+    setPhotos(arr => { arr.forEach(x => { try { x.url && URL.revokeObjectURL(x.url); } catch {} }); return out; });
+  }, [cur && cur.rec.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (stage === 'view' && cur) loadPhotos(); }, [stage, cur && cur.rec.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const addPhotos = async (fileList) => {
+    if (!cur) return; let files = Array.from(fileList || []).filter(f => (f.type || '').startsWith('image/') || f.type === 'application/pdf' || /\.(pdf|png|jpe?g|heic|heif|webp)$/i.test(f.name || ''));
+    if (!files.length) return; const rot = await tsumugiAskRotations(files); if (!rot) return;
+    setPBusy('控えています…');
+    try {
+      const d = new Date(); let k = 0;
+      for (const f of files) {
+        const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+        const { blob, contentType } = await processUploadFile(f, undefined, undefined, rot.get(f) || 0);
+        const base = String(f.name || '').replace(/\.[^.]+$/, ''); k++;
+        const title = pTitle.trim() ? (files.length > 1 ? `${pTitle.trim()} ${k}` : pTitle.trim()) : (/^(image|img_?\d*|photo|写真)$/i.test(base) || !base ? `写真（${d.getMonth() + 1}月${d.getDate()}日）` : base);
+        const rec = { id: `pf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, categoryId: pCat, name: f.name || (isPdf ? 'file.pdf' : 'photo.jpg'), title, fileDate: tsuTodayIso(), type: isPdf ? 'pdf' : 'image', mimeType: contentType, uploadedAt: new Date().toISOString() };
+        await photoQPut(await photoQMake({ storeId: cur.meta.storeId, pid: cur.meta.pid, rec, bytes: await blob.arrayBuffer(), mime: contentType, pin: pinRef.current }));
+      }
+      setPTitle(''); try { tsuPopNotice(`${files.length} 件をこの端末に控えました。電波が戻ってログインすると、個人ファイルに入ります`, 3200); } catch {}
+    } catch { try { tsuPopNotice('控えられませんでした。端末の空きを確かめてください', 3200); } catch {} }
+    finally { setPBusy(''); loadPhotos(); }
+  };
+  const dropPhoto = async (id) => { if (!window.confirm('この写真・書類を控えから消しますか？')) return; await photoQDel(id); loadPhotos(); };
   const saveMeet = (nd) => { if (!cur) return null; const its = tsuMeetDiffItems(cur.data, nd); const nextData = { ...cur.data, patients: nd.patients };
     setItems(arr => arr.map((x, i) => i === sel ? { ...x, data: nextData } : x));
     if (its.length) { tsuMeetQAdd(cur.meta.storeId, its); (async () => { try { const blob = await meetPackEncrypt({ meta: cur.meta, data: nextData }, pinRef.current); await meetPackPut({ ...cur.rec, blob }); } catch {} })(); }
@@ -66562,8 +66684,8 @@ function TsuMeetPackViewer({ onClose }) {
         {items.length > 1 ? (
           <select data-testid="meet-pack-sel" value={sel} onChange={e => { setSel(Number(e.target.value)); setFloat(null); }} style={{minHeight:44,fontSize:16,fontWeight:'bold',borderRadius:10,border:'2px solid #a7f3d0',padding:'0 8px'}}>{items.map((x, i) => <option key={x.rec.key} value={i}>{x.meta.name}</option>)}</select>
         ) : <div style={{fontWeight:'bold',fontSize:16,color:'#065f46'}}>{cur && cur.meta.name}</div>}
-        <div style={{fontSize:12,color:'#64748b'}}>{cur ? `${_tsuMd(cur.meta.preparedAt)}に準備・${_tsuMd(cur.meta.expiresAt)}まで・見るだけ（担当者会議記録は書けます）` : ''}</div>
-        <div style={{display:'flex',gap:6,marginLeft:'auto'}}>{tb('dash', '分析（個人）')}{tb('meet', '担当者会議記録')}
+        <div style={{fontSize:12,color:'#64748b'}}>{cur ? `${_tsuMd(cur.meta.preparedAt)}に準備・${_tsuMd(cur.meta.expiresAt)}まで・見るだけ（担当者会議記録と写真・書類は足せます）` : ''}</div>
+        <div style={{display:'flex',gap:6,marginLeft:'auto'}}>{tb('dash', '分析（個人）')}{tb('meet', '担当者会議記録')}{tb('photo', `写真・書類${photos.length ? `（${photos.length}）` : ''}`)}
           <button type="button" data-testid="meet-pack-close" onClick={() => { lock(''); onClose(); }} style={{minHeight:44,padding:'0 14px',borderRadius:10,border:'1px solid #cbd5e1',background:'white',color:'#475569',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>閉じる</button></div>
       </div>
       {cur && tab === 'dash' && (
@@ -66584,6 +66706,36 @@ function TsuMeetPackViewer({ onClose }) {
             </div>)}
         </div>
       )}
+      {cur && tab === 'photo' && (() => {
+        const pf = ((cur.data.patients && cur.data.patients[0]) || {}).personalFile || {};
+        const cats = [...DEFAULT_PF_CATEGORIES.filter(c => ['cat_1', 'cat_2', 'cat_4', 'cat_3', 'cat_teikyohyo', 'cat_5'].includes(c.id)), ...((pf.categories || []).filter(c => c && c.id && c.name))];
+        const catName = (id) => (cats.find(c => c.id === id) || {}).name || '';
+        return (
+        <div data-testid="meet-pack-photo" style={{maxWidth:760,margin:'12px auto 0',padding:'0 12px'}}>
+          <div style={{background:'white',borderRadius:12,border:'1px solid #e2e8f0',padding:'12px'}}>
+            <div style={{fontSize:14,fontWeight:'bold',color:'#475569',marginBottom:6}}>入れる所（個人ファイル）</div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start'}}>
+              {cats.map(c => <button key={c.id} type="button" data-testid={`meet-pack-pcat-${c.id}`} aria-pressed={pCat === c.id} onClick={() => setPCat(c.id)} style={{minHeight:44,padding:'0 12px',borderRadius:10,border:pCat === c.id ? '2px solid #16a34a' : '1px solid #cbd5e1',background:pCat === c.id ? '#ecfdf5' : 'white',color:pCat === c.id ? '#065f46' : '#475569',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{pCat === c.id ? '✓ ' : ''}{c.name}</button>)}
+            </div>
+            <div style={{fontSize:14,fontWeight:'bold',color:'#475569',margin:'12px 0 6px'}}>題名（なくてもよい）</div>
+            <input type="text" data-testid="meet-pack-ptitle" value={pTitle} maxLength={40} onChange={e => setPTitle(e.target.value)} placeholder="例: 介護保険証" style={{width:'100%',boxSizing:'border-box',minHeight:44,padding:'0 12px',border:'2px solid #a7f3d0',borderRadius:10,fontSize:16,outline:'none',userSelect:'text'}}/>
+            <label data-testid="meet-pack-padd" style={{marginTop:12,display:'flex',alignItems:'center',justifyContent:'center',gap:6,minHeight:48,borderRadius:12,background:pBusy ? '#bbf7d0' : '#16a34a',color:'white',fontWeight:'bold',fontSize:16,cursor:pBusy ? 'default' : 'pointer'}}>
+              <CloudUpload size={18}/>{pBusy || '写真を撮る・選ぶ（PDF も可）'}
+              <input type="file" data-testid="meet-pack-pfile" accept="image/*,application/pdf" multiple disabled={!!pBusy} style={{display:'none'}} onChange={e => { const fl = e.target.files; addPhotos(fl).finally(() => { try { e.target.value = ''; } catch {} }); }}/>
+            </label>
+            <div style={{fontSize:13,color:'#475569',marginTop:8,lineHeight:1.6}}>写真は会議の番号で鍵をかけて、この端末に控えます。電波が戻ってつむぎにログインすると、個人ファイルに入り、端末からは消えます。</div>
+          </div>
+          <div style={{fontSize:14,fontWeight:'bold',color:'#3d5021',margin:'14px 0 6px'}}>まだ送っていない写真・書類（{photos.length} 件）</div>
+          {photos.length === 0 ? <div style={{fontSize:14,color:'#94a3b8',padding:12,background:'white',borderRadius:12}}>まだありません</div> : (
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill, minmax(150px, 1fr))',gap:8}}>
+              {photos.map(x => (
+                <div key={x.id} data-testid="meet-pack-prow" style={{background:'white',borderRadius:12,border:'1px solid #e2e8f0',overflow:'hidden',display:'flex',flexDirection:'column'}}>
+                  {x.url ? <img src={x.url} alt={x.title} style={{width:'100%',height:120,objectFit:'cover',display:'block'}}/> : <div style={{height:120,display:'flex',alignItems:'center',justifyContent:'center',background:'#f1f5f9',color:'#64748b',fontWeight:'bold'}}>{x.pdf ? 'PDF' : ''}</div>}
+                  <div style={{padding:'6px 8px',fontSize:13,flex:1}}><div style={{fontWeight:'bold',color:'#1e293b',overflowWrap:'anywhere'}}>{x.title}</div><div style={{color:'#64748b'}}>{catName(x.cat)}</div></div>
+                  <button type="button" data-testid={`meet-pack-pdel-${x.id}`} onClick={() => dropPhoto(x.id)} style={{minHeight:44,border:'none',borderTop:'1px solid #f1f5f9',background:'white',color:'#9a3412',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>消す</button>
+                </div>))}
+            </div>)}
+        </div>); })()}
       {cur && float && <MeetingFloatWidget key={`${float.meetingId}_${float.nonce}`} appData={cur.data} onSave={saveMeet} float={float} onClose={() => setFloat(null)} />}
     </div>);
 }
