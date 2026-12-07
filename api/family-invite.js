@@ -23,6 +23,7 @@
 // 失敗回数の記録: app_secrets(RLSで閉じたサーバー専用テーブル)の1行 'guard_family_invite' に JSON で保存する
 //   (回線のIPはそのまま保存せず、鍵付きハッシュの先頭16文字だけ)。テーブルが使えない時はサーバーのメモリで代用。
 import crypto from 'crypto';
+import { sendMailAny } from './_mail.js';
 
 const SUPA_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -190,6 +191,32 @@ const pickInvite = (r) => r && ({
   expires_at: r.expires_at || null, used_by: r.used_by || null, used_at: r.used_at || null, created_at: r.created_at || null,
 });
 const stripAccount = (a) => { if (!a) return a; const { password_hash, ...rest } = a; return rest; };
+// ★ 2026-12-07 trial702(本部「登録が済んだら登録完了メールを自動で。ID・パスワードは伏せて、ログインの URL とホーム画面に追加の手順も」):
+//   登録したメールアドレスへ 1 通。ID は頭の 2 文字だけ・パスワードは書かない。送れなくても登録はそのまま(待たせない)
+const PROD_URL = 'https://tsumugi.ones-style.co.jp';
+const _okBase = (o) => { const s = String(o || ''); return s === PROD_URL || /^https:\/\/tsumugi[a-z0-9-]*\.vercel\.app$/.test(s) ? s : ''; };
+const _esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export function maskLoginId(u) { const a = [...String(u || '')]; if (!a.length) return ''; const head = a.slice(0, Math.min(2, Math.max(1, a.length - 2))).join(''); return head + '●'.repeat(Math.max(3, a.length - head.length)); }
+export function signupDoneMail({ base, username, facilityName, facilityPhone, patientName, isCm }) {
+  const fac = facilityName || 'デイサービス'; const page = isCm ? 'ご関係者専用ページ' : 'ご家族専用ページ';
+  const login = `${base}/?family`; const manual = `${base}/manual-kazoku.html#login`;
+  const subject = `【${fac}】${page}のご登録が完了しました`;
+  const btn = 'display:inline-block;background:#5e8030;color:white;text-decoration:none;padding:13px 30px;border-radius:10px;font-weight:bold;font-size:15px;';
+  const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"></head>
+<body style="font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic','Noto Sans JP',sans-serif;background:#f4f8ed;margin:0;padding:24px;color:#1e293b;">
+<div style="max-width:560px;margin:0 auto;background:white;border-radius:14px;padding:28px;">
+<div style="text-align:center;border-bottom:2px solid #94c456;padding-bottom:16px;margin-bottom:20px;"><div style="font-size:13px;color:#5e8030;font-weight:bold;">${_esc(fac)}</div><div style="font-size:20px;color:#3d5021;font-weight:bold;margin-top:6px;">ご登録が完了しました</div></div>
+<p style="font-size:15px;line-height:1.8;">${patientName ? `<strong>${_esc(patientName)} 様</strong>の${page}のご登録が完了しました。<br/>` : `${page}のご登録が完了しました。<br/>`}次からは、下のボタンからログインしてください。</p>
+<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:15px;"><tr><td style="padding:8px;border:1px solid #d9e7c4;background:#f4f8ed;width:40%;">ログインID</td><td style="padding:8px;border:1px solid #d9e7c4;font-weight:bold;">${_esc(maskLoginId(username))}<div style="font-size:12px;font-weight:normal;color:#64748b;">（安全のため一部だけ表示しています）</div></td></tr>
+<tr><td style="padding:8px;border:1px solid #d9e7c4;background:#f4f8ed;">パスワード</td><td style="padding:8px;border:1px solid #d9e7c4;">ご登録のときに決めたもの<div style="font-size:12px;color:#64748b;">（このメールには書いていません）</div></td></tr></table>
+<div style="text-align:center;margin:24px 0;"><a href="${_esc(login)}" style="${btn}">ログインページを開く</a></div>
+<p style="font-size:12px;color:#64748b;text-align:center;word-break:break-all;">${_esc(login)}</p>
+<div style="background:#f4f8ed;border-radius:8px;padding:14px;margin:20px 0;font-size:14px;line-height:1.8;color:#3d5021;"><strong>スマホのホーム画面に追加すると、次から 1 回で開けます</strong><br/>iPhone: Safari で開き、共有ボタン（□↑）→「ホーム画面に追加」<br/>Android: Chrome で開き、メニュー（︙）→「ホーム画面に追加」<br/><a href="${_esc(manual)}" style="color:#5e8030;font-weight:bold;">ご利用の手引き（ホーム画面に追加・ログインの方法）</a></div>
+<p style="font-size:13px;color:#475569;line-height:1.7;">パスワードを忘れたときは、ログインページの「パスワードをお忘れですか？」から、このメールアドレスに届くコードで決め直せます。</p>
+<p style="font-size:11px;color:#94a3b8;line-height:1.6;margin-top:20px;text-align:center;border-top:1px solid #e2e8f0;padding-top:14px;">${_esc(fac)}${facilityPhone ? ` / TEL ${_esc(facilityPhone)}` : ''}<br/>お心当たりがない場合は、お手数ですが上の電話番号までご連絡ください</p>
+</div></body></html>`;
+  return { subject, html };
+}
 const normCode = (c) => String(c || '').trim().toUpperCase();
 const validCode = (c) => /^[0-9]{4}-[0-9]{4}$/.test(c) || /^[A-Z0-9]{2,5}(-[A-Z0-9]{2,6}){1,3}$/.test(c);
 
@@ -308,7 +335,17 @@ export default async function handler(req, res) {
         try { await sb(`family_accounts?id=eq.${enc(acc.id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); } catch { /* noop */ }
         return res.status(409).json({ error: 'この招待コードは既に使用されています', reason: 'used' });
       }
-      return res.status(200).json({ account: stripAccount(acc), invite: pickInvite({ ...inv, used_by: acc.id }) });
+      let mailed = false;
+      try {
+        const to = String(acc.email || '').trim();
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+          const base = _okBase(req.headers && req.headers.origin) || PROD_URL;
+          const m = signupDoneMail({ base, username, facilityName: acc.facility_name || inv.facility_name, facilityPhone: inv.facility_phone, patientName: acc.patient_name || inv.patient_name, isCm: kind === 'caremanager' });
+          const r = await Promise.race([sendMailAny({ to: [{ email: to }], subject: m.subject, html: m.html, senderName: String(acc.facility_name || inv.facility_name || 'つむぎ').slice(0, 50) }), new Promise(z => setTimeout(() => z({ ok: false }), 8000))]);
+          mailed = !!(r && r.ok);
+        }
+      } catch { mailed = false; }
+      return res.status(200).json({ account: stripAccount(acc), invite: pickInvite({ ...inv, used_by: acc.id }), mailed });
     }
 
     // ---- 以降は職員トークン または ご家族アカウントが必要 ----

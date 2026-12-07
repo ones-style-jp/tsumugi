@@ -50,6 +50,8 @@ export function buildMeetPackData(appData, pid, ticketRows, now = Date.now()) {
     diarySettings: { staff: Array.isArray(ds.staff) ? ds.staff.map(s => s && ({ id: s.id, name: s.name, role: s.role, role2: s.role2, _from: s._from, _to: s._to, _roles: s._roles })) : [] },
     storeMembers: (d.storeMembers || []).map(m => m && ({ id: m.id, name: m.name, roleLabel: m.roleLabel, isAdmin: !!m.isAdmin })),
     holidays: Array.isArray(d.holidays) ? d.holidays : [],
+    // ★ trial702: この方の担当者会議の予定(記録を書くとき、開催日・時間・場所・開催理由を入れるため)。他の方の予定は入れない
+    scheduleEvents: (Array.isArray(d.scheduleEvents) ? d.scheduleEvents : []).filter(e => e && e.kind !== 'memo' && e.kind !== 'task' && String(e.patientId) === String(p.id) && /担当者会議|担会/.test(String(e.title || ''))).map(e => ({ id: e.id, date: e.date, start: e.start || '', end: e.end || '', title: e.title, patientId: e.patientId, note: e.note || '', ...(e.meet ? { meet: e.meet } : {}), ...(e.repeat ? { repeat: e.repeat } : {}) })),
   };
 }
 

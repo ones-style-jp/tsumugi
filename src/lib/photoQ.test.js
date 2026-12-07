@@ -28,4 +28,15 @@ describe('送れなかった写真の控え(trial701)', () => {
     expect(r.missing.map(x => x.pid)).toEqual([99]);
     const r2 = photoQApply(r.data, [{ pid: 23, rec }]); expect(r2.n).toBe(0);
   });
+  it('trial702: 介護保険証(slot)は基本情報の欄へ・内容(介護度・期間)も入れる。二重にしない', () => {
+    const ad = { patients: [{ id: 23, careLevel: '要介護1', careLevelFrom: '2025-12-01', docInsurance: [{ id: 'x' }], personalFile: { files: [] } }] };
+    const r1 = { ...rec, id: 'pf_9', slot: 'docInsurance', title: '介護保険証（12月7日）', storagePath: 'pf/23/a.jpg', ins: { careLevel: '要介護2', careLevelFrom: '2026-12-01', careLevelTo: '2029-11-30' } };
+    const r = photoQApply(ad, [{ pid: 23, rec: r1 }], { today: '2026-12-07', by: '職員A', byName: '職員A', now: NOW });
+    const p = r.data.patients[0];
+    expect(r.n).toBe(1); expect(p.docInsurance.map(f => f.id)).toEqual(['x', 'pf_9']); expect(p.docInsurance[1].storagePath).toBe('pf/23/a.jpg');
+    expect(p.personalFile.files).toEqual([]); expect(p.careLevel).toBe('要介護2'); expect(p.careLevelHistory.slice(-1)[0].value).toBe('要介護2');
+    expect(p.docUpdates.slice(-1)[0]).toMatchObject({ by: 'office', readCm: false }); expect(r.ins.length).toBe(1);
+    const r2 = photoQApply(r.data, [{ pid: 23, rec: r1 }], { today: '2026-12-07', now: NOW }); expect(r2.n).toBe(0);
+  });
 });
+

@@ -29,6 +29,7 @@ import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, dec
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { MEET_PACK_MIN_PIN, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote } from './lib/meetPack.js'; // ★ trial699 会議の控え
+import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
@@ -2539,7 +2540,7 @@ const ticketHasClinicalData = (r) => !!(r && (
 ));
 // ★ 事業所側の編集モーダル(フェイスシート等)を開いている間は true。 その間はクラウドポーリング(checkAndPull)を
 //   スキップし、appData 差し替えによる再描画/再マウントで入力欄のフォーカスが外れる・添付が中断するのを防ぐ。
-const officeEditingActive = { current: false };
+const officeEditingActive = { current: false, holds: 0 }; // ★ trial702: holds = 開いているあいだずっと止める画面(フェイスシートなど)の数
 // ★ 同意ポリシー(規約/プライバシー/事業所重要事項)の既定の版。 内容を更新したら版と日付を上げる。
 //   管理局が文面を改定=この定数を更新して全店へ即反映(デプロイ)。 各事業所は「各種設定」で上書き編集も可能(社労士確認後の微修正等)。
 //   ログイン/入場時に「同意済みの版 ≠ 現在の版」なら再同意ゲートを表示する。
@@ -14052,7 +14053,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             // ★ 2026-10-26(ユーザー「何件ではなく1つずつ」): 予定ごとに1行(日付・題名・利用者名・時間)。押すとカレンダー
             _evsOk.forEach(x => { const e = x.e; const pt = e.patientId ? (appData.patients||[]).find(p => p.id === e.patientId) : null;
               add(x.d, { key: `events_${e.id}`, label: `${_fmtE(x)}${e.start ? `　${e.start}` : ''}${tsuEvAdminOnly(e) ? '（管理者だけ）' : ''}`, view: 'schedule', color: e.color || '#6366f1',
-                onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
+                onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false, _ev: e, _evDay: _tsuIsoLocal(x.d) }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
           // ★ 2026-10-30: カレンダーのタスク(kind:'task')。済んでいない回を期日で 本日(期限切れを含む)/今週/今月 に。左の四角で済みにする
           try { const _toIso = isoOf(weekEnd > monthEnd ? weekEnd : monthEnd); tsuTaskOpenOccurrences(appData, tsuIsoAdd(todayIso, -31), _toIso, todayIso).forEach(({ t, iso }) => { const d = new Date(`${iso}T00:00:00`); const pt = (t.patientId !== '' && t.patientId != null) ? (appData.patients||[]).find(p => p.id === t.patientId) : null; const md = `${d.getMonth()+1}/${d.getDate()}`;
             add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}${tsuEvAdminOnly(t) ? '（管理者だけ）' : ''}${(() => { const c = tsuTaskCheckCount(t, iso); return c.all ? `（${c.n}/${c.all}）` : ''; })()}${tsuTaskWho(t) ? `　担当: ${tsuTaskWho(t)}` : ''}`, // ★ trial682: チェックの進み・担当 sub2: iso < todayIso ? `期限切れ（${md}）` : '', color: TSU_TASK_COLOR, view: 'schedule',
@@ -14121,7 +14122,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
               {tier === 'today' && _evOn && todayEvents.length > 0 && (
                 <div data-testid="home-today-events" style={{display:'flex',flexDirection:'column',gap:4,marginBottom:6}}>
                   {todayEvents.map(e => { const pt = e.patientId ? (appData.patients||[]).find(x=>x.id===e.patientId) : null; const _r = isRead(tsuEvReadId(e)); return (
-                    <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:tsuEvReadId(e),badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule'})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
+                    <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:tsuEvReadId(e),badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule', _ev: e, _evDay: tsuTodayIso()})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
                       style={{textAlign:'left',cursor:'pointer',width:'100%',display:'flex',alignItems:'baseline',gap:8,background:_r?'#f8fafc':'white',border:'1px solid #e2e8f0',borderLeft:`4px solid ${e.color||'#6366f1'}`,borderRadius:8,padding:'6px 12px'}}>
                       <span style={{fontSize:13,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}</span>
                       <span style={{fontSize:14,fontWeight:'bold',color:_r?'#64748b':'#1e293b',flex:1,minWidth:0}}>{e.title}{pt && <span style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:4,padding:'0 5px',marginLeft:6}}>{pt.name} 様</span>}{tsuEvAdminOnly(e) && <TsuAdminOnlyTag />}</span>
@@ -14410,7 +14411,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             )}
             <div style={{display:'flex',gap:8,marginTop:20,justifyContent:'flex-end'}}>
               {noticeDetail.view === 'schedule' && <button data-testid="notice-to-calendar" onClick={()=>{ setNoticeDetail(null); navigateTo('schedule'); }} style={{padding:'9px 18px',borderRadius:10,border:'1px solid #cbd5e1',background:'white',color:'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>カレンダーへ</button>}{/* ★ 2026-10-27 */}
-              {noticeDetail.patientId && <button data-testid="notice-to-meeting" onClick={()=>{const pid=noticeDetail.patientId; try{sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({patientId:pid, tab:'cat_3', focus:'meeting'}));}catch{} setNoticeDetail(null); navigateTo('master',pid);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>担当者会議を記録</button>}
+              {noticeDetail.patientId && <button data-testid="notice-to-meeting" onClick={()=>{const pid=noticeDetail.patientId; const _e = noticeDetail._ev && tsuIsMeetEvent(noticeDetail._ev) ? noticeDetail._ev : null; setNoticeDetail(null); tsuGoMeetingFromEvent(navigateTo, pid, _e, noticeDetail._evDay);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>担当者会議を記録</button>}
               {noticeDetail.patientId && <button onClick={()=>{const pid=noticeDetail.patientId;setNoticeDetail(null);navigateTo('master',pid);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2f7a3d',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>利用者を開く</button>}
               <button onClick={()=>setNoticeDetail(null)} style={{whiteSpace:'nowrap',padding:'9px 18px',borderRadius:10,border:'1px solid #cbd5e1',background:'#f8fafc',color:'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>閉じる</button>
             </div>
@@ -14971,7 +14972,7 @@ function TsuHomeMemos({ appData, onSave, isRead, markRead }) {
 function ScheduleView({ appData, onSave, navigateTo }) {
   // ★ 予定カードから利用者マスタ/担会記録へジャンプ(2026-08-28 店舗要望・ホームの本日スケジュールと同じ動線)
   const _goMaster = (pid) => { if (navigateTo) navigateTo('master', pid); };
-  const _goMeeting = (pid) => { try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: pid, tab: 'cat_3', focus: 'meeting' })); } catch {} if (navigateTo) navigateTo('master', pid); };
+  const _goMeeting = (pid, ev) => tsuGoMeetingFromEvent(navigateTo, pid, ev && tsuIsMeetEvent(ev) ? ev : null, ev && ev.date); // ★ trial702: 担当者会議の予定なら、開催日・時間・場所・開催理由を記録へ
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
   const [curMonth, setCurMonth] = useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`);
@@ -15069,6 +15070,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
+    if (!tsuIsMeetEvent(ev) || !ev.meet || !Object.values(ev.meet).some(v => v)) delete ev.meet; // ★ trial702: 担当者会議の予定でなければ、記録に入れる内容は持たない
     if (ev.kind === 'task' && ev.adminOnly === true && ev.assignee) ev.assignee = ''; // ★ trial693: 管理者だけのタスクは担当を持たない(担当は管理者)
     if (ev.adminOnly === true) ev.notify = false; else delete ev.adminOnly; // ★ trial670: 管理者だけの予定は ご家族へのお知らせにしない。全員に見せるものは印そのものを持たない
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
@@ -15462,7 +15464,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           {p.cmOffice?`（${p.cmOffice}${p.cmName?` ${p.cmName}様`:''}）`:''}</div> : null; })()}
                         {e.note && <div style={{fontSize:12,color:'#64748b',whiteSpace:'pre-wrap'}}>{e.note}</div>}
                       </div>
-                      {e.patientId && <button onClick={()=>_goMeeting(e.patientId)} title="個人ファイルの担当者会議記録を開く"
+                      {e.patientId && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
                         style={{background:'#2563eb',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'white',cursor:'pointer',whiteSpace:'nowrap'}}>担当者会議を記録</button>}
                       <button type="button" data-testid={`sch-copy-${_bid}`} onClick={()=>startCopy(e)} title="ほかの日に同じ予定を作ります" style={{whiteSpace:'nowrap',background:'white',border:'1px solid #6ee7b7',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#047857',cursor:'pointer'}}>複製</button>
                       <button onClick={()=>editEvent(e)} style={{whiteSpace:'nowrap',background:'#e2e8f0',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>編集</button>
@@ -15528,7 +15530,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             </div>
             {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録(利用者が紐付いていれば必ず表示)・右に削除/編集/閉じる */}
             <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 20px 18px',flexWrap:'wrap'}}>
-              {e.patientId && <button type="button" onClick={()=>{ setEvDetail(null); _goMeeting(e.patientId); }}
+              {e.patientId && <button type="button" data-testid="sch-evd-to-meeting" onClick={()=>{ setEvDetail(null); _goMeeting(e.patientId, e); }}
                 style={{background:'#2563eb',border:'none',color:'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginRight:'auto'}}>担当者会議を記録</button>}
               {!e.patientId && <span style={{marginRight:'auto'}}/>}
               {tsuIsTask(e) && (() => { const _dn = tsuTaskDoneOn(e, e.date); return <button type="button" data-testid="sch-evd-task-toggle" onClick={()=>{ tsuTaskToggle(appData, onSave, { id: e._occ ? e._baseId : e.id }, e.date, !_dn); setEvDetail(null); }} style={{whiteSpace:'nowrap',background:_dn?'white':TSU_TASK_COLOR,border:`1px solid ${TSU_TASK_COLOR}`,color:_dn?'#047857':'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>{_dn ? '済んでいないに戻す' : '済みにする'}</button>; })()}
@@ -15664,6 +15666,21 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               {modal.patientId && !isTask && modal.adminOnly !== true && row('お知らせを配信', toggle(!!modal.notify, (v)=>setModal(m=>({...m,notify:v})), 'sch-notify'), { last: true })}
               {modal.patientId && !isTask && modal.adminOnly !== true && <div style={{fontSize:11,color:'#64748b',padding:'0 0 10px',marginTop:-6}}>ご家族・関係者・担当ケアマネの画面に、日時入りで載ります。</div>}
             </div>
+            {/* ★ 2026-12-07 trial702: 担当者会議の予定なら、記録に入れる場所・開催理由をここで決めておける(記録を作ると、開催日・時間と一緒に入る) */}
+            {!isTask && modal.patientId && tsuIsMeetEvent({ ...modal, kind: modal.kind }) && (() => { const mt = modal.meet || {}; const setMt = (patch) => setModal(m => ({ ...m, meet: { ...(m.meet || {}), ...patch } })); const _pt = (appData.patients||[]).find(x=>x.id===modal.patientId); const lt = mt.locationType || '事業所';
+              return (
+              <div style={card} data-testid="sch-meet-card">
+                <div style={{fontSize:13,fontWeight:'bold',color:'#334155',padding:'8px 0 4px'}}>担当者会議記録に入れる内容</div>
+                <div style={{fontSize:11,color:'#64748b',marginBottom:8}}>記録を作ると、開催日・開催時間（この予定の日時）と一緒に入ります。あとから記録の画面で直せます。</div>
+                {row('場所', <div style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'flex-start'}}>
+                  {['自宅','事業所','その他'].map(v => <button key={v} type="button" data-testid={`sch-meet-loc-${v}`} aria-pressed={lt === v} onClick={()=>setMt({ locationType: v })} style={{minHeight:_schPhone?44:36,padding:'0 14px',borderRadius:10,border:lt === v ? '2px solid #16a34a' : '1px solid #cbd5e1',background:lt === v ? '#ecfdf5' : 'white',color:lt === v ? '#065f46' : '#334155',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{v}</button>)}
+                  {lt === 'その他' && <input data-testid="sch-meet-locother" value={mt.locationOther || ''} onChange={e=>setMt({ locationOther: e.target.value })} placeholder="場所（例: ◯◯病院）" maxLength={60} style={{...pill,minWidth:0,flex:'1 1 160px'}}/>}
+                </div>)}
+                <div style={{padding:'8px 0 10px'}} data-testid="sch-meet-reason">
+                  <div style={{fontSize:13,fontWeight:'bold',color:'#334155',marginBottom:6}}>開催理由</div>
+                  <TsuMeetReasonPicker patient={_pt} fs={_schPhone ? 16 : 14} value={{ reasonType: mt.reasonType || '', reasonNote: mt.reasonNote || '', careBefore: mt.careBefore || '', careAfter: mt.careAfter || '' }} onChange={v => setMt(v)} />
+                </div>
+              </div>); })()}
             {/* ★ 2026-11-30 trial670: 見せる範囲(管理者として入っているときだけ選べる) */}
             {_schAdmin && <div style={card} data-testid="sch-scope-card">
               {row('見せる範囲', <>
@@ -18223,7 +18240,9 @@ function FamilyView() {
                     sessionStorage.setItem('familyAuthPid', String(invite.patientId));
                     sessionStorage.setItem('familyAuthAccId', String(newAccId));
                     // ★ 登録時に同意済みの版を端末にも記録 → 登録直後に再同意ゲートを出さない
-                    try { const _m = JSON.parse(localStorage.getItem('tsumugiFamilyConsent')||'{}'); _m[String(newAccId)] = getEffectivePolicy('family', data.systemSettings).version; localStorage.setItem('tsumugiFamilyConsent', JSON.stringify(_m)); } catch {}
+                    // ★ 2026-12-07 1207b(本部「登録で同意したのに、ログインしてから別の URL を開くとまた同意の画面が出た」): 登録の控えは端末の仮の番号(fam_…)だけで、
+                    //   ログイン後はクラウドの番号で照らすため合わず、もう一度聞いていた → クラウドの番号と「この端末で同意した版」にも控える
+                    try { const _v = getEffectivePolicy('family', data.systemSettings).version; const _m = JSON.parse(localStorage.getItem('tsumugiFamilyConsent')||'{}'); _m[String(newAccId)] = _v; const _cid = (String(sessionStorage.getItem('familyAuthCloudAccId') || '').split('|')[1]) || ''; if (_cid) _m[_cid] = _v; localStorage.setItem('tsumugiFamilyConsent', JSON.stringify(_m)); localStorage.setItem('tsumugiFamilyConsentV', String(_v)); } catch {}
                     // ★ 店舗 ID を確実に保存 (招待 → 無ければ Supabase 返却値)。
                     //   これが入っていれば「全店舗走査フォールバック」を回避でき、別店舗の同番号利用者に化けない。
                     const _autoStoreId = invite.storeId || invite.store_id || _sbStoreId || null;
@@ -18259,7 +18278,7 @@ function FamilyView() {
                   </div>
                   <div style={{marginBottom:12}}>
                     <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>ログインID</label>
-                    <ImeSafeInput value={signupForm.username} onChange={e=>setSignupForm(f=>({...f,username:toHalfWidth(e.target.value),error:'',unameStatus:''}))}
+                    <ImeSafeInput name="username" autoComplete="username" value={signupForm.username} onChange={e=>setSignupForm(f=>({...f,username:toHalfWidth(e.target.value),error:'',unameStatus:''}))}
                       onBlur={async (e)=>{
                         const u = (e.target.value||'').trim();
                         if (u.length < 4 || !/^[a-zA-Z0-9_\-]+$/.test(u)) { setSignupForm(f=>({...f, unameStatus:''})); return; }
@@ -18284,13 +18303,13 @@ function FamilyView() {
                         {signupForm.showPw ? '隠す' : '表示'}
                       </button>
                     </label>
-                    <ImeSafeInput type={signupForm.showPw?'text':'password'} value={signupForm.password} onChange={e=>setSignupForm(f=>({...f,password:toHalfWidth(e.target.value),error:''}))}
+                    <ImeSafeInput type={signupForm.showPw?'text':'password'} name="new-password" autoComplete="new-password" value={signupForm.password} onChange={e=>setSignupForm(f=>({...f,password:toHalfWidth(e.target.value),error:''}))}
                       placeholder="8文字以上、英字+数字" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                       style={{width:'100%',padding:'12px 14px',border:'1px solid #e2e8f0',borderRadius:12,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
                   </div>
                   <div style={{marginBottom:12}}>
                     <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>パスワード（確認）</label>
-                    <ImeSafeInput type={signupForm.showPw?'text':'password'} value={signupForm.password2} onChange={e=>setSignupForm(f=>({...f,password2:toHalfWidth(e.target.value),error:''}))}
+                    <ImeSafeInput type={signupForm.showPw?'text':'password'} name="confirm-password" autoComplete="new-password" value={signupForm.password2} onChange={e=>setSignupForm(f=>({...f,password2:toHalfWidth(e.target.value),error:''}))}
                       placeholder="もう一度入力" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                       style={{width:'100%',padding:'12px 14px',border:'1px solid #e2e8f0',borderRadius:12,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
                   </div>
@@ -24142,6 +24161,12 @@ export default function App() {
             }
           } catch { /* メタ取得失敗時は従来どおりフル取得へ */ }
         }
+        // ★ 2026-12-07 1207b: 個人ファイル・フェイスシートなどを開いて取り込みを止めているあいだは、店舗データ全体(約 2.5 MB)を受け取らない。
+        //   これまでは受け取ってから「止めている」と気づいて捨てており、開いているあいだ 20 秒ごと・ほかの端末が保存するたびに受け取り直していた(重さの一因)
+        if (officeEditingActive.current && pendingPullForStoreRef.current !== newStoreId && dataLoadedForStoreRef.current === newStoreId) {
+          try { const _n = Date.now(); if (!_tsuPullSkipLogAt || _n - _tsuPullSkipLogAt > 60000) { _tsuPullSkipLogAt = _n; syncLog('pull-hold', { why: 'editing' }); } } catch {}
+          return;
+        }
         const _tPull0 = Date.now(); // ★ trial656: 取り込み(店舗データ全体の受信)にかかった時間
         const row = await supabaseLoadStateForStore(newStoreId);
         const _pullMs = Date.now() - _tPull0;
@@ -25075,10 +25100,11 @@ export default function App() {
         if (sent.length) {
           const cur = appDataRef.current;
           if (cur && !cur._bootCache && cur._sbStoreId === sid) {
-            const res = photoQApply(cur, sent);
+            const _by = _activeStaffName() || ''; // ★ trial702: 介護保険証・負担割合証は基本情報の欄へ。介護度・期間・負担割合も個人ファイルの保存と同じ決まりで入れる
+            const res = photoQApply(cur, sent, { today: tsuTodayIso(), by: _by || undefined, byName: _by });
             if (res.n) handleSaveToCloud(res.data, { silent: true });
             const miss = new Set(res.missing.map(x => x.qid)); for (const x of sent) { if (!miss.has(x.qid)) await photoQDel(x.qid); }
-            if (res.n) { try { tsuPopNotice(`電波が無いときの写真・書類を ${res.n} 件、個人ファイルに送りました`, 3200); } catch {} }
+            if (res.n) { try { tsuPopNotice(`電波が無いときの写真・書類を ${res.n} 件、個人ファイルに送りました${res.ins.length ? `（${res.ins.join('／')}）` : ''}`, 4200); } catch {} }
           }
         }
         syncLog('photo-offline-flush', { sent: sent.length, q: q.length, fail, needPin });
@@ -40810,11 +40836,14 @@ const tsuInstallIosFocusZoomGuard = () => {
   const isField = (t) => { const el = t && t.nodeType === 1 ? t : (t && t.parentElement); return !!(el && el.closest && el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="range"]):not([type="file"]),textarea,select,[contenteditable="true"]')); };
   const zoomed = () => { const vv = window.visualViewport; return !!(vv && vv.scale > 1.01); };
   const unlockLater = (ms) => { if (tm) clearTimeout(tm); tm = setTimeout(() => { tm = null; if (isField(document.activeElement)) { unlockLater(800); return; } set(false); }, ms); };
+  // ★ 2026-12-07 1207b(本部「ご家族の登録で ID の欄を押したら、画面が上下に激しく動いて驚かれた」): 文字が 16px 以上の欄は iPhone が拡大しないので、
+  //   上限を書き換えない(キーボードが出てくる途中に画面の倍率の決まりを変えると、iOS が画面を測り直して上下に揺れることがある)
+  const small = (t) => { try { const el = t && t.nodeType === 1 ? t : (t && t.parentElement); const f = el && el.closest && el.closest('input,textarea,select,[contenteditable="true"]'); return !f || (parseFloat(getComputedStyle(f).fontSize) || 16) < 15.5; } catch { return true; } };
   document.addEventListener('touchstart', (e) => {
     if (e.touches && e.touches.length > 1) { if (tm) { clearTimeout(tm); tm = null; } if (locked) set(false); return; }
-    if (!zoomed() && isField(e.target)) { set(true); unlockLater(1500); }
+    if (!zoomed() && isField(e.target) && small(e.target)) { set(true); unlockLater(1500); }
   }, { passive: true, capture: true });
-  document.addEventListener('focusin', (e) => { if (!zoomed() && isField(e.target)) { set(true); unlockLater(1500); } }, true);
+  document.addEventListener('focusin', (e) => { if (!zoomed() && isField(e.target) && small(e.target)) { set(true); unlockLater(1500); } }, true);
   document.addEventListener('focusout', () => { if (locked) unlockLater(400); }, true);
 };
 if (typeof window !== 'undefined') tsuInstallIosFocusZoomGuard();
@@ -40885,7 +40914,7 @@ const tsuInstallKbClose = () => {
     return el.getAttribute('contenteditable') === 'true';
   };
   const hide = () => { cur = null; if (btn) btn.style.display = 'none'; };
-  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = window.visualViewport; const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; btn.style.top = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; };
+  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = window.visualViewport; const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; const nt = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; if (btn.style.top !== nt) btn.style.top = nt; }; // ★ 1207b: 同じ位置なら書き換えない
   const ensure = () => {
     if (btn) return btn;
     btn = document.createElement('button'); btn.type = 'button'; btn.setAttribute('data-testid', 'tsu-kb-close'); btn.setAttribute('data-tsu-nolock', '1'); btn.setAttribute('aria-label', 'キーボードを閉じる'); btn.textContent = 'キーボードを閉じる';
@@ -50607,7 +50636,10 @@ function tsuMeetDiffItems(oldAd, nd) {
       const it = { pid: p.id, m, at: now }; ['kiou', 'ryui'].forEach(k => { if (o && String(p[k] ?? '') !== String(o[k] ?? '')) it[k] = String(p[k] ?? ''); }); items.push(it); }); });
   return items;
 }
-async function tsuMeetQAdd(sid, items) { const cur = await tsuMeetQGet(sid); const key = (x) => `${x.pid}::${x.m && x.m.id}`; const map = new Map(cur.map(x => [key(x), x])); (items || []).forEach(x => map.set(key(x), x)); return tsuMeetQSet(sid, [...map.values()]); }
+// ★ 2026-12-07 1207b(本部「電波なしで既往歴・留意点を入れて保存したのに、電波が戻ったら消えていた」): 同じ記録をもう一度保存すると、
+//   2 回目の控えには(前の保存から変わっていない)既往歴・留意点が入らず、1 回目の控えを丸ごと置き換えて消していた → 前の控えの既往歴・留意点を引き継ぐ
+function tsuMeetQMerge(prev, x) { if (!prev) return x; const out = { ...x }; ['kiou', 'ryui'].forEach(k => { if (out[k] == null && prev[k] != null) out[k] = prev[k]; }); return out; }
+async function tsuMeetQAdd(sid, items) { const cur = await tsuMeetQGet(sid); const key = (x) => `${x.pid}::${x.m && x.m.id}`; const map = new Map(cur.map(x => [key(x), x])); (items || []).forEach(x => map.set(key(x), tsuMeetQMerge(map.get(key(x)), x))); return tsuMeetQSet(sid, [...map.values()]); }
 // ★ trial701: 会議の控えを開いた番号(画面を閉じるまでのメモリだけ)。続けてログインしたとき、控えの画面で撮った写真を番号を聞き直さずに送るため
 let _tsuMeetPinMem = null;
 // 送れていない写真・書類の数(この利用者・この端末)
@@ -64127,6 +64159,8 @@ function GeneralFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
 // ★ 2026-11-26 trial640(ユーザー「写真を載せるところ全部で回転とトリミングを」): 切り抜き(crop={x,y,w,h} 0〜1・回転後の画像の座標)。
 //   向きの確認画面で決めた切り抜きは _tsuCropMap(File→crop)に控え、processUploadFile が自動で使う(呼び出し側 6 か所は変えない)。登録済みの画像は _tsuLastCrops('one')
 const _tsuCropMap = new WeakMap(); const _tsuLastCrops = new Map();
+// ★ trial702: w×h の絵を deg 度回したときに、ちょうど入る箱の大きさ(90 度ずつなら縦横を入れ替えただけと同じ)
+const tsuRotBox = (w, h, deg) => { const a = (((Number(deg) || 0) % 360) + 360) % 360 * Math.PI / 180; const c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a)); const r = (v) => Math.round(v * 1e6) / 1e6; return { w: Math.max(1, Math.round(r(w * c + h * sn))), h: Math.max(1, Math.round(r(w * sn + h * c))) }; };
 const processUploadFile = (file, maxDim = 1600, quality = 0.7, rotateDeg = 0, crop = undefined) => new Promise((resolve) => {
   const _rot = ((Number(rotateDeg) || 0) % 360 + 360) % 360;
   const _crop = (crop && typeof crop === 'object') ? crop : ((file && typeof file === 'object') ? (_tsuCropMap.get(file) || null) : null);
@@ -64147,8 +64181,9 @@ const processUploadFile = (file, maxDim = 1600, quality = 0.7, rotateDeg = 0, cr
           else { width = Math.round(width * maxDim / height); height = maxDim; }
         }
         const canvas = document.createElement('canvas');
-        const _side = (_rot === 90 || _rot === 270);
-        canvas.width = _side ? height : width; canvas.height = _side ? width : height;
+        // ★ 2026-12-07 trial702(本部「写真の回転の微調整も」): 90 度ずつに加えて細かい角度も。回した絵がちょうど入る大きさにして、すき間は白
+        const _bb = tsuRotBox(width, height, _rot);
+        canvas.width = _bb.w; canvas.height = _bb.h;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // 透過PNG対策の白背景
         // ★ 2026-10-07: 登録前に選んだ向き(90度単位)で回転して保存
@@ -64187,7 +64222,7 @@ const tsumugiRotateDialog = (items, opts = {}) => new Promise((resolve) => {
   panel.style.cssText = 'background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,0.35);width:100%;max-width:760px;padding:18px;box-sizing:border-box;';
   const crops = new Map(); // ★ trial640: key → 切り抜き {x,y,w,h}(0〜1・回転後の座標) | null
   const title = opts.title || '写真の向きと範囲を確認';
-  const note = opts.note || '横向き・逆さまのときは回転、余計な部分があれば「切り抜き」で残す範囲を決めてから保存してください。そのままでよければ「' + (opts.okLabel || 'この向きで登録') + '」を押してください。';
+  const note = opts.note || '横向き・逆さまのときは回転、少し傾いているときは「微調整」、余計な部分があれば最後に「切り抜き」で残す範囲を決めてください。そのままでよければ「' + (opts.okLabel || 'この向きで登録') + '」を押してください。';
   panel.innerHTML = `<div style="font-weight:bold;font-size:16px;color:#1e293b;margin-bottom:4px;">${title}</div><div style="font-size:12px;color:#475569;margin-bottom:12px;line-height:1.6;">${note}</div>`;
   const grid = document.createElement('div');
   grid.style.cssText = `display:grid;grid-template-columns:repeat(auto-fill,minmax(${list.length === 1 ? 300 : 170}px,1fr));gap:12px;max-height:62vh;overflow:auto;`;
@@ -64209,12 +64244,25 @@ const tsumugiRotateDialog = (items, opts = {}) => new Promise((resolve) => {
     const mk = (label, delta, tid) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = btnCss; b.setAttribute('data-testid', tid);
       b.onclick = () => { deg.set(it.key, (((deg.get(it.key) || 0) + delta) % 360 + 360) % 360); apply(); }; return b; };
     row.appendChild(mk('左に回転', -90, 'tsu-rotate-left')); row.appendChild(mk('右に回転', 90, 'tsu-rotate-right'));
+    // ★ 2026-12-07 trial702(本部「回転の微調整もできると嬉しい」): 少し傾いた書類をまっすぐにする(−20〜+20 度・0.5 度ずつ)。方眼を重ねて合わせやすく
+    const grid2 = document.createElement('div'); grid2.style.cssText = 'position:absolute;inset:0;pointer-events:none;display:none;background-image:linear-gradient(rgba(234,122,31,.45) 1px,transparent 1px),linear-gradient(90deg,rgba(234,122,31,.45) 1px,transparent 1px);background-size:12.5% 12.5%;';
+    box.style.position = 'relative'; box.appendChild(grid2);
+    let fine = 0; const coarse = () => (deg.get(it.key) || 0) - fine;
+    const fineRow = document.createElement('div'); fineRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+    const fl = document.createElement('span'); fl.style.cssText = 'font-size:12px;font-weight:bold;color:#475569;white-space:nowrap;'; fl.textContent = '微調整';
+    const fv = document.createElement('span'); fv.setAttribute('data-testid', 'tsu-rotate-finev'); fv.style.cssText = 'font-size:12px;font-weight:bold;color:#065f46;min-width:44px;text-align:right;font-variant-numeric:tabular-nums;';
+    const rng = document.createElement('input'); rng.type = 'range'; rng.min = '-20'; rng.max = '20'; rng.step = '0.5'; rng.value = '0'; rng.setAttribute('data-testid', 'tsu-rotate-fine'); rng.setAttribute('aria-label', '回転の微調整'); rng.style.cssText = 'flex:1;min-width:0;height:44px;accent-color:#16a34a;';
+    const setFine = (v) => { const base = coarse(); fine = Math.max(-20, Math.min(20, Math.round(Number(v) * 2) / 2)); rng.value = String(fine); fv.textContent = `${fine > 0 ? '+' : ''}${fine}°`; deg.set(it.key, base + fine); apply(); grid2.style.display = fine ? 'block' : 'none'; if (crops.has(it.key)) { crops.delete(it.key); showBadge(); } };
+    const fb = (label, d, tid) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('data-testid', tid); b.style.cssText = 'min-width:44px;min-height:44px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:bold;font-size:13px;cursor:pointer;'; b.onclick = () => setFine(fine + d); return b; };
+    rng.addEventListener('input', () => setFine(rng.value));
+    fineRow.appendChild(fl); fineRow.appendChild(fb('−', -0.5, 'tsu-rotate-fine-minus')); fineRow.appendChild(rng); fineRow.appendChild(fb('＋', 0.5, 'tsu-rotate-fine-plus')); fineRow.appendChild(fv);
+    fv.textContent = '0°';
     // ★ trial640: 切り抜き(残す範囲を枠で決める)。回転後の画像に対して決めるので、回転を変えたら枠は外す
     const badge = document.createElement('div'); badge.setAttribute('data-testid', 'tsu-crop-badge'); badge.style.cssText = 'font-size:11px;font-weight:bold;color:#c2410c;display:none;';
     const showBadge = () => { const c = crops.get(it.key); badge.textContent = c ? `切り抜きあり（${Math.round(c.w * 100)}%×${Math.round(c.h * 100)}%）` : ''; badge.style.display = c ? 'block' : 'none'; };
     const cb = document.createElement('button'); cb.type = 'button'; cb.textContent = '切り抜き'; cb.style.cssText = btnCss; cb.setAttribute('data-testid', 'tsu-crop-open');
     cb.onclick = () => { tsuCropEditor(it.src, deg.get(it.key) || 0, crops.get(it.key) || null).then(c => { if (c === undefined) return; if (c) crops.set(it.key, c); else crops.delete(it.key); showBadge(); }); };
-    row.appendChild(cb); card.appendChild(row); card.appendChild(badge);
+    row.appendChild(cb); card.appendChild(row); card.appendChild(fineRow); card.appendChild(badge);
     row.querySelectorAll('button').forEach(b => { if (b !== cb) { const prev = b.onclick; b.onclick = () => { prev(); if (crops.has(it.key)) { crops.delete(it.key); showBadge(); } }; } });
     apply();
     grid.appendChild(card);
@@ -64237,8 +64285,8 @@ const tsuCropEditor = (src, rotDeg, init) => new Promise((resolve) => {
   const img = new Image();
   img.onerror = () => resolve(undefined);
   img.onload = () => {
-    const rot = ((Number(rotDeg) || 0) % 360 + 360) % 360, side = rot === 90 || rot === 270;
-    const nw = img.naturalWidth || img.width, nh = img.naturalHeight || img.height; const rw = side ? nh : nw, rh = side ? nw : nh;
+    const rot = ((Number(rotDeg) || 0) % 360 + 360) % 360;
+    const nw = img.naturalWidth || img.width, nh = img.naturalHeight || img.height; const _bb = tsuRotBox(nw, nh, rot); const rw = _bb.w, rh = _bb.h; // ★ trial702: 細かい角度も
     const vw = Math.max(240, Math.min(window.innerWidth - 24, 900)), vh = Math.max(200, window.innerHeight - 190);
     const sc = Math.min(vw / rw, vh / rh); const W = Math.max(24, Math.round(rw * sc)), H = Math.max(24, Math.round(rh * sc));
     const host = document.createElement('div'); host.setAttribute('data-testid', 'tsu-crop-editor');
@@ -64620,7 +64668,20 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   // ★ 個人ファイルを開いている間はクラウドポーリング(4秒)を止める。 pull は patients を丸ごと置換するため、
   //   書類の削除や添付の保存(push)が完了する前に pull が走ると、その操作が古いクラウド値で消える。
   //   (フェイスシートのモーダルと同じ扱い。 閉じたら解除)
-  React.useEffect(() => { officeEditingActive.current = true; return () => { officeEditingActive.current = false; }; }, []);
+  // ★ 2026-12-07 trial702(本部「iPad で直したのに、開きっぱなしのパソコンの個人ファイルに出てこない」): 開いているあいだずっと止めていたため、
+  //   閉じるまでほかの端末の保存が入らなかった → 止めるのは「さわってから 30 秒」「写真・書類を選んでから 90 秒」と、保険証・負担割合証の欄を直しているあいだ(未保存)だけ。
+  //   しばらくさわらなければ、いつもどおり数秒〜20 秒で取り込み、画面も新しい内容になる(個人ファイルは毎回 appData から利用者を引き直している)
+  const _pfHoldRef = React.useRef(false);
+  React.useEffect(() => {
+    let last = Date.now(), fileAt = 0;
+    const calc = () => { const n = Date.now(); officeEditingActive.current = officeEditingActive.holds > 0 || (n - last < 30000) || (n - fileAt < 90000) || _pfHoldRef.current; };
+    const touch = () => { last = Date.now(); officeEditingActive.current = true; };
+    const onChange = (e) => { const t = e && e.target; if (t && t.tagName === 'INPUT' && t.type === 'file') fileAt = Date.now(); touch(); };
+    officeEditingActive.current = true;
+    const evs = ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart']; evs.forEach(ev => document.addEventListener(ev, touch, true)); document.addEventListener('change', onChange, true);
+    const iv = setInterval(calc, 2000);
+    return () => { clearInterval(iv); evs.forEach(ev => document.removeEventListener(ev, touch, true)); document.removeEventListener('change', onChange, true); officeEditingActive.current = officeEditingActive.holds > 0; };
+  }, []);
   // ★ 常に最新の appData から利用者を取得する。
   //   patientProp はモーダルを開いた時点のスナップショットで、保存(updatePatient → onSave → setAppData)後も
   //   更新されない。そのため担当者会議などを保存しても画面に反映されず、再度開いても出ず
@@ -64644,6 +64705,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   // ★ 保険証(介護度・認定期間)/負担割合証(負担割合・有効期間)は選択即保存をやめ、下書きに溜めて「保存」で確定する。
   const [docInsDraft, setDocInsDraft] = useState(null); // {careLevel, careLevelFrom, careLevelTo, insuranceNo} | null
   const [docBurDraft, setDocBurDraft] = useState(null); // {costBurden, costBurdenFrom, costBurdenTo} | null
+  _pfHoldRef.current = !!(docInsDraft || docBurDraft); // ★ trial702: 保険証・負担割合証の欄を直しているあいだ(未保存)は取り込まない
   React.useEffect(() => { setDocInsDraft(null); setDocBurDraft(null); }, [patient?.id]);
   // ★ マスタ基本情報の「個人ファイルで編集」から飛んできたとき、保険証セクションへスクロールする。
   const insuranceSecRef = React.useRef(null);
@@ -64668,53 +64730,10 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   const markCmUpdatesRead = () => savePatientTop({ docUpdates: (patient.docUpdates||[]).map(u => u.by==='caremanager' ? { ...u, readOffice:true } : u) }, { manual:true, message:'✓ 確認済みにしました' });
   // ★ 保険証・負担割合証の内容(介護度/認定有効期間/負担割合)を利用者マスタへ反映。 値変更は変更履歴にも記録。
   const saveMaster = (patch) => {
-    const np = { ...patch };
-    // ★ 保険証/負担割合証の欄が唯一の入力起点。 値の変更に加え、値は同じでも認定有効期間(開始日)が
-    //   変わった「認定更新」も履歴に残す(変更履歴＋支援経過表に自動反映)。
-    if ('careLevel' in patch || 'careLevelFrom' in patch || 'careLevelTo' in patch) {
-      const _v = 'careLevel' in patch ? patch.careLevel : patient.careLevel;
-      const _f = 'careLevelFrom' in patch ? patch.careLevelFrom : patient.careLevelFrom;
-      const _t = 'careLevelTo' in patch ? patch.careLevelTo : patient.careLevelTo;
-      if (String(_v||'').trim() && (String(_v||'') !== String(patient.careLevel||'') || String(_f||'') !== String(patient.careLevelFrom||''))) {
-        np.careLevelHistory = appendValueHistory(patient.careLevelHistory, patient.careLevel, _v, _f, _t, patient.careLevelFrom);
-      }
-    }
-    if ('costBurden' in patch || 'costBurdenFrom' in patch || 'costBurdenTo' in patch) {
-      const _v = 'costBurden' in patch ? patch.costBurden : patient.costBurden;
-      const _f = 'costBurdenFrom' in patch ? patch.costBurdenFrom : patient.costBurdenFrom;
-      const _t = 'costBurdenTo' in patch ? patch.costBurdenTo : patient.costBurdenTo;
-      if (String(_v||'').trim() && (String(_v||'') !== String(patient.costBurden||'') || String(_f||'') !== String(patient.costBurdenFrom||''))) {
-        np.costBurdenHistory = appendValueHistory(patient.costBurdenHistory, patient.costBurden, _v, _f, _t, patient.costBurdenFrom);
-      }
-    }
-    // ★ 介護保険証(要介護度/認定期間)・負担割合証の内容が変わったらケアマネにのみ新着通知(readCm:false)
-    const _cmItems = [];
-    // ★ 2026-11-19 1119h(ユーザー「『－ → 90%』のハイフンは分かりづらい」): 前の値が無ければ矢印も出さず新しい値だけ
-    { const _ol = String(patient.careLevel||'').trim(), _nl = String(np.careLevel ?? patient.careLevel ?? '').trim(); if (np.careLevelHistory) _cmItems.push(`介護保険証を更新（要介護度: ${_ol && _ol !== _nl ? `${_ol} → ` : ''}${_nl}）`);
-      const _ob = String(patient.costBurden||'').trim(), _nb = String(np.costBurden ?? patient.costBurden ?? '').trim(); if (np.costBurdenHistory) _cmItems.push(`負担割合証を更新（${_ob && _ob !== _nb ? `${_ob} → ` : ''}${_nb}）`); }
+    // ★ 2026-12-07 trial702: 決まりは lib/insPatch.js(電波が無い所で撮った保険証の写真の送りと共通)。中身は前と同じ
+    //   保険証/負担割合証の欄が唯一の入力起点。値の変更に加え、認定有効期間(開始日)が変わった「認定更新」も履歴に残す。開始日が先なら「変更予定」
+    const { np, reservedMsg: _reservedMsg, cmItems: _cmItems } = tsuInsurancePatch(patient, patch, { today: tsuTodayIso(), by: _activeStaffName() || undefined });
     if (_cmItems.length) np.docUpdates = withOfficeDocUpdate(_cmItems);
-    // ★ 認定/適用期間の開始日が未来なら「予約」扱い(2026-08-26 店舗要望): 現在の介護度/負担割合は
-    //   開始日まで変えない(名簿・帳票・加算計算に未来の介護度が先に出ないように)。 履歴には未来日の
-    //   エントリとして残り、開始日当日に起動時の自動適用が反映する(利用者マスタの保険更新モーダルと同挙動)。
-    const _today2 = tsuTodayIso(); // ★ 1128a/trial657: 端末の日付(世界時だと朝 9 時まで前の日=当日からの変更が「予定」になっていた)
-    let _reservedMsg = '';
-    const _fmtMD = (f) => `${parseInt(f.slice(5,7))}月${parseInt(f.slice(8,10))}日`;
-    if (np.careLevelHistory) {
-      const _f = String((('careLevelFrom' in patch) ? patch.careLevelFrom : patient.careLevelFrom) || '');
-      const _v = String((('careLevel' in patch) ? patch.careLevel : patient.careLevel) || '');
-      if (_f > _today2 && _v !== String(patient.careLevel || '')) {
-        delete np.careLevel; delete np.careLevelFrom; delete np.careLevelTo;
-        _reservedMsg = `${_fmtMD(_f)}から「${_v}」`;
-      }
-    }
-    if (np.costBurdenHistory) {
-      const _f = String((('costBurdenFrom' in patch) ? patch.costBurdenFrom : patient.costBurdenFrom) || '');
-      const _v = String((('costBurden' in patch) ? patch.costBurden : patient.costBurden) || '');
-      if (_f > _today2 && _v !== String(patient.costBurden || '')) {
-        delete np.costBurden; delete np.costBurdenFrom; delete np.costBurdenTo;
-        _reservedMsg = _reservedMsg || `${_fmtMD(_f)}から「${_v}」`;
-      }
-    }
     savePatientTop(np, { manual:true, message: _reservedMsg ? `✓ ${_reservedMsg}に変更予定として保存しました（開始日に自動で切り替わります）` : '✓ 利用者マスタに反映しました' });
   };
 
@@ -65133,7 +65152,11 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   const [faceSheetSectionFocus, setFaceSheetSectionFocus] = useState('');
   React.useEffect(() => { const m = String(focusSection || '').match(/^facesheet(?::(\w+))?$/); if (m) { setActiveCat('cat_1'); setFaceSheetAttachFocus(false); setFaceSheetSectionFocus(m[1] || ''); setShowFaceSheetForm(true); } }, [focusSection]);
   // ★ 本日のスケジュールの担当者会議から飛んできたら、ケアマネジメントタブ(cat_3)を開いて会議記録の新規入力を自動で開く。
-  React.useEffect(() => { if (focusSection === 'meeting') { setActiveCat('cat_3'); tsuOpenMeeting(patient.id, null, { full: true }); } }, [focusSection]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (focusSection === 'meeting') { setActiveCat('cat_3');
+    // ★ trial702: カレンダー・ホームの予定から来たときは、その予定の記録(あれば)を開く・無ければ予定の開催日・時間・場所・開催理由を入れて新しく
+    let fe = null; try { fe = JSON.parse(sessionStorage.getItem('tsumugiMeetFromEv') || 'null'); sessionStorage.removeItem('tsumugiMeetFromEv'); } catch {}
+    if (fe && String(fe.pid) === String(patient.id) && Date.now() - (fe.t || 0) < 10 * 60000 && fe.init) { const ex = tsuMeetFindForInit(patient, fe.init); if (ex) tsuOpenMeeting(patient.id, ex, { full: true }); else tsuOpenMeeting(patient.id, null, { full: true, init: fe.init }); return; }
+    tsuOpenMeeting(patient.id, null, { full: true }); } }, [focusSection]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 2026-10-16: 入力画面を開いたら小窓に知らせる(片方だけ表示)
   // ★ 任意の月を指定して提供記録を作成/ダウンロードするための選択月 (既定: 先月)
   const [snapMonth, setSnapMonth] = useState(() => {
@@ -65365,6 +65388,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
           {/* 基本情報タブのみ: 旧書類フィールドの表示 (docInsurance/docBurden/medicationImages/docOther) */}
           {isBasicTab && (
             <div className="mb-4 space-y-3">
+              <TsuPhotoQPendingLine storeId={appData._sbStoreId} pid={patient.id}/>{/* ★ trial702: 電波が無い所で撮った保険証などで、まだ送っていない分 */}
               {[
                 {key:'docInsurance', label:'介護保険証'},
                 {key:'docBurden', label:'負担割合証'},
@@ -65384,16 +65408,23 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                           const today = new Date().toLocaleDateString('ja-JP',{year:'numeric',month:'long',day:'numeric'});
                           const cur = [...(patient[key]||[])];
                           const _rot = await tsumugiAskRotations(files); if (!_rot) { e.target.value=''; return; } // ★ 写真の向きを確認
+                          let _queuedDoc = 0;
                           for (const f of files) {
                             // ★ 非公開Storageへ保存 (保険証等は個人情報のため)。 失敗時 base64 フォールバック。
                             const { blob, dataUrl, contentType } = await processUploadFile(f, undefined, undefined, _rot.get(f) || 0);
                             const item = { id: Date.now()+Math.random(), name: f.name, type: f.type||'image/jpeg', uploadedAt: today };
                             const stored = isSupabaseEnabled ? await supabaseUploadFile(blob, { name: f.name, contentType, prefix: `pf/${patient.id}` }) : null;
                             if (stored?.path) item.storagePath = stored.path;
+                            else if (isSupabaseEnabled && appData._sbStoreId) {
+                              // ★ 2026-12-07 trial702: 送れなかった写真は店舗のデータに入れず端末に控え、電波が戻ったらこの欄へ送る(trial701 の控えと同じ)
+                              try { await photoQPut(await photoQMake({ storeId: appData._sbStoreId, pid: patient.id, rec: { id: `pf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, categoryId: 'cat_1', slot: key, name: f.name || 'photo.jpg', title: '', type: /pdf/.test(contentType) ? 'pdf' : 'image', mimeType: contentType, uploadedAt: new Date().toISOString() }, bytes: await blob.arrayBuffer(), mime: contentType })); _queuedDoc++; continue; } catch { if (dataUrl) item.data = dataUrl; }
+                            }
                             else if (dataUrl) item.data = dataUrl;
                             if (!item.storagePath && !item.data) continue;
                             cur.push(item);
                           }
+                          if (_queuedDoc) { try { tsuPopNotice(`電波が弱いため、${_queuedDoc} 件をこの端末に控えました。電波が戻ると自動で送ります`, 3600); } catch {} }
+                          if (cur.length === (patient[key]||[]).length) { e.target.value = ''; return; }
                           // patient レベルに保存 (個人ファイル ではなく旧構造)。 ★ 即時クラウド保存
                           //   保険証・負担割合証はケアマネ画面へ新着通知(docUpdates)を残す
                           const _notifyCm = (key === 'docInsurance' || key === 'docBurden');
@@ -65977,6 +66008,19 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                     className="px-3 py-1.5 bg-white border border-amber-400 hover:bg-amber-50 text-amber-800 rounded-lg text-xs font-bold">会議の準備</button>
                 </div>
               </div>
+              {/* ★ 2026-12-07 trial702: カレンダーに入れた担当者会議の予定で、まだ記録の無いもの。押すと開催日・時間・場所・開催理由が入った記録を開く */}
+              {(() => { const pl = tsuMeetPlannedEvents(appData, patient, tsuTodayIso()); return pl.length ? (
+                <div data-testid="meet-planned" className="space-y-2 mb-2">
+                  {pl.map(({ ev, day }) => { const mt = ev.meet || {}; const _loc = mt.locationType === 'その他' ? (mt.locationOther || 'その他') : (mt.locationType || '');
+                    return (
+                    <div key={`${ev.id}_${day}`} data-testid={`meet-planned-${ev.id}`} className="bg-white border border-dashed border-emerald-400 rounded-lg p-3 flex items-center justify-between gap-2 flex-wrap">
+                      <div style={{minWidth:0}}>
+                        <div className="text-sm font-bold text-slate-800"><span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 mr-1.5">予定</span>{toWarekiDateLabel(day)} ({dayOfWeekJp(day)}) {ev.start ? `${ev.start}${ev.end ? `〜${ev.end}` : ''}` : ''}</div>
+                        <div className="text-[11px] text-slate-500">{_loc ? `${_loc} / ` : ''}開催理由: {mt.reasonType || ev.note || '未記入'}（記録はまだありません）</div>
+                      </div>
+                      <button data-testid={`meet-planned-write-${ev.id}`} onClick={()=>tsuOpenMeeting(patient.id, null, { full: true, init: tsuMeetInitFromEvent(ev, day) })} className="whitespace-nowrap px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">記録を書く</button>
+                    </div>); })}
+                </div>) : null; })()}
               {meetings.length === 0 ? (
                 <div className="text-xs text-slate-500">まだ会議記録がありません。「新規作成」から入力してください。</div>
               ) : (
@@ -66293,6 +66337,40 @@ const tsuMeetAttJoin = (sel, other, patient, family) => [...TSU_MEET_ATTENDEES.f
 const tsuMeetCareLevelReason = (t) => /認定の更新|区分変更/.test(String(t || ''));
 const tsuMeetReasonCompose = (r) => { const t = r.reasonType && r.reasonType !== 'その他' ? r.reasonType : ''; const cl = (tsuMeetCareLevelReason(r.reasonType) && (r.careBefore || r.careAfter)) ? `（${r.careBefore || '　'}→${r.careAfter || '　'}）` : ''; const note = String(r.reasonNote || '').trim(); return [t + cl, note].filter(Boolean).join(' '); };
 const tsuMeetReasonParse = (m) => { if (m && m.reasonType === '初回（新規）のケアプラン作成') m = { ...m, reasonType: '初回（契約・通所開始前）' }; if (m && m.reasonType) return { reasonType: m.reasonType, reasonNote: m.reasonNote || '', careBefore: m.careBefore || '', careAfter: m.careAfter || '' }; const str = String((m && m.reason) || '').trim(); const t = TSU_MEET_REASONS.find(o => o !== 'その他' && str.startsWith(o)); return t ? { reasonType: t, reasonNote: str.slice(t.length).trim(), careBefore: '', careAfter: '' } : { reasonType: str ? 'その他' : '', reasonNote: str, careBefore: '', careAfter: '' }; };
+// ★ 2026-12-07 trial702(本部「カレンダーやホームの担当者会議から記録を作ったら、開催日・開催時間が予定どおりに入ってほしい。場所・開催理由も予定で決めておけるように。
+//   個人ファイルの担当者会議記録からも、その予定に入れるように」):
+//   予定 = 題名に「担当者会議」がある・利用者つき・タスク/申し送りでない。予定の meet = { locationType, locationOther, reasonType, reasonNote, careBefore, careAfter }(予定の入力画面で決める)
+const tsuIsMeetEvent = (e) => !!(e && !tsuIsMemo(e) && !tsuIsTask(e) && e.patientId != null && e.patientId !== '' && /担当者会議|担会/.test(String(e.title || '')));
+// 予定(その日の分)から、担当者会議記録の最初の内容を作る。備考は開催理由を選んでいないときの補足に
+function tsuMeetInitFromEvent(ev, dayIso) {
+  const mt = (ev && ev.meet) || {}; const note = String((ev && ev.note) || '').trim();
+  const lt = ['自宅', '事業所', 'その他'].includes(mt.locationType) ? mt.locationType : '事業所';
+  return { date: dayIso || (ev && ev.date) || '', timeStart: (ev && ev.start) || '', timeEnd: (ev && ev.end) || '', locationType: lt, locationOther: lt === 'その他' ? String(mt.locationOther || '') : '',
+    attendees: '', reason: '', content: '', reasonType: String(mt.reasonType || ''), reasonNote: String(mt.reasonNote || '') || (mt.reasonType ? '' : note.slice(0, 120)), careBefore: String(mt.careBefore || ''), careAfter: String(mt.careAfter || ''),
+    eventId: ev ? String(ev._baseId || ev.id || '') : '', eventDate: dayIso || (ev && ev.date) || '' };
+}
+// その方の担当者会議の予定のうち、まだ記録の無いもの(きょうから 60 日先まで・30 日前まで)。記録との結び付き = 記録の eventId+eventDate か、同じ開催日
+function tsuMeetPlannedEvents(appData, patient, todayIso) {
+  try {
+    const meets = (((patient && patient.personalFile) || {}).meetings || []);
+    const lo = (() => { const d = new Date(`${todayIso}T00:00:00`); d.setDate(d.getDate() - 30); return _tsuIsoLocal(d); })(); const hi = (() => { const d = new Date(`${todayIso}T00:00:00`); d.setDate(d.getDate() + 60); return _tsuIsoLocal(d); })();
+    const out = [];
+    (appData.scheduleEvents || []).filter(e => tsuIsMeetEvent(e) && String(e.patientId) === String(patient.id) && !(e.repeat && e.repeat !== 'none')).forEach(e => {
+      const day = e.date; if (!day || day < lo || day > hi) return;
+      if (meets.some(m => m && ((m.eventId && String(m.eventId) === String(e.id) && (!m.eventDate || m.eventDate === day)) || m.date === day))) return;
+      out.push({ ev: e, day });
+    });
+    return out.sort((a, b) => String(a.day + (a.ev.start || '')).localeCompare(String(b.day + (b.ev.start || ''))));
+  } catch { return []; }
+}
+// 予定から担当者会議記録へ: 個人ファイル(ケアプラン・担当者会議)を開き、記録があればそれ・無ければ予定の内容を入れた新しい記録を開く
+const tsuGoMeetingFromEvent = (navigateTo, pid, ev, dayIso) => {
+  try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: pid, tab: 'cat_3', focus: 'meeting' })); if (ev) sessionStorage.setItem('tsumugiMeetFromEv', JSON.stringify({ pid, t: Date.now(), init: tsuMeetInitFromEvent(ev, dayIso) })); else sessionStorage.removeItem('tsumugiMeetFromEv'); } catch {}
+  if (navigateTo) navigateTo('master', pid);
+};
+// 個人ファイルで: 予定の内容(init)から、結び付いた記録を探す(あればそれを開く)
+const tsuMeetFindForInit = (patient, init) => { const meets = (((patient && patient.personalFile) || {}).meetings || []); if (!init) return null;
+  return meets.find(m => m && init.eventId && String(m.eventId || '') === String(init.eventId) && (!m.eventDate || !init.eventDate || m.eventDate === init.eventDate)) || meets.find(m => m && init.date && m.date === init.date) || null; };
 // カレンダー(scheduleEvents)にその方の担当者会議の予定があれば、その日の開始・終了を返す
 const tsuMeetCalendarTimes = (appData, patientId, date) => { try { const ev = (appData.scheduleEvents || []).find(e => e && !tsuIsMemo(e) && !tsuIsTask(e) && e.date === date && e.patientId === patientId && /担当者会議|担会/.test(String(e.title || ''))); return ev && (ev.start || ev.end) ? { timeStart: ev.start || '', timeEnd: ev.end || '' } : null; } catch { return null; } };
 // ★ 2026-10-17(ユーザー報告「小窓で入力中に再読み込みすると中身が消えた」): 入力途中の下書きを端末(localStorage)に控える。保存・破棄で消す。24時間で無効
@@ -66488,7 +66566,7 @@ function TsuMeetFields({ form, onChange, patient, fs = 14, fill = false }) {
 //   m=既存の記録(無ければ新規)。full=false で小窓。新規は保存を押すまで記録に入らない
 const tsuOpenMeeting = (patientId, m, opts = {}) => { try {
   const id = m ? m.id : `meet_${Date.now()}`;
-  window.dispatchEvent(new CustomEvent('tsumugi-meeting-float', { detail: { patientId, meetingId: id, isNew: !m, init: m ? null : { date: opts.date || '', locationType: '事業所', timeStart: '', timeEnd: '', attendees: '', reason: '', content: '' }, dirty: false, full: opts.full !== false } }));
+  window.dispatchEvent(new CustomEvent('tsumugi-meeting-float', { detail: { patientId, meetingId: id, isNew: !m, init: m ? null : { date: opts.date || '', locationType: '事業所', timeStart: '', timeEnd: '', attendees: '', reason: '', content: '', ...(opts.init || {}) }, dirty: false, full: opts.full !== false } })); // ★ trial702: opts.init = 予定から入れる内容
 } catch {} };
 // 1枚に入りきらないとき: 続きを次のページ(2枚目〜)にするか
 function TsuMeetPageAsk({ n, onYes, onNo }) {
@@ -66609,11 +66687,64 @@ function TsuPhotoPinPrompt({ info, storeId, onSend, onLater }) {
       </div>
     </div>);
 }
+// ★ 2026-12-07 trial702(本部「保険証の写真がファイルに入っていた。介護保険証の所に入って、要介護度や認定の有効期間も選べるように。負担割合証も」):
+//   会議の控えの画面で撮る写真の入れる所に、個人ファイルの基本情報の欄(介護保険証・負担割合証・お薬・その他書類)を足す。
+//   介護保険証・負担割合証は、内容(介護度・認定有効期間/負担割合・有効期間)も選べて、送ったときに個人ファイルの保存と同じ決まり(lib/insPatch.js)で入る
+const TSU_MEET_PHOTO_SLOTS = [{ key: 'docInsurance', label: '介護保険証' }, { key: 'docBurden', label: '負担割合証' }, { key: 'medicationImages', label: 'お薬の情報' }, { key: 'docOther', label: 'その他書類' }];
+const TSU_BURDENS = [['90%', '1割'], ['80%', '2割'], ['70%', '3割']];
+const _tsuIsoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const tsuAddYearsIso = (iso, yr) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')); if (!m) return ''; const d = new Date(+m[1] + yr, +m[2] - 1, +m[3]); d.setDate(d.getDate() - 1); return _tsuIsoLocal(d); };
+function tsuMeetPhotoIns(slot, v) {
+  if (slot === 'docInsurance') return v.careLevel ? { careLevel: v.careLevel, careLevelFrom: v.careLevelFrom || '', careLevelTo: v.careLevelTo || '' } : null;
+  if (slot === 'docBurden') return v.costBurden ? { costBurden: v.costBurden, costBurdenFrom: v.costBurdenFrom || '', costBurdenTo: v.costBurdenTo || '' } : null;
+  return null;
+}
+const _tsuIsoJp = (iso) => (iso ? String(iso).replace(/^(\d{4})-(\d{2})-(\d{2})$/, (_, y, m, d) => `${y}/${+m}/${+d}`) : '');
+function tsuMeetPhotoInsLabel(ins) {
+  if (!ins) return '';
+  if (ins.careLevel) return `${ins.careLevel}${ins.careLevelFrom || ins.careLevelTo ? `（${_tsuIsoJp(ins.careLevelFrom)}〜${_tsuIsoJp(ins.careLevelTo)}）` : ''}`;
+  if (ins.costBurden) { const b = TSU_BURDENS.find(x => x[0] === ins.costBurden); return `負担割合 ${b ? b[1] : ins.costBurden}${ins.costBurdenFrom || ins.costBurdenTo ? `（${_tsuIsoJp(ins.costBurdenFrom)}〜${_tsuIsoJp(ins.costBurdenTo)}）` : ''}`; }
+  return '';
+}
+function TsuMeetPhotoInsFields({ slot, value: v, onChange }) {
+  const chip = (on) => ({ minHeight: 44, minWidth: 64, padding: '0 10px', borderRadius: 10, border: on ? '2px solid #16a34a' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' });
+  const dt = { minHeight: 44, width: 170, maxWidth: '100%', boxSizing: 'border-box', padding: '0 8px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, background: 'white', WebkitAppearance: 'none', appearance: 'none' };
+  const lb = { fontSize: 14, fontWeight: 'bold', color: '#475569', margin: '10px 0 6px' };
+  const row = { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'flex-start' };
+  if (slot === 'docInsurance') return (
+    <div data-testid="meet-pack-ins" style={{ marginTop: 12, padding: 10, borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+      <div style={{ fontSize: 14, fontWeight: 'bold', color: '#3d5021' }}>保険証の内容（今の内容が入っています。変わったところだけ直してください）</div>
+      <div style={lb}>要介護度</div>
+      <div style={row}>{TSU_CARE_LEVELS.map(c => <button key={c} type="button" data-testid={`meet-pack-cl-${c}`} aria-pressed={v.careLevel === c} onClick={() => onChange({ careLevel: c })} style={chip(v.careLevel === c)}>{c}</button>)}</div>
+      <div style={lb}>認定の有効期間</div>
+      <div style={row}>
+        <input type="date" data-testid="meet-pack-clfrom" value={v.careLevelFrom || ''} onChange={e => onChange({ careLevelFrom: e.target.value })} style={dt} aria-label="認定の開始日" />
+        <span style={{ fontWeight: 'bold', color: '#64748b' }}>〜</span>
+        <input type="date" data-testid="meet-pack-clto" value={v.careLevelTo || ''} onChange={e => onChange({ careLevelTo: e.target.value })} style={dt} aria-label="認定の終了日" />
+      </div>
+      <div style={{ ...row, marginTop: 6 }}><span style={{ fontSize: 13, fontWeight: 'bold', color: '#64748b' }}>期間を自動で</span>
+        {[1, 2, 3, 4].map(yr => <button key={yr} type="button" data-testid={`meet-pack-clyr-${yr}`} onClick={() => { const base = v.careLevelFrom || tsuTodayIso(); onChange({ careLevelFrom: base, careLevelTo: tsuAddYearsIso(base, yr) }); }} style={{ ...chip(false), minWidth: 52 }}>{yr}年</button>)}</div>
+      <div style={{ fontSize: 13, color: '#64748b', marginTop: 6, lineHeight: 1.6 }}>開始日が先の日付なら「変更予定」になり、開始日に切り替わります。送ったとき、変更履歴とケアマネへのお知らせにも入ります。</div>
+    </div>);
+  return (
+    <div data-testid="meet-pack-bur" style={{ marginTop: 12, padding: 10, borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+      <div style={{ fontSize: 14, fontWeight: 'bold', color: '#3d5021' }}>負担割合証の内容（今の内容が入っています。変わったところだけ直してください）</div>
+      <div style={lb}>負担割合</div>
+      <div style={row}>{TSU_BURDENS.map(([val, lab]) => <button key={val} type="button" data-testid={`meet-pack-cb-${lab}`} aria-pressed={v.costBurden === val} onClick={() => onChange({ costBurden: val })} style={chip(v.costBurden === val)}>{lab}</button>)}</div>
+      <div style={lb}>有効期間（開始日を入れると 1 年後が入ります）</div>
+      <div style={row}>
+        <input type="date" data-testid="meet-pack-cbfrom" value={v.costBurdenFrom || ''} onChange={e => { const f = e.target.value; onChange(f ? { costBurdenFrom: f, costBurdenTo: tsuAddYearsIso(f, 1) } : { costBurdenFrom: '' }); }} style={dt} aria-label="負担割合の開始日" />
+        <span style={{ fontWeight: 'bold', color: '#64748b' }}>〜</span>
+        <input type="date" data-testid="meet-pack-cbto" value={v.costBurdenTo || ''} onChange={e => onChange({ costBurdenTo: e.target.value })} style={dt} aria-label="負担割合の終了日" />
+      </div>
+    </div>);
+}
 function TsuMeetPackViewer({ onClose }) {
   const [stage, setStage] = React.useState('pin'); const [pin, setPin] = React.useState(''); const [msg, setMsg] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const [items, setItems] = React.useState([]); const [sel, setSel] = React.useState(0); const [tab, setTab] = React.useState('dash'); const [float, setFloat] = React.useState(null);
   const [count, setCount] = React.useState(null); const pinRef = React.useRef('');
-  const [photos, setPhotos] = React.useState([]); const [pCat, setPCat] = React.useState('cat_1'); const [pTitle, setPTitle] = React.useState(''); const [pBusy, setPBusy] = React.useState(''); // ★ trial701 写真・書類
+  const [photos, setPhotos] = React.useState([]); const [pCat, setPCat] = React.useState('slot:docInsurance'); const [pIns, setPIns] = React.useState(null); // ★ trial702: 入れる所の既定は介護保険証。pIns = 介護度・期間・負担割合(写真と一緒に送る)
+  const [pTitle, setPTitle] = React.useState(''); const [pBusy, setPBusy] = React.useState(''); // ★ trial701 写真・書類
   React.useEffect(() => { (async () => { try { await meetPackPurge(); setCount((await meetPackList()).length); } catch { setCount(0); } })(); }, []);
   const unlock = async () => {
     const st = meetPackFailState(localStorage); if (st.locked) { const w = new Date(st.waitUntil); setMsg(`番号を何回もまちがえたため、${w.getHours()}:${String(w.getMinutes()).padStart(2, '0')} まで待ってください`); return; }
@@ -66635,10 +66766,11 @@ function TsuMeetPackViewer({ onClose }) {
   // ★ trial701: 写真・書類(会議の番号で暗号にして端末へ。電波が戻ってログインすると個人ファイルへ)
   const loadPhotos = React.useCallback(async () => {
     if (!cur) return; const all = await photoQList(cur.meta.storeId); const mine = all.filter(x => x && x.enc && String(x.pid) === String(cur.meta.pid)).sort((a, b) => a.at - b.at); const out = [];
-    for (const it of mine) { const o = await photoQOpen(it, pinRef.current); if (!o) continue; let url = ''; try { if (/^image\//.test(o.mime)) url = URL.createObjectURL(new Blob([o.bytes], { type: o.mime })); } catch {} out.push({ id: it.id, url, title: o.rec.title || o.rec.name || '', cat: o.rec.categoryId, pdf: !/^image\//.test(o.mime) }); }
+    for (const it of mine) { const o = await photoQOpen(it, pinRef.current); if (!o) continue; let url = ''; try { if (/^image\//.test(o.mime)) url = URL.createObjectURL(new Blob([o.bytes], { type: o.mime })); } catch {} out.push({ id: it.id, url, title: o.rec.title || o.rec.name || '', cat: o.rec.slot ? `slot:${o.rec.slot}` : o.rec.categoryId, ins: o.rec.ins || null, pdf: !/^image\//.test(o.mime) }); }
     setPhotos(arr => { arr.forEach(x => { try { x.url && URL.revokeObjectURL(x.url); } catch {} }); return out; });
   }, [cur && cur.rec.key]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (stage === 'view' && cur) loadPhotos(); }, [stage, cur && cur.rec.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { const p0 = cur && cur.data.patients && cur.data.patients[0]; setPIns(p0 ? { careLevel: p0.careLevel || '', careLevelFrom: p0.careLevelFrom || '', careLevelTo: p0.careLevelTo || '', costBurden: p0.costBurden || '', costBurdenFrom: p0.costBurdenFrom || '', costBurdenTo: p0.costBurdenTo || '' } : null); }, [cur && cur.rec.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const addPhotos = async (fileList) => {
     if (!cur) return; let files = Array.from(fileList || []).filter(f => (f.type || '').startsWith('image/') || f.type === 'application/pdf' || /\.(pdf|png|jpe?g|heic|heif|webp)$/i.test(f.name || ''));
     if (!files.length) return; const rot = await tsumugiAskRotations(files); if (!rot) return;
@@ -66649,8 +66781,11 @@ function TsuMeetPackViewer({ onClose }) {
         const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
         const { blob, contentType } = await processUploadFile(f, undefined, undefined, rot.get(f) || 0);
         const base = String(f.name || '').replace(/\.[^.]+$/, ''); k++;
-        const title = pTitle.trim() ? (files.length > 1 ? `${pTitle.trim()} ${k}` : pTitle.trim()) : (/^(image|img_?\d*|photo|写真)$/i.test(base) || !base ? `写真（${d.getMonth() + 1}月${d.getDate()}日）` : base);
-        const rec = { id: `pf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, categoryId: pCat, name: f.name || (isPdf ? 'file.pdf' : 'photo.jpg'), title, fileDate: tsuTodayIso(), type: isPdf ? 'pdf' : 'image', mimeType: contentType, uploadedAt: new Date().toISOString() };
+        const _sl = TSU_MEET_PHOTO_SLOTS.find(x => `slot:${x.key}` === pCat);
+        const title = pTitle.trim() ? (files.length > 1 ? `${pTitle.trim()} ${k}` : pTitle.trim()) : _sl ? `${_sl.label}（${d.getMonth() + 1}月${d.getDate()}日）${files.length > 1 ? ` ${k}` : ''}` : (/^(image|img_?\d*|photo|写真)$/i.test(base) || !base ? `写真（${d.getMonth() + 1}月${d.getDate()}日）` : base);
+        const _slot = pCat.startsWith('slot:') ? pCat.slice(5) : ''; // ★ trial702: 介護保険証・負担割合証は基本情報の欄へ(内容も一緒に)
+        const _ins = _slot && pIns && k === 1 ? tsuMeetPhotoIns(_slot, pIns) : null; // 内容は 1 枚目にだけ付ける(何枚撮っても 1 回)
+        const rec = { id: `pf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, categoryId: _slot ? 'cat_1' : pCat, ...(_slot ? { slot: _slot } : {}), ...(_ins ? { ins: _ins } : {}), name: f.name || (isPdf ? 'file.pdf' : 'photo.jpg'), title, fileDate: tsuTodayIso(), type: isPdf ? 'pdf' : 'image', mimeType: contentType, uploadedAt: new Date().toISOString() };
         await photoQPut(await photoQMake({ storeId: cur.meta.storeId, pid: cur.meta.pid, rec, bytes: await blob.arrayBuffer(), mime: contentType, pin: pinRef.current }));
       }
       setPTitle(''); try { tsuPopNotice(`${files.length} 件をこの端末に控えました。電波が戻ってログインすると、個人ファイルに入ります`, 3200); } catch {}
@@ -66693,7 +66828,8 @@ function TsuMeetPackViewer({ onClose }) {
       )}
       {cur && tab === 'meet' && (
         <div style={{maxWidth:760,margin:'12px auto 0',padding:'0 12px'}}>
-          <button type="button" data-testid="meet-pack-new" onClick={() => setFloat({ patientId: cur.meta.pid, meetingId: `meet_${Date.now()}`, isNew: true, init: { date: cur.meta.meetingDate || tsuTodayIso(), locationType: 'その他', locationOther: '利用者宅', timeStart: '', timeEnd: '', attendees: '', reason: '', content: '' }, full: true, nonce: Date.now() })}
+          <button type="button" data-testid="meet-pack-new" onClick={() => { const _day = cur.meta.meetingDate || tsuTodayIso(); const _ev = (cur.data.scheduleEvents || []).find(e => tsuIsMeetEvent(e) && e.date === _day); // ★ trial702: その日の担当者会議の予定があれば、時間・場所・開催理由も
+              setFloat({ patientId: cur.meta.pid, meetingId: `meet_${Date.now()}`, isNew: true, init: _ev ? tsuMeetInitFromEvent(_ev, _day) : { date: _day, locationType: 'その他', locationOther: '利用者宅', timeStart: '', timeEnd: '', attendees: '', reason: '', content: '' }, full: true, nonce: Date.now() }); }}
             style={{width:'100%',minHeight:48,borderRadius:12,border:'none',background:'#16a34a',color:'white',fontWeight:'bold',fontSize:16,cursor:'pointer',marginBottom:10}}>＋ 担当者会議記録を書く</button>
           <div style={{fontSize:13,color:'#475569',marginBottom:8}}>書いた記録はこの端末に控えます。電波が戻ってつむぎにログインすると、記録に入ります。</div>
           {meets.length === 0 ? <div style={{fontSize:14,color:'#94a3b8',padding:12,background:'white',borderRadius:12}}>まだ記録はありません</div> : (
@@ -66709,14 +66845,21 @@ function TsuMeetPackViewer({ onClose }) {
       {cur && tab === 'photo' && (() => {
         const pf = ((cur.data.patients && cur.data.patients[0]) || {}).personalFile || {};
         const cats = [...DEFAULT_PF_CATEGORIES.filter(c => ['cat_1', 'cat_2', 'cat_4', 'cat_3', 'cat_teikyohyo', 'cat_5'].includes(c.id)), ...((pf.categories || []).filter(c => c && c.id && c.name))];
-        const catName = (id) => (cats.find(c => c.id === id) || {}).name || '';
+        const catName = (id) => { const sl = TSU_MEET_PHOTO_SLOTS.find(x => `slot:${x.key}` === id); return sl ? `基本情報の「${sl.label}」` : ((cats.find(c => c.id === id) || {}).name || ''); };
+        const _slotKey = pCat.startsWith('slot:') ? pCat.slice(5) : '';
+        const cb = (on) => ({minHeight:44,padding:'0 12px',borderRadius:10,border:on ? '2px solid #16a34a' : '1px solid #cbd5e1',background:on ? '#ecfdf5' : 'white',color:on ? '#065f46' : '#475569',fontWeight:'bold',fontSize:14,cursor:'pointer'});
         return (
         <div data-testid="meet-pack-photo" style={{maxWidth:760,margin:'12px auto 0',padding:'0 12px'}}>
           <div style={{background:'white',borderRadius:12,border:'1px solid #e2e8f0',padding:'12px'}}>
-            <div style={{fontSize:14,fontWeight:'bold',color:'#475569',marginBottom:6}}>入れる所（個人ファイル）</div>
+            <div style={{fontSize:14,fontWeight:'bold',color:'#475569',marginBottom:6}}>入れる所（個人ファイルの基本情報）</div>
             <div style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start'}}>
-              {cats.map(c => <button key={c.id} type="button" data-testid={`meet-pack-pcat-${c.id}`} aria-pressed={pCat === c.id} onClick={() => setPCat(c.id)} style={{minHeight:44,padding:'0 12px',borderRadius:10,border:pCat === c.id ? '2px solid #16a34a' : '1px solid #cbd5e1',background:pCat === c.id ? '#ecfdf5' : 'white',color:pCat === c.id ? '#065f46' : '#475569',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{pCat === c.id ? '✓ ' : ''}{c.name}</button>)}
+              {TSU_MEET_PHOTO_SLOTS.map(x => { const id = `slot:${x.key}`; return <button key={id} type="button" data-testid={`meet-pack-pcat-${x.key}`} aria-pressed={pCat === id} onClick={() => setPCat(id)} style={cb(pCat === id)}>{pCat === id ? '✓ ' : ''}{x.label}</button>; })}
             </div>
+            <div style={{fontSize:14,fontWeight:'bold',color:'#475569',margin:'10px 0 6px'}}>ほかの書類（個人ファイルの分類）</div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start'}}>
+              {cats.map(c => <button key={c.id} type="button" data-testid={`meet-pack-pcat-${c.id}`} aria-pressed={pCat === c.id} onClick={() => setPCat(c.id)} style={cb(pCat === c.id)}>{pCat === c.id ? '✓ ' : ''}{c.name}</button>)}
+            </div>
+            {pIns && (_slotKey === 'docInsurance' || _slotKey === 'docBurden') && <TsuMeetPhotoInsFields slot={_slotKey} value={pIns} onChange={(patch) => setPIns(v => ({ ...v, ...patch }))} />}
             <div style={{fontSize:14,fontWeight:'bold',color:'#475569',margin:'12px 0 6px'}}>題名（なくてもよい）</div>
             <input type="text" data-testid="meet-pack-ptitle" value={pTitle} maxLength={40} onChange={e => setPTitle(e.target.value)} placeholder="例: 介護保険証" style={{width:'100%',boxSizing:'border-box',minHeight:44,padding:'0 12px',border:'2px solid #a7f3d0',borderRadius:10,fontSize:16,outline:'none',userSelect:'text'}}/>
             <label data-testid="meet-pack-padd" style={{marginTop:12,display:'flex',alignItems:'center',justifyContent:'center',gap:6,minHeight:48,borderRadius:12,background:pBusy ? '#bbf7d0' : '#16a34a',color:'white',fontWeight:'bold',fontSize:16,cursor:pBusy ? 'default' : 'pointer'}}>
@@ -66731,7 +66874,7 @@ function TsuMeetPackViewer({ onClose }) {
               {photos.map(x => (
                 <div key={x.id} data-testid="meet-pack-prow" style={{background:'white',borderRadius:12,border:'1px solid #e2e8f0',overflow:'hidden',display:'flex',flexDirection:'column'}}>
                   {x.url ? <img src={x.url} alt={x.title} style={{width:'100%',height:120,objectFit:'cover',display:'block'}}/> : <div style={{height:120,display:'flex',alignItems:'center',justifyContent:'center',background:'#f1f5f9',color:'#64748b',fontWeight:'bold'}}>{x.pdf ? 'PDF' : ''}</div>}
-                  <div style={{padding:'6px 8px',fontSize:13,flex:1}}><div style={{fontWeight:'bold',color:'#1e293b',overflowWrap:'anywhere'}}>{x.title}</div><div style={{color:'#64748b'}}>{catName(x.cat)}</div></div>
+                  <div style={{padding:'6px 8px',fontSize:13,flex:1}}><div style={{fontWeight:'bold',color:'#1e293b',overflowWrap:'anywhere'}}>{x.title}</div><div style={{color:'#64748b'}}>{catName(x.cat)}</div>{x.ins && <div data-testid="meet-pack-pins" style={{color:'#065f46',fontWeight:'bold'}}>{tsuMeetPhotoInsLabel(x.ins)}</div>}</div>
                   <button type="button" data-testid={`meet-pack-pdel-${x.id}`} onClick={() => dropPhoto(x.id)} style={{minHeight:44,border:'none',borderTop:'1px solid #f1f5f9',background:'white',color:'#9a3412',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>消す</button>
                 </div>))}
             </div>)}
@@ -66760,7 +66903,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
     // ★ 2026-10-16: 開始・終了が空なら、カレンダーのその方の担当者会議の予定から入れる。開催理由は選択肢に分解
     const _src = m || float.init;
     const _cal = _src && !_src.timeStart && !_src.timeEnd ? tsuMeetCalendarTimes(dataRef.current.appData, float.patientId, _src.date || '') : null;
-    const _toDraft = (x) => ({ date: x.date||'', timeStart: x.timeStart || (_cal ? _cal.timeStart : ''), timeEnd: x.timeEnd || (_cal ? _cal.timeEnd : ''), locationType: x.locationType || '事業所', locationOther: x.locationOther || '', attendees: x.attendees||'', reason: x.reason||'', content: x.content||'', contentMore: Array.isArray(x.contentMore) ? x.contentMore : [], ...tsuMeetReasonParse(x) });
+    const _toDraft = (x) => ({ date: x.date||'', timeStart: x.timeStart || (_cal ? _cal.timeStart : ''), timeEnd: x.timeEnd || (_cal ? _cal.timeEnd : ''), locationType: x.locationType || '事業所', locationOther: x.locationOther || '', attendees: x.attendees||'', reason: x.reason||'', content: x.content||'', contentMore: Array.isArray(x.contentMore) ? x.contentMore : [], ...tsuMeetReasonParse(x), ...(x.eventId ? { eventId: String(x.eventId), eventDate: x.eventDate || '' } : {}) }); // ★ trial702: 予定との結び付き
     // ★ 2026-11-05: 入力画面の「小窓」から来たときは、その入力(まだ保存していない)をそのまま引き継ぐ
     if (float.init) { const d0 = _toDraft(float.init); setDraft(d0); setDirty(!!float.dirty || !!_cal); if (float.dirty) tsuMeetDraftSave(float.patientId, float.meetingId, d0); return; }
     const base = m ? _toDraft(m) : null;
@@ -67138,7 +67281,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   const attachRef = React.useRef(null);
   React.useEffect(() => { if (attachFocus) { const t = setTimeout(()=>{ try { attachRef.current?.scrollIntoView({ behavior:'smooth', block:'start' }); } catch {} }, 250); return ()=>clearTimeout(t); } }, [attachFocus]);
   // ★ 開いている間はクラウドポーリングを止める(再描画で入力欄のフォーカスが外れる/添付が中断するのを防ぐ)
-  React.useEffect(() => { officeEditingActive.current = true; return () => { officeEditingActive.current = false; }; }, []);
+  React.useEffect(() => { officeEditingActive.holds++; officeEditingActive.current = true; return () => { officeEditingActive.holds = Math.max(0, officeEditingActive.holds - 1); officeEditingActive.current = officeEditingActive.holds > 0; }; }, []); // ★ trial702: 開いているあいだはずっと止める(数えて、閉じたらほかの画面の分は残す)
   const staffList = tsuCoverStaffList(appData); // ★ trial604
   const [fs, setFs] = useState({
     // ① 受付・作成情報

@@ -2,6 +2,7 @@
 //   会議の控えの画面で撮った写真 = 会議の番号で暗号にして端末へ(enc)。ログインした状態で送れなかった写真 = そのまま端末へ(店舗のデータに base64 で入れない)
 //   電波が戻ってログインしたら置き場(pf/<利用者>/)へ送り、個人ファイルに足して、端末からは消す
 import { meetPackEncrypt, meetPackDecrypt } from './meetPack.js';
+import { tsuInsurancePatch } from './insPatch.js';
 
 export const PHOTO_Q_DB = 'tsumugiPhotoQ';
 export const PHOTO_Q_ENC_KEEP_MS = 7 * 86400000;   // 番号で暗号にした写真は 7 日で消す(送れないまま端末に残さない)
@@ -27,15 +28,35 @@ export async function photoQOpen(item, pin) {
 // 期限の過ぎたもの
 export function photoQExpired(item, now = Date.now()) { const age = now - (Number(item && item.at) || 0); return !item || age > (item.enc ? PHOTO_Q_ENC_KEEP_MS : PHOTO_Q_PLAIN_KEEP_MS); }
 // 送れた写真を個人ファイルに足す(同じ番号はもう入っていれば足さない)。利用者がいない分は missing
-export function photoQApply(appData, sent) {
+// ★ trial702: rec.slot('docInsurance' | 'docBurden' | 'medicationImages' | 'docOther')のときは、基本情報の「介護保険証」などの欄へ。
+//   rec.ins = { careLevel, careLevelFrom, careLevelTo } / { costBurden, costBurdenFrom, costBurdenTo } があれば、個人ファイルの保存と同じ決まりで利用者へ入れる
+//   opt = { today, by, byName, now }。返り値 ins = 入れた内容の文(お知らせ用)
+export const PHOTO_Q_SLOTS = ['docInsurance', 'docBurden', 'medicationImages', 'docOther'];
+const _slotItem = (r, now) => { const d = new Date(now); return { id: r.id, name: r.name || 'photo.jpg', type: r.mimeType || (r.type === 'pdf' ? 'application/pdf' : 'image/jpeg'), uploadedAt: `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`, ...(r.storagePath ? { storagePath: r.storagePath } : {}), ...(r.title ? { title: r.title } : {}) }; };
+export function photoQApply(appData, sent, opt = {}) {
+  const now = opt.now || Date.now();
   const by = new Map(); (sent || []).forEach(x => { const k = String(x.pid); if (!by.has(k)) by.set(k, []); by.get(k).push(x.rec); });
-  let n = 0; const seen = new Set();
+  let n = 0; const seen = new Set(); const ins = [];
   const patients = (appData.patients || []).map(p => { const add = by.get(String(p.id)); if (!add) return p; seen.add(String(p.id));
     const pf = p.personalFile || { categories: [], files: [], meetings: [] }; const files = [...(pf.files || [])]; const ids = new Set(files.map(f => f && f.id));
-    add.forEach(r => { if (!ids.has(r.id)) { files.push(r); ids.add(r.id); n++; } });
-    return { ...p, personalFile: { ...pf, files } }; });
+    let np = { ...p };
+    add.forEach(r => {
+      const slot = PHOTO_Q_SLOTS.includes(r && r.slot) ? r.slot : '';
+      if (slot) {
+        const cur = Array.isArray(np[slot]) ? np[slot] : []; if (cur.some(f => f && String(f.id) === String(r.id))) return;
+        np = { ...np, [slot]: [...cur, _slotItem(r, now)] }; n++;
+        if (r.ins && typeof r.ins === 'object') {
+          const patch = {}; Object.keys(r.ins).forEach(k => { if (/^(careLevel|costBurden)(From|To)?$/.test(k) && r.ins[k] != null && r.ins[k] !== '') patch[k] = String(r.ins[k]); });
+          if (Object.keys(patch).length) { const o = tsuInsurancePatch(np, patch, { today: opt.today, by: opt.by }); np = { ...np, ...o.np };
+            if (o.cmItems.length) { const at = new Date(now).toISOString(); np.docUpdates = [...(Array.isArray(np.docUpdates) ? np.docUpdates : []), { id: `du_${at}_${Math.round(Math.random() * 1e6)}`, at, by: 'office', byName: opt.byName || '', items: [...new Set(o.cmItems)], readOffice: true, readCm: false }].slice(-50); ins.push(o.reservedMsg ? `${o.reservedMsg}（変更予定）` : o.cmItems.join('・')); } }
+        }
+        return;
+      }
+      if (!ids.has(r.id)) { files.push(r); ids.add(r.id); n++; }
+    });
+    return { ...np, personalFile: { ...pf, files } }; });
   const missing = (sent || []).filter(x => !seen.has(String(x.pid)));
-  return { data: { ...appData, patients }, n, missing };
+  return { data: { ...appData, patients }, n, missing, ins };
 }
 
 // ---- 端末の置き場所(IndexedDB) ----

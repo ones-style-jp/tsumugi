@@ -134,9 +134,12 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
       if (hm >= st - bm && hm < st) {
         const key = `${storeId}|b|${e.id}|${today}`; if (S[key]) return;
         const rem = st - hm;
+        // ★ 2026-12-07(本部「13:45 の 30分前の通知が来ず、14:15 に開始の通知と一緒に来た」): 電波の無い端末へは通知を配る側が預かり、つながったときに届けるため、
+        //   開始を過ぎてから「30分前」が届いた。預かってもらうのは開始の時刻まで(ttl 秒)にして、過ぎたら配らない
+        const ttl = Math.max(60, rem * 60);
         const hh = String(e.start).slice(0, 5);
-        if (isTask(e)) { out.push(withFull({ key, kind: 'beforeTask', title: `タスク${rem}分前`, body: `${hh} タスク`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: `タスク${rem}分前`, body: `${hh} ${tx(e)}` }, [e])); return; }
-        out.push(withFull({ key, kind: 'before', title: `予定${rem}分前`, body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: `予定${rem}分前`, body: `${hh} ${tx(e)}` }, [e]));
+        if (isTask(e)) { out.push(withFull({ key, ttl, kind: 'beforeTask', title: `タスク${rem}分前`, body: `${hh} タスク`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: `タスク${rem}分前`, body: `${hh} ${tx(e)}` }, [e])); return; }
+        out.push(withFull({ key, ttl, kind: 'before', title: `予定${rem}分前`, body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: `予定${rem}分前`, body: `${hh} ${tx(e)}` }, [e]));
       }
     });
   }
@@ -147,8 +150,8 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
       if (hm >= st && hm < st + 10) {
         const key = `${storeId}|s|${e.id}|${today}`; if (S[key]) return;
         const hh = String(e.start).slice(0, 5);
-        if (isTask(e)) { out.push(withFull({ key, kind: 'startTask', title: 'タスクの時刻', body: `${hh} タスク`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: 'タスクの時刻', body: `${hh} ${tx(e)}` }, [e])); return; }
-        out.push(withFull({ key, kind: 'start', title: '予定の時刻', body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: '予定の時刻', body: `${hh} ${tx(e)}` }, [e]));
+        if (isTask(e)) { out.push(withFull({ key, ttl: 900, kind: 'startTask', title: 'タスクの時刻', body: `${hh} タスク`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: 'タスクの時刻', body: `${hh} ${tx(e)}` }, [e])); return; }
+        out.push(withFull({ key, ttl: 900, kind: 'start', title: '予定の時刻', body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: '予定の時刻', body: `${hh} ${tx(e)}` }, [e]));
       }
     });
   }
