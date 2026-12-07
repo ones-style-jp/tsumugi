@@ -65459,7 +65459,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                               //   墓石が無いとクラウドに残った同 id が必ず復活する(削除が戻る不具合の原因)。
                               const _del = { ...(patient._delDocs||{}), [String(img.id)]: Date.now() };
                               onSave({ ...appData, patients: (appData.patients||[]).map(p => p.id===patient.id ? { ...p, [key]: next, _delDocs: _del, personalFile: { ...personalFile, trash: newTrash } } : p) }, { manual: true, message: '✓ ゴミ箱に移動しました' });
-                            }} style={{position:'absolute',top:-4,right:-4,background:'#ef4444',color:'white',border:'none',borderRadius:'50%',width:18,height:18,fontSize:10,fontWeight:'bold',cursor:'pointer'}}>✕</button>
+                            }} data-testid={`pf-doc-del-${key}-${img.id}`} style={{position:'absolute',top:-4,right:-4,background:'#ef4444',color:'white',border:'none',borderRadius:'50%',width:18,height:18,fontSize:10,fontWeight:'bold',cursor:'pointer'}}>✕</button>
                             <div className="text-[9px] text-slate-400 text-center mt-1 truncate">{img.uploadedAt}</div>
                           </div>
                         ))}
