@@ -19,7 +19,8 @@ r.notBefore17 = !planStore(base, J(2026, 10, 27, 16, 55), {}).some(x => x.kind =
 r.dayBeforeOnce = !planStore(base, J(2026, 10, 27, 17, 7), { 's1|d|2026-10-28': 1 }).some(x => x.kind === 'dayBefore');
 // ② 30分前
 it = planStore(base, J(2026, 10, 28, 9, 32), {}); const b = it.find(x => x.kind === 'before');
-r.before30 = !!b && b.key === 's1|b|e1|2026-10-28' && /あと28分/.test(b.title) && b.body === '10:00 担当者会議';
+r.before30 = !!b && b.key === 's1|b|e1|2026-10-28' && /予定28分前|あと28分/.test(b.title) && b.body === '10:00 担当者会議'; // 題名は trial645 で「予定N分前」に
+r.before30_ttl = !!b && b.ttl === 28 * 60; // ★ 2026-12-07: 預かってもらうのは開始の時刻まで
 r.notTooEarly = !planStore(base, J(2026, 10, 28, 9, 25), {}).some(x => x.key === 's1|b|e1|2026-10-28');
 r.repeatWeekly = occursOn(ev[2], '2026-10-28') && planStore(base, J(2026, 10, 28, 9, 5), {}).some(x => x.key === 's1|b|e3|2026-10-28');
 // ③ 夜は送らない・止めた店舗・外したラベル

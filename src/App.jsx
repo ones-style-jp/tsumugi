@@ -18208,7 +18208,9 @@ function FamilyView() {
                     sessionStorage.setItem('familyAuthPid', String(invite.patientId));
                     sessionStorage.setItem('familyAuthAccId', String(newAccId));
                     // ★ 登録時に同意済みの版を端末にも記録 → 登録直後に再同意ゲートを出さない
-                    try { const _m = JSON.parse(localStorage.getItem('tsumugiFamilyConsent')||'{}'); _m[String(newAccId)] = getEffectivePolicy('family', data.systemSettings).version; localStorage.setItem('tsumugiFamilyConsent', JSON.stringify(_m)); } catch {}
+                    // ★ 2026-12-07 1207b(本部「登録で同意したのに、ログインしてから別の URL を開くとまた同意の画面が出た」): 登録の控えは端末の仮の番号(fam_…)だけで、
+                    //   ログイン後はクラウドの番号で照らすため合わず、もう一度聞いていた → クラウドの番号と「この端末で同意した版」にも控える
+                    try { const _v = getEffectivePolicy('family', data.systemSettings).version; const _m = JSON.parse(localStorage.getItem('tsumugiFamilyConsent')||'{}'); _m[String(newAccId)] = _v; const _cid = (String(sessionStorage.getItem('familyAuthCloudAccId') || '').split('|')[1]) || ''; if (_cid) _m[_cid] = _v; localStorage.setItem('tsumugiFamilyConsent', JSON.stringify(_m)); localStorage.setItem('tsumugiFamilyConsentV', String(_v)); } catch {}
                     // ★ 店舗 ID を確実に保存 (招待 → 無ければ Supabase 返却値)。
                     //   これが入っていれば「全店舗走査フォールバック」を回避でき、別店舗の同番号利用者に化けない。
                     const _autoStoreId = invite.storeId || invite.store_id || _sbStoreId || null;
@@ -18244,7 +18246,7 @@ function FamilyView() {
                   </div>
                   <div style={{marginBottom:12}}>
                     <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>ログインID</label>
-                    <ImeSafeInput value={signupForm.username} onChange={e=>setSignupForm(f=>({...f,username:toHalfWidth(e.target.value),error:'',unameStatus:''}))}
+                    <ImeSafeInput name="username" autoComplete="username" value={signupForm.username} onChange={e=>setSignupForm(f=>({...f,username:toHalfWidth(e.target.value),error:'',unameStatus:''}))}
                       onBlur={async (e)=>{
                         const u = (e.target.value||'').trim();
                         if (u.length < 4 || !/^[a-zA-Z0-9_\-]+$/.test(u)) { setSignupForm(f=>({...f, unameStatus:''})); return; }
@@ -18269,13 +18271,13 @@ function FamilyView() {
                         {signupForm.showPw ? '隠す' : '表示'}
                       </button>
                     </label>
-                    <ImeSafeInput type={signupForm.showPw?'text':'password'} value={signupForm.password} onChange={e=>setSignupForm(f=>({...f,password:toHalfWidth(e.target.value),error:''}))}
+                    <ImeSafeInput type={signupForm.showPw?'text':'password'} name="new-password" autoComplete="new-password" value={signupForm.password} onChange={e=>setSignupForm(f=>({...f,password:toHalfWidth(e.target.value),error:''}))}
                       placeholder="8文字以上、英字+数字" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                       style={{width:'100%',padding:'12px 14px',border:'1px solid #e2e8f0',borderRadius:12,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
                   </div>
                   <div style={{marginBottom:12}}>
                     <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>パスワード（確認）</label>
-                    <ImeSafeInput type={signupForm.showPw?'text':'password'} value={signupForm.password2} onChange={e=>setSignupForm(f=>({...f,password2:toHalfWidth(e.target.value),error:''}))}
+                    <ImeSafeInput type={signupForm.showPw?'text':'password'} name="confirm-password" autoComplete="new-password" value={signupForm.password2} onChange={e=>setSignupForm(f=>({...f,password2:toHalfWidth(e.target.value),error:''}))}
                       placeholder="もう一度入力" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                       style={{width:'100%',padding:'12px 14px',border:'1px solid #e2e8f0',borderRadius:12,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
                   </div>
@@ -24112,6 +24114,12 @@ export default function App() {
               return; // クラウドに変化なし → 何もしない(フル取得もsetAppDataもしない)
             }
           } catch { /* メタ取得失敗時は従来どおりフル取得へ */ }
+        }
+        // ★ 2026-12-07 1207b: 個人ファイル・フェイスシートなどを開いて取り込みを止めているあいだは、店舗データ全体(約 2.5 MB)を受け取らない。
+        //   これまでは受け取ってから「止めている」と気づいて捨てており、開いているあいだ 20 秒ごと・ほかの端末が保存するたびに受け取り直していた(重さの一因)
+        if (officeEditingActive.current && pendingPullForStoreRef.current !== newStoreId && dataLoadedForStoreRef.current === newStoreId) {
+          try { const _n = Date.now(); if (!_tsuPullSkipLogAt || _n - _tsuPullSkipLogAt > 60000) { _tsuPullSkipLogAt = _n; syncLog('pull-hold', { why: 'editing' }); } } catch {}
+          return;
         }
         const _tPull0 = Date.now(); // ★ trial656: 取り込み(店舗データ全体の受信)にかかった時間
         const row = await supabaseLoadStateForStore(newStoreId);
@@ -40671,11 +40679,14 @@ const tsuInstallIosFocusZoomGuard = () => {
   const isField = (t) => { const el = t && t.nodeType === 1 ? t : (t && t.parentElement); return !!(el && el.closest && el.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="range"]):not([type="file"]),textarea,select,[contenteditable="true"]')); };
   const zoomed = () => { const vv = window.visualViewport; return !!(vv && vv.scale > 1.01); };
   const unlockLater = (ms) => { if (tm) clearTimeout(tm); tm = setTimeout(() => { tm = null; if (isField(document.activeElement)) { unlockLater(800); return; } set(false); }, ms); };
+  // ★ 2026-12-07 1207b(本部「ご家族の登録で ID の欄を押したら、画面が上下に激しく動いて驚かれた」): 文字が 16px 以上の欄は iPhone が拡大しないので、
+  //   上限を書き換えない(キーボードが出てくる途中に画面の倍率の決まりを変えると、iOS が画面を測り直して上下に揺れることがある)
+  const small = (t) => { try { const el = t && t.nodeType === 1 ? t : (t && t.parentElement); const f = el && el.closest && el.closest('input,textarea,select,[contenteditable="true"]'); return !f || (parseFloat(getComputedStyle(f).fontSize) || 16) < 15.5; } catch { return true; } };
   document.addEventListener('touchstart', (e) => {
     if (e.touches && e.touches.length > 1) { if (tm) { clearTimeout(tm); tm = null; } if (locked) set(false); return; }
-    if (!zoomed() && isField(e.target)) { set(true); unlockLater(1500); }
+    if (!zoomed() && isField(e.target) && small(e.target)) { set(true); unlockLater(1500); }
   }, { passive: true, capture: true });
-  document.addEventListener('focusin', (e) => { if (!zoomed() && isField(e.target)) { set(true); unlockLater(1500); } }, true);
+  document.addEventListener('focusin', (e) => { if (!zoomed() && isField(e.target) && small(e.target)) { set(true); unlockLater(1500); } }, true);
   document.addEventListener('focusout', () => { if (locked) unlockLater(400); }, true);
 };
 if (typeof window !== 'undefined') tsuInstallIosFocusZoomGuard();
@@ -40746,7 +40757,7 @@ const tsuInstallKbClose = () => {
     return el.getAttribute('contenteditable') === 'true';
   };
   const hide = () => { cur = null; if (btn) btn.style.display = 'none'; };
-  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = window.visualViewport; const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; btn.style.top = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; };
+  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = window.visualViewport; const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; const nt = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; if (btn.style.top !== nt) btn.style.top = nt; }; // ★ 1207b: 同じ位置なら書き換えない
   const ensure = () => {
     if (btn) return btn;
     btn = document.createElement('button'); btn.type = 'button'; btn.setAttribute('data-testid', 'tsu-kb-close'); btn.setAttribute('data-tsu-nolock', '1'); btn.setAttribute('aria-label', 'キーボードを閉じる'); btn.textContent = 'キーボードを閉じる';

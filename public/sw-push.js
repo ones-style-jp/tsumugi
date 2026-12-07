@@ -8,6 +8,8 @@ self.addEventListener('push', (e) => {
   const title = d.title || 'つむぎ';
   e.waitUntil((async () => {
     let shown = true, err = '';
+    // ★ 2026-12-07: 開始の時刻の通知が届いたら、同じ予定の「◯分前」の通知は片付ける(遅れて 2 つ並ばないように)
+    try { const m = /^tsumugi-s-(.+)$/.exec(String(d.tag || '')); if (m) { const olds = await self.registration.getNotifications({ tag: `tsumugi-b-${m[1]}` }); olds.forEach(n => { try { n.close(); } catch {} }); } } catch {}
     try {
       await self.registration.showNotification(title, {
         body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag,

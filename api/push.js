@@ -74,9 +74,11 @@ async function delSub(id) { try { await sb(`app_secrets?key=eq.${encodeURICompon
 async function migrateLegacy(subs) { const L = Object.entries(subs).filter(([, v]) => v._legacy); if (!L.length) return; for (const [id, v] of L) { try { await saveSub(id, v); } catch {} delete v._legacy; } await kvSave('push_subs', {}); }
 const PROD = 'https://tsumugi.ones-style.co.jp';
 const okOrigin = (o) => { const s = String(o || ''); return s === PROD || /^https:\/\/tsumugi[a-z0-9-]*\.vercel\.app$/.test(s) || /^http:\/\/localhost(:\d+)?$/.test(s); };
-async function sendTo(sub, payload, v) {
+async function sendTo(sub, payload, v, ttl) {
   webpush.setVapidDetails(PROD, v.publicKey, v.privateKey);
-  try { await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, JSON.stringify(payload), { TTL: 3600, urgency: 'high' }); return { ok: true }; }
+  // ★ 2026-12-07: 預かってもらう時間は通知ごと(30分前の通知は開始の時刻まで・開始の通知は 15 分。ほかは 1 時間)
+  const T = Math.max(60, Math.min(3600, Number(ttl) || 3600));
+  try { await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, JSON.stringify(payload), { TTL: T, urgency: 'high' }); return { ok: true }; }
   catch (e) { const st = e && e.statusCode; return { ok: false, status: st || 0, gone: st === 404 || st === 410 }; }
 }
 async function storeData(storeId) {
@@ -119,7 +121,7 @@ async function runCron(nowMs, dryStore) {
   for (const [storeId, it] of todo) {
     for (const [id, s] of (byStore[storeId] || [])) {
       const pl = payloadFor(it, s, nowMs); // ★ trial645: 中身つきか伏せた文かは端末ごと
-      const r = await sendTo(s, { title: pl.title, body: pl.body, tag: it.tag, url: (okOrigin(s.origin) ? s.origin : PROD) + it.path }, v);
+      const r = await sendTo(s, { title: pl.title, body: pl.body, tag: it.tag, url: (okOrigin(s.origin) ? s.origin : PROD) + it.path }, v, it.ttl);
       if (r.ok) n++; else if (r.gone) gone.add(id);
     }
   }
