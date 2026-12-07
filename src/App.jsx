@@ -25003,7 +25003,7 @@ export default function App() {
     if (isSupabaseEnabled && sid && a && (a._bootCache || a._sbStoreId !== sid || dataLoadedForStoreRef.current !== sid)) {
       try {
         const items = tsuMeetDiffItems(a, nd);
-        if (items.length) { tsuMeetQAdd(sid, items); syncLog('meet-offline-keep', { n: items.length }); handleSaveToCloud(nd, opts); return { tsuOfflineKept: true }; }
+        if (items.length) { tsuMeetQAdd(sid, items).then(() => { try { window.dispatchEvent(new CustomEvent('tsumugi-meetq-changed')); } catch {} }); syncLog('meet-offline-keep', { n: items.length }); handleSaveToCloud(nd, opts); return { tsuOfflineKept: true }; }
       } catch {}
     }
     return handleSaveToCloud(nd, opts);
@@ -25018,9 +25018,8 @@ export default function App() {
     const runInner = async () => {
       const q = await tsuMeetQGet(sid); done = true; if (dead || !q.length) return;
       const cur = appDataRef.current; if (!cur || cur._bootCache || cur._sbStoreId !== sid) { done = false; return; }
-      const today = tsuTodayIso(); let n = 0; const left = [];
+      const today = tsuTodayIso(); let n = 0;
       const has = new Set((cur.patients || []).map(p => String(p.id)));
-      q.forEach(x => { if (!has.has(String(x.pid))) left.push(x); });
       const pts = (cur.patients || []).map(p => { const mine = q.filter(x => String(x.pid) === String(p.id)); if (!mine.length) return p;
         const pf = p.personalFile || {}; const list = [...(pf.meetings || [])]; let np = p;
         mine.forEach(x => { const i = list.findIndex(m => m && String(m.id) === String(x.m.id)); const exT = i < 0 ? -1 : Number(list[i]._savedAt) || 0; const inT = Number(x.m._savedAt) || Number(x.at) || 0;
@@ -25028,10 +25027,18 @@ export default function App() {
           [['kiou', '既往歴'], ['ryui', '留意点']].forEach(([k, label]) => { if (x[k] == null) return; const ov = String(np[k] || ''); if (ov === x[k]) return; np = { ...np, [k]: x[k], changeLog: [...(np.changeLog || []), { date: today, field: k, label, oldValue: ov || '未設定', newValue: x[k] || '（空）', note: '担当者会議の記録から（電波が無いときに入力）' }] }; }); });
         return { ...np, personalFile: { ...pf, meetings: list } }; });
       if (n) { handleSaveToCloud({ ...cur, patients: pts }, { silent: true }); try { tsuPopNotice(`電波が無いときに書いた担当者会議記録を ${n} 件、記録に入れて送りました`, 3200); } catch {} }
-      await tsuMeetQSet(sid, left); syncLog('meet-offline-flush', { n, q: q.length, left: left.length });
+      // 入れ終えた分だけ外す(そのあいだに増えた控えは残す)
+      const _qk = (x) => `${x.pid}::${x.m && x.m.id}::${x.at}`; const gone = new Set(q.filter(x => has.has(String(x.pid))).map(_qk));
+      const nowQ = await tsuMeetQGet(sid); const rest = nowQ.filter(x => !gone.has(_qk(x)));
+      await tsuMeetQSet(sid, rest); syncLog('meet-offline-flush', { n, q: q.length, left: rest.length });
     };
-    run(); const t1 = setTimeout(run, 3000), t2 = setTimeout(run, 12000); // 読み終えた印が付くのを待つ
-    return () => { dead = true; clearTimeout(t1); clearTimeout(t2); };
+    // ★ trial700: 0・3・12 秒の 3 回だけだと、店舗のデータを読み終えるのが遅い iPad では入らないまま終わっていた(開き直すと入った)
+    //   → 読み終えるまで 3 秒ごとに試す。電波が戻ったとき・画面に戻ったとき・控えが増えたときも試し直す
+    const kick = () => { done = false; run(); };
+    const onVis = () => { if (document.visibilityState === 'visible') kick(); };
+    run(); const iv = setInterval(() => { if (!done) run(); }, 3000);
+    window.addEventListener('online', kick); document.addEventListener('visibilitychange', onVis); window.addEventListener('tsumugi-meetq-changed', kick);
+    return () => { dead = true; clearInterval(iv); window.removeEventListener('online', kick); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('tsumugi-meetq-changed', kick); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appData._sbStoreId, appData._bootCache, staffSession?.storeId]);
   // ★ 2026-10-17: 再読み込み(更新ボタン・ブラウザの再読み込みとも)の前に開いていた小窓を開き直す(12時間以内)。データが読み込まれてから
@@ -66483,7 +66490,7 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
   const lastExp = packs.reduce((m, x) => Math.max(m, Number(x && x.expiresAt) || 0), 0);
   return (
     <div data-testid="meet-prep-modal" onClick={() => { if (!busy) onClose(); }} style={{position:'fixed',inset:0,zIndex:10100,background:'rgba(15,23,42,0.5)',display:'flex',alignItems:'flex-start',justifyContent:'center',padding:16,paddingTop:'max(16px, 6vh)'}}>
-      <div onClick={e => e.stopPropagation()} role="dialog" aria-label="会議の準備" className="tsu-cap-dvh-top" style={{background:'white',borderRadius:16,width:460,maxWidth:'100%',maxHeight:'88vh',overflow:'auto',overscrollBehavior:'contain',padding:'16px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+      <div onClick={e => e.stopPropagation()} role="dialog" aria-label="会議の準備" className="tsu-cap-dvh-top" style={{background:'white',borderRadius:16,width:460,maxWidth:'100%',maxHeight:'88vh',overflowY:'auto',overflowX:'hidden',overscrollBehavior:'contain',padding:'16px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
         <div style={{display:'flex',alignItems:'center',gap:6}}>
           <div style={{fontSize:17,fontWeight:'bold',color:'#1e293b'}}>会議の準備（電波が無い所で使う）</div>
           <TsuHint>利用者のお宅など電波が無い所で担当者会議をするとき、この方の分析（個人）・提供記録・体力測定・モニタリング・計画書・会議記録を、前もってこの端末に入れておきます。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から、ここで決めた番号で開きます。担当者会議記録も書けます（電波が戻ってログインすると記録に入ります）。控えは会議の日の翌日の終わりに自動で消えます。</TsuHint>
@@ -66491,7 +66498,7 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
         </div>
         <div style={{fontSize:15,fontWeight:'bold',color:'#065f46',margin:'6px 0 12px'}}>{pt ? pt.name : '（利用者が見つかりません）'}</div>
         <label style={{display:'block',fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の日</label>
-        <input type="date" data-testid="meet-prep-day" value={day} onChange={e => setDay(e.target.value)} style={{...inp, letterSpacing:0, marginBottom:12}}/>
+        <input type="date" data-testid="meet-prep-day" value={day} onChange={e => setDay(e.target.value)} style={{...inp, letterSpacing:0, marginBottom:12, display:'block', width:200, maxWidth:'100%', minWidth:0, minHeight:44, WebkitAppearance:'none', appearance:'none', background:'white', textAlign:'left'}}/>{/* ★ trial700: iPad の日付欄は決まった形のままだと枠より広がって横に動いた → 決まった形を外して狭く */}
         <label style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の番号（{MEET_PACK_MIN_PIN} けた以上の数字）<TsuHint>控えを開くときに入れる番号です。この番号が無いと中身は読めません（端末をなくしても見られないように）。ほかの方に分からない番号にして、会議に行く職員だけで覚えておいてください。10 回まちがえると控えは消えます。</TsuHint></label>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-prep-pin" value={pin} maxLength={12} onChange={e => setPin(e.target.value.trim())} placeholder="番号" style={{...inp, marginBottom:8}}/>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-prep-pin2" value={pin2} maxLength={12} onChange={e => setPin2(e.target.value.trim())} placeholder="もう一度" style={{...inp, marginBottom:12}}/>

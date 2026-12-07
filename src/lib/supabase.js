@@ -62,7 +62,7 @@ export function getSyncLog() { try { return JSON.parse(localStorage.getItem(_SYN
 // ★ 2026-12-04(扇橋店 12/3 午前の iPad の調べ): ふつうの記録は末尾 20 件しか送らず、失敗の記録が「alive」などで数分で流れて、
 //   あとから原因が分からなかった。失敗・容量・止まりの記録だけを日付つきで別に 40 件残し、診断(diag)に imp として載せる(名前や中身は入らない)
 const _SYNCIMP_KEY = 'tsumugiSyncImp_v1';
-const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale/;
+const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale|meet-offline/; // ★ trial700: 会議の控えの出し入れも残す
 let _impMem = null;
 function _impNote(ev, detail) {
   try {
