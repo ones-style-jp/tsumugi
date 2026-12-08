@@ -410,6 +410,15 @@ export function portalMarkDocUpdatesRead(cloud, patientId, flag) {
 
 // ★ ポータルに渡す「その利用者の分だけ」の店舗データ。ご家族の端末に店舗全員のデータを届けない(データ保護 段階3.5)。
 //   pids: 見てよい利用者ID(文字列)の一覧。systemSettings は画面に必要な項目だけ(管理者パスワード等は渡さない)。
+// ★ 2026-12-08(本部「同意をどの端末・どのブラウザでも 1 回に」): 同意の控え(family_accounts.consents)に入れる形。版(文字)と同意した時刻だけ。ほかのものは落とす
+export function portalCleanConsents(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  const s = (v) => String(v == null ? '' : v).trim().slice(0, 40);
+  const v = s(c.version || c.termsVersion); if (!v) return null;
+  const at = s(c.acceptedAt);
+  // src: 'device' = 前にその端末で同意していた控えを、あとからサーバーへ送ったもの(acceptedAt は送った時刻)
+  return { version: v, termsVersion: s(c.termsVersion) || v, privacyVersion: s(c.privacyVersion) || v, acceptedAt: /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? at : new Date().toISOString(), ...(c.src === 'device' ? { src: 'device' } : {}) };
+}
 export const PORTAL_SETTINGS_KEYS = ['facilityInfo', 'cmOffices', 'careManagers', 'policies']; // ポータル画面が参照する項目(2026-10-18 調査: facilityInfo/cmOffices/careManagers/policies)
 export function portalSliceState(cloud, pids) {
   if (!cloud || typeof cloud !== 'object') return null;

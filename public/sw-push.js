@@ -44,23 +44,49 @@ self.addEventListener('fetch', (e) => {
     }
   })());
 });
+// ★ 2026-12-08: 届いた時刻(now)で見出しと印を決める。lag = 送る側が決めてから届くまでの秒(ts が無い通知は null)
+//   90 秒より遅れた「◯分前」だけ数え直す(ふだんは送る側の数字のまま)。開始を過ぎていたら「予定の時刻」「タスクの時刻」+ 開始の通知と同じ印
+function tsuPushFit(d, now) {
+  const tag = String((d && d.tag) || ''); let title = String((d && d.title) || 'つむぎ'); let outTag = tag; let late = false;
+  const ts = Number(d && d.ts) || 0, at = Number(d && d.at) || 0;
+  const lag = ts ? Math.max(0, Math.round((now - ts) / 1000)) : null;
+  if (at && lag != null && lag > 90 && /^tsumugi-b-/.test(tag) && /\d+分前/.test(title)) {
+    const rem = Math.ceil((at - now) / 60000);
+    if (rem >= 1) title = title.replace(/\d+分前/, `${rem}分前`);
+    else { title = title.replace(/\d+分前/, 'の時刻'); outTag = tag.replace(/^tsumugi-b-/, 'tsumugi-s-'); late = true; }
+  }
+  return { title, tag: outTag, lag, late };
+}
+// 届いた通知の遅れの控え(新しい 40 件・Cache に JSON 1 つ)。画面(App.jsx tsuPushLagFlush)が読んで診断の記録へ送り、空にする
+const TSU_PUSH_LOG = 'tsu-push-log';
+async function tsuPushLogAdd(x) {
+  try { const c = await caches.open(TSU_PUSH_LOG); const hit = await c.match('/__tsu_push_log'); let list = []; try { list = hit ? await hit.json() : []; } catch { list = []; }
+    if (!Array.isArray(list)) list = []; list.push(x); await c.put('/__tsu_push_log', new Response(JSON.stringify(list.slice(-40)), { headers: { 'Content-Type': 'application/json' } })); } catch {}
+}
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'つむぎ', body: e.data ? e.data.text() : '' }; }
-  const title = d.title || 'つむぎ';
+  // ★ 2026-12-08(本部「電波のある iPhone・Apple Watch でも、30分前の通知が開始の時刻に一緒に来た」):
+  //   通知は、送る側が決めた時刻(ts)から遅れて届くことがある(配る側・端末の省電力や集中モードなど)。見出しの「◯分前」は届いた時刻で数え直す。
+  //   開始を過ぎて届いた「◯分前」は「予定の時刻」として出し、開始の通知と同じ印(tag)にする(2 つ並ばない)。
+  //   どれだけ遅れたかは端末に控え(tsu-push-log)、画面を開いたときに診断の記録へ送る(次に起きたとき、送る側か届ける側かを見分ける)
+  const fit = tsuPushFit(d, Date.now());
+  const title = fit.title; const tag = fit.tag;
   e.waitUntil((async () => {
-    let shown = true, err = '';
+    let shown = true, err = '', again = !!tag;
     // ★ 2026-12-07: 開始の時刻の通知が届いたら、同じ予定の「◯分前」の通知は片付ける(遅れて 2 つ並ばないように)
-    try { const m = /^tsumugi-s-(.+)$/.exec(String(d.tag || '')); if (m) { const olds = await self.registration.getNotifications({ tag: `tsumugi-b-${m[1]}` }); olds.forEach(n => { try { n.close(); } catch {} }); } } catch {}
+    try { const m = /^tsumugi-s-(.+)$/.exec(String(tag || '')); if (m) { const olds = await self.registration.getNotifications({ tag: `tsumugi-b-${m[1]}` }); olds.forEach(n => { try { n.close(); } catch {} });
+      if (!fit.late) { const same = await self.registration.getNotifications({ tag }); if (same.length) again = false; } } } catch {} // 遅れた「◯分前」を「予定の時刻」として出したあとの本物は、鳴らし直さない
     try {
       await self.registration.showNotification(title, {
-        body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag,
+        body: d.body || '', tag: tag || undefined, renotify: again,
         icon: '/preview/tsumugi-favicon-chip-512.png', badge: '/preview/tsumugi-favicon-chip-512.png',
         data: { url: d.url || '/' },
       });
     } catch (x) { shown = false; err = String((x && x.message) || x).slice(0, 120); }
+    if (fit.lag != null) await tsuPushLogAdd({ tag: String(d.tag || '').slice(0, 80), ts: Number(d.ts) || 0, got: Date.now(), lag: fit.lag, late: fit.late ? 1 : 0 });
     // 2026-10-27: 開いている画面へ「この端末に届いた」と知らせる(テスト通知で、届いたのに表示されない=端末の通知の設定、と見分けるため)
-    try { const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }); for (const c of list) c.postMessage({ type: 'tsu-push', tag: d.tag || '', shown, err }); } catch {}
+    try { const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }); for (const c of list) c.postMessage({ type: 'tsu-push', tag: d.tag || '', shown, err, lag: fit.lag }); } catch {}
   })());
 });
 self.addEventListener('notificationclick', (e) => {

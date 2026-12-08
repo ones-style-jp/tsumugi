@@ -29,7 +29,7 @@
 // ポータルの証: payload(base64url JSON) + '.' + HMAC-SHA256(SERVICE_KEY 由来の鍵)。中身 { acc, k(kind), links:[{s,p,a}], exp }
 //   links = 本人が見てよい (店舗ID s, 利用者ID p, アカウントID a) の組。別の店舗・利用者は読めない/書けない。
 import crypto from 'crypto';
-import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, portalSliceState } from '../src/lib/portalLogic.js';
+import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, portalSliceState, portalCleanConsents } from '../src/lib/portalLogic.js';
 
 const SUPA_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -242,10 +242,17 @@ export default async function handler(req, res) {
       return t.links.some(l => String(l.p) === String(a.patient_id) && (!a.store_id || !l.s || String(l.s) === String(a.store_id))) ? a : null;
     };
     if (action === 'update_account') {
-      // 変えてよい列だけ(列に無いもの=consents 等は黙って落とす。古い DB でもエラーにしない)
+      // ★ 2026-12-08(本部「同意をどの端末・どのブラウザでも 1 回に」): 同意の控え(consents)は、ログインした本人のアカウント全部(証の links = 同じメール・同じパスワードの組)に書く。
+      //   端末の仮の番号(fam_…)で呼ばれても書けるように account_id は見ない。列がまだ無い DB(本部が SQL を流す前)では書けないだけで、エラーにしない
+      const cons = portalCleanConsents(body.patch && body.patch.consents); let consentSaved = null;
+      if (cons) {
+        const ids = [...new Set((t.links || []).map(l => String((l && l.a) || '')).filter(x => /^[0-9a-fA-F-]{36}$/.test(x)))];
+        if (ids.length) { try { await sb(`family_accounts?id=in.(${ids.join(',')})`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ consents: cons }) }); consentSaved = true; } catch { consentSaved = false; } }
+      }
+      // 変えてよい列だけ(列に無いものは黙って落とす。古い DB でもエラーにしない)
       const ALLOW = ['username', 'password_hash', 'password', 'relation', 'display_name', 'email', 'facility_name', 'patient_name', 'role'];
       const fields = {}; Object.keys(body.patch || {}).forEach(k => { if (ALLOW.includes(k)) fields[k] = body.patch[k]; });
-      if (!Object.keys(fields).length) return res.status(200).json({ ok: true, skipped: true });
+      if (!Object.keys(fields).length) return res.status(200).json({ ok: true, skipped: consentSaved !== true, ...(cons ? { consentSaved } : {}) });
       let target = null;
       if (body.match_username) { const rows = await sb(`family_accounts?select=id,patient_id,store_id,username&username=eq.${enc(body.match_username)}&deleted_at=is.null&limit=1`); target = Array.isArray(rows) ? rows[0] : null; if (target) target = await accAllowed(target.id); }
       else target = await accAllowed(String(body.account_id || ''));
