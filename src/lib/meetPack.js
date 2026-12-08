@@ -19,7 +19,7 @@ export function meetPackExpiresAt(meetingIso, now = Date.now(), keepDays = 1) {
   return d.getTime();
 }
 // 設定から、端末に持ち出さない項目を外す(パスワードの控え・鍵・本部の設定など)
-const SS_DROP = ['adminAuth', 'adminDelegate', 'loginCredentials', 'apiKeys', 'externalServices', 'secrets', 'gmail', 'brevo', 'interfax', 'awsBackup', 'pushConfig'];
+const SS_DROP = ['adminAuth', 'adminDelegate', 'loginCredentials', 'apiKeys', 'externalServices', 'secrets', 'gmail', 'brevo', 'interfax', 'awsBackup', 'pushConfig', 'meetPackPin'];
 export function meetPackSettings(ss) {
   const out = { ...(ss || {}) };
   SS_DROP.forEach(k => { delete out[k]; });
@@ -67,6 +67,11 @@ async function _key(pin, salt, iter) {
   return c.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 export function meetPackPinOk(pin) { return /^\d+$/.test(String(pin || '')) && String(pin).length >= MEET_PACK_MIN_PIN && String(pin).length <= 12; }
+// ★ 2026-12-08 trial708(本部「毎回同じ番号を入れるなら、店舗で 1 つ決めておきたい」): 店舗で 1 つの会議用の番号(各種設定 → ログイン・管理者が決める)。
+//   決めてあれば、会議の準備のときは入れない(この番号で暗号にする)・開くときに 1 回だけ入れる。形が合わない値は「決めていない」として扱う。控えの中身には入れない(SS_DROP)
+export function meetPackStorePin(ss) { const v = (ss && typeof ss === 'object' && ss.meetPackPin != null) ? String(ss.meetPackPin).trim() : ''; return meetPackPinOk(v) ? v : ''; }
+// 入れた文字を番号の形に(全角の数字 → 半角・空白とハイフンを外す)
+export function meetPackPinClean(v) { return String(v == null ? '' : v).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[\s　\-ー－]/g, ''); }
 export async function meetPackEncrypt(obj, pin, iter = MEET_PACK_ITER) {
   if (!meetPackPinOk(pin)) throw new Error(`会議の番号は ${MEET_PACK_MIN_PIN} けた以上の数字にしてください`);
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(16)); const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { meetPackExpiresAt, meetPackSettings, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackFailState, meetPackFailNote } from './meetPack.js';
+import { meetPackExpiresAt, meetPackSettings, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './meetPack.js';
 
 // 見本(架空)
 const ad = () => ({
@@ -50,5 +50,25 @@ describe('会議の控え(trial699)', () => {
     for (let i = 0; i < 5; i++) meetPackFailNote(ls, false, NOW);
     expect(meetPackFailState(ls, NOW + 1000).locked).toBe(true); expect(meetPackFailState(ls, NOW + 6 * 60000).locked).toBe(false);
     meetPackFailNote(ls, true, NOW); expect(meetPackFailState(ls, NOW).n).toBe(0);
+  });
+});
+
+describe('店舗で 1 つの会議用の番号(trial708)', () => {
+  it('形が合う番号だけ返す', () => {
+    expect(meetPackStorePin({ meetPackPin: '135792' })).toBe('135792');
+    expect(meetPackStorePin({ meetPackPin: ' 135792 ' })).toBe('135792');
+    expect(meetPackStorePin({ meetPackPin: 135792 })).toBe('135792');
+    expect(meetPackStorePin({ meetPackPin: '12345' })).toBe('');   // 5 けた
+    expect(meetPackStorePin({ meetPackPin: '12a456' })).toBe('');
+    expect(meetPackStorePin({ meetPackPin: '' })).toBe('');
+    expect(meetPackStorePin({})).toBe(''); expect(meetPackStorePin(null)).toBe('');
+  });
+  it('全角の数字・空白・ハイフンを直す', () => { expect(meetPackPinClean('１３５ 7-92')).toBe('135792'); expect(meetPackPinClean(null)).toBe(''); });
+  it('控えの中身(設定)には番号を入れない', () => { const s = meetPackSettings({ meetPackPin: '135792', facilityInfo: { name: '見本の事業所' } }); expect(s.meetPackPin).toBeUndefined(); expect(s.facilityInfo.name).toBe('見本の事業所'); });
+  it('店舗の番号で作った控えは、その番号で開く', async () => {
+    const pin = meetPackStorePin({ meetPackPin: '246813' });
+    const blob = await meetPackEncrypt({ meta: { pid: 1 }, data: { patients: [] } }, pin, 1000);
+    expect((await meetPackDecrypt(blob, '246813')).meta.pid).toBe(1);
+    expect(await meetPackDecrypt(blob, '246814')).toBeNull();
   });
 });

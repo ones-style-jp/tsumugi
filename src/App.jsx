@@ -30,7 +30,7 @@ import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyS
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
-import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote } from './lib/meetPack.js'; // ★ trial699 会議の控え
+import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
@@ -25125,12 +25125,13 @@ export default function App() {
         const q = await photoQList(sid); if (!q.length) { setPhotoPin(null); return { needPin: 0 }; }
         const cur0 = appDataRef.current; const has = new Set(((cur0 && cur0.patients) || []).map(p => String(p.id)));
         const mem = (_tsuMeetPinMem && Date.now() - _tsuMeetPinMem.at < 3 * 3600000) ? _tsuMeetPinMem.pin : '';
+        const sp = meetPackStorePin(cur0 && cur0.systemSettings); // ★ trial708: 店舗で決めた会議用の番号でも開けてみる(合えば番号を聞かずに送れる)
         const sent = []; let needPin = 0, fail = 0, bad = false;
         for (const it of q) {
           if (dead) return null;
           if (!has.has(String(it.pid))) continue; // ほかの店舗・消えた利用者の分は送らない(残す)
           let o = null;
-          if (it.enc) { for (const pn of [pinIn, mem].filter(Boolean)) { o = await photoQOpen(it, pn); if (o) break; } if (!o) { needPin++; if (pinIn) bad = true; continue; } }
+          if (it.enc) { for (const pn of [pinIn, mem, sp].filter(Boolean)) { o = await photoQOpen(it, pn); if (o) break; } if (!o) { needPin++; if (pinIn) bad = true; continue; } }
           else { o = await photoQOpen(it); if (!o) { await photoQDel(it.id); continue; } }
           let st = null; try { st = await supabaseUploadFile(new Blob([o.bytes], { type: o.mime }), { name: o.rec.name || 'photo.jpg', contentType: o.mime, prefix: `pf/${it.pid}` }); } catch {}
           if (!st || !st.path) { fail++; continue; }
@@ -32507,6 +32508,13 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   });
   // 家族画面・事業所側ともデフォルト「1ヶ月」
   const [period, setPeriod] = useState(externalPeriod || '1');
+  // ★ 2026-12-08 trial708(本部「分析(個人)のモニタリングの表は、基本 閉じておいてほしい」): 表は押したときだけ開く(月ごと)。ケアマネの画面は今までどおり開いたまま(表を見に来る画面・見た印が付く)。ダウンロード(印刷)には今までどおり載せる
+  const [monOpen, setMonOpen] = useState({});
+  // ★ 2026-12-08 trial708(本部「詳細記録を横に動かしたとき、日付と状態は固定しておいてほしい」): 2 列めの左の位置 = 1 列めの幅(測って表に渡す)
+  const _detRo = useRef(null);
+  const detTblRef = React.useCallback((t) => { try { _detRo.current && _detRo.current.disconnect(); } catch {} _detRo.current = null; if (!t) return; const th = t.querySelector('thead th'); if (!th) return;
+    const upd = () => { try { t.style.setProperty('--det-c1', `${th.offsetWidth}px`); } catch {} }; upd();
+    try { const ro = new ResizeObserver(upd); ro.observe(th); _detRo.current = ro; } catch {} }, []);
   const [monPick, setMonPick] = useState('recent'); // ★ 2026-10-03: モニタリングは既定で「当月・前月」の2件、他の月は選択して1件表示(全部並べない)
   // ★ 親 (FamilyPatientView) から externalPeriod が来たら同期
   React.useEffect(() => {
@@ -35439,7 +35447,10 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                     </div>
                     {/* ★ 2026-09-30(試験版): ケアマネ・事業所はFAXと同じモニタリング表を表示(その他関係者は従来どおり要約のみ) */}
                     {r.sheet && (!cmViewerMode || cmSheetView)
-                      ? <MonSheetPreview patient={selectedPatient} rec={r} facility={tsumugiFacilityInfo(appData)} onViewed={onMonitoringViewed} />
+                      ? (() => { const _mo = cmViewerMode ? monOpen[r.id] !== false : !!monOpen[r.id]; return (<>
+                          {!anaNarrow && <button type="button" data-testid={`mon-sheet-toggle-${r.id}`} aria-expanded={_mo} onClick={() => setMonOpen(p => ({ ...p, [r.id]: !_mo }))} style={{display:'flex',alignItems:'center',justifyContent:'center',gap:6,width:'100%',minHeight:44,marginBottom:_mo ? 8 : 0,borderRadius:10,border:'1px solid #a7f3d0',background:_mo ? 'white' : '#ecfdf5',color:'#065f46',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{_mo ? 'モニタリング表を閉じる ▴' : 'モニタリング表を開く ▾'}</button>}
+                          {(_mo || anaNarrow) && <MonSheetPreview patient={selectedPatient} rec={r} facility={tsumugiFacilityInfo(appData)} onViewed={onMonitoringViewed} />}
+                        </>); })()
                       : <div style={{fontSize:14,color:'#475569',lineHeight:1.8,whiteSpace:'pre-wrap'}}>{r.summary}</div>}
                     {i === arr.length - 1 && arr._all.length > 2 && (
                       <div style={{display:'flex',justifyContent:'center',alignItems:'center',gap:8,marginTop:10}}>
@@ -35499,6 +35510,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
             let sm = bM3 - n + 1, sy = bY3; while (sm <= 0) { sm += 12; sy--; }
             return `${sy}年${sm}月 〜 ${bY3}年${bM3}月`;
           })();
+          // ★ 2026-12-08 trial708: 横に動かしても日付と状態は左に残す(ダウンロードの紙には付けない)
+          const _detStick = (n, bg, z) => anaNarrow ? null : ({ position:'sticky', left: n === 0 ? 0 : 'var(--det-c1, 96px)', zIndex: z, backgroundColor: bg, ...(n === 1 ? { boxShadow:'1px 0 0 #cbd5e1' } : null) });
           return (
         <div style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #94a3b8',overflow:'hidden'}}>
           {moodTip && <div style={{position:'fixed',left:moodTip.x,top:moodTip.y-10,transform:'translate(-50%,-100%)',background:'#1e293b',color:'#fff',padding:'6px 12px',borderRadius:8,fontSize:13,fontWeight:'bold',maxWidth:280,zIndex:999999,pointerEvents:'none',boxShadow:'0 6px 18px rgba(0,0,0,0.45)',whiteSpace:'normal',lineHeight:1.4,textAlign:'left'}}>{moodTip.text}</div>}
@@ -35510,12 +35523,12 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
             </div>
           </div>
           <div style={{overflowX:'auto'}}>
-            <table style={{minWidth:900,borderCollapse:'collapse',fontSize:13}}>
+            <table ref={detTblRef} data-testid="det-table" style={{minWidth:900,borderCollapse:'collapse',fontSize:13}}>
               <thead>
                 <tr style={{backgroundColor:'#f8fafc',borderBottom:'1px solid #94a3b8'}}>
                   {/* ★ 項目名を中央配置 (左寄せ → center) */}
-                  {['日付','状態',...(_kibunOn2 ? ['体調(通)','体調(帰)'] : []),'体温','開始 血圧/脈',...(_showEn2 ? [`${secondBpLabel(appData)} 血圧/脈`] : []),...(effExerciseItems(appData.systemSettings)).map(e=>e.name),'介護整体','特記'].map(h=>(
-                    <th key={h} style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',fontSize:14}}>{h}</th>
+                  {['日付','状態',...(_kibunOn2 ? ['体調(通)','体調(帰)'] : []),'体温','開始 血圧/脈',...(_showEn2 ? [`${secondBpLabel(appData)} 血圧/脈`] : []),...(effExerciseItems(appData.systemSettings)).map(e=>e.name),'介護整体','特記'].map((h,hi)=>(
+                    <th key={h} data-det-stick={hi < 2 ? hi : undefined} style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',fontSize:14,...(hi < 2 ? _detStick(hi, '#f8fafc', 3) : null)}}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -35529,8 +35542,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                   return (
                     <tr key={r.id} style={{borderBottom:'1px solid #eef2f6',backgroundColor:ri%2===0?'white':'#eef2f6'}}>
                       {/* ★ データセルも中央配置で項目名と揃える */}
-                      <td style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{r.date}</td>
-                      <td style={{padding:'8px 10px',textAlign:'center'}}>
+                      <td data-det-stick="0" style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#475569',whiteSpace:'nowrap',..._detStick(0, ri%2===0?'white':'#eef2f6', 2)}}>{r.date}</td>
+                      <td data-det-stick="1" style={{padding:'8px 10px',textAlign:'center',..._detStick(1, ri%2===0?'white':'#eef2f6', 2)}}>
                         <span style={{fontSize:14,fontWeight:'bold',padding:'2px 6px',borderRadius:5,whiteSpace:'nowrap',display:'inline-block',backgroundColor:r.status==='出席'?'#dbeafe':r.status==='欠席'?'#fee2e2':'#f1f5f9',color:r.status==='出席'?'#1d4ed8':r.status==='欠席'?'#dc2626':'#64748b'}}>{r.status}</span>
                       </td>
                       {_kibunOn2 && (
@@ -50636,6 +50649,7 @@ const TSU_SETTINGS_INDEX = [
   ['system','予定のお知らせ（店舗の設定）','通知 予定 前日 30分前 ラベル 担当者会議 契約 見学 夜'],
   ['login','ログイン情報','ログイン ID パスワード 変更 店舗 従業員 PIN 本人登録 招待'],
   ['login','管理者の設定','管理者 パスワード メール 譲渡 削除 個人ファイル 関所'],
+  ['login','会議用の番号（電波が無い所で使う控え）','会議 担当者会議 番号 暗証 控え 電波 オフライン 会議の準備'],
   ['data','データ管理','データ バックアップ 書き出し 取り込み CSV 削除 残骸 見本 復旧'],
   ['manual','操作マニュアル・ご利用ガイド','マニュアル ガイド 使い方 PDF ご家族 ケアマネ'],
 ];
@@ -50966,6 +50980,37 @@ function SectionCard({ title, children }) {
 
 // === SettingsViewngsView (各種設定) ===
 // 管理者の設定: パスワード変更・再設定用メール・一時譲渡・完全譲渡 (管理者認証済みの時のみ表示)
+// ★ 2026-12-08 trial708(本部「店舗で 1 つの会議用の番号を管理者が各種設定で決め、準備のときは入力なし、開くときに 1 回だけ入れる」):
+//   systemSettings.meetPackPin(数字 6〜12 けた)。ここで決める・変える・見る・やめる。その場で保存(項目の時刻は保存の差分で刻まれる)。
+//   ご家族・ケアマネの画面には渡らない(portalSliceState は決まった項目だけ)。会議の控えの中身にも入れない(meetPack.js SS_DROP)
+function TsuMeetPinCard({ appData, onSave }) {
+  const ss = appData.systemSettings || {}; const cur = meetPackStorePin(ss);
+  const [v, setV] = React.useState(''); const [show, setShow] = React.useState(false); const [msg, setMsg] = React.useState('');
+  const put = (val, m) => onSave({ ...appData, systemSettings: { ...ss, meetPackPin: val, _updatedAt: syncNow() } }, { manual: true, message: m });
+  const save = () => { const pn = meetPackPinClean(v); if (!meetPackPinOk(pn)) { setMsg(`数字 ${MEET_PACK_MIN_PIN}〜12 けたで入れてください`); return; } if (pn === cur) { setMsg('いまの番号と同じです'); return; }
+    if (cur && !window.confirm('会議用の番号を変えますか？\n（変える前に作った控えは、前の番号で開きます。準備し直すと新しい番号になります）')) return;
+    put(pn, '✓ 会議用の番号を保存しました'); setV(''); setMsg(''); setShow(false); };
+  const clear = () => { if (!window.confirm('会議用の番号をやめますか？\n（会議の準備のたびに番号を入れる形に戻ります。前に作った控えは、作ったときの番号で開きます）')) return; put('', '✓ 会議用の番号をやめました'); setV(''); setMsg(''); setShow(false); };
+  const btn = 'px-4 rounded-lg font-bold text-sm min-h-[44px]';
+  return (
+    <div data-testid="meetpin-card" className="space-y-3">
+      <div className="tsu-hint-row"><TsuHint>電波が無い所（利用者のお宅など）で担当者会議をするとき、前もって端末に入れた控え（分析（個人）の「会議の準備」）を開くための番号です。ここで決めておくと、準備のときは番号を入れなくて済み、開くときに 1 回だけ入れます。会議に行く職員に伝えてください（会議の準備の小窓の「番号を見る」でも確かめられます）。番号を変えても、変える前に作った控えは前の番号のままです。10 回まちがえると、その端末の控えは消えます。</TsuHint></div>
+      <div className="flex items-center gap-2 flex-wrap text-sm" style={{justifyContent:'flex-start'}}>
+        <span className="font-bold text-slate-700">いまの番号</span>
+        {cur ? (<>
+          <span data-testid="meetpin-cur" className="font-bold text-slate-800" style={{fontSize:18,letterSpacing:'3px'}}>{show ? cur : '●'.repeat(cur.length)}</span>
+          <button type="button" data-testid="meetpin-show" onClick={() => setShow(x => !x)} className={`${btn} border border-emerald-300 bg-white text-emerald-800`}>{show ? '隠す' : '番号を見る'}</button>
+        </>) : <span data-testid="meetpin-none" className="font-bold text-orange-700">まだ決めていません（会議の準備のたびに番号を入れます）</span>}
+      </div>
+      <div className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+        <input type="text" inputMode="numeric" autoComplete="off" name="tsu-meetpin-new" data-testid="meetpin-input" value={v} maxLength={16} onChange={e => { setV(e.target.value); setMsg(''); }} onKeyDown={e => { if (e.key === 'Enter') save(); }} placeholder={`${cur ? '新しい番号' : '番号'}（数字 ${MEET_PACK_MIN_PIN}〜12 けた）`}
+          className="px-3 border border-slate-300 rounded-lg font-bold bg-white min-h-[44px]" style={{width:260,maxWidth:'100%',fontSize:16,letterSpacing:'2px',userSelect:'text'}}/>
+        <button type="button" data-testid="meetpin-save" disabled={!String(v).trim()} onClick={save} className={`${btn} text-white ${String(v).trim() ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-emerald-300'}`}>{cur ? '番号を変える' : '番号を決める'}</button>
+        {cur && <button type="button" data-testid="meetpin-clear" onClick={clear} className={`${btn} border border-orange-300 bg-white text-orange-700`}>番号をやめる</button>}
+      </div>
+      {msg && <div data-testid="meetpin-msg" className="text-sm font-bold text-orange-700">{msg}</div>}
+    </div>);
+}
 function AdminSettingsSection({ appData, onSave }) {
   const ss = appData.systemSettings || {};
   const auth = ss.adminAuth || {};
@@ -53628,6 +53673,11 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               ) : (
                 <AdminSettingsSection appData={appData} onSave={onSave} />
               )}
+            </SectionCard>
+            {/* ★ 2026-12-08 trial708: 店舗で 1 つの会議用の番号(電波が無い所で開く控えの番号)。管理者だけが決める・変える・見る */}
+            <SectionCard title="会議用の番号（電波が無い所で使う控え）">
+              {canAdmin ? <TsuMeetPinCard appData={appData} onSave={onSave} />
+                : <div data-testid="meetpin-need-admin" className="text-sm text-slate-600 leading-relaxed">管理者だけが決められます（サイドバーの「スタッフ切替」で管理者を選んでください）。{meetPackStorePin(appData.systemSettings) ? 'いまは番号を決めてあります。' : 'まだ決めていません（会議の準備のたびに番号を入れます）。'}</div>}
             </SectionCard>
           </>)}
           {/* ★ 2026-10-23(ユーザー指示): データ管理は「データ管理」のタブに */}
@@ -66882,6 +66932,8 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
   const [keep, setKeep] = React.useState(() => { try { const v = localStorage.getItem('tsumugiMeetPackKeep'); return MEET_PACK_KEEPS.some(k => String(k.days) === v) ? Number(v) : 1; } catch { return 1; } });
   const pickKeep = (d) => { setKeep(d); try { localStorage.setItem('tsumugiMeetPackKeep', String(d)); } catch {} };
   const [pin, setPin] = React.useState(''); const [pin2, setPin2] = React.useState('');
+  // ★ 2026-12-08 trial708(本部「店舗で 1 つの会議用の番号を管理者が各種設定で決め、準備のときは入力なし、開くときに 1 回だけ」): 決めてあればその番号で暗号にする(欄は出さない)。決めていない店舗は今までどおり入れる
+  const storePin = meetPackStorePin(appData && appData.systemSettings); const [showPin, setShowPin] = React.useState(false);
   const [busy, setBusy] = React.useState(''); const [msg, setMsg] = React.useState(''); const [done, setDone] = React.useState(null);
   const [packs, setPacks] = React.useState([]);
   const reload = React.useCallback(async () => { try { await meetPackPurge(); setPacks(await meetPackList()); } catch {} }, []);
@@ -66890,8 +66942,9 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
   const go = async () => {
     setMsg(''); setDone(null);
     if (!pt) { setMsg('利用者が見つかりません'); return; }
-    if (!meetPackPinOk(pin)) { setMsg(`会議の番号は ${MEET_PACK_MIN_PIN} けた以上の数字にしてください`); return; }
-    if (pin !== pin2) { setMsg('確認の番号が合いません'); return; }
+    const usePin = storePin || pin;
+    if (!storePin) { if (!meetPackPinOk(pin)) { setMsg(`会議の番号は ${MEET_PACK_MIN_PIN} けた以上の数字にしてください`); return; }
+      if (pin !== pin2) { setMsg('確認の番号が合いません'); return; } }
     if (isSupabaseEnabled && navigator.onLine === false) { setMsg('電波があるところで準備してください'); return; }
     setBusy('提供記録を読み込んでいます…');
     try {
@@ -66902,11 +66955,11 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
       const fi = (appData.systemSettings && appData.systemSettings.facilityInfo) || {};
       const expiresAt = meetPackExpiresAt(day, Date.now(), keep);
       const meta = { storeId: String(storeId), storeName: fi.name || '', pid: pt.id, name: pt.name || '', meetingDate: day, preparedAt: Date.now(), expiresAt, by: recorderName || '' };
-      const blob = await meetPackEncrypt({ meta, data }, pin);
+      const blob = await meetPackEncrypt({ meta, data }, usePin);
       const ok = await meetPackPut({ key: `${storeId}:${pt.id}`, storeId: String(storeId), expiresAt, preparedAt: meta.preparedAt, blob });
       if (!ok) throw new Error('この端末に入れられませんでした（端末の空きを確かめてください）');
       try { tsuShellEnsure(); } catch {}
-      setDone({ expiresAt, n: data.ticketRecords.length, warn }); setPin(''); setPin2(''); reload();
+      setDone({ expiresAt, n: data.ticketRecords.length, warn, store: !!storePin }); setPin(''); setPin2(''); reload();
     } catch (e) { setMsg(String((e && e.message) || e)); }
     finally { setBusy(''); }
   };
@@ -66929,11 +66982,23 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
           {MEET_PACK_KEEPS.map(k => <button key={k.days} type="button" data-testid={`meet-prep-keep-${k.days}`} aria-pressed={keep === k.days} onClick={() => pickKeep(k.days)} style={{minHeight:44,padding:'0 12px',borderRadius:10,border:keep === k.days ? '2px solid #16a34a' : '1px solid #cbd5e1',background:keep === k.days ? '#ecfdf5' : 'white',color:keep === k.days ? '#065f46' : '#334155',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{k.label}</button>)}
         </div>
         <div data-testid="meet-prep-keep-until" style={{fontSize:13,color:'#475569',marginBottom:12}}>{_tsuMd(meetPackExpiresAt(day, Date.now(), keep))}の終わりに自動で消えます</div>
+        {storePin ? (
+          <div data-testid="meet-prep-storepin" style={{marginBottom:12}}>
+            <div style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の番号<TsuHint>店舗で決めた会議用の番号を使います（管理者が 各種設定 → ログイン →「会議用の番号」で決めた番号）。ここでは入れなくて大丈夫です。電波が無い所で控えを開くときに、この番号を 1 回入れます。出かける前に「番号を見る」で確かめておくと安心です。10 回まちがえると控えは消えます。</TsuHint></div>
+            <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',justifyContent:'flex-start',background:'#f0fdf4',border:'1px solid #a7f3d0',borderRadius:10,padding:'8px 12px'}}>
+              <span style={{fontSize:14,color:'#065f46',fontWeight:'bold'}}>店舗の番号を使います（入力は要りません）</span>
+              <span data-testid="meet-prep-storepin-val" style={{fontSize:18,fontWeight:'bold',letterSpacing:'3px',color:'#1e293b'}}>{showPin ? storePin : '●'.repeat(storePin.length)}</span>
+              <button type="button" data-testid="meet-prep-storepin-show" onClick={() => setShowPin(v => !v)} style={{minHeight:44,padding:'0 12px',borderRadius:10,border:'1px solid #a7f3d0',background:'white',color:'#065f46',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{showPin ? '隠す' : '番号を見る'}</button>
+            </div>
+          </div>
+        ) : (<>
         <label style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の番号（{MEET_PACK_MIN_PIN} けた以上の数字）<TsuHint>控えを開くときに入れる番号です。この番号が無いと中身は読めません（端末をなくしても見られないように）。ほかの方に分からない番号にして、会議に行く職員だけで覚えておいてください。10 回まちがえると控えは消えます。</TsuHint></label>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-prep-pin" value={pin} maxLength={12} onChange={e => setPin(e.target.value.trim())} placeholder="番号" style={{...inp, marginBottom:8}}/>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-prep-pin2" value={pin2} maxLength={12} onChange={e => setPin2(e.target.value.trim())} placeholder="もう一度" style={{...inp, marginBottom:12}}/>
+        <div data-testid="meet-prep-storepin-tip" style={{fontSize:13,color:'#475569',margin:'-4px 0 12px',lineHeight:1.6}}>管理者が 各種設定 → ログイン →「会議用の番号」で店舗の番号を決めると、ここで毎回入れなくて済みます。</div>
+        </>)}
         {msg && <div data-testid="meet-prep-msg" style={{fontSize:13,fontWeight:'bold',color:'#c2410c',marginBottom:8}}>{msg}</div>}
-        {done && <div data-testid="meet-prep-done" style={{fontSize:14,fontWeight:'bold',color:'#065f46',background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:10,padding:'10px 12px',marginBottom:10,lineHeight:1.6}}>準備できました（提供記録 {done.n} 件・{_tsuMd(done.expiresAt)}まで）。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から開けます。{done.warn ? <div style={{color:'#c2410c'}}>{done.warn}</div> : null}</div>}
+        {done && <div data-testid="meet-prep-done" style={{fontSize:14,fontWeight:'bold',color:'#065f46',background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:10,padding:'10px 12px',marginBottom:10,lineHeight:1.6}}>準備できました（提供記録 {done.n} 件・{_tsuMd(done.expiresAt)}まで）。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から{done.store ? '、店舗の会議用の番号で' : ''}開けます。{done.warn ? <div style={{color:'#c2410c'}}>{done.warn}</div> : null}</div>}
         <button type="button" data-testid="meet-prep-go" disabled={!!busy || !pt} onClick={go} style={{width:'100%',minHeight:48,borderRadius:12,border:'none',background:busy?'#bbf7d0':'#16a34a',color:'white',fontWeight:'bold',fontSize:16,cursor:busy?'default':'pointer'}}>{busy || 'この端末に入れる'}</button>
         <div style={{display:'flex',alignItems:'center',gap:8,marginTop:14,paddingTop:10,borderTop:'1px solid #e2e8f0',fontSize:13,color:'#475569'}}>
           <span data-testid="meet-prep-count">この端末の会議の控え: {packs.length}件{packs.length ? `（いちばん遅いもので ${_tsuMd(lastExp)}まで）` : ''}</span>
@@ -67079,7 +67144,8 @@ function TsuMeetPackViewer({ onClose }) {
     <div style={{...bg, display:'flex', alignItems:'center', justifyContent:'center', padding:24}}>
       <div data-testid="meet-pack-pin" style={{width:'100%',maxWidth:420,background:'white',borderRadius:24,padding:'28px 24px',boxShadow:'0 12px 40px rgba(125,170,61,0.25)',boxSizing:'border-box'}}>
         <div style={{fontSize:18,fontWeight:'bold',color:'#3d5021',textAlign:'center'}}>会議の控え（電波が無い所で見る）</div>
-        <div style={{fontSize:14,color:'#475569',textAlign:'center',margin:'8px 0 16px'}}>{count == null ? '…' : `この端末の控え: ${count}件`}</div>
+        <div style={{fontSize:14,color:'#475569',textAlign:'center',margin:'8px 0 6px'}}>{count == null ? '…' : `この端末の控え: ${count}件`}</div>
+        <div data-testid="meet-pack-pin-help" style={{fontSize:13,color:'#475569',textAlign:'center',margin:'0 0 12px',lineHeight:1.6}}>店舗で決めた会議用の番号を入れてください<br/>（決めていない店舗は、準備のときに入れた番号）</div>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-pack-pin-input" value={pin} maxLength={12} autoFocus onChange={e => setPin(e.target.value.trim())} onKeyDown={e => { if (e.key === 'Enter') unlock(); }} placeholder="会議の番号"
           style={{width:'100%',boxSizing:'border-box',padding:'12px 14px',border:'2px solid #a7f3d0',borderRadius:12,fontSize:18,fontWeight:'bold',letterSpacing:'3px',textAlign:'center',outline:'none',userSelect:'text'}}/>
         {msg && <div data-testid="meet-pack-msg" style={{fontSize:13,fontWeight:'bold',color:'#c2410c',marginTop:8,textAlign:'center'}}>{msg}</div>}
