@@ -20813,6 +20813,8 @@ const staffRoleChoices = (appData) => [...STAFF_BASE_ROLES, ...((appData?.diaryS
 const staffRoleText = (m) => { const r1 = m?.roleLabel || m?.role || ''; const r2 = m?.role2 || ''; return r2 && r2 !== r1 ? `${r1}／${r2}` : r1; };
 const staffRoleGroupLabel = (r) => r === '看護師' ? '看護職員' : (r || 'その他');
 // ★ この端末で「担当者を選んだら自動で全画面」(2026-09-28・PC向け・localStorage)。ブラウザの制約でクリック等の操作の中でしか全画面にできないため、担当者選択のクリック時に実行する。
+// ★ 2026-12-08 trial709: 窓がせまい → 広い(1024px 以上)になったとき、サイドバーを開いてよいか。PC だけ・「閉じる」を覚えていない・提供記録の全画面でない
+const tsuSidebarReopenOk = () => { try { if (tsumugiIsIOS()) return false; if (window.__tsuRecFs) return false; return localStorage.getItem('tsumugiSidebarOpen') !== '0'; } catch { return false; } };
 const AUTO_FS_KEY = 'tsumugiAutoFullscreen';
 // ★ 2026-09-28(ユーザー要望): Windows/Mac の PC ではログイン→担当者選択で自動的に全画面に(既定ON)。iPad/iPhone は「ホーム画面に追加」で代替するため既定OFF。設定で明示的に OFF('0') にもできる
 const isAutoFullscreenOn = () => { try { const v = localStorage.getItem(AUTO_FS_KEY); if (v === '1') return true; if (v === '0') return false; const ua = navigator.userAgent || ''; const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); return !ios; } catch { return false; } };
@@ -25310,7 +25312,12 @@ export default function App() {
     return tsuViewW() >= 768;
   });
   // ★ 2026-10-22: 横向き(並べて出す)から縦向き(重ねて出す・1024px 未満)に回したら、メニューを閉じる(本文に重なったままにしない)
-  React.useEffect(() => { let wide = tsuViewW() >= 1024; const on = () => { const w = tsuViewW() >= 1024; if (wide && !w) setIsSidebarOpen(false); wide = w; }; window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, []);
+  // ★ 2026-12-08 trial709(本部「PC でログインして全画面になるとサイドバーが消える。消えないように」): 窓の幅が 1024px 未満のときに開いた／全画面を Esc で抜けて一度せまくなった PC は、
+  //   そのあと全画面で広がってもサイドバーが閉じたままだった(閉じるだけで、広がったときに戻していなかった)。PC では、せまい → 広い になったら覚えている開閉に戻す(「閉じる」を覚えていなければ開く)。
+  //   提供記録の全画面(サイドバーを閉じておく画面)のあいだは開かない。iPad・iPhone は今までどおり(回しても自動では開かない)
+  React.useEffect(() => { let wide = tsuViewW() >= 1024; const on = () => { const w = tsuViewW() >= 1024; if (wide && !w) setIsSidebarOpen(false);
+      else if (!wide && w && tsuSidebarReopenOk()) setIsSidebarOpen(true);
+      wide = w; }; window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, []);
   // ★ iOS Safari 対策: サイドバー開閉で flex レイアウトが変わると position:sticky が再計算されず、
   //   上部バー(期間/利用者選択/ジャンプ等)が固定されなくなる。 開閉のたびにメイン領域を一瞬だけ
   //   reflow させて sticky を強制再計算させる (同一タスク内なので画面のちらつきは出ない)。
@@ -28176,7 +28183,7 @@ export default function App() {
           <header key={`hdr${_hdrKey}`} className="tsu-app-header h-12 bg-white border-b border-slate-200 flex items-center justify-between px-3 md:px-6 z-10 shadow-sm flex-shrink-0" data-tsu-noswipe={_gestOn ? '1' : undefined}>{/* ★ trial560: スマホは上の帯を下へ引くと今日の予定(trial563: 判定は画面の上端 56px で document が受ける=見出しの無い画面でも効く) */}
             <div className="flex items-center min-w-0 flex-1">
               {/* ★ 2026-11-10 trial536: スマホで下のバーを使っている間は左上の3本線を出さない(メニューは下の「メニュー」から) */}
-              {!_tabBarOn && <button onClick={() => { const nv = !isSidebarOpen; try { localStorage.setItem('tsumugiSidebarOpen', nv ? '1' : '0'); } catch {} setIsSidebarOpen(nv); }} className="p-2 mr-2 md:mr-4 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors outline-none flex-shrink-0"><Menu size={22} /></button>}
+              {!_tabBarOn && <button data-testid="hdr-side-toggle" onClick={() => { const nv = !isSidebarOpen; try { if (tsuViewW() >= 1024) localStorage.setItem('tsumugiSidebarOpen', nv ? '1' : '0'); } catch {} /* ★ trial709: 開閉を覚えるのは並べて出す幅(1024px 以上)のときだけ。せまい幅で重ねて出したメニューを閉じても「閉じる」を覚えない(広い画面で出なくなるため) */ setIsSidebarOpen(nv); }} className="p-2 mr-2 md:mr-4 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors outline-none flex-shrink-0"><Menu size={22} /></button>}
               <h1 className="text-base md:text-lg font-bold text-slate-700 truncate whitespace-nowrap">
                 {currentView === 'dashboard' ? <span data-testid="hdr-home-title">ホーム<span className="ml-2 text-sm font-bold text-slate-500">{(() => { const d = new Date(); return `${d.getMonth() + 1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`; })()}</span></span> : /* ★ trial567(ユーザー「日付はホームの横に」) */
                  currentView === 'record' ? <span data-testid="hdr-record-title">{/* ★ 2026-10-28(ユーザー要望「スマホは『2026年10月…』と切れる。画面を見ればサービス提供記録と分かるので日付だけで」) */}<span className="hidden sm:inline">サービス提供記録 入力　</span>{formatDateDisplay(selectedDate)}</span> :
@@ -28976,6 +28983,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const _prevSidebarRef = useRef(null);
   useEffect(() => {
     if (!setIsSidebarOpen) return;
+    try { window.__tsuRecFs = !!isFullscreen; } catch {} // ★ trial709: 提供記録の全画面のあいだは、窓が広がってもサイドバーを開かない(tsuSidebarReopenOk)
     if (isFullscreen) {
       if (_prevSidebarRef.current === null) _prevSidebarRef.current = !!isSidebarOpen;
       setIsSidebarOpen(false);
@@ -28990,6 +28998,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     }
     // unmount/画面遷移時の保険: 全画面ON状態でアンマウントされたら元に戻す
     return () => {
+      try { window.__tsuRecFs = false; } catch {}
       if (isFullscreen && _prevSidebarRef.current !== null && setIsSidebarOpen) {
         setIsSidebarOpen(_prevSidebarRef.current);
       }
