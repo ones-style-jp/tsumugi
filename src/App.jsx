@@ -101,6 +101,7 @@ import {
   senderId as opSenderId,
 } from './lib/syncOps';
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
+import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 1208b: 日誌の運転者の鍵から車の番号を読む(職員の番号に _ があっても読み違えない)
 import {
   supabaseLoadStateForStore,
   supabaseStoreStateExists,
@@ -40900,7 +40901,8 @@ const tsuTpImportPatch = (plan0, log, ds, opts) => {
           (_dropSrc.walkers||[]).forEach(m => { _dw2[String(m.pid)] = true; });
           (_dropSrc.others||[]).forEach(m => { _do2[String(m.pid)] = true; });
           // ★ 2026-10-15(ユーザー要望): 送迎表の運転者(迎え=運転者の選択・送り=座席表の運転席)と時間(迎えの到着・送りの出発)も入れる。名前が同じ職員にチェック
-          const _sids = (nm) => (ds.staff||[]).filter(x => x && x.name && nm && normalizeName(x.name) === normalizeName(nm)).map(x => x.id);
+          // ★ 2026-12-08 trial707 / 1208b(本部「ある職員だけ運転者が日誌に入らない」): 前は名前が 1 文字も違わないときだけ → 空白の有り無しは見ない・姓だけ/フルネームの違いは、その日の名簿で 1 人に決まるとき(lib/driverMatch.js)
+          const _sids = (nm) => drvStaffIds(nm, ds.staff, tsuStaffAsOf(ds.staff, (opts && opts.iso) || undefined));
           const _drv2 = { ...(log.driver||{}) }; const _ct2 = { ...(log.carTimes||{}) }; const _pad = (v) => { const m = String(v||'').match(/(\d{1,2}):(\d{2})/); return m ? `${m[1].padStart(2,'0')}:${m[2]}` : ''; };
           const _setDrv = (pref, map) => Object.keys(map||{}).forEach(cid => { const ids = _sids(map[cid]); if (!ids.length) return; Object.keys(_drv2).forEach(k => { if (k.startsWith(`${pref}_${cid}_`)) delete _drv2[k]; }); ids.forEach(id => { _drv2[`${pref}_${cid}_${id}`] = true; }); });
           _setDrv('a', plan.driver);
@@ -40909,7 +40911,11 @@ const tsuTpImportPatch = (plan0, log, ds, opts) => {
           // ★ 2026-10-21(不具合修正・ユーザー報告「3台→2台に直して取り込み直しても日誌は3台のまま」): 送迎表でその向きに誰も乗っていない車は、運転者と時間を消す
           { const _pickUsed = new Set(Object.keys(plan.cars||{}).filter(cid => ((plan.cars||{})[cid]||[]).length));
             const _dropUsed = new Set(Object.keys(_dropSrc.cars||{}).filter(cid => ((_dropSrc.cars||{})[cid]||[]).length));
-            const _cids = new Set([...(ds.cars||[]).map(c => c && c.id).filter(Boolean), ...Object.keys(_ct2), ...Object.keys(_drv2).map(k => { const m = k.match(/^[ad]_(.+)_[^_]+$/); return m ? m[1] : ''; }).filter(Boolean)]);
+            // ★ 2026-12-08 1208b(本部「ある職員だけ運転者が日誌に入らない」): 前は鍵の「最後の _ より前」を車の番号と読んでいた →
+            //   スタッフ管理から入った職員(番号 ds_sync_…)は車を読み違えて、下の「誰も乗っていない車」の片付けで運転者の印が消えていた。drvKeyCar で読む
+            const _knownCars = [...new Set([...(ds.cars||[]).map(c => c && c.id).filter(Boolean), ...Object.keys(_ct2), ...Object.keys(plan.cars||{}), ...Object.keys(_dropSrc.cars||{})])];
+            const _knownStaff = (ds.staff||[]).map(x => x && x.id).filter(Boolean);
+            const _cids = new Set([..._knownCars, ...Object.keys(_drv2).map(k => drvKeyCar(k, _knownCars, _knownStaff)).filter(Boolean)]);
             _cids.forEach(cid => {
               if (!_pickUsed.has(cid)) { Object.keys(_drv2).forEach(k => { if (k.startsWith(`a_${cid}_`)) delete _drv2[k]; }); if (_ct2[cid] && 'arrive' in _ct2[cid]) { const { arrive, ...rest } = _ct2[cid]; _ct2[cid] = rest; } }
               if (!_dropUsed.has(cid)) { Object.keys(_drv2).forEach(k => { if (k.startsWith(`d_${cid}_`)) delete _drv2[k]; }); if (_ct2[cid] && 'depart' in _ct2[cid]) { const { depart, ...rest } = _ct2[cid]; _ct2[cid] = rest; } }
@@ -55801,6 +55807,13 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
             {_has && (log._tpManual || String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) && <button type="button" disabled={isReadOnly} data-testid="diary-tp-resync" onClick={() => { const plan = (appData.transportPlans||{})[`${selectedDate}_${ampm}`]; if (!plan) return; const _past = !log._tpManual && String(selectedDate) < TSU_DIARY_TP_AUTO_FROM;
               if (!window.confirm(_past ? '送迎表の内容を、この日誌の迎え／送り／運転者／時間に入れます。\n（送迎表に出てこない方の印はそのまま残します）\nよろしいですか？' : '送迎表の内容で、この日誌の迎え／送り／運転者／時間を入れ直します。よろしいですか？')) return;
               updateLog({ ...tsuTpImportPatch(plan, log, ds, _past ? { confirm: (m) => window.confirm(m), keepUnknown: true, iso: selectedDate } : { confirm: () => true, iso: selectedDate }), _fromTp: true, _tpSrc: 'tp', _tpAt: Date.now(), _tpManual: false, _sougeiPending: {} }); }} className="underline">{(!log._tpManual && String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) ? '送迎表から入れる' : '送迎表に合わせ直す'}</button>}
+          </span>); })()}
+        {/* ★ 2026-12-08 trial707 / 1208b: 送迎表の運転者が日誌に入っていないとき(前に開いた日誌・名前が合わない)。足せる分は「入れる」(その車に運転者がまだいないときだけ・押したときだけ)。合う職員がいない名前は知らせるだけ */}
+        {tsumugiTransportOn(appData) && tsuTpPlanHas(appData, selectedDate, ampm) && (() => { const _g = drvGap((appData.transportPlans||{})[`${selectedDate}_${ampm}`], log.driver, ds.staff, tsuStaffAsOf(ds.staff, selectedDate)); if (!_g.names.length && !_g.miss.length) return null; return (
+          <span data-testid="diary-tp-drv-gap" className="text-[11px] font-bold rounded-lg px-2 py-1.5 border border-orange-300 bg-orange-50 text-orange-800 inline-flex items-center gap-1 flex-wrap" style={{justifyContent:'flex-start'}}>
+            {_g.names.length > 0 && <>送迎表の運転者（{_g.names.join('・')}）が日誌に入っていません
+              <button type="button" disabled={isReadOnly} data-testid="diary-tp-drv-add" onClick={() => updateLog({ driver: { ...(log.driver||{}), ..._g.add }, _fromTp: true })} className="ml-1 px-2 py-0.5 rounded border border-orange-400 bg-white text-orange-800">入れる</button></>}
+            {_g.miss.length > 0 && <span data-testid="diary-tp-drv-miss">{_g.names.length > 0 ? '／' : ''}送迎表の運転者「{_g.miss.join('」「')}」は、日誌の職員に同じ名前の方がいません<TsuHint className="ml-1">送迎表の運転者は名前の文字で覚えています。各種設定 → 日誌 → 職員 の名前と、送迎表(基本の送迎表も)で選んだ運転者をそろえると入ります。送迎表で運転者を選び直すのが早いです(職員の登録し直しは要りません)。</TsuHint></span>}
           </span>); })()}
         {/* 送迎車割り当て */}
         <button disabled={isReadOnly} onClick={()=>{setCarAssignModal({prefix:'pick'});setCarAssignSelections({});}}
