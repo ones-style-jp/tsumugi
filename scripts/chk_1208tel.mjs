@@ -13,7 +13,7 @@ await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); awai
 const RESUME_KEY = 'tsumugi_resume_view';
 if (await page.getByText('担当者を選択', { exact: false }).count()) { await page.locator('button', { hasText: /見本|例示|架空/ }).first().click().catch(() => {}); await page.waitForTimeout(700); }
 const openMaster = async (pid) => { await page.evaluate((pid) => { sessionStorage.removeItem('tsumugiReopenPF'); sessionStorage.removeItem('tsumugiPFOrigin'); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'master', pid, t: Date.now() })); }, pid); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {}); };
-const openFs = async () => { if (await page.getByTestId('personal-file-modal').count()) { console.log('個人ファイルが開いたまま'); await page.keyboard.press('Escape'); await page.waitForTimeout(500); } const btns = page.locator('button:visible', { hasText: 'フェイスシートで編集' }); await btns.first().scrollIntoViewIfNeeded(); await btns.first().click(); await page.getByTestId('fs-rel-add').waitFor({ timeout: 10000 }); await page.waitForTimeout(600); };
+const openFs = async () => { if (await page.getByTestId('personal-file-modal').count()) { console.log('個人ファイルが開いたまま'); await page.keyboard.press('Escape'); await page.waitForTimeout(500); } const btns = page.locator('button:visible', { hasText: 'フェイスシートで編集' }); await btns.first().scrollIntoViewIfNeeded(); await btns.first().click(); await page.locator('input[placeholder="例: 〇〇病院 内科"]').first().waitFor({ timeout: 10000 }); await page.waitForTimeout(600); };
 const saveFs = async () => { const sv = page.locator('button.bg-amber-600:visible', { hasText: /^保存$/ }).last(); await sv.click(); await page.waitForTimeout(1500); };
 const S = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const ps = (d.patients || []).filter(x => x.status === '利用中' && !x.endDate); (d.patients || []).forEach(p => { delete p.relatedParties; if (p.personalFile && p.personalFile.faceSheet) { delete p.personalFile.faceSheet.extraDoctors; } });
   d.systemSettings = d.systemSettings || {}; delete d.systemSettings.keypadDisabled;
@@ -22,10 +22,13 @@ const fsOf = (pid) => page.evaluate((pid) => { const d = JSON.parse(localStorage
 const typeBlur = async (loc, text) => { await loc.click(); await loc.fill(''); await loc.pressSequentially(text, { delay: 15 }); await page.keyboard.press('Tab'); await page.waitForTimeout(250); return loc.inputValue(); };
 // ① フェイスシート: 医療機関が先(左)・主治医が右
 await openMaster(S.p1); await openFs();
-const bi = await page.getByTestId('fs-med-inst').boundingBox(), bd = await page.getByTestId('fs-med-doctor').boundingBox();
-r.inst_left_of_doctor = !!bi && !!bd && bi.x < bd.x && Math.abs(bi.y - bd.y) < 6;
-r.doctor_label = (await page.getByTestId('fs-med-doctor').locator('xpath=ancestor::*[self::div or self::label][1]/..').innerText().catch(() => '')).includes('主治医');
-await page.getByTestId('fs-med-inst').fill('（見本）検査クリニック'); await page.getByTestId('fs-med-doctor').fill('検査 一郎');
+// 並びの変更(医療機関が先)は試験版だけ。安定版の組み立てでは並びの項目を飛ばす(電話・運動・連絡帳だけ見る)
+const ORD = (await page.getByTestId('fs-med-inst').count()) > 0; console.log('並びの検査', ORD ? 'する' : '飛ばす(安定版)');
+const fInst = page.locator('input[placeholder="例: 〇〇病院 内科"]:visible').first(), fDoc = page.locator('input[placeholder="例: △△ 医師"]:visible').first();
+if (ORD) { const bi = await fInst.boundingBox(), bd = await fDoc.boundingBox();
+  r.inst_left_of_doctor = !!bi && !!bd && bi.x < bd.x && Math.abs(bi.y - bd.y) < 6;
+  r.doctor_label = (await page.getByTestId('fs-med-doctor').locator('xpath=ancestor::*[self::div or self::label][1]/..').innerText().catch(() => '')).includes('主治医'); }
+await fInst.fill('（見本）検査クリニック'); await fDoc.fill('検査 一郎');
 // ② 連絡先: 全角・ハイフンなし → 半角+ハイフン
 r.contact_fullwidth = (await typeBlur(page.getByTestId('fs-med-contact'), '０３１２３４５６７８')) === '03-1234-5678';
 r.contact_mobile = (await typeBlur(page.getByTestId('fs-med-contact'), '09012345678')) === '090-1234-5678';
@@ -35,10 +38,10 @@ r.contact_final = (await typeBlur(page.getByTestId('fs-med-contact'), '031234567
 // かかりつけ医(2)
 await page.getByTestId('fs-extra-doctor-add').click(); await page.waitForTimeout(300);
 r.extra_contact = (await typeBlur(page.getByTestId('fs-extra-contact').first(), '０４７１２３４５６７')) === '047-123-4567';
-{ const box = page.getByTestId('fs-extra-doctor').first(); const ins = box.locator('input'); const x0 = (await ins.nth(0).boundingBox()).x, x1 = (await ins.nth(1).boundingBox()).x; r.extra_inst_first = x0 < x1 && (await ins.nth(0).getAttribute('placeholder')).includes('眼科'); await ins.nth(0).fill('（見本）検査眼科'); await ins.nth(1).fill('検査 二郎'); }
+{ const box = page.getByTestId('fs-extra-doctor').first(); const xi = box.locator('input[placeholder*="眼科"]'), xd = box.locator('input[placeholder="例: △△ 医師"]'); if (ORD) r.extra_inst_first = (await xi.boundingBox()).x < (await xd.boundingBox()).x; await xi.fill('（見本）検査眼科'); await xd.fill('検査 二郎'); }
 // その他関係者
-await page.getByTestId('fs-rel-add').click(); await page.waitForTimeout(300);
-{ const box = page.getByTestId('fs-rel-row-0').locator('xpath=..'); await box.locator('input[placeholder^="関係者名"]').fill('検査 花子'); }
+await page.locator('button:visible', { hasText: /^＋\s*関係者を追加$/ }).first().click(); await page.waitForTimeout(300);
+await page.locator('input[placeholder^="関係者名"]:visible').first().fill('検査 花子');
 r.rp_phone = (await typeBlur(page.getByTestId('fs-rp-phone').first(), '０８０１１１１２２２２')) === '080-1111-2222';
 r.rp_fax = (await typeBlur(page.getByTestId('fs-rp-fax').first(), '0311112222')) === '03-1111-2222';
 await saveFs();
@@ -52,7 +55,7 @@ if (!r.saved_contact || !r.saved_extra || !r.saved_rp) console.log('SAVED', JSON
   if (!(await page.getByTestId('personal-file-modal').count())) { await page.locator('button:visible', { hasText: /^個人ファイル/ }).first().click().catch(() => {}); await page.waitForTimeout(1200); }
   await page.locator('[data-testid="personal-file-modal"] button.bg-blue-600:visible', { hasText: /^ダウンロード$/ }).first().click().catch(e => console.log('DL-BTN', e.message.slice(0, 80))); await page.waitForTimeout(1500);
   const t = await page.locator('body').innerText(); const i0 = t.indexOf('④ 医療・健康情報'); const seg = i0 >= 0 ? t.slice(i0, i0 + 400) : ''; const i1 = seg.indexOf('（見本）検査クリニック'), i2 = seg.indexOf('検査 一郎'), i3 = seg.indexOf('（見本）検査眼科'), i4 = seg.indexOf('検査 二郎');
-  r.view_order = i1 >= 0 && i2 > i1; r.view_extra_order = i3 >= 0 && i4 > i3; if (!r.view_order || !r.view_extra_order) console.log('VIEW', i0, i1, i2, i3, i4, seg.replace(/\n/g, '|').slice(0, 200)); }
+  if (ORD) { r.view_order = i1 >= 0 && i2 > i1; r.view_extra_order = i3 >= 0 && i4 > i3; } if (ORD && (!r.view_order || !r.view_extra_order)) console.log('VIEW', i0, i1, i2, i3, i4, seg.replace(/\n/g, '|').slice(0, 200)); }
 // ④ 利用者マスタ 運動メニュー: 確定を押さずに次の欄へ → 単位が付く
 await openMaster(S.p1);
 await page.locator('button:visible', { hasText: /^サービス提供内容$/ }).first().click(); await page.waitForTimeout(600);
