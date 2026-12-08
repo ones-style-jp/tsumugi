@@ -51,7 +51,7 @@ export function buildMeetPackData(appData, pid, ticketRows, now = Date.now()) {
     storeMembers: (d.storeMembers || []).map(m => m && ({ id: m.id, name: m.name, roleLabel: m.roleLabel, isAdmin: !!m.isAdmin })),
     holidays: Array.isArray(d.holidays) ? d.holidays : [],
     // ★ trial702: この方の担当者会議の予定(記録を書くとき、開催日・時間・場所・開催理由を入れるため)。他の方の予定は入れない
-    scheduleEvents: (Array.isArray(d.scheduleEvents) ? d.scheduleEvents : []).filter(e => e && e.kind !== 'memo' && e.kind !== 'task' && String(e.patientId) === String(p.id) && /担当者会議|担会/.test(String(e.title || ''))).map(e => ({ id: e.id, date: e.date, start: e.start || '', end: e.end || '', title: e.title, patientId: e.patientId, note: e.note || '', ...(e.meet ? { meet: e.meet } : {}), ...(e.repeat ? { repeat: e.repeat } : {}) })),
+    scheduleEvents: (Array.isArray(d.scheduleEvents) ? d.scheduleEvents : []).filter(e => e && e.kind !== 'memo' && e.kind !== 'task' && String(e.patientId) === String(p.id) && (e.meetWith === true || /担当者会議|担会/.test(String(e.title || '')))).map(e => ({ id: e.id, date: e.date, start: e.start || '', end: e.end || '', title: e.title, patientId: e.patientId, note: e.note || '', ...(e.meet ? { meet: e.meet } : {}), ...(e.meetWith === true ? { meetWith: true } : {}), /* ★ trial704: 契約などの予定で「担当者会議も一緒に行う」 */ ...(e.repeat ? { repeat: e.repeat } : {}) })),
   };
 }
 

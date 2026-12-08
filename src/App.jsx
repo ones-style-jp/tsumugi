@@ -12780,10 +12780,10 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
   const shift = (dir) => { if (mode === 'month') moveMon(dir); else { const n = tsuIsoAdd(sel, dir * 7); setSel(n); } };
   const onTE = (e) => { const s0 = swRef.current; swRef.current = null; const t = e.changedTouches && e.changedTouches[0]; if (!s0 || !t) return; const dx = t.clientX - s0.x, dy = t.clientY - s0.y; if (Date.now() - s0.t > 900) return; if (dy <= -60 && Math.abs(dy) >= Math.abs(dx) * 2) { try { e.nativeEvent._tsuConsumed = true; } catch {} onClose(); return; } if (Math.abs(dx) >= 60 && Math.abs(dx) >= Math.abs(dy) * 2) { try { e.nativeEvent._tsuConsumed = true; } catch {} shift(dx < 0 ? 1 : -1); } };
   const timeOf = (e) => tsuEvMulti(e) ? tsuEvRangeLabel(e) : (e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日');
-  const row = (key, color, left, main, sub, onClick) => (
+  const row = (key, color, left, main, sub, onClick, extra) => ( // ★ trial704: extra = 担当者会議の場所・開催理由(題名の下の行)
     <button key={key} type="button" onClick={onClick} style={{ textAlign: 'left', width: '100%', display: 'flex', alignItems: 'baseline', gap: 8, background: '#fff', border: '1px solid #e2e8f0', borderLeft: `4px solid ${color}`, borderRadius: 8, padding: '8px 10px', minHeight: 44 }}>
       {left ? <span style={{ fontSize: 13, fontWeight: 'bold', color: '#475569', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{left}</span> : null}
-      <span style={{ fontSize: 15, fontWeight: 'bold', color: '#1e293b', flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{main}{sub ? <span style={{ fontSize: 11, fontWeight: 'bold', color: '#4338ca', background: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: 4, padding: '0 5px', marginLeft: 6 }}>{sub}</span> : null}</span>
+      <span style={{ fontSize: 15, fontWeight: 'bold', color: '#1e293b', flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{main}{sub ? <span style={{ fontSize: 11, fontWeight: 'bold', color: '#4338ca', background: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: 4, padding: '0 5px', marginLeft: 6 }}>{sub}</span> : null}{extra ? <span data-testid="tsu-today-meet" style={{ display: 'block', fontSize: 12, fontWeight: 'bold', color: '#047857', marginTop: 2 }}>{extra}</span> : null}</span>
     </button>);
   const dayBtn = (w, small) => { if (!w) return <span key={`e${Math.random()}`} />; const isT = w.iso === today, isS = w.iso === sel; const dow = w.d.getDay(); return (
     <button key={w.iso} type="button" data-testid={`tsu-today-day-${w.iso}`} data-sel={isS ? '1' : '0'} onClick={() => pick(w.iso)} style={{ minHeight: small ? 40 : 48, borderRadius: 10, border: isS ? '2px solid #059669' : isT ? '2px solid #a7f3d0' : '1px solid #e2e8f0', background: isS ? '#ecfdf5' : '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, padding: 0 }}>
@@ -12825,7 +12825,7 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
         <div style={{ padding: '0 12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="tsu-today-lists">
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#4338ca', marginBottom: 4 }}>予定 {dayEv.length ? `${dayEv.length}件` : ''}</div>
-            {dayEv.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{dayEv.map(e => row(`e${e.id}`, e.color || '#6366f1', timeOf(e), (e.title || '予定') + (tsuEvAdminOnly(e) ? '（管理者だけ）' : ''), pname(e.patientId), () => goCal(sel)))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>予定はありません</div>}
+            {dayEv.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{dayEv.map(e => row(`e${e.id}`, e.color || '#6366f1', timeOf(e), (e.title || '予定') + (tsuEvAdminOnly(e) ? '（管理者だけ）' : ''), pname(e.patientId), () => goCal(sel), tsuMeetEvLines(e).join('　')))}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>予定はありません</div>}
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#047857', marginBottom: 4 }}>タスク（済んでいないもの）{tasks.length ? `${tasks.length}件` : ''}</div>
@@ -14054,7 +14054,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             // ★ 2026-10-26(ユーザー「何件ではなく1つずつ」): 予定ごとに1行(日付・題名・利用者名・時間)。押すとカレンダー
             _evsOk.forEach(x => { const e = x.e; const pt = e.patientId ? (appData.patients||[]).find(p => p.id === e.patientId) : null;
               add(x.d, { key: `events_${e.id}`, label: `${_fmtE(x)}${e.start ? `　${e.start}` : ''}${tsuEvAdminOnly(e) ? '（管理者だけ）' : ''}`, view: 'schedule', color: e.color || '#6366f1',
-                onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false, _ev: e, _evDay: _tsuIsoLocal(x.d) }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
+                onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${tsuMeetEvLines(e).map(t => `\n${t}`).join('')}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false, _ev: e, _evDay: _tsuIsoLocal(x.d) }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
           // ★ 2026-10-30: カレンダーのタスク(kind:'task')。済んでいない回を期日で 本日(期限切れを含む)/今週/今月 に。左の四角で済みにする
           try { const _toIso = isoOf(weekEnd > monthEnd ? weekEnd : monthEnd); tsuTaskOpenOccurrences(appData, tsuIsoAdd(todayIso, -31), _toIso, todayIso).forEach(({ t, iso }) => { const d = new Date(`${iso}T00:00:00`); const pt = (t.patientId !== '' && t.patientId != null) ? (appData.patients||[]).find(p => p.id === t.patientId) : null; const md = `${d.getMonth()+1}/${d.getDate()}`;
             add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}${tsuEvAdminOnly(t) ? '（管理者だけ）' : ''}${(() => { const c = tsuTaskCheckCount(t, iso); return c.all ? `（${c.n}/${c.all}）` : ''; })()}${tsuTaskWho(t) ? `　担当: ${tsuTaskWho(t)}` : ''}`, // ★ trial682: チェックの進み・担当 sub2: iso < todayIso ? `期限切れ（${md}）` : '', color: TSU_TASK_COLOR, view: 'schedule',
@@ -14123,7 +14123,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
               {tier === 'today' && _evOn && todayEvents.length > 0 && (
                 <div data-testid="home-today-events" style={{display:'flex',flexDirection:'column',gap:4,marginBottom:6}}>
                   {todayEvents.map(e => { const pt = e.patientId ? (appData.patients||[]).find(x=>x.id===e.patientId) : null; const _r = isRead(tsuEvReadId(e)); return (
-                    <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:tsuEvReadId(e),badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule', _ev: e, _evDay: tsuTodayIso()})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
+                    <button key={e.id} type="button" data-testid={`home-today-event-${e.id}`} onClick={()=>openDetail({id:tsuEvReadId(e),badge:'予定',badgeColor:e.color||'#6366f1',date:'',title:e.title,body:`時間：${tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}${pt?`\n利用者：${pt.name} 様`:''}${tsuMeetEvLines(e).map(t => `\n${t}`).join('')}${e.note?`\n\n${e.note}`:''}`, patientId: e.patientId || undefined, view: 'schedule', _ev: e, _evDay: tsuTodayIso()})} /* ★ 2026-10-27(ユーザー): 予定を押したら担当者会議の記録・利用者マスタへ行ける(カレンダーと同じ) */
                       style={{textAlign:'left',cursor:'pointer',width:'100%',display:'flex',alignItems:'baseline',gap:8,background:_r?'#f8fafc':'white',border:'1px solid #e2e8f0',borderLeft:`4px solid ${e.color||'#6366f1'}`,borderRadius:8,padding:'6px 12px'}}>
                       <span style={{fontSize:13,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{tsuEvMulti(e) ? tsuEvRangeLabel(e) : e.start?`${e.start}${e.end?`〜${e.end}`:''}`:'終日'}</span>
                       <span style={{fontSize:14,fontWeight:'bold',color:_r?'#64748b':'#1e293b',flex:1,minWidth:0}}>{e.title}{pt && <span style={{fontSize:10,fontWeight:'bold',color:'#475569',background:'#f1f5f9',border:'1px solid #e2e8f0',borderRadius:4,padding:'0 5px',marginLeft:6}}>{pt.name} 様</span>}{tsuEvAdminOnly(e) && <TsuAdminOnlyTag />}</span>
@@ -15071,7 +15071,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
-    if (!tsuIsMeetEvent(ev) || !ev.meet || !Object.values(ev.meet).some(v => v)) delete ev.meet; // ★ trial702: 担当者会議の予定でなければ、記録に入れる内容は持たない
+    // ★ trial702: 担当者会議の予定でなければ、記録に入れる内容は持たない。★ trial704: 利用者がまだでも内容は持つ(予定に出す)・場所を押していなければ画面に出ていた「事業所」
+    if (!tsuIsMeetKind(ev) || !ev.meet || !Object.values(ev.meet).some(v => v)) delete ev.meet; else if (!ev.meet.locationType) ev.meet = { ...ev.meet, locationType: '事業所' };
+    if (ev.meetWith !== true || tsuMeetTitleHit(ev.title)) delete ev.meetWith; // ★ trial704: 印は、題名に担当者会議が無い予定(契約など)だけが持つ
     if (ev.kind === 'task' && ev.adminOnly === true && ev.assignee) ev.assignee = ''; // ★ trial693: 管理者だけのタスクは担当を持たない(担当は管理者)
     if (ev.adminOnly === true) ev.notify = false; else delete ev.adminOnly; // ★ trial670: 管理者だけの予定は ご家族へのお知らせにしない。全員に見せるものは印そのものを持たない
     if (ev.kind === 'task' || (ev.repeat && ev.repeat !== 'none') || !ev.endDate || String(ev.endDate) <= String(ev.date)) delete ev.endDate; // ★ 2026-11-07 trial529: 同じ日・繰り返し・タスクは終わりの日なし
@@ -15463,12 +15465,13 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           {/* ★ 利用者名タップで利用者マスタへ(2026-08-28) */}
                           <button type="button" onClick={()=>_goMaster(p.id)} title="利用者マスタを開く" style={{background:'none',border:'none',padding:0,color:'#4338ca',fontWeight:'bold',fontSize:11,cursor:'pointer',textDecoration:'underline'}}>{p.name}</button>
                           {p.cmOffice?`（${p.cmOffice}${p.cmName?` ${p.cmName}様`:''}）`:''}</div> : null; })()}
+                        {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid={`sch-meet-lines-${_bid}`} style={{fontSize:12,color:'#047857',fontWeight:'bold',whiteSpace:'pre-wrap'}}>{ml.join('　')}</div> : null; })()}{/* ★ trial704: 担当者会議の場所・開催理由 */}
                         {e.note && <div style={{fontSize:12,color:'#64748b',whiteSpace:'pre-wrap'}}>{e.note}</div>}
                       </div>
                       {e.patientId && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
                         style={{background:'#2563eb',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'white',cursor:'pointer',whiteSpace:'nowrap'}}>担当者会議を記録</button>}
                       <button type="button" data-testid={`sch-copy-${_bid}`} onClick={()=>startCopy(e)} title="ほかの日に同じ予定を作ります" style={{whiteSpace:'nowrap',background:'white',border:'1px solid #6ee7b7',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#047857',cursor:'pointer'}}>複製</button>
-                      <button onClick={()=>editEvent(e)} style={{whiteSpace:'nowrap',background:'#e2e8f0',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>編集</button>
+                      <button data-testid={`sch-edit-${_bid}`} onClick={()=>editEvent(e)} style={{whiteSpace:'nowrap',background:'#e2e8f0',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>編集</button>
                       <button onClick={()=>delEvent(e)} style={{whiteSpace:'nowrap',background:'#fee2e2',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#b91c1c',cursor:'pointer'}}>削除</button>
                     </div>
                     {_tk && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={_bid} iso={selDay} tid={`sch-task-${_bid}`} phone={_schPhone}/>}
@@ -15527,6 +15530,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 <button type="button" onClick={()=>{ setEvDetail(null); _goMaster(e.patientId); }} title="利用者マスタを開く"
                   style={{background:'none',border:'none',padding:0,color:'#4338ca',fontWeight:'bold',fontSize:16,cursor:'pointer',textDecoration:'underline'}}>{patName(e)} 様</button>
                 {(()=>{const p=(appData.patients||[]).find(x=>x.id===e.patientId); return p?.cmName?`（担当CM: ${p.cmName}）`:'';})()}</div>}
+              {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid="sch-evd-meet" style={{fontSize:15,color:'#065f46',fontWeight:'bold',marginTop:10,background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:10,padding:'8px 12px',lineHeight:1.7}}>{ml.map((t, i) => <div key={i}>{t}</div>)}</div> : null; })()}{/* ★ trial704 */}
               {e.note && <div style={{fontSize:15,color:'#334155',marginTop:10,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'10px 12px',whiteSpace:'pre-wrap',lineHeight:1.6}}>{e.note}</div>}
             </div>
             {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録(利用者が紐付いていれば必ず表示)・右に削除/編集/閉じる */}
@@ -15667,21 +15671,6 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               {modal.patientId && !isTask && modal.adminOnly !== true && row('お知らせを配信', toggle(!!modal.notify, (v)=>setModal(m=>({...m,notify:v})), 'sch-notify'), { last: true })}
               {modal.patientId && !isTask && modal.adminOnly !== true && <div style={{fontSize:11,color:'#64748b',padding:'0 0 10px',marginTop:-6}}>ご家族・関係者・担当ケアマネの画面に、日時入りで載ります。</div>}
             </div>
-            {/* ★ 2026-12-07 trial702: 担当者会議の予定なら、記録に入れる場所・開催理由をここで決めておける(記録を作ると、開催日・時間と一緒に入る) */}
-            {!isTask && modal.patientId && tsuIsMeetEvent({ ...modal, kind: modal.kind }) && (() => { const mt = modal.meet || {}; const setMt = (patch) => setModal(m => ({ ...m, meet: { ...(m.meet || {}), ...patch } })); const _pt = (appData.patients||[]).find(x=>x.id===modal.patientId); const lt = mt.locationType || '事業所';
-              return (
-              <div style={card} data-testid="sch-meet-card">
-                <div style={{fontSize:13,fontWeight:'bold',color:'#334155',padding:'8px 0 4px'}}>担当者会議記録に入れる内容</div>
-                <div style={{fontSize:11,color:'#64748b',marginBottom:8}}>記録を作ると、開催日・開催時間（この予定の日時）と一緒に入ります。あとから記録の画面で直せます。</div>
-                {row('場所', <div style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'flex-start'}}>
-                  {['自宅','事業所','その他'].map(v => <button key={v} type="button" data-testid={`sch-meet-loc-${v}`} aria-pressed={lt === v} onClick={()=>setMt({ locationType: v })} style={{minHeight:_schPhone?44:36,padding:'0 14px',borderRadius:10,border:lt === v ? '2px solid #16a34a' : '1px solid #cbd5e1',background:lt === v ? '#ecfdf5' : 'white',color:lt === v ? '#065f46' : '#334155',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{v}</button>)}
-                  {lt === 'その他' && <input data-testid="sch-meet-locother" value={mt.locationOther || ''} onChange={e=>setMt({ locationOther: e.target.value })} placeholder="場所（例: ◯◯病院）" maxLength={60} style={{...pill,minWidth:0,flex:'1 1 160px'}}/>}
-                </div>)}
-                <div style={{padding:'8px 0 10px'}} data-testid="sch-meet-reason">
-                  <div style={{fontSize:13,fontWeight:'bold',color:'#334155',marginBottom:6}}>開催理由</div>
-                  <TsuMeetReasonPicker patient={_pt} fs={_schPhone ? 16 : 14} value={{ reasonType: mt.reasonType || '', reasonNote: mt.reasonNote || '', careBefore: mt.careBefore || '', careAfter: mt.careAfter || '' }} onChange={v => setMt(v)} />
-                </div>
-              </div>); })()}
             {/* ★ 2026-11-30 trial670: 見せる範囲(管理者として入っているときだけ選べる) */}
             {_schAdmin && <div style={card} data-testid="sch-scope-card">
               {row('見せる範囲', <>
@@ -15728,7 +15717,11 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 {colorLabels.map((cl,i)=>{
                   const selected = modal.color===cl.color;
                   return (
-                    <button key={i} type="button" onClick={()=>setModal(m=>{ const presetTitles=colorLabels.map(x=>x.label); const keepTitle = m.title && !presetTitles.includes(m.title); return {...m, color:cl.color, title: keepTitle ? m.title : cl.label}; })}
+                    <button key={i} type="button" data-testid={`sch-label-${i}`} onClick={()=>{ setModal(m=>{ const presetTitles=colorLabels.map(x=>x.label); const keepTitle = m.title && !presetTitles.includes(m.title); const n = {...m, color:cl.color, title: keepTitle ? m.title : cl.label};
+                        // ★ trial704: 担当者会議の色を押したら、題名を自分で書いていても記録に入れる内容を出す。ほかの色(契約は除く)を押したら印を外す
+                        if (i === 0) { if (!tsuMeetTitleHit(n.title)) n.meetWith = true; } else if (i !== 1) delete n.meetWith;
+                        return n; });
+                        if (i === 0) setTimeout(() => { try { const el = document.querySelector('[data-testid="sch-meet-card"]'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {} }, 80); }}
                       style={{display:'flex',alignItems:'center',gap:6,padding:'6px 10px',borderRadius:16,border:selected?`2px solid ${cl.color}`:'1px solid #e2e8f0',background:selected?`${cl.color}18`:'white',cursor:'pointer'}}>
                       <span style={{width:14,height:14,borderRadius:'50%',background:cl.color,flexShrink:0}}/>
                       <span style={{fontSize:12,fontWeight:'bold',color:'#334155'}}>{cl.label||'（無題）'}</span>
@@ -15737,6 +15730,26 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 })}
               </div>
             </div>}
+            {/* ★ 2026-12-08 trial704(本部「契約のときも一緒に担当者会議をする。分けるかどうか迷う」): 契約の予定に「担当者会議も一緒に行う」。入れると下に記録の内容が出る。
+                  別の時間にするときは、担当者会議の予定を別に作る。担当者会議の色を押したが題名は自分で書いた予定にも、この印が付く(外せる) */}
+            {!isTask && !tsuMeetTitleHit(modal.title) && (/契約/.test(String(modal.title || '')) || modal.meetWith === true) && <div style={card} data-testid="sch-meetwith-card">
+              {row('担当者会議も一緒に行う', <><TsuHint>契約と同じ時間に担当者会議もするときに入れます。開催理由などをここで決めておけて、「担当者会議を記録」を押すと記録に入ります。別の日・別の時間にするときは、担当者会議の予定を別に作ってください。</TsuHint>{toggle(modal.meetWith === true, (v)=>setModal(m=>({ ...m, meetWith: v, ...((v && /契約/.test(String(m.title || '')) && !(m.meet && m.meet.reasonType)) ? { meet: { ...(m.meet || {}), reasonType: '初回（契約・通所開始前）' } } : {}) })), 'sch-meetwith')}</>, { last: true })}
+            </div>}
+            {/* ★ 2026-12-07 trial702: 担当者会議の予定なら、記録に入れる場所・開催理由をここで決めておける(記録を作ると、開催日・時間と一緒に入る)。★ trial704: 色・分類のすぐ下に・利用者がまだでも出す */}
+            {!isTask && tsuIsMeetKind({ ...modal, kind: modal.kind }) && (() => { const mt = modal.meet || {}; const setMt = (patch) => setModal(m => ({ ...m, meet: { ...(m.meet || {}), ...patch } })); const _pt = (appData.patients||[]).find(x=>x.id===modal.patientId); const lt = mt.locationType || '事業所';
+              return (
+              <div style={card} data-testid="sch-meet-card">
+                <div style={{fontSize:13,fontWeight:'bold',color:'#334155',padding:'8px 0 4px',display:'flex',alignItems:'center',gap:6}}>担当者会議記録に入れる内容<TsuHint>記録を作ると、開催日・開催時間（この予定の日時）と一緒に入ります。あとから記録の画面で直せます。場所と開催理由は、カレンダーやホームの予定にも出ます。</TsuHint></div>
+                {!modal.patientId && <div data-testid="sch-meet-needpt" style={{fontSize:13,fontWeight:'bold',color:'#9a3412',background:'#fff7ed',border:'1px solid #fdba74',borderRadius:10,padding:'8px 10px',marginBottom:8}}>上の「利用者」を選ぶと、この内容を担当者会議記録に入れられます。</div>}
+                {row('場所', <div style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'flex-start'}}>
+                  {['自宅','事業所','その他'].map(v => <button key={v} type="button" data-testid={`sch-meet-loc-${v}`} aria-pressed={lt === v} onClick={()=>setMt({ locationType: v })} style={{minHeight:_schPhone?44:36,padding:'0 14px',borderRadius:10,border:lt === v ? '2px solid #16a34a' : '1px solid #cbd5e1',background:lt === v ? '#ecfdf5' : 'white',color:lt === v ? '#065f46' : '#334155',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{v}</button>)}
+                  {lt === 'その他' && <input data-testid="sch-meet-locother" value={mt.locationOther || ''} onChange={e=>setMt({ locationOther: e.target.value })} placeholder="場所（例: ◯◯病院）" maxLength={60} style={{...pill,minWidth:0,flex:'1 1 160px'}}/>}
+                </div>)}
+                <div style={{padding:'8px 0 10px'}} data-testid="sch-meet-reason">
+                  <div style={{fontSize:13,fontWeight:'bold',color:'#334155',marginBottom:6}}>開催理由</div>
+                  <TsuMeetReasonPicker patient={_pt} fs={_schPhone ? 16 : 14} value={{ reasonType: mt.reasonType || '', reasonNote: mt.reasonNote || '', careBefore: mt.careBefore || '', careAfter: mt.careAfter || '' }} onChange={v => setMt(v)} />
+                </div>
+              </div>); })()}
             {modal.id && <button type="button" data-testid="sch-modal-del" onClick={()=>{ const _b = events.find(x=>x.id===modal.id); if (modal._viewDay && _b && tsuEvHasDays(_b) && occursOn(_b, modal._viewDay)) { setDelAsk({ id: modal.id, iso: modal._viewDay }); return; } del(modal.id); }} style={{width:'100%',background:'white',border:'1px solid #fdba74',color:'#c2410c',borderRadius:14,padding:'12px 14px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginTop:2}}>{isTask ? 'このタスクを削除' : 'この予定を削除'}</button>}
           </div>
         </div>
@@ -66057,7 +66070,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                     <div key={`${ev.id}_${day}`} data-testid={`meet-planned-${ev.id}`} className="bg-white border border-dashed border-emerald-400 rounded-lg p-3 flex items-center justify-between gap-2 flex-wrap">
                       <div style={{minWidth:0}}>
                         <div className="text-sm font-bold text-slate-800"><span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 mr-1.5">予定</span>{toWarekiDateLabel(day)} ({dayOfWeekJp(day)}) {ev.start ? `${ev.start}${ev.end ? `〜${ev.end}` : ''}` : ''}</div>
-                        <div className="text-[11px] text-slate-500">{_loc ? `${_loc} / ` : ''}開催理由: {mt.reasonType || ev.note || '未記入'}（記録はまだありません）</div>
+                        <div className="text-[11px] text-slate-500">{_loc ? `${_loc} / ` : ''}開催理由: {tsuMeetReasonCompose(mt) || mt.reasonType || ev.note || '未記入'}（記録はまだありません）</div>
                       </div>
                       <button data-testid={`meet-planned-write-${ev.id}`} onClick={()=>tsuOpenMeeting(patient.id, null, { full: true, init: tsuMeetInitFromEvent(ev, day) })} className="whitespace-nowrap px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">記録を書く</button>
                     </div>); })}
@@ -66381,7 +66394,15 @@ const tsuMeetReasonParse = (m) => { if (m && m.reasonType === '初回（新規�
 // ★ 2026-12-07 trial702(本部「カレンダーやホームの担当者会議から記録を作ったら、開催日・開催時間が予定どおりに入ってほしい。場所・開催理由も予定で決めておけるように。
 //   個人ファイルの担当者会議記録からも、その予定に入れるように」):
 //   予定 = 題名に「担当者会議」がある・利用者つき・タスク/申し送りでない。予定の meet = { locationType, locationOther, reasonType, reasonNote, careBefore, careAfter }(予定の入力画面で決める)
-const tsuIsMeetEvent = (e) => !!(e && !tsuIsMemo(e) && !tsuIsTask(e) && e.patientId != null && e.patientId !== '' && /担当者会議|担会/.test(String(e.title || '')));
+// ★ 2026-12-08 trial704(本部「色・分類の担当者会議を押したら、記録に入れる内容が出るように。契約のときも一緒に担当者会議をする」):
+//   担当者会議の予定 = 題名に「担当者会議」がある か、meetWith(「担当者会議も一緒に行う」の印・契約の予定など)。利用者がまだ決まっていなくても内容は書ける(tsuIsMeetKind)。
+//   記録と結び付くのは利用者つきだけ(tsuIsMeetEvent)
+const tsuMeetTitleHit = (t) => /担当者会議|担会/.test(String(t || ''));
+const tsuIsMeetKind = (e) => !!(e && !tsuIsMemo(e) && !tsuIsTask(e) && (e.meetWith === true || tsuMeetTitleHit(e.title)));
+const tsuIsMeetEvent = (e) => tsuIsMeetKind(e) && e.patientId != null && e.patientId !== '';
+// 予定のところに出す行(場所・開催理由)。題名が担当者会議でない予定(契約など)は「担当者会議も行います」を先頭に
+const tsuMeetEvLines = (e) => { try { if (!tsuIsMeetKind(e)) return []; const mt = e.meet || {}; const loc = mt.locationType === 'その他' ? (mt.locationOther || 'その他') : (mt.locationType || ''); const rs = tsuMeetReasonCompose(mt) || (mt.reasonType === 'その他' ? 'その他' : '');
+  return [(e.meetWith === true && !tsuMeetTitleHit(e.title)) ? '担当者会議も行います' : '', loc ? `場所：${loc}` : '', rs ? `開催理由：${rs}` : ''].filter(Boolean); } catch { return []; } };
 // 予定(その日の分)から、担当者会議記録の最初の内容を作る。備考は開催理由を選んでいないときの補足に
 function tsuMeetInitFromEvent(ev, dayIso) {
   const mt = (ev && ev.meet) || {}; const note = String((ev && ev.note) || '').trim();
@@ -66413,7 +66434,7 @@ const tsuGoMeetingFromEvent = (navigateTo, pid, ev, dayIso) => {
 const tsuMeetFindForInit = (patient, init) => { const meets = (((patient && patient.personalFile) || {}).meetings || []); if (!init) return null;
   return meets.find(m => m && init.eventId && String(m.eventId || '') === String(init.eventId) && (!m.eventDate || !init.eventDate || m.eventDate === init.eventDate)) || meets.find(m => m && init.date && m.date === init.date) || null; };
 // カレンダー(scheduleEvents)にその方の担当者会議の予定があれば、その日の開始・終了を返す
-const tsuMeetCalendarTimes = (appData, patientId, date) => { try { const ev = (appData.scheduleEvents || []).find(e => e && !tsuIsMemo(e) && !tsuIsTask(e) && e.date === date && e.patientId === patientId && /担当者会議|担会/.test(String(e.title || ''))); return ev && (ev.start || ev.end) ? { timeStart: ev.start || '', timeEnd: ev.end || '' } : null; } catch { return null; } };
+const tsuMeetCalendarTimes = (appData, patientId, date) => { try { const ev = (appData.scheduleEvents || []).find(e => e && !tsuIsMemo(e) && !tsuIsTask(e) && e.date === date && e.patientId === patientId && tsuIsMeetKind(e)); return ev && (ev.start || ev.end) ? { timeStart: ev.start || '', timeEnd: ev.end || '' } : null; } catch { return null; } };
 // ★ 2026-10-17(ユーザー報告「小窓で入力中に再読み込みすると中身が消えた」): 入力途中の下書きを端末(localStorage)に控える。保存・破棄で消す。24時間で無効
 const tsuMeetDraftKey = (pid, mid) => `tsumugi_meet_draft:${pid}:${mid || 'new'}`;
 const tsuMeetDraftSave = (pid, mid, draft) => { try { localStorage.setItem(tsuMeetDraftKey(pid, mid), JSON.stringify({ t: Date.now(), draft })); } catch {} };
