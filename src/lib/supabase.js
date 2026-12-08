@@ -62,7 +62,7 @@ export function getSyncLog() { try { return JSON.parse(localStorage.getItem(_SYN
 // ★ 2026-12-04(扇橋店 12/3 午前の iPad の調べ): ふつうの記録は末尾 20 件しか送らず、失敗の記録が「alive」などで数分で流れて、
 //   あとから原因が分からなかった。失敗・容量・止まりの記録だけを日付つきで別に 40 件残し、診断(diag)に imp として載せる(名前や中身は入らない)
 const _SYNCIMP_KEY = 'tsumugiSyncImp_v1';
-const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale/;
+const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale|push-lag/; // ★ 2026-12-08: 通知が遅れて届いた記録も残す
 let _impMem = null;
 function _impNote(ev, detail) {
   try {
@@ -459,7 +459,7 @@ export async function supabaseCreateInvite(invite, opts) {
 // =========================================================
 export async function supabaseSignupFamily({
   inviteCode, username, password, email, relation, displayName, kind, role,
-  facilityName, patientName,
+  facilityName, patientName, consents,
 }) {
   if (!supabase) throw new Error('Supabase 未接続');
   // ★ 2026-09-30(試験版): 登録はサーバーで行う(回数制限・招待が無い場合の作り直しは行わない)。
@@ -467,7 +467,7 @@ export async function supabaseSignupFamily({
   const password_hash = await hashPassword(password);
   try {
     const j = await inviteApi({ action: 'signup', code: inviteCode, username, password_hash, email: email || '', relation: relation || '',
-      display_name: displayName || '', kind: kind || 'family', role: role || 'member', facility_name: facilityName || '', patient_name: patientName || '' });
+      display_name: displayName || '', kind: kind || 'family', role: role || 'member', facility_name: facilityName || '', patient_name: patientName || '', ...(consents ? { consents } : {}) }); // ★ 2026-12-08: 同意の版と時刻も一緒に(どの端末でも 1 回にするため)
     // ★ 2026-10-18: 登録直後にポータルの証を取る(以後の読み書きに使う)
     try { const l = await portalApi({ action: 'token_for_account', username, password_hash, token: null }); if (l && l.token) setPortalToken(l.token); } catch {}
     return { account: j.account, invite: j.invite };

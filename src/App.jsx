@@ -17112,6 +17112,22 @@ function FamilyView() {
   // ★ 事業所管理者プレビュー: 管理者ID/PWでログインすると、ご家族/ケアマネ画面をデモ確認できる
   const [adminPreview, setAdminPreview] = useState(null); // null | { storeName }
   const [reconsentBusy, setReconsentBusy] = useState(false); // 再同意ゲートの保存中
+  // ★ 2026-12-08(本部「同意をどの端末・どのブラウザでも 1 回に」): この端末で前に今の版に同意していて、サーバーに同意の控えがまだ無いアカウントは、控えをサーバーへ送っておく
+  //   (欄を足す前に同意した方が、別のブラウザ・別の端末で開いたときに聞き直されないように)。1 回の起動に 1 度だけ・送れなくても何も起きない(端末の控えで今までどおり)
+  const _consBackRef = React.useRef('');
+  useEffect(() => {
+    try {
+      if (!authAccId || String(authAccId).startsWith('preview_') || _consBackRef.current === String(authAccId)) return;
+      const acc = (data.familyAccounts || []).find(a => String(a.id) === String(authAccId)); if (!acc) return;
+      if (acc.consents && (acc.consents.version || acc.consents.termsVersion)) return;
+      const cur = String(getEffectivePolicy('family', data.systemSettings).version || '');
+      let loc = ''; try { loc = String((JSON.parse(localStorage.getItem('tsumugiFamilyConsent') || '{}') || {})[String(authAccId)] || localStorage.getItem('tsumugiFamilyConsentV') || ''); } catch { loc = ''; }
+      if (!cur || !loc || loc !== cur) return;
+      _consBackRef.current = String(authAccId);
+      const c = { version: cur, termsVersion: cur, privacyVersion: cur, acceptedAt: new Date().toISOString(), src: 'device' };
+      Promise.resolve(supabaseUpdateFamilyAccount?.(authAccId, { consents: c })).catch(() => {});
+    } catch {}
+  }, [authAccId, data.familyAccounts, data.systemSettings]); // eslint-disable-line react-hooks/exhaustive-deps
   const [helpModal, setHelpModal] = useState(null); // ログイン画面のヘルプ: null | 'home' | 'qa'
   // ★ 家族側の店舗 ID (ログイン後に判明) → 店舗ごとの app_state を pull するため
   //   最優先は sessionStorage の familyAuthStoreId (ログイン時に必ず保存される)
@@ -18163,6 +18179,7 @@ function FamilyView() {
                         role: accRole === 'parent' ? 'parent' : 'member',
                         facilityName: _inviteInfo.facilityName || latest.systemSettings?.facilityInfo?.name || latest.facility?.name || '',
                         patientName: (latest.patients||[]).find(p=>p.id===invite.patientId)?.name || '',
+                        consents: newAcc.consents || null, // ★ 2026-12-08: 同意の控えをサーバーにも(別のブラウザ・別の端末でログインしても聞き直さない)
                       }), new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')), 15000)) ]);
                       _sbStoreId = _sbResult?.account?.store_id || _sbResult?.invite?.store_id || null;
                       try { if (_sbResult?.account?.id) sessionStorage.setItem('familyAuthCloudAccId', `${newAccId}|${_sbResult.account.id}`); } catch {}
@@ -23209,6 +23226,8 @@ export default function App() {
   // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名 URL 用に、店舗IDとログインの証を部品側へ渡す
   useEffect(() => { try { setFilesContext({ storeId: staffSession?.storeId || null, staffToken: staffSession?.token || null }); } catch {} }, [staffSession?.storeId, staffSession?.token]);
   useEffect(() => { if (staffSession?.token && staffSession?.storeId) tsuPushRefresh(); }, [staffSession?.token, staffSession?.storeId]); // ★ 2026-10-27: 通知の登録を確かめ直す
+  // ★ 2026-12-08: 通知が遅れて届いた記録を、開いたとき・画面に戻ったときに診断の記録へ(tsuPushLagFlush)
+  useEffect(() => { const run = () => { try { if (document.visibilityState !== 'hidden') tsuPushLagFlush(); } catch {} }; const t = setTimeout(run, 6000); document.addEventListener('visibilitychange', run); return () => { clearTimeout(t); document.removeEventListener('visibilitychange', run); }; }, []);
   // ★ 2026-11-27 trial645: 通知の中身は「つむぎを N 日開いていない端末」には伏せる(サーバーの seen)。開いたままの端末も、画面に戻ったとき6時間ごとに知らせる
   useEffect(() => { if (!staffSession?.token || !staffSession?.storeId) return;
     const on = () => { if (document.visibilityState !== 'visible') return; let last = 0; try { last = Number(localStorage.getItem('tsumugiPushSeenAt') || 0); } catch {} if (Date.now() - last < 6 * 3600000) return; tsuPushRefresh(); };
@@ -50525,6 +50544,23 @@ const tsuPushOsHelp = () => {
   return '端末の通知の設定で、ブラウザの通知をオンにしてください。';
 };
 // 起動時(ログイン後): 許可済みで「届ける」にしていた端末は、登録を確かめ直す(ブラウザが登録を作り直したときのため)
+// ★ 2026-12-08(本部「電波のある iPhone・Apple Watch でも、30分前の通知が開始の時刻に一緒に来た」): 通知がどれだけ遅れて届いたか。
+//   通知を受ける側(public/sw-push.js)が端末に控えた分を読み、60 秒より遅れたものだけ診断の記録(大事な記録 imp)へ。読んだら空にする。
+//   入るのは 種類(b=◯分前 s=開始 d=前日 など)・送る側が決めた時刻・遅れた秒・開始を過ぎていたか だけ(予定の中身や名前は入らない)
+async function tsuPushLagFlush() {
+  try {
+    if (typeof caches === 'undefined') return 0;
+    const c = await caches.open('tsu-push-log'); const hit = await c.match('/__tsu_push_log'); if (!hit) return 0;
+    let list = []; try { list = await hit.json(); } catch { list = []; }
+    try { await c.delete('/__tsu_push_log'); } catch {}
+    const p2 = (v) => String(v).padStart(2, '0'); let n = 0;
+    (Array.isArray(list) ? list : []).filter(x => x && Number(x.lag) >= 60).slice(-10).forEach(x => {
+      const m = /^tsumugi-([a-z]+)-/.exec(String(x.tag || '')); const t = new Date(Number(x.ts) || 0);
+      try { syncLog('push-lag', { k: m ? m[1] : '', sent: `${p2(t.getHours())}:${p2(t.getMinutes())}`, lag: Number(x.lag) || 0, ...(x.late ? { late: 1 } : {}) }); n++; } catch {}
+    });
+    return n;
+  } catch { return 0; }
+}
 async function tsuPushRefresh() {
   try {
     if (!tsuPushSupported() || Notification.permission !== 'granted') return;

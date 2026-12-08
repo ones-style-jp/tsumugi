@@ -78,7 +78,8 @@ async function sendTo(sub, payload, v, ttl) {
   webpush.setVapidDetails(PROD, v.publicKey, v.privateKey);
   // ★ 2026-12-07: 預かってもらう時間は通知ごと(30分前の通知は開始の時刻まで・開始の通知は 15 分。ほかは 1 時間)
   const T = Math.max(60, Math.min(3600, Number(ttl) || 3600));
-  try { await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, JSON.stringify(payload), { TTL: T, urgency: 'high' }); return { ok: true }; }
+  // ★ 2026-12-08: 1 通ごとに 8 秒で打ち切る(返事をしない送り先が 1 つあると、後ろの端末が待たされていた)
+  try { await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, JSON.stringify(payload), { TTL: T, urgency: 'high', timeout: 8000 }); return { ok: true }; }
   catch (e) { const st = e && e.statusCode; return { ok: false, status: st || 0, gone: st === 404 || st === 410 }; }
 }
 async function storeData(storeId) {
@@ -117,15 +118,26 @@ async function runCron(nowMs, dryStore) {
   const v = todo.length ? await vapid() : null;
   if (changed) await kvSave('push_sent', sent);
   // 3) 送る
-  let n = 0; const gone = new Set();
-  for (const [storeId, it] of todo) {
-    for (const [id, s] of (byStore[storeId] || [])) {
+  // ★ 2026-12-08(本部「電波のある iPhone・Apple Watch でも、30分前の通知が開始の時刻に一緒に来た」):
+  //   ・1 台ずつ順番に送っていた → 8 台ずつ並べて送る(端末が多い店舗で、後ろの端末ほど遅くなる・途中で時間切れになるのを防ぐ)
+  //   ・通知に「開始の時刻 at」「決めた時刻 ts」を入れる。端末が届いた時刻で「◯分前」を数え直し、どれだけ遅れて届いたかを控える(public/sw-push.js)
+  //   ・いつ・何台に・何ミリ秒で送ったかを app_secrets 'push_log' に控える(新しい 300 件・送ったときだけ書く)。次に遅れたとき、送る側か届ける側かを本部の SQL で見分ける
+  let n = 0; const gone = new Set(); const t0 = Date.now(); const stat = new Map();
+  const jobs = []; for (const [storeId, it] of todo) for (const [id, s] of (byStore[storeId] || [])) jobs.push({ storeId, it, id, s });
+  let ji = 0;
+  const worker = async () => {
+    while (ji < jobs.length) {
+      const { storeId, it, id, s } = jobs[ji++];
       const pl = payloadFor(it, s, nowMs); // ★ trial645: 中身つきか伏せた文かは端末ごと
-      const r = await sendTo(s, { title: pl.title, body: pl.body, tag: it.tag, url: (okOrigin(s.origin) ? s.origin : PROD) + it.path }, v, it.ttl);
-      if (r.ok) n++; else if (r.gone) gone.add(id);
+      const r = await sendTo(s, { title: pl.title, body: pl.body, tag: it.tag, url: (okOrigin(s.origin) ? s.origin : PROD) + it.path, ...(it.at ? { at: it.at } : {}), ts: nowMs }, v, it.ttl);
+      const st = stat.get(it.key) || { t: nowMs, k: it.key, kind: it.kind, ok: 0, ng: 0, ms: 0 }; stat.set(it.key, st);
+      if (r.ok) { n++; st.ok++; } else { st.ng++; if (r.gone) gone.add(id); else st.err = r.status || 0; }
+      st.ms = Date.now() - t0;
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, jobs.length) }, worker));
   for (const id of gone) await delSub(id); // 1行ずつ消す(ほかの登録には触れない)
+  if (stat.size) { try { const lg = await kvLoad('push_log'); const list = Array.isArray(lg.list) ? lg.list : []; list.push(...stat.values()); await kvSave('push_log', { list: list.slice(-300) }); } catch {} }
   return { stores: stores.length, sent: n };
 }
 

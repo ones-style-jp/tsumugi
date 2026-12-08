@@ -23,6 +23,7 @@
 // 失敗回数の記録: app_secrets(RLSで閉じたサーバー専用テーブル)の1行 'guard_family_invite' に JSON で保存する
 //   (回線のIPはそのまま保存せず、鍵付きハッシュの先頭16文字だけ)。テーブルが使えない時はサーバーのメモリで代用。
 import crypto from 'crypto';
+import { portalCleanConsents } from '../src/lib/portalLogic.js';
 
 const SUPA_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -285,19 +286,24 @@ export default async function handler(req, res) {
       const kind = body.kind === 'caremanager' ? 'caremanager' : 'family';
       const role = body.role === 'parent' ? 'parent' : 'member';
       let acc;
+      // ★ 2026-12-08(本部「同意をどの端末・どのブラウザでも 1 回に」): 登録のときの同意(版と時刻)をアカウントに控える。列がまだ無い DB では、同意なしで書き直す(登録は止めない)
+      const _row = {
+        patient_id: inv.patient_id, store_id: inv.store_id || null,
+        username, password_hash, kind, role,
+        relation: String(body.relation || inv.relation || ''),
+        display_name: String(body.display_name || ''),
+        email: String(body.email || ''),
+        facility_name: String(body.facility_name || inv.facility_name || ''),
+        patient_name: String(body.patient_name || inv.patient_name || ''),
+      };
+      const _cons = portalCleanConsents(body.consents);
+      const _insAcc = async (row) => { const ins = await sb('family_accounts?select=*', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(row) }); return Array.isArray(ins) ? ins[0] : ins; };
+      const _isDup = (e) => !!(e && (e.status === 409 || e.code === '23505'));
       try {
-        const ins = await sb('family_accounts?select=*', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({
-          patient_id: inv.patient_id, store_id: inv.store_id || null,
-          username, password_hash, kind, role,
-          relation: String(body.relation || inv.relation || ''),
-          display_name: String(body.display_name || ''),
-          email: String(body.email || ''),
-          facility_name: String(body.facility_name || inv.facility_name || ''),
-          patient_name: String(body.patient_name || inv.patient_name || ''),
-        }) });
-        acc = Array.isArray(ins) ? ins[0] : ins;
+        try { acc = await _insAcc(_cons ? { ..._row, consents: _cons } : _row); }
+        catch (e) { if (_isDup(e) || !_cons) throw e; acc = await _insAcc(_row); }
       } catch (e) {
-        if (e && (e.status === 409 || e.code === '23505')) return res.status(409).json({ error: 'このログインIDは既に使用されています', reason: 'username_taken' });
+        if (_isDup(e)) return res.status(409).json({ error: 'このログインIDは既に使用されています', reason: 'username_taken' });
         throw e;
       }
       const used = await sb(`family_invites?id=eq.${enc(inv.id)}&used_by=is.null&select=id`, {

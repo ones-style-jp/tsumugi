@@ -115,6 +115,9 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
   const j = new Date(nowMs + JST_OFF); const hm = j.getUTCHours() * 60 + j.getUTCMinutes();
   if (hm < 7 * 60 || hm >= 20 * 60) return []; // 夜は送らない
   const today = isoOfJst(j); const tmr = new Date(nowMs + JST_OFF + 86400000); const tomorrow = isoOfJst(tmr);
+  // ★ 2026-12-08(本部「電波のある iPhone・Apple Watch でも、30分前の通知が開始の時刻に一緒に来た」): 通知に開始の時刻(at・ms)を持たせる。
+  //   端末は届いた時刻で「◯分前」を数え直す(public/sw-push.js)。配る側や端末の都合で遅れて届いても、見出しがうそにならない
+  const day0 = Date.UTC(j.getUTCFullYear(), j.getUTCMonth(), j.getUTCDate()) - JST_OFF; const atOf = (st) => day0 + st * 60000;
   const off = new Set((Array.isArray(c.offColors) ? c.offColors : []).map(x => String(x).toLowerCase()));
   // ★ 2026-10-30: 申し送りメモ(kind:'memo')は予定ではないので通知しない。タスク(kind:'task')はラベルで止めない・下の別の決まりで送る
   const ctx = { closedDays: Array.isArray(closedDays) ? closedDays : [0], holidays: Array.isArray(holidays) ? holidays : [] };
@@ -138,8 +141,8 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
         //   開始を過ぎてから「30分前」が届いた。預かってもらうのは開始の時刻まで(ttl 秒)にして、過ぎたら配らない
         const ttl = Math.max(60, rem * 60);
         const hh = String(e.start).slice(0, 5);
-        if (isTask(e)) { out.push(withFull({ key, ttl, kind: 'beforeTask', title: `タスク${rem}分前`, body: `${hh} タスク`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: `タスク${rem}分前`, body: `${hh} ${tx(e)}` }, [e])); return; }
-        out.push(withFull({ key, ttl, kind: 'before', title: `予定${rem}分前`, body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: `予定${rem}分前`, body: `${hh} ${tx(e)}` }, [e]));
+        if (isTask(e)) { out.push(withFull({ key, ttl, at: atOf(st), kind: 'beforeTask', title: `タスク${rem}分前`, body: `${hh} タスク`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: `タスク${rem}分前`, body: `${hh} ${tx(e)}` }, [e])); return; }
+        out.push(withFull({ key, ttl, at: atOf(st), kind: 'before', title: `予定${rem}分前`, body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-b-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: `予定${rem}分前`, body: `${hh} ${tx(e)}` }, [e]));
       }
     });
   }
@@ -150,8 +153,8 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
       if (hm >= st && hm < st + 10) {
         const key = `${storeId}|s|${e.id}|${today}`; if (S[key]) return;
         const hh = String(e.start).slice(0, 5);
-        if (isTask(e)) { out.push(withFull({ key, ttl: 900, kind: 'startTask', title: 'タスクの時刻', body: `${hh} タスク`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: 'タスクの時刻', body: `${hh} ${tx(e)}` }, [e])); return; }
-        out.push(withFull({ key, ttl: 900, kind: 'start', title: '予定の時刻', body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: '予定の時刻', body: `${hh} ${tx(e)}` }, [e]));
+        if (isTask(e)) { out.push(withFull({ key, ttl: 900, at: atOf(st), kind: 'startTask', title: 'タスクの時刻', body: `${hh} タスク`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=dashboard' }, { title: 'タスクの時刻', body: `${hh} ${tx(e)}` }, [e])); return; }
+        out.push(withFull({ key, ttl: 900, at: atOf(st), kind: 'start', title: '予定の時刻', body: `${hh} ${labelOf(e, colorLabels)}`, tag: `tsumugi-s-${e.id}-${today}`, path: '/?tsugo=schedule' }, { title: '予定の時刻', body: `${hh} ${tx(e)}` }, [e]));
       }
     });
   }
