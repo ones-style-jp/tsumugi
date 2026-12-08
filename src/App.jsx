@@ -2479,6 +2479,8 @@ const isPlannedRec = (r) => !!r && (r.status==='出席'||r.status==='振替'||r.
 //   戻り値 { planned, attended, shukseki, furikae, rinji, absent, kyushi, rate(null=予定なし), absRecs }
 // ★ 2026-11-27 trial653(ユーザー「術後に痛みがあったが血圧は安定、と読めるが、その血圧は手術前のもの。時系列をしっかり反映して」):
 //   AI への時系列の決まり(モニタリング表の下書き・要約の両方)。月の平均は「月全体」の数字で、出来事の後の様子と1文でつなげさせない
+// ★ trial711: 支援経過表の記録の使い方(材料に支援経過表があるときだけ添える)
+const TSU_MON_SP_RULE = `・「支援経過表」に書かれた当月の出来事（ご家族・ケアマネジャーからの連絡、転倒、受診、服薬や生活の変化 等）のうち、心身や生活の様子に関わるものは文に反映する。特記と同じ内容は繰り返さない。書類の更新・連絡を送っただけ等の事務的な記録や、連絡した人の名前は書かない。`;
 const TSU_MON_TIME_RULE = `・「日ごとの記録（日付順）」が当月に起きた順。特記・体調の理由も日付を見て、文は起きた順（月の初め→月の終わり）に書く。時期が分かる言葉（「月の前半は」「○日以降は」「手術の前は」「手術の後は」等）を添える。
 ・手術・入院・退院・転倒・体調を崩した等の出来事が当月にあるときは、【出来事の前】と【出来事の後】を分けて書く。出来事の前の日の数値や様子を、出来事の後のことのように書かない（逆も同じ）。
 ・血圧・脈拍・体温の「平均」は月全体の平均で、出来事の後の状態を表す数字ではない。出来事の後の様子（痛み・不調など）と月の平均値を1文でつなげない（悪い例:「術後の痛みが残り体調は万全ではありませんでしたが、血圧は平均116/70と安定していました」）。平均に触れるときは「月を通しての平均は」と書くか、出来事の前の通所の数値であれば、そう分かるように書く（良い例:「手術前の通所では血圧は110台で落ち着いていました。○日の手術の後は痛みが残り、体調は万全ではない様子でした」）。
@@ -13777,6 +13779,53 @@ const tsumugiCallAi = async (apiKey, body, storeId) => {
 const ABS_REASON_CATS = ['体調不良','通院・受診','入院','本人・家族の都合','ショートステイ','天候','その他'];
 const ABS_REASON_LEGACY_CATS = ['冠婚葬祭'];
 const composeAbsReason = (cat, detail) => { const d = String(detail || '').trim(); if (!cat) return d; return d ? `${cat}（${d}）` : cat; };
+// ★ 2026-12-08 trial711(本部「申し送りは、誰からその情報を聞いたのかを選べるように。プルダウンで候補を出して、その他なら自由に入力。
+//   欠席・振替にしたときも、その連絡が誰から来たのかを一緒に選べれば、休み連絡がもっとスムーズにできる」):
+//   ・候補 = ご本人／登録してあるご家族(続柄と名前)／ご家族／担当のケアマネジャー／その他関係者(フェイスシート)／その他(自由に入力)
+//   ・欠席・振替のときに選んだ方は、休み連絡の控え faxDataStore[日付_利用者].fromPre に入れる(提供記録の行には足さない=提供記録の保存・同期の決まりを変えない)。
+//     休み連絡の「連絡者」は、まだ何も書いていなければ この値を初めから出す(書き直せる)。fromPre だけでは「編集済」の印にしない(isFaxEdited は見ない)
+const TSU_FROM_OTHER = '__other__';
+const tsuFromOptions = (patient, kind) => {
+  const out = []; const add = (x) => { const t = String(x || '').replace(/\s+/g, ' ').trim(); if (t && !out.includes(t)) out.push(t); };
+  add('ご本人');
+  if (patient) { try { [buildPrimaryContact(patient), ...(Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts : [])].forEach(c => { if (!c || isCmContact(c) || /本人/.test(String(c.relation || ''))) return; const nm = String(c.name || `${c.lastName || ''} ${c.firstName || ''}`).trim(); if (nm) add(`ご家族（${[String(c.relation || '').trim(), nm].filter(Boolean).join(' ')}）`); }); } catch {} }
+  add('ご家族');
+  const cm = patient ? String(patient.cmName || '').trim() : '';
+  add(cm ? `ケアマネジャー（${cm}）` : 'ケアマネジャー');
+  if (patient) (Array.isArray(patient.relatedParties) ? patient.relatedParties : []).forEach(r => { if (!r) return; const who = String(r.name || r.office || '').trim(); if (who) add(`${String(r.relation || '関係者').trim()}（${who}）`); });
+  if (kind === 'memo') { add('主治医・医療機関'); add('職員'); }
+  return out;
+};
+const tsuAbsFromApply = (store, iso, pid, who) => {
+  const w = String(who || '').trim(); if (!w || !iso || pid == null || pid === '') return store;
+  const base = (store && typeof store === 'object') ? store : {}; const k = `${iso}_${pid}`; const cur = base[k] || {};
+  if (cur.fromPre === w) return store;
+  // 連絡者の欄が、前に選んだ方のまま(手で書き直していない)なら一緒に替える
+  const keepRep = typeof cur.reporter === 'string' && cur.reporter.trim() !== '' && cur.reporter !== cur.fromPre;
+  const nx = { ...cur, fromPre: w }; if (!keepRep && typeof cur.reporter === 'string' && cur.reporter !== '') nx.reporter = w;
+  return { ...base, [k]: nx };
+};
+const tsuAbsFromOf = (appData, iso, pid) => { try { const f = ((appData && appData.faxDataStore) || {})[`${iso}_${pid}`]; if (!f) return ''; return String((typeof f.reporter === 'string' && f.reporter.trim()) ? f.reporter : (f.fromPre || '')).trim(); } catch { return ''; } };
+function TsuFromPick({ patient, kind, value, onChange, testid, label }) {
+  const opts = React.useMemo(() => tsuFromOptions(patient, kind), [patient, kind]);
+  const v = String(value || '');
+  const [other, setOther] = React.useState(() => !!v && !opts.includes(v));
+  const isOther = other || (!!v && !opts.includes(v));
+  const box = { fontSize: 16, minHeight: 44, border: '1px solid #cbd5e1', borderRadius: 10, padding: '6px 10px', background: 'white', color: '#1e293b', boxSizing: 'border-box', fontWeight: 'bold', maxWidth: '100%' };
+  return (
+    <div data-testid={`${testid}-wrap`}>
+      {label ? <div style={{ fontSize: 13, fontWeight: 'bold', color: '#475569', marginBottom: 6 }}>{label}</div> : null}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <select data-testid={testid} value={isOther ? TSU_FROM_OTHER : v} onChange={e => { const x = e.target.value; if (x === TSU_FROM_OTHER) { setOther(true); onChange(''); } else { setOther(false); onChange(x); } }} style={{ ...box, flex: '1 1 200px', minWidth: 0 }}>
+          <option value="">（選ばない）</option>
+          {opts.map(o => <option key={o} value={o}>{o}</option>)}
+          <option value={TSU_FROM_OTHER}>その他（自由に入力）</option>
+        </select>
+        {isOther && <input type="text" data-testid={`${testid}-other`} value={v} maxLength={30} autoComplete="off" onChange={e => onChange(e.target.value)} placeholder="例: 近所の方 / 訪問看護の方" style={{ ...box, flex: '1 1 200px', minWidth: 0, fontWeight: 'normal', userSelect: 'text' }} />}
+      </div>
+    </div>
+  );
+}
 // 「大分類（詳細）」を分解。大分類形式でなければ cat='' で全文を detail に返す(旧データ互換)
 // 特記(tokki)から欠席理由の本文だけを取り出す。「○月○日(AM|PM)へ振替（理由）」「…へ振替予定（理由）」の振替印を外す(2026-09-21)
 const absReasonFromTokki = (t) => String(t || '').trim().replace(/^\d+月\d+日(?:AM|PM|1日)?へ振替(?:予定)?/, '').replace(/^[（(]([\s\S]*)[）)]$/, '$1').trim();
@@ -14490,6 +14539,7 @@ const tsuMemoSave = (appData, onSave, memo) => {
   const me = getActiveRecorderName() || ''; const nowIso = new Date().toISOString();
   const text = String(memo.title || '').trim().slice(0, TSU_MEMO_MAX);
   const ev = { ...(prev || {}), id, kind: 'memo', color: TSU_MEMO_COLOR, date: memo.date, title: text, patientId: memo.patientId ?? '', by: prev ? (prev.by || '') : me, at: prev ? (prev.at || nowIso) : nowIso, _savedAt: syncNow() };
+  if (memo.from !== undefined) { const _f = String(memo.from || '').trim().slice(0, 30); if (_f) ev.from = _f; else delete ev.from; } // ★ trial711: 誰から聞いたか(選んだときだけ)
   if (prev && me && me !== (prev.by || '')) ev.editedBy = me;
   if (memo.endDate !== undefined) { if (memo.endDate && String(memo.endDate) > String(ev.date)) ev.endDate = memo.endDate; else delete ev.endDate; } // ★ trial574: いつまで表示(開始と同じ・空なら その日だけ)
   let patients = appData.patients, patChanged = false;
@@ -14497,7 +14547,7 @@ const tsuMemoSave = (appData, onSave, memo) => {
     const p = (appData.patients || []).find(x => x.id === ev.patientId);
     if (p) { const pf = p.personalFile || {}; const today = tsuTodayIso(); const spId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const content = ev.date !== today ? `${text}（${tsuMemoDayLabel(ev.date)}の申し送り）` : text;
-      patients = (appData.patients || []).map(x => x.id === p.id ? { ...p, personalFile: { ...pf, supportProgress: [...(Array.isArray(pf.supportProgress) ? pf.supportProgress : []), { id: spId, date: today, staff: ev.by || me, from: '', content, memoId: id }] } } : x);
+      patients = (appData.patients || []).map(x => x.id === p.id ? { ...p, personalFile: { ...pf, supportProgress: [...(Array.isArray(pf.supportProgress) ? pf.supportProgress : []), { id: spId, date: today, staff: ev.by || me, from: ev.from || '', content, memoId: id }] } } : x);
       patChanged = true; ev.spId = spId; ev.spAt = today; }
   }
   // ★ 2026-11-24 trial627(重さ対策 第2弾): 書いた本人の既読(noticeReads)をこの保存に同梱する。これまではホームに出た 1.2 秒後に既読の無音保存がもう 1 回走り(計 2 回の書き込み)、他の端末が 2 回取り込んでいた
@@ -14756,7 +14806,8 @@ const tsuMemoEditScope = (appData, prev, memo, viewDay) => {
 const tsuMemoSaveScoped = (appData, onSave, memo, sel) => {
   const list = Array.isArray(appData.scheduleEvents) ? appData.scheduleEvents : [];
   const me = getActiveRecorderName() || ''; const text = String(memo.title || '').trim().slice(0, TSU_MEMO_MAX);
-  const r = evApplyScope(list, sel, rec => ({ title: text, patientId: memo.patientId ?? '', ...((me && me !== (rec.by || '')) ? { editedBy: me } : {}) }), { mkId: () => tsuScopeNewId('memo'), now: syncNow(), drop: ['spId', 'spAt'] });
+  const _mf = memo.from !== undefined ? String(memo.from || '').trim().slice(0, 30) : null; // ★ trial711: 誰から聞いたか
+  const r = evApplyScope(list, sel, rec => ({ title: text, patientId: memo.patientId ?? '', ...(_mf != null ? { from: _mf } : {}), ...((me && me !== (rec.by || '')) ? { editedBy: me } : {}) }), { mkId: () => tsuScopeNewId('memo'), now: syncNow(), drop: ['spId', 'spAt'] });
   const touched = [...r.changed, ...r.created]; if (!touched.length) return false;
   let out = r.list, patients = appData.patients, patChanged = false;
   // 「支援経過表にも残す」: 直した分のうち、いちばん早い日の申し送りに 1 行だけ付ける(すでに残してあるものには足さない)
@@ -14764,7 +14815,7 @@ const tsuMemoSaveScoped = (appData, onSave, memo, sel) => {
     const tg = touched.slice().sort(tsuMemoSort).find(e => !e.spId); const p = tg ? (appData.patients || []).find(x => x.id === tg.patientId) : null;
     if (p) { const pf = p.personalFile || {}; const today = tsuTodayIso(); const spId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const content = tg.date !== today ? `${text}（${tsuMemoDayLabel(tg.date)}の申し送り）` : text;
-      patients = (appData.patients || []).map(x => x.id === p.id ? { ...p, personalFile: { ...pf, supportProgress: [...(Array.isArray(pf.supportProgress) ? pf.supportProgress : []), { id: spId, date: today, staff: tg.by || me, from: '', content, memoId: tg.id }] } } : x);
+      patients = (appData.patients || []).map(x => x.id === p.id ? { ...p, personalFile: { ...pf, supportProgress: [...(Array.isArray(pf.supportProgress) ? pf.supportProgress : []), { id: spId, date: today, staff: tg.by || me, from: tg.from || '', content, memoId: tg.id }] } } : x);
       patChanged = true; out = out.map(e => e.id === tg.id ? { ...e, spId, spAt: today } : e); }
   }
   // 分けて作った行は新しい番号になる → 直した本人には既読にしておく(tsuMemoSave の新規と同じ)
@@ -14819,7 +14870,7 @@ function TsuMemoEditor({ appData, onSave, init, onClose, onSwitchKind }) {
   const viewDay = (init && init._day) || ''; const [ask, setAsk] = React.useState(false); // ★ trial625: どの日から開いたか(この日だけ消す)
   const [scope, setScope] = React.useState(null); // ★ trial667: どの日の分を直すかを聞いている間 { occ, iso, baseId, memo }
   // ★ 1130c: 番号は開いたときのもの(init.id)をそのまま持つ(一覧に見つからなくても新しい番号にしない)。カレンダーの入力画面から来たときは、書きかけの題名を引き継ぐ(init.title)
-  const [d, setD] = React.useState(() => ({ id: prev ? prev.id : ((init && init.id) || ''), date: (prev && prev.date) || (init && init.date) || today, patientId: (prev && prev.patientId) || (init && init.patientId) || '', title: (prev && prev.title) || String((init && init.title) || '').slice(0, TSU_MEMO_MAX), endDate: (prev && prev.endDate) || (init && init.endDate) || '', toSupport: false }));
+  const [d, setD] = React.useState(() => ({ id: prev ? prev.id : ((init && init.id) || ''), date: (prev && prev.date) || (init && init.date) || today, patientId: (prev && prev.patientId) || (init && init.patientId) || '', title: (prev && prev.title) || String((init && init.title) || '').slice(0, TSU_MEMO_MAX), endDate: (prev && prev.endDate) || (init && init.endDate) || '', toSupport: false, from: (prev && prev.from) || '' }));
   // ★ 2026-10-30(ユーザー要望「退所した方は名前の選択に出さない」): 利用者マスタの「退所済み」(利用終了日を過ぎた・退所/終了)は出さない。直すときに選んであった方だけは残す
   const pts = React.useMemo(() => (appData.patients || []).filter(p => String(p.name || '').trim() && (isPatientListable(p) || (prev && prev.patientId !== '' && prev.patientId != null && p.id === prev.patientId))).slice().sort((a, b) => String(a.kana || a.name || '').localeCompare(String(b.kana || b.name || ''), 'ja')), [appData.patients]);
   const fs = (_ph || _touch) ? 16 : 14; const hh = _ph ? 44 : _touch ? 40 : 38; // ★ 指で使う端末は16px(iPhone/iPad は16px未満の欄で拡大される)
@@ -14863,6 +14914,10 @@ function TsuMemoEditor({ appData, onSave, init, onClose, onSwitchKind }) {
           <textarea data-testid="memo-text" rows={_ph ? 5 : 4} maxLength={TSU_MEMO_MAX} value={d.title} onChange={e => { const v = e.target.value; setD(x => ({ ...x, title: v })); }} autoFocus={!_touch}
             placeholder="例: 朝に注射をしたので、運動は軽めに" style={{ ...field, minHeight: 0, lineHeight: 1.5, resize: 'vertical' }} />
           <div style={{ textAlign: 'right' }}><CharCount value={d.title} max={TSU_MEMO_MAX} /></div>
+        </div>
+        <div style={card}>{/* ★ trial711: 誰から聞いたか(選ばなくても書ける)。支援経過表に残すときは「連絡元」に入る */}
+          <div style={lab}>誰から聞きましたか（選ばなくても書けます）</div>
+          <TsuFromPick testid="memo-from" kind="memo" patient={(d.patientId !== '' && d.patientId != null) ? (appData.patients || []).find(p => p.id === d.patientId) : null} value={d.from} onChange={v => setD(x => ({ ...x, from: v }))} />
         </div>
         <div style={card}>
           <div style={lab}>表示する日</div>
@@ -14926,7 +14981,7 @@ function TsuMemoRow({ appData, onSave, m, onEdit, showDate, day }) {
   const [cp, setCp] = React.useState(false); const [ask, setAsk] = React.useState(false); // ★ trial625: day=この行を出している日(この日だけ消す)
   const pt = (m.patientId !== '' && m.patientId != null) ? (appData.patients || []).find(p => p.id === m.patientId) : null;
   const btn = { minHeight: _ph ? 44 : _tp ? 40 : 30, fontSize: _ph ? 14 : 12, fontWeight: 'bold', borderRadius: 8, padding: '0 10px', cursor: 'pointer', whiteSpace: 'nowrap' };
-  const meta = [(m.endDate && String(m.endDate) > String(m.date)) ? `${tsuMemoDayLabel(m.date)}〜${tsuMemoDayLabel(m.endDate)}` : '', m.by || '', m.copyOf && m.fromDate ? `${tsuMemoDayLabel(m.fromDate)}から` : '', (Array.isArray(m.skipDates) && m.skipDates.length) ? `${m.skipDates.map(tsuEvMd).join('・')}は消しました` : '', m.spId ? '支援経過表に残しました' : ''].filter(Boolean).join('・'); // ★ trial574: 期間つきは「いつからいつまで」を添える
+  const meta = [(m.endDate && String(m.endDate) > String(m.date)) ? `${tsuMemoDayLabel(m.date)}〜${tsuMemoDayLabel(m.endDate)}` : '', m.by || '', m.from ? `${m.from}より` : '', m.copyOf && m.fromDate ? `${tsuMemoDayLabel(m.fromDate)}から` : '', (Array.isArray(m.skipDates) && m.skipDates.length) ? `${m.skipDates.map(tsuEvMd).join('・')}は消しました` : '', m.spId ? '支援経過表に残しました' : ''].filter(Boolean).join('・'); // ★ trial574: 期間つきは「いつからいつまで」を添える
   const del = () => { if (day && tsuEvHasDays(m) && tsuMemoOnDay(m, day)) { setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${m.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; tsuMemoDelete(appData, onSave, m.id); };
   return (
     <div data-testid={`memo-row-${m.id}`} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: _ph ? 'wrap' : 'nowrap', background: 'white', border: '1px solid #e2e8f0', borderLeft: `4px solid ${TSU_MEMO_COLOR}`, borderRadius: 10, padding: '8px 12px', textAlign: 'left' }}>
@@ -29583,6 +29638,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   // ★ 提供記録入力から振替した時の「振替先(別日)の記録」を保存ボタン押下時にまとめて反映するための保留。
   //   (振替先は表示中の日と別日のため、handleSaveClick の当日分書き込みだけでは保存されず消えていた)
   const [pendingFurikaeRecords, setPendingFurikaeRecords] = useState([]);
+  const [pendingAbsFrom, setPendingAbsFrom] = useState([]); // ★ trial711: 欠席・振替のときに選んだ「誰から」(保存のときに休み連絡の控えへ)
   React.useEffect(() => { setPendingCancellations([]); setPendingFurikaeShifts([]); setPendingFurikaeRecords([]); }, [selectedDate]);
 
   // ★ 元に戻す(スナップショット): 保存のたびにその日の記録を localStorage に丸ごと記録。
@@ -29775,7 +29831,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           _preSub = _pr.cat ? (_pr.detail || '') : _tk;
         }
       }
-      setStatusModal({ isOpen: true, id, status: newStatus, reason: '', reasonCat: _preCat, furikaeDate: '', substituteReason: _preSub, furikaeAmpm: 'AM', pauseFromDate: '', pauseToDate: '' });
+      setStatusModal({ isOpen: true, id, status: newStatus, reason: '', reasonCat: _preCat, furikaeDate: '', substituteReason: _preSub, furikaeAmpm: 'AM', pauseFromDate: '', pauseToDate: '', from: (newStatus === '休業') ? '' : (() => { const k = _absFromKey(id); return k ? ((pendingAbsFrom.slice().reverse().find(x => x.iso === k.iso && String(x.pid) === String(k.pid)) || {}).who || tsuAbsFromOf(appData, k.iso, k.pid)) : ''; })() });
       return;
     }
     if (newStatus === '休止') {
@@ -29850,6 +29906,13 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     if (dirtyRef) dirtyRef.current = true; // 保存ボタンで反映
   };
 
+  // ★ trial711: 休み連絡の控えの鍵(日付・利用者)。1日の画面は選んでいる日、月の画面は その行の日
+  const _absFromKey = (id) => { try {
+    const row = (filterMode==='single' ? localPatients : localTicketRecords).find(x => x.id === id);
+    if (filterMode === 'single') return { iso: _isoOf(new Date(selectedDate)), pid: (row && row.patientId) || id };
+    const m = String((row && row.date) || '').match(/(\d+)月\s*(\d+)日/); if (!row || !m || row.patientId == null) return null;
+    return { iso: `${row.year || new Date().getFullYear()}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`, pid: row.patientId };
+  } catch { return null; } };
   const applyStatusChange = (id, newStatus, reason, furikaeDate, substituteReason, furikaeAmpm='AM', pauseFromDate='', pauseToDate='') => {
     { const _mkPid = (localPatients.find(p=>p.id===id)?.patientId) || id; ['status','tokki','furikaeAmpm'].forEach(f=>obsMarkRecEdit(_mkPid, selectedDate, f)); }   // ★ 案A: 状態モーダル経由の変更も実編集として記録
     // 休止: 利用者マスタの pauseHistory に新エントリ追加 + status='休止'
@@ -30490,12 +30553,15 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       // ★ 手動は manual(トースト表示)、自動保存は silent(即時push・トーストなし)
       // ★ 取り消しで削除した記録idはテーブル(ticket_records)にも削除を伝える(options.deleteRecordIds)。
       //   墓石(deletedIds)だけではテーブルの行が生き残り、受信/再読込で復活していた(2026-08-10修正)。
-      onSave({ ...appData, ticketRecords: updatedTicketRecords, monthlyShifts: newShifts, ...(_cancelTomb.length ? { deletedIds: _saveDelTomb } : {}) },
+      // ★ trial711: 欠席・振替のときに選んだ「誰から」を、休み連絡の控えに入れる(同じ保存で)
+      const _fromStore = pendingAbsFrom.length ? pendingAbsFrom.reduce((st, x) => tsuAbsFromApply(st, x.iso, x.pid, x.who), appData.faxDataStore) : null;
+      onSave({ ...appData, ticketRecords: updatedTicketRecords, monthlyShifts: newShifts, ...(_cancelTomb.length ? { deletedIds: _saveDelTomb } : {}), ...((_fromStore && _fromStore !== appData.faxDataStore) ? { faxDataStore: _fromStore } : {}) },
         { ...(auto ? { silent: true } : { manual: true, message: '✓ 保存しました' }), ...(_cancelTomb.length ? { deleteRecordIds: _cancelTomb } : {}) });
       try { _pushRecSnap(updatedTicketRecords); } catch {}
       setPendingCancellations([]);
       setPendingFurikaeShifts([]);
       setPendingFurikaeRecords([]);
+      setPendingAbsFrom([]);
       if (dirtyRef) dirtyRef.current = false;
   };
 
@@ -30513,7 +30579,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     autoSaveRecTimerRef.current = setTimeout(() => { try { _recSaveRef.current && _recSaveRef.current(true); } catch (e) { console.warn('[autosave] record failed', e); } }, 1200);
     return () => { if (autoSaveRecTimerRef.current) clearTimeout(autoSaveRecTimerRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localPatients, localTicketRecords, pendingCancellations, pendingFurikaeShifts, pendingFurikaeRecords]);
+  }, [localPatients, localTicketRecords, pendingCancellations, pendingFurikaeShifts, pendingFurikaeRecords, pendingAbsFrom]);
   // ★ 再読み込み/離脱/バックグラウンド化する直前に、入力中の欄を確定(blur)してから即保存。
   //   デバウンス待ちや onBlur 未確定で、再読み込み時にデータが消えるのを防ぐ。
   React.useEffect(() => {
@@ -32239,6 +32305,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(statusModal.reasonCat, statusModal.substituteReason)}</b></div>
                   )}
                 </div>
+                <TsuFromPick testid="rv-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={(appData.patients||[]).find(pt => pt.id === ((_absFromKey(statusModal.id) || {}).pid))} value={statusModal.from} onChange={v => setStatusModal(s => ({...s, from: v}))} />
                 {statusModal.furikaeDate && (()=>{
                   const d = new Date(statusModal.furikaeDate);
                   const dn = ['日','月','火','水','木','金','土'];
@@ -32270,6 +32337,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                 {(statusModal.reasonCat || statusModal.reason.trim()) && (
                   <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(statusModal.reasonCat, statusModal.reason)}</b></div>
                 )}
+                <div className="mt-3"><TsuFromPick testid="rv-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={(appData.patients||[]).find(pt => pt.id === ((_absFromKey(statusModal.id) || {}).pid))} value={statusModal.from} onChange={v => setStatusModal(s => ({...s, from: v}))} /></div>
               </div>
               ) : (
               <div>
@@ -32290,7 +32358,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             )}
             <div className="flex gap-3 mt-5">
               <button onClick={() => setStatusModal(s => ({...s, isOpen: false}))} className="whitespace-nowrap flex-1 py-2.5 rounded-xl text-sm font-bold bg-slate-100 text-slate-600 hover:bg-slate-200">キャンセル</button>
-              <button onClick={() => { const _rsn = statusModal.status==='欠席' ? composeAbsReason(statusModal.reasonCat, statusModal.reason) : statusModal.reason; const _sub = statusModal.status==='振替' ? composeAbsReason(statusModal.reasonCat, statusModal.substituteReason) : statusModal.substituteReason; applyStatusChange(statusModal.id, statusModal.status, _rsn, statusModal.furikaeDate, _sub, statusModal.furikaeAmpm||'AM', statusModal.pauseFromDate, statusModal.pauseToDate); setStatusModal(s => ({...s, isOpen: false})); }}
+              <button onClick={() => { const _rsn = statusModal.status==='欠席' ? composeAbsReason(statusModal.reasonCat, statusModal.reason) : statusModal.reason; const _sub = statusModal.status==='振替' ? composeAbsReason(statusModal.reasonCat, statusModal.substituteReason) : statusModal.substituteReason; applyStatusChange(statusModal.id, statusModal.status, _rsn, statusModal.furikaeDate, _sub, statusModal.furikaeAmpm||'AM', statusModal.pauseFromDate, statusModal.pauseToDate); if ((statusModal.status==='欠席' || (statusModal.status==='振替' && statusModal.furikaeDate)) && String(statusModal.from||'').trim()) { const _k = _absFromKey(statusModal.id); if (_k) { const _w = String(statusModal.from).trim(); setPendingAbsFrom(prev => [...prev, { iso: _k.iso, pid: _k.pid, who: _w }]); if (dirtyRef) dirtyRef.current = true; } } setStatusModal(s => ({...s, isOpen: false})); }}
                 className={`flex-1 py-2.5 rounded-xl text-sm font-bold text-white ${statusModal.status==='休止'?'bg-orange-600 hover:bg-orange-700':'bg-blue-600 hover:bg-blue-700'}`}>確定</button>
             </div>
           </div>
@@ -42878,7 +42946,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     // ★ 2026-10-01(試験版): 振替は提供記録・月間スケジュールも変えるため「元に戻す」の対象外。それより前の操作を戻すと振替と食い違うので、元に戻すの履歴は空にする
     if (_undoList().length) { _undoList().length = 0; _setUndoTick(t => t + 1); }
     const _tomb = _delIds.length ? (() => { const t = { ...(appData.deletedIds||{}) }; t.ticketRecords = { ...(t.ticketRecords||{}) }; _delIds.forEach(id => { t.ticketRecords[id] = Date.now(); }); return t; })() : null;
-    onSave({ ...appData, monthlyShifts: shifts, ticketRecords: recs, transportPlans: tp, ...(_tomb ? { deletedIds: _tomb } : {}) }, { manual: true, message: _sdBack ? `✓ ${pt.name}様の振替を取り消しました（${toSl === 'AM' ? '午前' : '午後'}に戻しました）` : mv.origIso ? `✓ ${pt.name}様の振替を${destLabel}(${toSl==='AM'?'午前':'午後'})へ変更しました` : `✓ ${pt.name}様を${destLabel}(${toSl==='AM'?'午前':'午後'})へ振替登録しました`, ...(_delIds.length ? { deleteRecordIds: _delIds } : {}) });
+    const _fkFrom = (!_sdBack && mv.from !== undefined) ? String(mv.from || '').trim() : ''; // ★ trial711: 誰からの連絡か(休む日の休み連絡の控えへ)
+    const _fkStore = _fkFrom ? tsuAbsFromApply(appData.faxDataStore, mv.origIso || fromIso, pid, _fkFrom) : appData.faxDataStore;
+    onSave({ ...appData, monthlyShifts: shifts, ticketRecords: recs, transportPlans: tp, ...(_tomb ? { deletedIds: _tomb } : {}), ...(_fkStore !== appData.faxDataStore ? { faxDataStore: _fkStore } : {}) }, { manual: true, message: _sdBack ? `✓ ${pt.name}様の振替を取り消しました（${toSl === 'AM' ? '午前' : '午後'}に戻しました）` : mv.origIso ? `✓ ${pt.name}様の振替を${destLabel}(${toSl==='AM'?'午前':'午後'})へ変更しました` : `✓ ${pt.name}様を${destLabel}(${toSl==='AM'?'午前':'午後'})へ振替登録しました`, ...(_delIds.length ? { deleteRecordIds: _delIds } : {}) });
   };
   // ★ ルート計算のコア(1日分・時間帯1つ): 保存はせず計算後のプランを返す。
   //   呼び出し側が1回のonSaveへまとめる(2026-09-12d: 週間一括で「後の日の保存が前の日を消す」バグの修正)。
@@ -44593,6 +44663,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
               <label className="block text-xs font-bold text-slate-600 mb-1">詳細（任意）</label>
               <input type="text" value={fkMove.detail||''} onChange={e=>setFkMove(m=>({...m, detail:e.target.value}))} placeholder="例: 通院のため" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-1"/>
               {(fkMove.cat || fkMove.detail) && <div className="text-[11px] text-slate-500 mb-3">記録される理由: {composeAbsReason(fkMove.cat, fkMove.detail) || '（なし）'}</div>}
+              {!(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl) && <div className="mt-2"><TsuFromPick testid="tp-furi-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={pt} value={fkMove.from !== undefined ? fkMove.from : tsuAbsFromOf(appData, fkMove.origIso || fkMove.fromIso, fkMove.pid)} onChange={v => setFkMove(m => ({...m, from: v}))} /></div>}
               <div className="flex justify-end gap-2 mt-3">
                 <button onClick={()=>setFkMove(null)} className="whitespace-nowrap px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm">キャンセル</button>
                 <button onClick={()=>{ const rs = composeAbsReason(fkMove.cat, fkMove.detail); executeFurikaeMove(fkMove, rs); setFkMove(null); }} className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm">{(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl) ? '取り消す' : '振替を登録'}</button>
@@ -47493,7 +47564,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
         const _ex = effTickets.find(t => t.patientId === localPatient.id && recMatchesDateYear(t, _dstr, currentMonth.getFullYear()) && t.status==='欠席' && absReasonFromTokki(t.tokki));
         if (_ex) { const _pr = parseAbsReason(absReasonFromTokki(_ex.tokki)); _pc = _pr.cat || ''; _pd = _pr.cat ? (_pr.detail || '') : absReasonFromTokki(_ex.tokki); }
       }
-      setFurikaeModal({ isOpen: true, day, ampm: ap, fromDate: "", reason: _pd, reasonCat: _pc, mode: isBase ? 'forward' : 'backward' });
+      setFurikaeModal({ isOpen: true, day, ampm: ap, fromDate: "", reason: _pd, reasonCat: _pc, mode: isBase ? 'forward' : 'backward', from: (isBase && localPatient) ? tsuAbsFromOf(appData, `${currentMonth.getFullYear()}-${String(currentMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`, localPatient.id) : '' });
       return;
     }
     if (newStatus === '休止') {
@@ -47503,7 +47574,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     }
     // ★ 欠席 / 休業 は理由入力モーダルを開く
     if (newStatus === '欠席' || newStatus === '休業') {
-      setAbsenceReasonModal({ isOpen: true, status: newStatus, day, ap, isBase, reason: '' });
+      setAbsenceReasonModal({ isOpen: true, status: newStatus, day, ap, isBase, reason: '', from: (newStatus === '欠席' && localPatient) ? tsuAbsFromOf(appData, `${currentMonth.getFullYear()}-${String(currentMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`, localPatient.id) : '' });
       return;
     }
     // 出席を保存
@@ -47534,6 +47605,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
   // 欠席/休業 理由入力モーダルからの確定
   const applyAbsenceWithReason = () => {
     const { status, day, ap, isBase } = absenceReasonModal;
+    const _absFrom = status === '欠席' ? String(absenceReasonModal.from || '').trim() : ''; // ★ trial711: 誰からの連絡か(休み連絡の控えへ)
     // ★ 欠席は「大分類（詳細）」形式に合成(2026-09-07)。休業は従来どおり自由文
     const reason = status === '欠席' ? composeAbsReason(absenceReasonModal.reasonCat, absenceReasonModal.reason) : absenceReasonModal.reason;
     if (!localPatient) { setAbsenceReasonModal({ isOpen: false, status: '', day: null, ap: null, isBase: false, reason: '', reasonCat: '' }); return; }
@@ -47571,7 +47643,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     }
     setPendingShifts(null); setPendingTickets(null);
     if (dirtyRef) dirtyRef.current = false;
-    onSave({ ...appData, monthlyShifts: ns2, ticketRecords: nextTickets }, { manual: true, message: `✓ ${status}を保存しました` });
+    const _fromStore = _absFrom ? tsuAbsFromApply(appData.faxDataStore, `${_yr}-${String(currentMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`, localPatient.id, _absFrom) : appData.faxDataStore;
+    onSave({ ...appData, monthlyShifts: ns2, ticketRecords: nextTickets, ...(_fromStore !== appData.faxDataStore ? { faxDataStore: _fromStore } : {}) }, { manual: true, message: `✓ ${status}を保存しました` });
   };
   // saveSh は ns (shifts) を返すだけにする。保存はしない。
   const saveSh = (pid, day, ap, st, ib, ex = null) => {
@@ -47604,6 +47677,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     const _clickedDay = furikaeModal.day;
     const _clickedAmpm = furikaeModal.ampm;
     const _reason = composeAbsReason(furikaeModal.reasonCat, furikaeModal.reason); // ★ 大分類（詳細）形式(2026-09-07)
+    const _furiFrom = String(furikaeModal.from || '').trim(); // ★ trial711: 誰からの連絡か(休む日の休み連絡の控えへ)
     // 最初にモーダルを閉じる (確定ボタンで確実に閉じるため)
     setFurikaeModal({ isOpen: false, day: null, ampm: "", fromDate: "", reason: "", mode: 'forward' });
     if (!_fromDate) return;
@@ -47662,7 +47736,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       else ur.push({ id: `tr_${localPatient.id}_${srcYear}_${srcDateObj.getMonth()+1}_${srcDateObj.getDate()}`, patientId: localPatient.id, name: localPatient.name, kana: localPatient.kana, date: srcLabel, year: srcYear, dayOfWeek: srcDow, status: '振替', furikaeAmpm: destAmpm, tokki: _tok, temp: '', bpUpSt: '', bpDnSt: '', plSt: '', bpUpEn: '', bpDnEn: '', plEn: '', massage: '', exercises: {}, _savedAt: _furiNow });
       setPendingShifts(null); setPendingTickets(null);
       if (dirtyRef) dirtyRef.current = false;
-      onSave({ ...appData, monthlyShifts: ns, ticketRecords: ur }, { manual: true, message: '✓ 振替を保存しました' });
+      onSave({ ...appData, monthlyShifts: ns, ticketRecords: ur, ...(_furiFrom ? { faxDataStore: tsuAbsFromApply(appData.faxDataStore, _isoOf(srcDateObj), localPatient.id, _furiFrom) } : {}) }, { manual: true, message: '✓ 振替を保存しました' });
       return;
     }
     if (srcIdx >= 0) { ['status','tokki'].forEach(f=>obsMarkRecEditRec(ur[srcIdx],f)); ur[srcIdx] = { ...ur[srcIdx], status: '欠席', tokki: srcTokki, year: srcYear, _savedAt: _furiNow }; }
@@ -47675,7 +47749,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     // ★ 振替は下書きに留めず即クラウド保存(欠席記録/振替記録をすぐ反映 → 提供記録入力にも欠席者が出る)
     setPendingShifts(null); setPendingTickets(null);
     if (dirtyRef) dirtyRef.current = false;
-    onSave({ ...appData, monthlyShifts: ns, ticketRecords: ur }, { manual: true, message: '✓ 振替を保存しました' });
+    onSave({ ...appData, monthlyShifts: ns, ticketRecords: ur, ...(_furiFrom ? { faxDataStore: tsuAbsFromApply(appData.faxDataStore, _isoOf(srcDateObj), localPatient.id, _furiFrom) } : {}) }, { manual: true, message: '✓ 振替を保存しました' });
   };
   const skipFuri = () => {
     const dO = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), furikaeModal.day);
@@ -50448,6 +50522,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(absenceReasonModal.reasonCat, absenceReasonModal.reason)}</b></div>
                 )}
               </div>
+              {absenceReasonModal.status === '欠席' && <TsuFromPick testid="ms-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={localPatient} value={absenceReasonModal.from} onChange={v => setAbsenceReasonModal(prev => ({...prev, from: v}))} />}
               <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                 保存ボタンを押すまで反映されません。
               </div>
@@ -50631,6 +50706,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(furikaeModal.reasonCat, furikaeModal.reason)}</b></div>
                 )}
               </div>
+              <TsuFromPick testid="ms-furi-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={localPatient} value={furikaeModal.from} onChange={v => setFurikaeModal(prev => ({...prev, from: v}))} />
               {furikaeModal.fromDate && (()=>{const d=new Date(furikaeModal.fromDate);const dn=['日','月','火','水','木','金','土'];return <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 text-sm"><div className="font-bold text-emerald-700">{otherLabel}：{d.getMonth()+1}月{d.getDate()}日（{dn[d.getDay()]}）{(furikaeModal.furikaeAmpm||'AM')==='AM'?'午前':'午後'}</div></div>;})()}
             </div>
             <div className="px-6 py-4 bg-slate-50 border-t flex justify-end gap-3"><button onClick={() => setFurikaeModal({ isOpen: false, day: null, ampm: "", fromDate: "", reason: "", mode: 'forward' })} className="whitespace-nowrap px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-200 text-sm">キャンセル</button><button disabled={!furikaeModal.fromDate} onClick={subFuri} className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-lg active:scale-95 text-sm disabled:opacity-40">確定</button></div>
@@ -61480,7 +61556,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     setResults(prev => ({...prev, [patient.id]: {text:'', loading:true, error:null}}));
     try {
       let d;
-      try { d = buildPatientData(patient); }
+      try { d = buildPatientData(patient); d.spLines = tsuSpMonthLines(appData, patient, tY, tM); } // ★ trial711: その月の支援経過表の記録(AI に頼むときだけ作る)
       catch(e2) { throw new Error('データ集計エラー: ' + e2.message); }
 
       const fitnessText = d.fitnessRecs.length > 0
@@ -61500,10 +61576,10 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
 体調の理由（本人の様子・日付つき）：${d.kibunDetail&&d.kibunDetail.length?d.kibunDetail.join(' / '):'記録なし'}
 ${fitnessText ? `体力測定（直近）：${fitnessText}\n` : ''}特記事項（日付つき全件）：${d.tokkiDetail&&d.tokkiDetail.length?d.tokkiDetail.join(' / '):'特になし'}
 日ごとの記録（日付順・通所した日の数値と、休んだ日）：${d.dayLines&&d.dayLines.length?d.dayLines.join(' / '):'記録なし'}
-
+${d.spLines&&d.spLines.length?`支援経過表（当月に職員が残した経過の記録・日付つき）：${d.spLines.join(' / ')}\n`:''}
 出力ルール：
 ・報告文の本文2文のみ出力。前置き・補足・文字数・説明は一切不要
-・1文目：「今月は〜でした。」で始める（バイタル・体調・特記を中心に）
+・1文目：「今月は〜でした。」で始める（バイタル・体調・特記を中心に）${d.spLines&&d.spLines.length?`\n${TSU_MON_SP_RULE}`:''}
 ・2文目：「前回と比べて〜」または「引き続き〜」で変化や継続状態を記述
 ・専門的かつ丁寧な文体、具体的な数値を使用
 ${TSU_MON_TIME_RULE}
@@ -62020,7 +62096,7 @@ ${TSU_MON_TIME_RULE}
     // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使うため、ここでキーの有無は問わない
     //   (従来は本部キーが使える場合でもここで落ちていた)
     if (window.__tsumugiSrvAi === false) throw new Error('AIが未設定です。つむぎ管理局の「外部サービス設定」でAPIキーを登録してください。');
-    const d = buildPatientData(patient);
+    const d = buildPatientData(patient); d.spLines = tsuSpMonthLines(appData, patient, tY, tM); // ★ trial711
     const _hasFit = !!(d.fitnessRecs && d.fitnessRecs.length);
     const fitnessText = _hasFit
       ? d.fitnessRecs.map(r => { const vals=(d.fitnessItems||[]).map(it=> r.values?.[it.id]?`${it.name}:${r.values[it.id]}${it.unit||''}`:null).filter(Boolean).join('、'); return `${r.date}（${vals||'データあり'}）`; }).join(' / ')
@@ -62090,7 +62166,7 @@ ${_hasFit ? `体力測定: ${fitnessText}\n` : ''}特記（当月の記録・日
 ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : 'なし'}
 日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
-${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n（②目標の達成・進捗は、これらの目標に対する取り組み状況・達成度を書いてください）` : '（②目標の達成・進捗は、通所実績・運動・体調・特記だけを材料に、生活機能の維持・向上の観点で自然な所見として書く。「計画」「目標」という言葉は使わない）'}
+${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。特記に入りきらない出来事やご家族・ケアマネジャーからの連絡が書かれている。③満足度・④心身の変化・⑤今後の方向性に反映すること）:\n・${d.spLines.join('\n・')}\n${TSU_MON_SP_RULE}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n（②目標の達成・進捗は、これらの目標に対する取り組み状況・達成度を書いてください）` : '（②目標の達成・進捗は、通所実績・運動・体調・特記だけを材料に、生活機能の維持・向上の観点で自然な所見として書く。「計画」「目標」という言葉は使わない）'}
 
 各項目で、必ず下記の選択肢から最も適切なものを1つ"sel"に選び、"text"に2〜3文の所見を上記の文体・観点で書いてください。当月に通所が無い場合は①を必ず「実施できなかった」にしてください。
 ${optionsDesc}
@@ -63200,7 +63276,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   // ★ 2026-11-10 trial545: 控えに項目が欠けていても(古い版・取り込み)画面が落ちないよう、既定と重ねて返す(checkboxes が無いと kyuukyuu の参照で落ちていた)
   // ★ 2026-12-03 trial678(ユーザー「休み連絡は最初から『ご確認ください』にチェックを付けておいて・あとから変えられるように」): 既定の kakunin を true に。
   //   外したときは控えに kakunin:false が残るので、そのまま外れて出る。前から控えにある連絡はその控えのとおり
-  const getFax = (date, patId) => { const f = faxData[getKey(date, patId)]; const d = { checkboxes: { kyuukyuu: false, kakunin: true, orikaesu: false }, reporter: '', status: 'none' }; return f ? { ...d, ...f, checkboxes: { ...d.checkboxes, ...((f && f.checkboxes) || {}) } } : d; };
+  const getFax = (date, patId) => { const f = faxData[getKey(date, patId)]; const d = { checkboxes: { kyuukyuu: false, kakunin: true, orikaesu: false }, reporter: (f && f.reporter === undefined && f.fromPre) ? String(f.fromPre) : '', status: 'none' }; return f ? { ...d, ...f, checkboxes: { ...d.checkboxes, ...((f && f.checkboxes) || {}) } } : d; };
 
   const openFax = (date, pat, tokki) => {
     setSelectedEntry({ date, patient: pat, tokki });
@@ -63563,7 +63639,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
                   {isPrint ? (
                     <span style={{flex:1,borderBottom:'1px solid #334155',minHeight:26,fontSize:16}}>{fax.reporter||''}</span>
                   ) : (
-                    <input type="text" value={fax.reporter||''} onChange={e=>updateFax(key,{reporter:e.target.value})}
+                    <input type="text" data-testid="fax-reporter" value={fax.reporter||''} onChange={e=>updateFax(key,{reporter:e.target.value})}
                       placeholder="例：ご本人、ご家族（氏名）"
                       style={{flex:1,border:'none',borderBottom:'1px solid #334155',outline:'none',fontSize:16,background:'transparent',padding:'2px 0'}}/>
                   )}
@@ -64889,6 +64965,13 @@ const DEFAULT_PF_CATEGORIES = [
     note: '日付・担当者・連絡元・内容の経過記録 (年ごと・A4縦で出力)' },
 ];
 
+// ★ 2026-12-08 trial711(本部「契約・同意関係は、契約書・重要事項説明書と、同意関係とに同じタブの中で分けて、契約書や重要事項説明書をいつでも確かめられるように」):
+//   ファイルに sub(contract / consent)を持たせる。前から入っているファイルは書きかえず、題名に「同意」があれば同意関係、ほかは契約書・重要事項説明書として出す(行の「移す」でいつでも替えられる)
+const TSU_PF_CONTRACT_SUBS = [
+  { id: 'contract', name: '契約書・重要事項説明書', note: '契約書 / 重要事項説明書' },
+  { id: 'consent', name: '同意関係', note: '個人情報使用同意書 など' },
+];
+const tsuPfSubOf = (f) => { if (!f) return 'contract'; if (f.sub === 'contract' || f.sub === 'consent') return f.sub; return /同意/.test(`${f.title || ''} ${f.name || ''}`) ? 'consent' : 'contract'; };
 // ★ 事業所側: アセスメントシート(手入力+写真/PDF)。 ケアマネ画面と共有され、更新はケアマネへ通知される。
 function OfficeAssessmentCard({ patientId, assessment, onSaveAssessment }) {
   const [text, setText] = useState(assessment?.text || '');
@@ -64991,6 +65074,92 @@ function TsuPfPatientSwitch({ patient, patients, onPick }) {
     </div>
   );
 }
+// ★ 2026-12-08 trial711(本部「モニタリングの要約は、支援経過表のその月の記録も基にしてほしい。特記に入りきらない情報を支援経過表に書いている」):
+//   支援経過表の「自動で出る行」を作る所を、個人ファイルの画面の中から外へ出した(中身は同じ)。個人ファイルの画面とモニタリングの両方がここを使う
+const tsuSpAutoEvents = (appData, patient) => {
+  const personalFile = (patient && patient.personalFile) || { categories: [], files: [], meetings: [] };
+    const out = [];
+    const seen = new Set();
+    // ★ srcKey で重複排除 (同じ月のモニタリング等が複数あっても1件に集約)
+    // ★ 2026-10-13(ユーザー要望): 担当者は元の記録の担当者(記録者)があればそれを入れる(無ければ空=編集したときにログイン中の担当者が入る)
+    const push = (srcKey, date, from, content, staff) => { if(!srcKey||!content||seen.has(srcKey)) return; seen.add(srcKey); out.push({ id:srcKey, srcKey, date:String(date||'').slice(0,10), staff:String(staff||''), from:from||'', content, _auto:true }); };
+    const fh = tsumugiFaxLog(appData);
+    // 休み連絡: 欠席日と理由(ticketRecord.tokki)も記載
+    fh.filter(h=>h.type==='absence' && (h.patientId===patient.id || h.patientName===patient.name)).forEach(h=>{
+      let dl='', reason='';
+      if (h.dateIso) { const d=new Date(h.dateIso); dl=`${d.getMonth()+1}/${d.getDate()}`; const lbl=`${d.getMonth()+1}月${d.getDate()}日`; const rec=(appData.ticketRecords||[]).find(r=>r.patientId===patient.id && r.date===lbl && r.status==='欠席'); reason=(rec&&rec.tokki)||''; }
+      push(`fax_abs_${h.id}`, (h.dateIso||h.timestamp), ((h.dateIso && tsuAbsFromOf(appData, String(h.dateIso).slice(0,10), patient.id)) || 'ご家族/ご本人'), `休み連絡${dl?`（${dl}）`:''}${reason?`　理由: ${reason}`:''}`, h.by || h.recorder || h.staff); // ★ trial711: 連絡元は、欠席のときに選んだ方・休み連絡の連絡者があればそれ
+    });
+    // 各種連絡: 件名+本文も記載
+    fh.filter(h=>h.type==='general' && (h.patientId===patient.id || h.patientName===patient.name)).forEach(h=>push(`fax_gen_${h.id}`, h.timestamp, '当事業所', `各種連絡${h.subject?`：${h.subject}`:''}${h.memo?`　${String(h.memo).replace(/\s+/g,' ').trim()}`:''}`));
+    (appData.fitnessRecords||[]).filter(r=>r.patientId===patient.id).forEach(r=>push(`fit_${r.date}`, r.date, '当事業所', '体力測定を実施', r.recorder));
+    // モニタリング: 同じ月(period)が複数あっても最新1件に集約
+    [...(appData.monitoringRecords||[])].filter(r=>r.patientId===patient.id).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(r=>push(`mon_${r.period}`, (r.createdAt?_isoOf(new Date(r.createdAt)):''), '当事業所', `モニタリング（${r.period}）を実施`));
+    (personalFile.meetings||[]).forEach(m=>push(`mtg_${m.id}`, (m.date||''), '当事業所', `サービス担当者会議${m.location?`（${m.location}）`:''}`));
+    (patient.cmHistory||[]).forEach((h,i)=>push(`cm_${h.from||i}`, h.from, 'ケアマネ', `担当ケアマネ変更：${h.office||''} ${h.name||''}`.trim()));
+    (patient.careLevelHistory||[]).forEach((h,i)=>push(`cl_${h.from||i}`, h.from, 'ケアマネ', `介護度変更：${h.value||''}`));
+    (patient.costBurdenHistory||[]).forEach((h,i)=>push(`cb_${h.from||i}`, h.from, 'ケアマネ', `負担割合変更：${h.value||''}`));
+    (patient.serviceChanges||[]).forEach(c=>push(`sc_${c.id||c.date}`, c.date, '当事業所', `サービス内容変更：${c.text||''}`));
+    (patient.changeLog||[]).forEach((c,i)=>push(`chg_${c.date}_${i}`, c.date, '当事業所', `${c.label||''}変更：${c.oldValue||''}→${c.newValue||''}`));
+    // ★ 2026-11-19 1119h(ユーザー「同じ日に『利用休止：理由』と『利用休止』が2行。再開も書いてほしい」): 休止の履歴があればそれを正とし、提供記録の『休止』から作る行はその期間は出さない。終了日がある休止は翌日に「利用再開」の行
+    const _pauseRanges = (patient.pauseHistory||[]).map(p => ({ from: String(p.fromDate||'').slice(0,10), to: p.toDate ? String(p.toDate).slice(0,10) : '' })).filter(x => x.from);
+    const _inPause = (iso) => _pauseRanges.some(x => iso >= x.from && (x.to ? iso <= x.to : patient.status === '休止')); // ★ 2026-11-21 1121a: 終了日のない休止は、今も休止中(状態が休止)のときだけ(提供記録 getPauseReasonOnDate と同じ決まり)
+    const _isoAdd1 = (iso) => { try { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; } catch { return iso; } };
+    (patient.pauseHistory||[]).forEach((p,i)=>{ push(`pause_${p.fromDate||i}`, p.fromDate, 'ご家族/ケアマネ', `利用休止${p.reason?`：${p.reason}`:''}`); if (p.fromDate && p.toDate) push(`pause_end_${String(p.toDate).slice(0,10)}`, _isoAdd1(String(p.toDate).slice(0,10)), 'ご家族/ケアマネ', `利用再開（休止 ${String(p.fromDate).slice(5,10).replace('-','/')}〜${String(p.toDate).slice(5,10).replace('-','/')}）`); });
+    (appData.initialReports||[]).filter(r=>r.patientId===patient.id).forEach(r=>push(`ir_${r.firstDate||r.id}`, (r.firstDate||r.sentAt), '当事業所', '初回ご利用報告'));
+    // ★ フェイスシート・利用者情報・保険証写真・アセスメント等の更新通知(docUpdates)も経過に記録。
+    (patient.docUpdates||[]).forEach(u=>{ if(!u||!u.id) return; const _from = u.by==='caremanager'?'ケアマネ':(u.by==='family'?'ご家族':'当事業所'); const _c = Array.isArray(u.items)?u.items.join('・'):(u.items||'更新'); push(`du_${u.id}`, (u.at||'').slice(0,10), _from, _c); });
+    // ★ 家族・関係者アカウントの発行を記録。
+    (appData.familyAccounts||[]).filter(a=>a && String(a.patientId)===String(patient.id)).forEach(a=>push(`acc_${a.id}`, (a.createdAt||''), '当事業所', `アカウント発行：${a.displayName||a.username||''}${(a.kind==='caremanager'||a.relation==='ケアマネージャー')?'（ケアマネ）':(a.relation?`（${a.relation}）`:'')}`));
+    // ★ 提供記録の状態と特記を経過に記録(2026-09-08 店舗要望):
+    //   欠席=休み連絡(FAX)行が無い日だけ記載(重複防止)。休止/休業=連続する日はまとめて開始日のみ。
+    //   出席=特記(様子)に記入がある日だけ「特記：…」として記載。
+    {
+      const _isoOfRec = (r) => { const m=String(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return ''; const y=r.year||new Date().getFullYear(); return `${y}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`; };
+      const _faxAbsDates = new Set(fh.filter(h=>h.type==='absence'&&(h.patientId===patient.id||h.patientName===patient.name)&&h.dateIso).map(h=>String(h.dateIso).slice(0,10)));
+      const _stRecs = (appData.ticketRecords||[]).filter(r=>r&&r.patientId===patient.id&&r.id!=null)
+        .map(r=>({r, iso:_isoOfRec(r)})).filter(x=>x.iso).sort((a,b)=>a.iso.localeCompare(b.iso));
+      const _prevByStatus = {};
+      _stRecs.forEach(({r, iso})=>{
+        const _tk = String(r.tokki||'').replace(/\s+/g,' ').trim();
+        if (r.status==='欠席') {
+          if (_faxAbsDates.has(iso)) return; // 休み連絡の行があるので重複させない
+          push(`st_${r.id}`, iso, (tsuAbsFromOf(appData, iso, patient.id) || 'ご家族/ご本人'), `欠席${_tk?`　理由: ${_tk}`:''}`, r.recorder);
+        } else if (r.status==='休止' || r.status==='休業') {
+          if (r.status==='休止' && _inPause(iso)) return; // ★ 1119h: 休止の履歴にある期間は履歴の行だけ(重複させない)
+          const prev = _prevByStatus[r.status]; _prevByStatus[r.status] = iso;
+          // 8日以内に同じ状態が続く場合は同じ期間とみなし開始日のみ記載(週1利用でも繋がるように)
+          if (prev && (new Date(iso) - new Date(prev)) / 86400000 <= 8) return;
+          push(`st_${r.id}`, iso, r.status==='休止'?'ご家族/ケアマネ':'当事業所', `${r.status==='休止'?'利用休止':'施設休業'}${_tk?`（${_tk}）`:''}`);
+        } else if ((r.status==='出席'||r.status==='振替'||r.status==='臨時') && _tk) {
+          push(`st_${r.id}`, iso, '当事業所', `特記：${_tk}`, r.recorder);
+        }
+      });
+    }
+    return out;
+};
+// モニタリングの要約に渡す、その月の支援経過表の行(日付順)。
+//   ・手で足した行・申し送りから残した行・自動の行を書き足したものは入れる
+//   ・自動の行のうち、提供記録から同じ内容を渡してあるもの(特記・欠席・休み連絡)と、作った・測った・発行しただけの行(モニタリング・体力測定・アカウント・書類の更新・初回報告)は入れない
+//   ・連絡元は「ご家族」「ケアマネジャー」までにして、かっこの中の名前は AI に渡さない
+const tsuSpMonthLines = (appData, patient, y, m) => {
+  try {
+    const pf = (patient && patient.personalFile) || {}; const ym = `${y}-${String(m).padStart(2, '0')}`;
+    const stored = Array.isArray(pf.supportProgress) ? pf.supportProgress : []; const hidden = new Set(pf.supportProgressHidden || []);
+    const ov = {}; stored.forEach(e => { if (e && e.srcKey) ov[e.srcKey] = e; });
+    const rows = [];
+    tsuSpAutoEvents(appData, patient).forEach(a => { if (hidden.has(a.srcKey)) return; const o = ov[a.srcKey];
+      const edited = !!o && String(o.content || '').replace(/\s+/g, ' ').trim() !== String(a.content || '').replace(/\s+/g, ' ').trim();
+      if (/^(mon_|fit_|acc_|du_|ir_)/.test(a.srcKey)) return;
+      if (/^(st_|fax_abs_)/.test(a.srcKey) && !edited) return;
+      rows.push(o ? { ...a, ...o } : a); });
+    stored.forEach(e => { if (e && !e.srcKey) rows.push(e); });
+    return rows.filter(e => String(e.date || '').slice(0, 7) === ym && String(e.content || '').trim())
+      .sort((x, z) => String(x.date).localeCompare(String(z.date)))
+      .map(e => { const d = String(e.date).slice(5, 10).split('-').map(Number); const fr = String(e.from || '').replace(/[（(][^（()）]*[）)]/g, '').trim(); return `${d[0]}月${d[1]}日${fr ? `（${fr}より）` : ''}: ${String(e.content).replace(/\s+/g, ' ').trim().slice(0, 300)}`; })
+      .slice(-40);
+  } catch { return []; }
+};
 function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, navigateTo, onPatientChange, initialTab, focusSection, onSwitchPatient }) {
   // ★ 個人ファイルを開いている間はクラウドポーリング(4秒)を止める。 pull は patients を丸ごと置換するため、
   //   書類の削除や添付の保存(push)が完了する前に pull が走ると、その操作が古いクラウド値で消える。
@@ -65072,67 +65241,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   const [spMonth, setSpMonth] = useState(null); // ★ 2026-10-29(ユーザー要望): 支援経過表の月の絞り込み(null=その年の全部・1〜12)
   const [spYear, setSpYear] = useState(null); // 支援経過表: 選択中の年
   // 既存データから自動生成される行(srcKey付き)
-  const spAutoEvents = () => {
-    const out = [];
-    const seen = new Set();
-    // ★ srcKey で重複排除 (同じ月のモニタリング等が複数あっても1件に集約)
-    // ★ 2026-10-13(ユーザー要望): 担当者は元の記録の担当者(記録者)があればそれを入れる(無ければ空=編集したときにログイン中の担当者が入る)
-    const push = (srcKey, date, from, content, staff) => { if(!srcKey||!content||seen.has(srcKey)) return; seen.add(srcKey); out.push({ id:srcKey, srcKey, date:String(date||'').slice(0,10), staff:String(staff||''), from:from||'', content, _auto:true }); };
-    const fh = tsumugiFaxLog(appData);
-    // 休み連絡: 欠席日と理由(ticketRecord.tokki)も記載
-    fh.filter(h=>h.type==='absence' && (h.patientId===patient.id || h.patientName===patient.name)).forEach(h=>{
-      let dl='', reason='';
-      if (h.dateIso) { const d=new Date(h.dateIso); dl=`${d.getMonth()+1}/${d.getDate()}`; const lbl=`${d.getMonth()+1}月${d.getDate()}日`; const rec=(appData.ticketRecords||[]).find(r=>r.patientId===patient.id && r.date===lbl && r.status==='欠席'); reason=(rec&&rec.tokki)||''; }
-      push(`fax_abs_${h.id}`, (h.dateIso||h.timestamp), 'ご家族/ご本人', `休み連絡${dl?`（${dl}）`:''}${reason?`　理由: ${reason}`:''}`, h.by || h.recorder || h.staff);
-    });
-    // 各種連絡: 件名+本文も記載
-    fh.filter(h=>h.type==='general' && (h.patientId===patient.id || h.patientName===patient.name)).forEach(h=>push(`fax_gen_${h.id}`, h.timestamp, '当事業所', `各種連絡${h.subject?`：${h.subject}`:''}${h.memo?`　${String(h.memo).replace(/\s+/g,' ').trim()}`:''}`));
-    (appData.fitnessRecords||[]).filter(r=>r.patientId===patient.id).forEach(r=>push(`fit_${r.date}`, r.date, '当事業所', '体力測定を実施', r.recorder));
-    // モニタリング: 同じ月(period)が複数あっても最新1件に集約
-    [...(appData.monitoringRecords||[])].filter(r=>r.patientId===patient.id).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(r=>push(`mon_${r.period}`, (r.createdAt?_isoOf(new Date(r.createdAt)):''), '当事業所', `モニタリング（${r.period}）を実施`));
-    (personalFile.meetings||[]).forEach(m=>push(`mtg_${m.id}`, (m.date||''), '当事業所', `サービス担当者会議${m.location?`（${m.location}）`:''}`));
-    (patient.cmHistory||[]).forEach((h,i)=>push(`cm_${h.from||i}`, h.from, 'ケアマネ', `担当ケアマネ変更：${h.office||''} ${h.name||''}`.trim()));
-    (patient.careLevelHistory||[]).forEach((h,i)=>push(`cl_${h.from||i}`, h.from, 'ケアマネ', `介護度変更：${h.value||''}`));
-    (patient.costBurdenHistory||[]).forEach((h,i)=>push(`cb_${h.from||i}`, h.from, 'ケアマネ', `負担割合変更：${h.value||''}`));
-    (patient.serviceChanges||[]).forEach(c=>push(`sc_${c.id||c.date}`, c.date, '当事業所', `サービス内容変更：${c.text||''}`));
-    (patient.changeLog||[]).forEach((c,i)=>push(`chg_${c.date}_${i}`, c.date, '当事業所', `${c.label||''}変更：${c.oldValue||''}→${c.newValue||''}`));
-    // ★ 2026-11-19 1119h(ユーザー「同じ日に『利用休止：理由』と『利用休止』が2行。再開も書いてほしい」): 休止の履歴があればそれを正とし、提供記録の『休止』から作る行はその期間は出さない。終了日がある休止は翌日に「利用再開」の行
-    const _pauseRanges = (patient.pauseHistory||[]).map(p => ({ from: String(p.fromDate||'').slice(0,10), to: p.toDate ? String(p.toDate).slice(0,10) : '' })).filter(x => x.from);
-    const _inPause = (iso) => _pauseRanges.some(x => iso >= x.from && (x.to ? iso <= x.to : patient.status === '休止')); // ★ 2026-11-21 1121a: 終了日のない休止は、今も休止中(状態が休止)のときだけ(提供記録 getPauseReasonOnDate と同じ決まり)
-    const _isoAdd1 = (iso) => { try { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; } catch { return iso; } };
-    (patient.pauseHistory||[]).forEach((p,i)=>{ push(`pause_${p.fromDate||i}`, p.fromDate, 'ご家族/ケアマネ', `利用休止${p.reason?`：${p.reason}`:''}`); if (p.fromDate && p.toDate) push(`pause_end_${String(p.toDate).slice(0,10)}`, _isoAdd1(String(p.toDate).slice(0,10)), 'ご家族/ケアマネ', `利用再開（休止 ${String(p.fromDate).slice(5,10).replace('-','/')}〜${String(p.toDate).slice(5,10).replace('-','/')}）`); });
-    (appData.initialReports||[]).filter(r=>r.patientId===patient.id).forEach(r=>push(`ir_${r.firstDate||r.id}`, (r.firstDate||r.sentAt), '当事業所', '初回ご利用報告'));
-    // ★ フェイスシート・利用者情報・保険証写真・アセスメント等の更新通知(docUpdates)も経過に記録。
-    (patient.docUpdates||[]).forEach(u=>{ if(!u||!u.id) return; const _from = u.by==='caremanager'?'ケアマネ':(u.by==='family'?'ご家族':'当事業所'); const _c = Array.isArray(u.items)?u.items.join('・'):(u.items||'更新'); push(`du_${u.id}`, (u.at||'').slice(0,10), _from, _c); });
-    // ★ 家族・関係者アカウントの発行を記録。
-    (appData.familyAccounts||[]).filter(a=>a && String(a.patientId)===String(patient.id)).forEach(a=>push(`acc_${a.id}`, (a.createdAt||''), '当事業所', `アカウント発行：${a.displayName||a.username||''}${(a.kind==='caremanager'||a.relation==='ケアマネージャー')?'（ケアマネ）':(a.relation?`（${a.relation}）`:'')}`));
-    // ★ 提供記録の状態と特記を経過に記録(2026-09-08 店舗要望):
-    //   欠席=休み連絡(FAX)行が無い日だけ記載(重複防止)。休止/休業=連続する日はまとめて開始日のみ。
-    //   出席=特記(様子)に記入がある日だけ「特記：…」として記載。
-    {
-      const _isoOfRec = (r) => { const m=String(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return ''; const y=r.year||new Date().getFullYear(); return `${y}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`; };
-      const _faxAbsDates = new Set(fh.filter(h=>h.type==='absence'&&(h.patientId===patient.id||h.patientName===patient.name)&&h.dateIso).map(h=>String(h.dateIso).slice(0,10)));
-      const _stRecs = (appData.ticketRecords||[]).filter(r=>r&&r.patientId===patient.id&&r.id!=null)
-        .map(r=>({r, iso:_isoOfRec(r)})).filter(x=>x.iso).sort((a,b)=>a.iso.localeCompare(b.iso));
-      const _prevByStatus = {};
-      _stRecs.forEach(({r, iso})=>{
-        const _tk = String(r.tokki||'').replace(/\s+/g,' ').trim();
-        if (r.status==='欠席') {
-          if (_faxAbsDates.has(iso)) return; // 休み連絡の行があるので重複させない
-          push(`st_${r.id}`, iso, 'ご家族/ご本人', `欠席${_tk?`　理由: ${_tk}`:''}`, r.recorder);
-        } else if (r.status==='休止' || r.status==='休業') {
-          if (r.status==='休止' && _inPause(iso)) return; // ★ 1119h: 休止の履歴にある期間は履歴の行だけ(重複させない)
-          const prev = _prevByStatus[r.status]; _prevByStatus[r.status] = iso;
-          // 8日以内に同じ状態が続く場合は同じ期間とみなし開始日のみ記載(週1利用でも繋がるように)
-          if (prev && (new Date(iso) - new Date(prev)) / 86400000 <= 8) return;
-          push(`st_${r.id}`, iso, r.status==='休止'?'ご家族/ケアマネ':'当事業所', `${r.status==='休止'?'利用休止':'施設休業'}${_tk?`（${_tk}）`:''}`);
-        } else if ((r.status==='出席'||r.status==='振替'||r.status==='臨時') && _tk) {
-          push(`st_${r.id}`, iso, '当事業所', `特記：${_tk}`, r.recorder);
-        }
-      });
-    }
-    return out;
-  };
+  const spAutoEvents = () => tsuSpAutoEvents(appData, patient); // ★ trial711: 中身は部品の外へ(モニタリングの要約でも使う)
   // 表示用: 自動行(上書き反映) + 手動行 をマージ(削除済みは除外)
   const spMergedList = () => {
     const stored = personalFile.supportProgress || [];
@@ -65226,6 +65335,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       const rec = {
         id: `pf_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,
         categoryId: activeCat,
+        ...(activeCat === 'cat_2' ? { sub: pfSub } : {}), // ★ trial711: 契約・同意関係は、選んである方(契約書・重要事項説明書／同意関係)へ
         name: f.name,
         title: f.name.replace(/\.[^.]+$/, ''),     // ★ 表示用タイトル (既定: 拡張子なしファイル名、編集可)
         fileDate: tsuTodayIso(), // ★ 書類の日付 (既定: 本日、編集可)
@@ -65367,6 +65477,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   };
 
   const filesInCat = (personalFile.files || []).filter(f => f.categoryId === activeCat);
+  const [pfSub, setPfSub] = useState('contract'); // ★ trial711: 契約・同意関係で、足すファイルを入れる方
+  const isContractTab = activeCat === 'cat_2';
   const meetings = personalFile.meetings || [];
   // ★ 2026-12-03 段 2: 置き場(store_items)の控えも合わせて出す(同じ月は置き場が正)。どの店舗でも読む(表が無ければ店舗データの中だけ)
   const _msrSid = appData._sbStoreId;
@@ -66393,14 +66505,34 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
           </div>
           <TsuPhotoQPendingLine storeId={appData._sbStoreId} pid={patient.id}/>
           <div className="mb-3 text-[10px] text-slate-400 text-right">フォルダやファイルは、この枠に<b>ドラッグ&ドロップ</b>でもまとめて追加できます（フォルダは中の画像/PDFを一括登録）</div>
-          {filesInCat.length === 0 ? (
+          {isContractTab && (
+            <div data-testid="pf-sub-pick" className="mb-3 flex items-center gap-2 flex-wrap bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+              <span className="text-xs font-bold text-slate-600 whitespace-nowrap">追加するファイルを入れる所</span>
+              {TSU_PF_CONTRACT_SUBS.map(sb => (
+                <button key={sb.id} type="button" data-testid={`pf-sub-pick-${sb.id}`} aria-pressed={pfSub === sb.id} onClick={() => setPfSub(sb.id)}
+                  className={`px-3 rounded-lg text-sm font-bold border whitespace-nowrap ${pfSub === sb.id ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`} style={{ minHeight: 40 }}>{sb.name}</button>
+              ))}
+            </div>
+          )}
+          {(isContractTab ? TSU_PF_CONTRACT_SUBS.map(sb => ({ _sb: sb, _fl: filesInCat.filter(f => tsuPfSubOf(f) === sb.id) })) : [{ _sb: null, _fl: filesInCat }]).map(({ _sb, _fl }) => (
+          <div key={_sb ? _sb.id : 'all'} data-testid={_sb ? `pf-sub-${_sb.id}` : undefined} className={_sb ? 'mb-5' : ''}>
+          {_sb && (
+            <div className="flex items-baseline gap-2 mb-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
+              <span className="text-sm font-bold text-emerald-900">{_sb.name}</span>
+              <span className="text-xs font-bold text-emerald-700" data-testid={`pf-sub-count-${_sb.id}`}>{_fl.length}件</span>
+              <span className="text-[11px] text-slate-500">{_sb.note}</span>
+            </div>
+          )}
+          {_fl.length === 0 ? (_sb ? (
+            <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-4 text-center text-sm text-slate-500">まだありません（上で「{_sb.name}」を選んでから「ファイルを追加」）</div>
+          ) : (
             <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-8 text-center">
               <div className="text-sm text-slate-500">まだファイルがありません</div>
               <div className="text-[11px] text-slate-400 mt-1">「ファイルを追加」または ファイル/フォルダのドラッグ&ドロップで登録</div>
             </div>
-          ) : (() => {
+          )) : (() => {
             // ★ 1件ずつ・時系列 (新しい順)・年月フォルダでグループ表示。 タイトル/日付は編集可。
-            const withDate = filesInCat.map(f => ({ ...f, _date: f.fileDate || (f.uploadedAt||'').slice(0,10) || '' }));
+            const withDate = _fl.map(f => ({ ...f, _date: f.fileDate || (f.uploadedAt||'').slice(0,10) || '' }));
             withDate.sort((a,b) => (b._date||'').localeCompare(a._date||'') || (b.uploadedAt||'').localeCompare(a.uploadedAt||''));
             const groups = {};
             withDate.forEach(f => { const ym = (f._date||'').slice(0,7) || '不明'; (groups[ym] = groups[ym] || []).push(f); });
@@ -66431,6 +66563,10 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                                 className="px-2 py-1 border border-slate-200 rounded text-[11px] font-bold text-slate-600 outline-none focus:border-emerald-400"/>
                               <span className="text-[9px] text-slate-400 truncate" title={f.name}>{f.name}</span>
                             </div>
+                            {_sb && (
+                              <button type="button" data-testid="pf-sub-move" onClick={() => { const to = TSU_PF_CONTRACT_SUBS.find(x => x.id !== _sb.id); updateFile(f.id, { sub: to.id }); }}
+                                className="mt-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded text-[11px] font-bold">「{TSU_PF_CONTRACT_SUBS.find(x => x.id !== _sb.id).name}」へ移す</button>
+                            )}
                           </div>
                           {/* 操作 */}
                           <div className="flex flex-col gap-1 shrink-0">
@@ -66446,6 +66582,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
               </div>
             );
           })()}
+          </div>
+          ))}
           </div>
           )}
           {/* ★ 支援経過表 (カテゴリ「9. 支援経過表」タブ) */}
