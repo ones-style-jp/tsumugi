@@ -1,0 +1,104 @@
+// ★ 2026-12-08 trial705(本部「ヘルパー・他のデイ・福祉用具などの名刺はどこに置くのがよいか」→ フェイスシートの「その他関係者」を広げる):
+//   その他関係者(patient.relatedParties = [{ name, relation, office, phone, fax, cards? }])の種別・名刺・全体の一覧の決まり。
+//   ・種別は今までの relation(文字)のまま。選ぶボタンは文字を入れるだけ(新しい項目を足さない = 前の版の端末とも同じ形)
+//   ・名刺 cards = [{ id, name, type, uploadedAt, storagePath }]。写真そのものは写真置き場(店舗のデータには置き場所だけ)
+//   ・同じ関係者 = 名前と事業所が同じ(前からの決まり・お知らせの送り先 _pidsOfRelated と同じ)
+export const REL_KINDS = [
+  { key: 'helper', label: 'ヘルパー（訪問介護）', short: 'ヘルパー', re: /ヘルパー|訪問介護|ホームヘルプ/ },
+  { key: 'day', label: 'デイサービス（他事業所）', short: '他のデイ', re: /デイサ|通所介護|他.{0,2}デイ/ },
+  { key: 'daycare', label: 'デイケア（通所リハ）', short: 'デイケア', re: /デイケア|通所リハ/ },
+  { key: 'yougu', label: '福祉用具', short: '福祉用具', re: /福祉用具|用具|レンタル|住宅改修/ },
+  { key: 'kango', label: '訪問看護', short: '訪問看護', re: /訪問看護|訪看/ },
+  { key: 'houreha', label: '訪問リハ', short: '訪問リハ', re: /訪問リハ/ },
+  { key: 'short', label: 'ショートステイ', short: 'ショート', re: /ショート|短期入所/ },
+  { key: 'med', label: '病院・クリニック', short: '病院', re: /病院|クリニック|医院|診療所|主治医|かかりつけ|歯科/ },
+  { key: 'yakkyoku', label: '薬局', short: '薬局', re: /薬局|薬剤/ },
+  { key: 'houkatsu', label: '地域包括支援センター', short: '包括', re: /包括/ },
+];
+export const REL_KIND_OTHER = { key: 'other', label: 'その他', short: 'その他' };
+const _s = (v) => String(v == null ? '' : v).trim();
+// 種別の文字から、どの組か(当てはまらなければ その他)。デイケアはデイサービスより先に見る
+export function relKindOf(relation) {
+  const t = _s(relation); if (!t) return REL_KIND_OTHER;
+  const order = ['daycare', 'houreha', 'kango', 'helper', 'day', 'yougu', 'short', 'yakkyoku', 'houkatsu', 'med'];
+  for (const k of order) { const d = REL_KINDS.find(x => x.key === k); if (d && d.re.test(t)) return d; }
+  return REL_KIND_OTHER;
+}
+export const relKey = (rp) => `${_s(rp && rp.name)}|${_s(rp && rp.office)}`;
+export const relHasName = (rp) => !!(rp && (_s(rp.name) || _s(rp.office)));
+// 名刺: 置き場所のあるものだけ・写真そのもの(data)は持たない(見本の画面=クラウドなし のときだけ data を残す: keepData)
+export function relCleanCards(cards, keepData = false) {
+  const seen = new Set(); const out = [];
+  (Array.isArray(cards) ? cards : []).forEach(c => {
+    if (!c || typeof c !== 'object') return;
+    const path = _s(c.storagePath); const data = keepData ? _s(c.data) : '';
+    if (!path && !data) return;
+    const k = path || String(c.id); if (seen.has(k)) return; seen.add(k);
+    out.push({ id: c.id != null ? c.id : k, name: _s(c.name), type: _s(c.type) || 'image/jpeg', uploadedAt: _s(c.uploadedAt), ...(path ? { storagePath: path } : { data }) });
+  });
+  return out;
+}
+const _cardsOf = (rp) => (Array.isArray(rp && rp.cards) ? rp.cards.filter(c => c && (c.storagePath || c.data)) : []);
+// 全部の利用者の その他関係者 を、同じ関係者ごとに 1 行へ。空でない最初の値を採り、名刺は重ねずに合わせる
+//   返り値 = [{ key, name, office, relation, kind, phone, fax, cards, pids, mixed }](mixed = 利用者によって電話・FAX・種別が違う)
+export function relAggregate(patients, opts = {}) {
+  const m = new Map();
+  (Array.isArray(patients) ? patients : []).forEach(p => {
+    if (!p || p.id == null) return;
+    if (opts.skip && opts.skip(p)) return;
+    (Array.isArray(p.relatedParties) ? p.relatedParties : []).forEach(rp => {
+      if (!relHasName(rp)) return;
+      const k = relKey(rp);
+      let e = m.get(k);
+      if (!e) { e = { key: k, name: _s(rp.name), office: _s(rp.office), relation: '', phone: '', fax: '', cards: [], pids: [], mixed: false, _seen: new Set() }; m.set(k, e); }
+      ['relation', 'phone', 'fax'].forEach(f => { const v = _s(rp[f]); if (!v) return; if (!e[f]) e[f] = v; else if (e[f] !== v) e.mixed = true; });
+      _cardsOf(rp).forEach(c => { const ck = c.storagePath || String(c.id); if (e._seen.has(ck)) return; e._seen.add(ck); e.cards.push(c); });
+      if (!e.pids.some(x => String(x) === String(p.id))) e.pids.push(p.id);
+    });
+  });
+  const kOrder = [...REL_KINDS.map(k => k.key), 'other'];
+  return [...m.values()].map(e => { const { _seen, ...r } = e; return { ...r, kind: relKindOf(r.relation) }; })
+    .sort((a, b) => (kOrder.indexOf(a.kind.key) - kOrder.indexOf(b.kind.key)) || (a.office || a.name).localeCompare(b.office || b.name, 'ja') || a.name.localeCompare(b.name, 'ja'));
+}
+// 種別ごとの組に(一覧の見出し用)
+export function relGroupByKind(list) {
+  const out = [];
+  (list || []).forEach(e => { let g = out.find(x => x.kind.key === e.kind.key); if (!g) { g = { kind: e.kind, items: [] }; out.push(g); } g.items.push(e); });
+  return out;
+}
+export function relSearchHit(e, q) {
+  const t = _s(q).toLowerCase(); if (!t) return true;
+  return [e.name, e.office, e.relation, e.kind && e.kind.label, e.phone, e.fax].some(v => _s(v).toLowerCase().includes(t));
+}
+// ほかの利用者に同じ関係者を足すときの写し
+export function relCopyFor(e) {
+  return { name: _s(e && e.name), relation: _s(e && e.relation), office: _s(e && e.office), phone: _s(e && e.phone), fax: _s(e && e.fax), ...(_cardsOf(e).length ? { cards: _cardsOf(e).map(c => ({ ...c })) } : {}) };
+}
+// 一覧で直した内容を、その関係者が入っている利用者ぜんぶへ(名前・事業所・種別・電話・FAX・名刺)。ほかの項目(登録したアカウントの印など)は残す
+//   返り値 = { patients, changed }(変わった利用者だけ新しい物に = 保存のとき、その利用者の relatedParties にだけ時刻が刻まれる)
+export function relApplyEdit(patients, key, next) {
+  let changed = 0;
+  const nx = { name: _s(next && next.name), relation: _s(next && next.relation), office: _s(next && next.office), phone: _s(next && next.phone), fax: _s(next && next.fax) };
+  const cards = Array.isArray(next && next.cards) ? next.cards : null;
+  if (!nx.name && !nx.office) return { patients, changed: 0 };
+  const out = (Array.isArray(patients) ? patients : []).map(p => {
+    if (!p || !Array.isArray(p.relatedParties) || !p.relatedParties.some(rp => relHasName(rp) && relKey(rp) === key)) return p;
+    let hit = false; const edited = new Set(); let kept = false;
+    const arr = p.relatedParties.map(rp => {
+      if (!relHasName(rp) || relKey(rp) !== key) return rp;
+      const n = { ...rp, ...nx }; if (cards) { if (cards.length) n.cards = cards.map(c => ({ ...c })); else delete n.cards; }
+      if (JSON.stringify(n) !== JSON.stringify(rp)) hit = true;
+      edited.add(n); return n;
+    }).filter(rp => { // 直した結果 同じ人が 2 行になったら、直した行を 1 つだけ残す
+      if (!relHasName(rp) || relKey(rp) !== relKey(nx)) return true;
+      if (edited.has(rp) && !kept) { kept = true; return true; }
+      hit = true; return false;
+    });
+    if (!hit) return p;
+    changed++;
+    return { ...p, relatedParties: arr };
+  });
+  return { patients: changed ? out : patients, changed };
+}
+// 担当者会議の出席者の「その他」に足す言葉(事業所 名前様)
+export const relAttendeeLabel = (rp) => { const o = _s(rp && rp.office), n = _s(rp && rp.name); return [o, n ? `${n}様` : ''].filter(Boolean).join(' '); };

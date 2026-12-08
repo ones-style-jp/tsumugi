@@ -1,0 +1,79 @@
+import { describe, it, expect } from 'vitest';
+import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS } from './relParties.js';
+
+const P = () => [
+  { id: 1, name: '見本 一郎', relatedParties: [
+    { name: '検査 花子', relation: '訪問介護', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '', cards: [{ id: 'c1', name: 'card.jpg', type: 'image/jpeg', storagePath: 'misc/rel/aaa.jpg' }] },
+    { name: '', relation: '福祉用具', office: '見本福祉用具', phone: '03-0000-0002', fax: '03-0000-0003' },
+  ] },
+  { id: 2, name: '見本 二郎', relatedParties: [
+    { name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '03-0000-0009', addedByFamilyAccountId: 'acc1', cards: [{ id: 'c1', storagePath: 'misc/rel/aaa.jpg' }, { id: 'c2', storagePath: 'misc/rel/bbb.jpg' }] },
+    { name: '', relation: '', office: '', phone: '' },
+  ] },
+  { id: 3, name: '見本 三郎' },
+];
+
+describe('relKindOf', () => {
+  it('種別の文字から組を決める', () => {
+    expect(relKindOf('訪問介護').key).toBe('helper');
+    expect(relKindOf('ヘルパー').key).toBe('helper');
+    expect(relKindOf('デイケア（通所リハ）').key).toBe('daycare');
+    expect(relKindOf('デイサービス').key).toBe('day');
+    expect(relKindOf('訪問看護').key).toBe('kango');
+    expect(relKindOf('訪問リハビリ').key).toBe('houreha');
+    expect(relKindOf('福祉用具レンタル').key).toBe('yougu');
+    expect(relKindOf('かかりつけ医').key).toBe('med');
+    expect(relKindOf('民生委員').key).toBe('other');
+    expect(relKindOf('').key).toBe('other');
+  });
+  it('選ぶボタンの文字は、自分の組に当たる', () => { REL_KINDS.forEach(k => expect(relKindOf(k.label).key).toBe(k.key)); });
+});
+
+describe('relCleanCards', () => {
+  it('置き場所のあるものだけ・写真そのものは持たない', () => {
+    const r = relCleanCards([{ id: 1, name: 'a', storagePath: 'misc/rel/a.jpg', data: 'data:xxx' }, { id: 2, data: 'data:yyy' }, null, { id: 3, storagePath: 'misc/rel/a.jpg' }]);
+    expect(r).toHaveLength(1); expect(r[0].storagePath).toBe('misc/rel/a.jpg'); expect(r[0].data).toBeUndefined();
+  });
+  it('見本の画面(クラウドなし)では data を残せる', () => { expect(relCleanCards([{ id: 2, data: 'data:yyy' }], true)[0].data).toBe('data:yyy'); });
+});
+
+describe('relAggregate', () => {
+  it('同じ関係者は 1 行・利用者を並べる・名刺は重ねない', () => {
+    const a = relAggregate(P());
+    expect(a).toHaveLength(2);
+    const h = a.find(x => x.name === '検査 花子');
+    expect(h.pids).toEqual([1, 2]); expect(h.cards.map(c => c.storagePath)).toEqual(['misc/rel/aaa.jpg', 'misc/rel/bbb.jpg']);
+    expect(h.kind.key).toBe('helper'); expect(h.fax).toBe('03-0000-0009'); expect(h.mixed).toBe(true);
+    const y = a.find(x => x.office === '見本福祉用具'); expect(y.name).toBe(''); expect(y.kind.key).toBe('yougu'); expect(y.mixed).toBe(false);
+  });
+  it('種別の順に並ぶ・組に分ける', () => { const g = relGroupByKind(relAggregate(P())); expect(g.map(x => x.kind.key)).toEqual(['helper', 'yougu']); });
+  it('外す利用者', () => { expect(relAggregate(P(), { skip: p => p.id === 2 }).find(x => x.name === '検査 花子').pids).toEqual([1]); });
+  it('さがす', () => { const a = relAggregate(P()); expect(a.filter(e => relSearchHit(e, '福祉')).length).toBe(1); expect(a.filter(e => relSearchHit(e, '0001')).length).toBe(1); expect(a.filter(e => relSearchHit(e, '')).length).toBe(2); });
+});
+
+describe('relCopyFor / relAttendeeLabel', () => {
+  it('写し', () => { const c = relCopyFor(relAggregate(P())[0]); expect(c).toEqual({ name: '検査 花子', relation: '訪問介護', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '03-0000-0009', cards: [{ id: 'c1', name: 'card.jpg', type: 'image/jpeg', storagePath: 'misc/rel/aaa.jpg' }, { id: 'c2', storagePath: 'misc/rel/bbb.jpg' }] }); });
+  it('名刺が無ければ cards を持たない', () => { expect('cards' in relCopyFor({ office: '見本' })).toBe(false); });
+  it('出席者の言葉', () => { expect(relAttendeeLabel({ office: '見本ヘルパー', name: '検査 花子' })).toBe('見本ヘルパー 検査 花子様'); expect(relAttendeeLabel({ office: '見本福祉用具' })).toBe('見本福祉用具'); });
+});
+
+describe('relApplyEdit', () => {
+  it('入っている利用者ぜんぶに反映・ほかの利用者は同じ物のまま・ほかの項目は残す', () => {
+    const ps = P(); const key = relKey(ps[0].relatedParties[0]);
+    const r = relApplyEdit(ps, key, { name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-1111-2222', fax: '03-0000-0009', cards: [{ id: 'c2', storagePath: 'misc/rel/bbb.jpg' }] });
+    expect(r.changed).toBe(2); expect(r.patients[2]).toBe(ps[2]);
+    expect(r.patients[0].relatedParties[0].phone).toBe('03-1111-2222'); expect(r.patients[0].relatedParties[0].cards).toHaveLength(1);
+    expect(r.patients[1].relatedParties[0].addedByFamilyAccountId).toBe('acc1');
+    expect(r.patients[0].relatedParties[1]).toBe(ps[0].relatedParties[1]);
+    expect(r.patients[1].relatedParties[1]).toBe(ps[1].relatedParties[1]); // 空の行はそのまま
+  });
+  it('変わらなければ同じ物を返す', () => { const ps = P(); const e = relAggregate(ps).find(x => x.office === '見本福祉用具'); const r = relApplyEdit(ps, e.key, { ...e }); expect(r.changed).toBe(0); expect(r.patients).toBe(ps); });
+  it('名刺を全部外す', () => { const ps = P(); const r = relApplyEdit(ps, relKey(ps[0].relatedParties[0]), { name: '検査 花子', relation: '訪問介護', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '', cards: [] }); expect('cards' in r.patients[0].relatedParties[0]).toBe(false); });
+  it('名前も事業所も空にはしない', () => { const ps = P(); expect(relApplyEdit(ps, relKey(ps[0].relatedParties[0]), { name: '', office: '' }).changed).toBe(0); });
+  it('直した結果 同じ人が 2 行になったら 1 行に', () => {
+    const ps = [{ id: 1, relatedParties: [{ name: '検査 花子', office: '見本A', phone: '1' }, { name: '検査 花子', office: '見本B', phone: '2' }] }];
+    const r = relApplyEdit(ps, '検査 花子|見本B', { name: '検査 花子', office: '見本A', phone: '2' });
+    expect(r.patients[0].relatedParties).toHaveLength(1);
+    expect(r.patients[0].relatedParties[0].phone).toBe('2'); // 直した行が残る
+  });
+});

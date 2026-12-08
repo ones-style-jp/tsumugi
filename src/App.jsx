@@ -28,6 +28,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
@@ -47987,6 +47988,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                           {rp.office ? <InfoRow label="事業所名">{rp.office}</InfoRow> : null}
                           {rp.phone ? <InfoRow label="電話番号">{rp.phone}</InfoRow> : null}
                           {rp.fax ? <InfoRow label="FAX">{rp.fax}</InfoRow> : null}
+                          {Array.isArray(rp.cards) && rp.cards.length > 0 ? <InfoRow label="名刺"><TsuRelCards testid={`pm-rel-cards-${ri}`} cards={rp.cards} size={56} /></InfoRow> : null}{/* ★ trial705 */}
                         </div>
                       ))}
                     </div>
@@ -51981,6 +51983,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   };
 
   // ★ ケアマネ事業所・担当者はサイドバーの独立画面へ完全移設(2026-08-31)。 各種設定のタブには出さない
+  const [relListOpen, setRelListOpen] = useState(false); // ★ trial705: その他の関係者の一覧
   const tabs = cmOnly ? [
     { id: 'cm', label: 'ケアマネ事業所・担当者' },
   ] : [
@@ -52853,6 +52856,13 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               // ★ 2026-10-08(ユーザー報告: スマホで左の事業所が潰れて見えない・担当者も見づらい): スマホは上下に並べる
               //   (上=事業所・下=担当ケアマネジャー)。事業所の一覧はスマホでは画面の約3分の1の高さでスクロール。どちらも検索できる。
               //   事業所を押すと下の担当者がその事業所の方だけになる(従来どおり)
+              <>
+              {/* ★ 2026-12-08 trial705: ケアマネ以外の関係者(ヘルパー・他のデイ・福祉用具など)の一覧。中身は利用者のフェイスシートの「その他関係者」 */}
+              <div className="flex items-center gap-2 flex-wrap mb-3" style={{justifyContent:'flex-start'}}>
+                <button type="button" data-testid="rel-list-open" onClick={()=>setRelListOpen(true)} className="px-4 py-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-sm font-bold shadow-sm">その他の関係者（ヘルパー・他のデイ・福祉用具など）{(() => { const n = relAggregate(appData.patients).length; return n ? `　${n}件` : ''; })()}</button>
+                <TsuHint>ケアマネ以外の事業所・担当の方と名刺の一覧です。入れるのは、利用者のフェイスシートの「その他関係者」からです。</TsuHint>
+              </div>
+              {relListOpen && <TsuRelListModal appData={appData} onSave={onSave} navigateTo={navigateTo} onClose={()=>setRelListOpen(false)} />}
               <div className="grid grid-cols-1 md:grid-cols-[40%_minmax(0,1fr)] gap-3 md:gap-4 items-start">
                 <SectionCard title="ケアマネ事業所">
                   {/* ★ 常設フォームを廃止し、ボタン→ポップアップで登録(2026-08-31 店舗要望) */}
@@ -53116,6 +53126,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                   )}
                 </SectionCard>
               </div>
+              </>
             );
           })()}
           {activeTab === 'cm-OLD' && (<>
@@ -64529,6 +64540,177 @@ const tsuOpenCmCard = async (file) => {
 function TsuCmCard({ file, className, style }) {
   return <StoredImage file={file} alt={(file && file.name) || ''} className={className} style={style} onClick={() => tsuOpenCmCard(file)} />;
 }
+// ★ 2026-12-08 trial705(本部「ヘルパー・他のデイ・福祉用具などの名刺はどこに置くのがよいか」): フェイスシートの「その他関係者」を広げる。
+//   ・種別は今までの relation(文字)のまま。選ぶボタンは文字を入れるだけ
+//   ・名刺は写真置き場(misc/rel)へ置き、利用者の relatedParties の行には置き場所だけ(cards)。置けなかったら足さない(店舗のデータに写真そのものを入れない)
+//   ・同じ関係者をほかの利用者に足すときは「これまでの関係者から選ぶ」(写し)。電話などが変わったら 全体の一覧(ケアマネ事業所・担当者の画面)でまとめて直す
+//   ・写真置き場の写真は、外しても消さない(ほかの利用者の行が同じ写真を指していることがある・[[tsumugi-storage-paths]])
+const TSU_REL_CARD_PREFIX = 'misc/rel';
+const tsuRelToast = (msg) => { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg } })); } catch {} };
+async function tsuRelCardUpload(fileList) {
+  const files = rejectVideos(fileList); if (!files.length) return [];
+  const rot = await tsumugiAskRotations(files); if (!rot) return [];
+  const today = new Date().toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
+  const out = []; let ng = 0;
+  for (const f of files) {
+    let res = null; try { res = await processUploadFile(f, 1600, 0.7, rot.get(f) || 0); } catch { res = null; }
+    if (!res) { ng++; continue; }
+    const card = { id: `rc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, name: f.name, type: res.contentType || f.type || 'image/jpeg', uploadedAt: today };
+    if (!isSupabaseEnabled) { if (res.dataUrl) out.push({ ...card, data: res.dataUrl }); else ng++; continue; } // 見本の画面(クラウドなし)だけ、写真そのものを持つ
+    let st = null;
+    if (res.blob) { try { st = await supabaseUploadFile(res.blob, { name: card.type === 'image/jpeg' ? 'card.jpg' : f.name, contentType: card.type, prefix: TSU_REL_CARD_PREFIX }); } catch { st = null; } }
+    if (st && st.path) { out.push({ ...card, storagePath: st.path }); if (res.dataUrl && /^image\//.test(card.type)) _signedUrlCache.set(st.path, { url: res.dataUrl, t: Date.now() }); }
+    else ng++;
+  }
+  if (ng) tsuRelToast(`名刺を ${ng} 枚 入れられませんでした。電波のあるところで、もう一度入れてください`);
+  return out;
+}
+function TsuRelKindChips({ value, onPick, testid = 'rel-kind' }) {
+  const cur = String(value || '').trim() ? relKindOf(value).key : '';
+  return (
+    <div data-testid={testid} role="group" aria-label="種別を選ぶ" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-start' }}>
+      {REL_KINDS.map(k => { const on = cur === k.key; return (
+        <button key={k.key} type="button" data-testid={`${testid}-${k.key}`} aria-pressed={on} onClick={() => onPick(k.label)} title={k.label}
+          style={{ minHeight: 40, padding: '0 12px', borderRadius: 20, border: on ? '2px solid #16a34a' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontSize: 13, fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap' }}>{k.short}</button>); })}
+    </div>);
+}
+// 名刺の並び。onChange があれば 足す・外す ができる(onChange には「前の一覧 → 新しい一覧」の関数を渡す = 写真を置いているあいだに ほかの欄を直しても消えない)
+function TsuRelCards({ cards, onChange, testid = 'rel-cards', size = 64 }) {
+  const list = Array.isArray(cards) ? cards.filter(c => c && (c.storagePath || c.data)) : [];
+  const [busy, setBusy] = useState(false);
+  const add = async (e) => { const input = e.target; setBusy(true); try { const added = await tsuRelCardUpload(input.files); if (added.length) onChange(prev => [...(Array.isArray(prev) ? prev : []), ...added]); } finally { setBusy(false); try { input.value = ''; } catch {} } };
+  if (!list.length && !onChange) return null;
+  return (
+    <div data-testid={testid} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'flex-start' }}>
+      {list.map((c, i) => (
+        <span key={c.id || c.storagePath || i} data-testid={`${testid}-item`} style={{ position: 'relative', display: 'inline-block' }}>
+          <TsuCmCard file={c} className="rounded-lg border border-slate-200 cursor-pointer" style={{ objectFit: 'contain', background: '#fff', display: 'block', height: size, width: Math.round(size * 1.6) }} />
+          {onChange && <button type="button" aria-label="この名刺を外す" title="この名刺を外す" data-testid={`${testid}-del`} onClick={() => { if (!window.confirm('この名刺を外しますか？')) return; onChange(prev => (Array.isArray(prev) ? prev : []).filter(x => !(x && ((c.storagePath && x.storagePath === c.storagePath) || (x.id != null && x.id === c.id))))); }}
+            style={{ position: 'absolute', top: -10, right: -10, width: 32, height: 32, borderRadius: 16, border: '1px solid #fdba74', background: 'white', color: '#c2410c', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}><X size={15} /></button>}
+        </span>))}
+      {onChange && <label data-testid={`${testid}-add`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 40, padding: '0 14px', borderRadius: 10, border: '1px solid #6ee7b7', background: busy ? '#f1f5f9' : 'white', color: busy ? '#94a3b8' : '#047857', fontSize: 13, fontWeight: 'bold', cursor: busy ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
+        {busy ? '入れています…' : '名刺を足す'}
+        <input type="file" accept="image/*,application/pdf" multiple className="hidden" data-testid={`${testid}-file`} disabled={busy} onChange={add} />
+      </label>}
+    </div>);
+}
+const tsuRelRowText = (e) => [e.office, e.name ? `${e.name} 様` : ''].filter(Boolean).join('　');
+// これまでに入れた関係者から選ぶ(ほかの利用者のフェイスシートに入っている方)。選ぶと写しを返す
+function TsuRelPickModal({ appData, excludeKeys, onPick, onClose }) {
+  const [q, setQ] = useState('');
+  const _pts = appData && appData.patients;
+  const all = React.useMemo(() => relAggregate(_pts), [_pts]);
+  const ex = new Set(excludeKeys || []);
+  const groups = relGroupByKind(all.filter(e => !ex.has(e.key) && relSearchHit(e, q)));
+  return ReactDOM.createPortal(
+    <div data-testid="rel-pick" style={{ position: 'fixed', inset: 0, zIndex: 1500, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }} onClick={onClose}>
+      <div className="tsu-cap-dvh" onClick={e => e.stopPropagation()} style={{ background: 'white', borderRadius: 16, width: 520, maxWidth: '100%', maxHeight: '86vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 8px' }}>
+          <div style={{ fontSize: 16, fontWeight: 'bold', color: '#1e293b', flex: 1 }}>これまでに入れた関係者から選ぶ</div>
+          <button type="button" aria-label="閉じる" data-testid="rel-pick-close" onClick={onClose} style={{ width: 44, height: 44, border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
+        </div>
+        <div style={{ padding: '0 16px 10px' }}>
+          <input {...TSU_NOFILL} data-testid="rel-pick-q" value={q} onChange={e => setQ(e.target.value)} placeholder="事業所・種別・電話でさがす" style={{ width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '0 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, outline: 'none' }} />
+        </div>
+        <div style={{ overflowY: 'auto', padding: '0 16px 16px', flex: 1, minHeight: 0 }}>
+          {!groups.length && <div data-testid="rel-pick-empty" style={{ fontSize: 14, color: '#64748b', padding: '16px 0' }}>{all.length ? '当てはまる関係者がいません。' : 'まだ入っていません。「＋ 関係者を追加」から入れると、次からここで選べます。'}</div>}
+          {groups.map(g => (
+            <div key={g.kind.key} style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 12, fontWeight: 'bold', color: '#047857', padding: '6px 0 4px' }}>{g.kind.label}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {g.items.map(e => (
+                  <button key={e.key} type="button" data-testid="rel-pick-row" onClick={() => onPick(relCopyFor(e))} style={{ textAlign: 'left', minHeight: 52, padding: '8px 12px', borderRadius: 10, border: '1px solid #e2e8f0', background: 'white', cursor: 'pointer' }}>
+                    <div style={{ fontSize: 15, fontWeight: 'bold', color: '#1e293b' }}>{tsuRelRowText(e)}</div>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>{[e.relation, e.phone ? `電話 ${e.phone}` : '', e.fax ? `FAX ${e.fax}` : '', e.cards.length ? `名刺 ${e.cards.length}枚` : '', `${e.pids.length}名の利用者`].filter(Boolean).join('・')}</div>
+                  </button>))}
+              </div>
+            </div>))}
+        </div>
+      </div>
+    </div>, document.body);
+}
+// 全体の一覧(ケアマネ事業所・担当者の画面から開く): 種別ごと・名刺・どの利用者か。直すと、その関係者が入っている利用者ぜんぶに反映
+function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
+  const [q, setQ] = useState('');
+  const [ed, setEd] = useState(null); // { key, name, relation, office, phone, fax, cards }
+  const _pts = appData && appData.patients;
+  const all = React.useMemo(() => relAggregate(_pts), [_pts]);
+  const groups = relGroupByKind(all.filter(e => relSearchHit(e, q)));
+  const pName = (pid) => { const p = (_pts || []).find(x => String(x.id) === String(pid)); return p ? p.name : ''; };
+  const save = () => {
+    if (!ed) return;
+    if (!String(ed.name || '').trim() && !String(ed.office || '').trim()) { alert('事業所名か、関係者名のどちらかを入れてください'); return; }
+    const r = relApplyEdit(appData.patients, ed.key, { ...ed, cards: relCleanCards(ed.cards, !isSupabaseEnabled) });
+    if (r.changed) onSave({ ...appData, patients: r.patients }, { manual: true, message: `✓ ${r.changed}名の利用者の その他関係者 を直しました` });
+    setEd(null);
+  };
+  const inp = { width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '0 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, outline: 'none', background: 'white' };
+  const lb = { fontSize: 12, fontWeight: 'bold', color: '#64748b', margin: '8px 0 4px' };
+  return ReactDOM.createPortal(
+    <div data-testid="rel-list" style={{ position: 'fixed', inset: 0, zIndex: 1500, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }} onClick={() => { if (!ed) onClose(); }}>
+      <div className="tsu-cap-dvh" onClick={e => e.stopPropagation()} style={{ background: '#f8fafc', borderRadius: 16, width: 760, maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 8px', background: 'white' }}>
+          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b', flex: 1, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>{ed ? '関係者を直す' : 'その他の関係者（ヘルパー・他のデイ・福祉用具など）'}
+            {!ed && <TsuHint>利用者のフェイスシートの「その他関係者」に入っている方を、種別ごとにまとめた一覧です。足すときは、利用者のフェイスシートから入れてください（ほかの利用者には「これまでの関係者から選ぶ」で足せます）。ここで直すと、その関係者が入っている利用者ぜんぶに反映されます。</TsuHint>}</div>
+          <button type="button" aria-label="閉じる" data-testid="rel-list-close" onClick={() => { if (ed) setEd(null); else onClose(); }} style={{ width: 44, height: 44, border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
+        </div>
+        {!ed && <div style={{ padding: '0 16px 10px', background: 'white', borderBottom: '1px solid #e2e8f0' }}>
+          <input {...TSU_NOFILL} data-testid="rel-list-q" value={q} onChange={e => setQ(e.target.value)} placeholder="事業所・種別・電話でさがす" style={inp} />
+        </div>}
+        {ed ? (
+          <div data-testid="rel-edit" style={{ overflowY: 'auto', padding: '4px 16px 16px', flex: 1, minHeight: 0 }}>
+            <div style={lb}>種別</div>
+            <input data-testid="rel-edit-relation" value={ed.relation} onChange={e => setEd(x => ({ ...x, relation: e.target.value }))} placeholder="関係・種別 (例: 訪問看護)" style={inp} />
+            <div style={{ marginTop: 6 }}><TsuRelKindChips testid="rel-edit-kind" value={ed.relation} onPick={v => setEd(x => ({ ...x, relation: v }))} /></div>
+            <div style={lb}>事業所名</div>
+            <input data-testid="rel-edit-office" value={ed.office} onChange={e => setEd(x => ({ ...x, office: e.target.value }))} style={inp} />
+            <div style={lb}>関係者名（担当の方）</div>
+            <input data-testid="rel-edit-name" value={ed.name} onChange={e => setEd(x => ({ ...x, name: e.target.value }))} style={inp} />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div><div style={lb}>電話</div><input data-testid="rel-edit-phone" inputMode="tel" value={ed.phone} onChange={e => setEd(x => ({ ...x, phone: e.target.value }))} style={inp} /></div>
+              <div><div style={lb}>FAX</div><input data-testid="rel-edit-fax" inputMode="tel" value={ed.fax} onChange={e => setEd(x => ({ ...x, fax: e.target.value }))} style={inp} /></div>
+            </div>
+            <div style={lb}>名刺</div>
+            <TsuRelCards testid="rel-edit-cards" cards={ed.cards} onChange={fn => setEd(x => x ? ({ ...x, cards: fn(x.cards) }) : x)} size={84} />
+            <div style={{ fontSize: 13, color: '#475569', marginTop: 12 }}>この関係者が入っている利用者（{ed.pids.length}名）: {ed.pids.map(pName).filter(Boolean).join('・')}</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
+              <button type="button" data-testid="rel-edit-cancel" onClick={() => setEd(null)} style={{ minHeight: 44, padding: '0 18px', borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる</button>
+              <button type="button" data-testid="rel-edit-save" onClick={save} style={{ minHeight: 44, padding: '0 22px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>{ed.pids.length}名にまとめて保存</button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ overflowY: 'auto', padding: '10px 16px 16px', flex: 1, minHeight: 0 }}>
+            {!groups.length && <div data-testid="rel-list-empty" style={{ fontSize: 14, color: '#64748b', padding: '16px 0', lineHeight: 1.8 }}>{all.length ? '当てはまる関係者がいません。' : 'まだ入っていません。利用者マスタ → フェイスシートで編集 →「その他関係者」から入れると、ここに並びます。'}</div>}
+            {groups.map(g => (
+              <div key={g.kind.key} data-testid={`rel-list-group-${g.kind.key}`} style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 13, fontWeight: 'bold', color: '#047857', padding: '4px 0 6px' }}>{g.kind.label}（{g.items.length}）</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {g.items.map(e => (
+                    <div key={e.key} data-testid="rel-list-row" style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 12, padding: '10px 12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 16, fontWeight: 'bold', color: '#1e293b', wordBreak: 'break-word' }}>{tsuRelRowText(e)}</div>
+                          <div style={{ fontSize: 13, color: '#475569', marginTop: 2, display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+                            {e.relation ? <span>{e.relation}</span> : null}
+                            {e.phone ? <span>電話 <a href={`tel:${String(e.phone).replace(/[^\d+]/g, '')}`} style={{ color: '#047857', fontWeight: 'bold' }}>{e.phone}</a></span> : null}
+                            {e.fax ? <span>FAX {e.fax}</span> : null}
+                          </div>
+                          {e.mixed && <div data-testid="rel-list-mixed" style={{ fontSize: 12, color: '#9a3412', marginTop: 2 }}>利用者によって、種別・電話・FAX が違っています（「直す」でそろえられます）</div>}
+                        </div>
+                        <button type="button" data-testid="rel-list-edit" onClick={() => setEd({ key: e.key, name: e.name, relation: e.relation, office: e.office, phone: e.phone, fax: e.fax, cards: e.cards, pids: e.pids })} style={{ flexShrink: 0, minHeight: 40, padding: '0 14px', borderRadius: 10, border: '1px solid #6ee7b7', background: 'white', color: '#047857', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>直す</button>
+                      </div>
+                      {e.cards.length > 0 && <div style={{ marginTop: 8 }}><TsuRelCards testid="rel-list-cards" cards={e.cards} size={72} /></div>}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start', marginTop: 8 }}>
+                        {e.pids.map(pid => { const nm = pName(pid); return nm ? <button key={pid} type="button" data-testid="rel-list-patient" onClick={() => { if (navigateTo) { onClose(); navigateTo('master', pid); } }} title="利用者マスタを開く" style={{ minHeight: 32, padding: '0 10px', borderRadius: 16, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#334155', fontSize: 12, fontWeight: 'bold', cursor: navigateTo ? 'pointer' : 'default' }}>{nm} 様</button> : null; })}
+                      </div>
+                    </div>))}
+                </div>
+              </div>))}
+          </div>
+        )}
+      </div>
+    </div>, document.body);
+}
 // 開く/ダウンロード リンク (署名URL対応)
 function StoredFileLink({ file, className, children }) {
   const url = useSignedUrl(file);
@@ -66458,6 +66640,14 @@ function TsuMeetAttendeesPicker({ value, onChange, patient, fs = 12, dense }) {
         style={{ marginTop: 6, border: '1px solid #93c5fd', borderRadius: 8, padding: '5px 6px', fontSize: fs, outline: 'none', background: '#eff6ff', width: '100%', boxSizing: 'border-box' }} />}
       <input value={other} onChange={e => onChange(tsuMeetAttJoin(sel, e.target.value, patient, family))} placeholder="その他（例: ○○訪問看護 △△様）" maxLength={120}
         style={{ marginTop: 6, border: '1px solid #cbd5e1', borderRadius: 8, padding: '5px 6px', fontSize: fs, outline: 'none', background: 'white', width: '100%', boxSizing: 'border-box' }} />
+      {/* ★ 2026-12-08 trial705: この方のフェイスシートの「その他関係者」(ヘルパー・福祉用具など)を、押すだけで「その他」に足せる */}
+      {(() => { const rps = (Array.isArray(patient && patient.relatedParties) ? patient.relatedParties : []).filter(relHasName).map(relAttendeeLabel).filter(Boolean); if (!rps.length) return null; return (
+        <div data-testid="meet-att-rel" style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'flex-start' }}>
+          <span style={{ fontSize: Math.max(11, fs - 1), color: '#64748b', fontWeight: 'bold' }}>その他関係者から足す</span>
+          {rps.map((lbl, i) => { const on = String(other || '').split('／').map(x => x.trim()).includes(lbl); return (
+            <button key={i} type="button" data-testid="meet-att-rel-btn" aria-pressed={on} onClick={() => { const cur = String(other || '').split('／').map(x => x.trim()).filter(Boolean); onChange(tsuMeetAttJoin(sel, (on ? cur.filter(x => x !== lbl) : [...cur, lbl]).join('／'), patient, family)); }}
+              style={{ minHeight: dense ? 30 : 36, padding: '0 10px', borderRadius: 18, border: on ? '2px solid #16a34a' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontSize: fs, fontWeight: 'bold', cursor: 'pointer' }}>{on ? '✓ ' : '＋ '}{lbl}</button>); })}
+        </div>); })()}
     </div>
   );
 }
@@ -67423,6 +67613,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   const ATTACH_LABELS = ['ジェノグラム（家族関係図）','自宅の見取り図','送迎経路','送迎時の注意点','主治医・医療機関','その他'];
   const [attachLabel, setAttachLabel] = useState(ATTACH_LABELS[0]);
   const update = (key, val) => setFs(prev => ({ ...prev, [key]: val }));
+  const [relPick, setRelPick] = useState(false); // ★ trial705: これまでの関係者から選ぶ小窓
   // ★ フォーム保存時にまとめて「ゴミ箱」へ移す削除予定の添付 (キャンセル時は移動しない)
   const [removedAtts, setRemovedAtts] = useState([]);
   // ★ 連絡先(代表家族＋追加緊急連絡先)をフェイスシートからも編集可能に。保存時に patient へ書き戻す(双方向・同名upsert)。
@@ -67732,10 +67923,24 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                           <input value={rp.fax||''} onChange={e=>setRp('fax',e.target.value)} placeholder="FAX" inputMode="tel" className={inputCls}/>
                         </div>
                       </div>
+                      {/* ★ 2026-12-08 trial705: 種別を選ぶボタン(「関係・種別」の欄に文字が入る)・名刺(写真置き場へ。ケアマネの画面では出さない) */}
+                      <div className="mt-2" data-testid={`fs-rel-row-${ri}`}>
+                        <div className="text-[11px] font-bold text-slate-500 mb-1">種別を選ぶ（押すと「関係・種別」に入ります）</div>
+                        <TsuRelKindChips testid={`fs-rel-kind-${ri}`} value={rp.relation} onPick={v=>setRp('relation', v)} />
+                        {!isCmAccount && <div className="mt-2">
+                          <div className="text-[11px] font-bold text-slate-500 mb-1">名刺</div>
+                          <TsuRelCards testid={`fs-rel-cards-${ri}`} cards={rp.cards} onChange={fn=>setFs(prev=>{ const arr=[...(prev.relatedParties||[])]; if(!arr[ri]) return prev; const nc=relCleanCards(fn(arr[ri].cards), !isSupabaseEnabled); const n={...arr[ri]}; if(nc.length) n.cards=nc; else delete n.cards; arr[ri]=n; return {...prev, relatedParties: arr}; })} />
+                        </div>}
+                      </div>
                     </div>
                   );
                 })}
-                <button type="button" onClick={()=>update('relatedParties',[...(fs.relatedParties||[]), {name:'',relation:'',office:'',phone:'',fax:''}])} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">＋ 関係者を追加</button>
+                <div className="flex flex-wrap gap-2" style={{justifyContent:'flex-start'}}>
+                  <button type="button" data-testid="fs-rel-add" onClick={()=>update('relatedParties',[...(fs.relatedParties||[]), {name:'',relation:'',office:'',phone:'',fax:''}])} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">＋ 関係者を追加</button>
+                  {!isCmAccount && <button type="button" data-testid="fs-rel-pick" onClick={()=>setRelPick(true)} className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold">これまでの関係者から選ぶ</button>}
+                  {!isCmAccount && <TsuHint>ほかの利用者のフェイスシートに入っているヘルパー・デイサービス・福祉用具などの事業所を、そのまま足せます（名刺も付いてきます）。お店ぜんぶの一覧は、サイドバー「ケアマネ事業所・担当者」の「その他の関係者」から見られます。</TsuHint>}
+                </div>
+                {relPick && <TsuRelPickModal appData={appData} excludeKeys={(fs.relatedParties||[]).filter(relHasName).map(relKey)} onClose={()=>setRelPick(false)} onPick={(c)=>{ setFs(prev=>({ ...prev, relatedParties: [...(prev.relatedParties||[]).filter(x=>x && (relHasName(x) || x.relation || x.phone || x.fax)), c] })); setRelPick(false); }} />}
               </div>
             </Field>
           </div>
