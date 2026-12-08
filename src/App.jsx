@@ -2673,6 +2673,19 @@ const formatJpPhone = (s) => {
   return `${digits.slice(0,3)}-${digits.slice(3,6)}-${digits.slice(6,10)}`;
 };
 
+// ★ 2026-12-08 1208c(本部「医療・健康情報の連絡先に電話番号を入れても半角とハイフンが付かない。ほかにも同じ所があれば付けて」):
+//   電話・FAX の欄に入れた字を整える。数字と記号だけ(全角もよい)のときは 半角にして ハイフンを入れる(formatJpPhone)。
+//   「内線」「夜間」「代表」などの字が混じっているとき・0 で始まらないとき・11 けたを超えるときは、消さずにそのまま残す(前から入っている値をこわさない)
+const tsuPhoneIn = (v) => {
+  const raw = String(v ?? '');
+  const h = raw.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[ー－‐‑–—―−ｰ]/g, '-').replace(/（/g, '(').replace(/）/g, ')').replace(/[\u3000]/g, ' ');
+  if (!/^[0-9\-() ]*$/.test(h)) return raw;
+  const d = h.replace(/[^0-9]/g, '');
+  if (!d) return h.trim() ? h : '';
+  if (d.length > 11 || d[0] !== '0') return h.trim();
+  return formatJpPhone(d);
+};
+
 // 郵便番号フォーマッタ: ハイフン無しの数字 → 3-4
 const formatJpZip = (s) => {
   // ★ 全角数字も受け付けて半角へ変換(2026-09-14 フェイスシート整形対応)
@@ -13071,9 +13084,9 @@ function SignupCompleteView({ context, appData, onSave }) {
                 <div style={{display:'flex',flexDirection:'column',gap:8}}>
                   <input value={form.storeName} onChange={e=>setForm(f=>({...f,storeName:e.target.value}))} placeholder="事業所名 (例: ○○デイサービス△△店) *必須*" required
                     style={{padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:8,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
-                  <input value={form.storePhone} onChange={e=>setForm(f=>({...f,storePhone:e.target.value}))} placeholder="電話番号 (例: 03-1234-5678)"
+                  <ImeSafeInput inputMode="tel" data-testid="store-form-phone" value={form.storePhone} onChange={e=>{ const v=tsuPhoneIn(e.target.value); setForm(f=>({...f,storePhone:v})); }} placeholder="電話番号 (例: 03-1234-5678)"
                     style={{padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:8,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
-                  <input value={form.storeFax} onChange={e=>setForm(f=>({...f,storeFax:e.target.value}))} placeholder="FAX (例: 03-1234-5679)"
+                  <ImeSafeInput inputMode="tel" data-testid="store-form-fax" value={form.storeFax} onChange={e=>{ const v=tsuPhoneIn(e.target.value); setForm(f=>({...f,storeFax:v})); }} placeholder="FAX (例: 03-1234-5679)"
                     style={{padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:8,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
                   <input value={form.storeZip} onChange={e=>setForm(f=>({...f,storeZip:e.target.value}))} placeholder="郵便番号 (例: 135-0011)"
                     style={{padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:8,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
@@ -18376,7 +18389,7 @@ function FamilyView() {
                       // ★ ケアマネは「直通・個人」の1欄のみ(携帯欄なし)。 直通が無い場合もあるので任意。
                       <div style={{marginBottom:8}}>
                         <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>電話番号（直通・個人） <span style={{color:'#64748b',fontWeight:'normal'}}>(任意・ハイフン不要)</span></label>
-                        <ImeSafeInput type="tel" inputMode="numeric" value={signupForm.ecPhone} onChange={e=>{const v=toHalfWidth(e.target.value).replace(/[^0-9]/g,'').slice(0,11); setSignupForm(f=>({...f,ecPhone:v,error:''}));}}
+                        <ImeSafeInput type="tel" inputMode="numeric" value={formatJpPhone(signupForm.ecPhone)} onChange={e=>{const v=toHalfWidth(e.target.value).replace(/[^0-9]/g,'').slice(0,11); setSignupForm(f=>({...f,ecPhone:v,error:''}));}}
                           placeholder="09012345678"
                           style={{width:'100%',maxWidth:240,padding:'10px 12px',border:'1px solid #fcd34d',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box',background:'white',letterSpacing:1}}/>
                         <div style={{fontSize:10,color:'#78350f',marginTop:4,lineHeight:1.4}}>※ メールアドレスは上で入力したものが自動で登録されます</div>
@@ -18385,13 +18398,13 @@ function FamilyView() {
                     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
                       <div>
                         <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>固定電話番号 <span style={{color:'#64748b',fontWeight:'normal'}}>(ハイフン不要)</span></label>
-                        <ImeSafeInput type="tel" inputMode="numeric" value={signupForm.ecPhone} onChange={e=>{const v=toHalfWidth(e.target.value).replace(/[^0-9]/g,'').slice(0,11); setSignupForm(f=>({...f,ecPhone:v,error:''}));}}
+                        <ImeSafeInput type="tel" inputMode="numeric" value={formatJpPhone(signupForm.ecPhone)} onChange={e=>{const v=toHalfWidth(e.target.value).replace(/[^0-9]/g,'').slice(0,11); setSignupForm(f=>({...f,ecPhone:v,error:''}));}}
                           placeholder="0312345678"
                           style={{width:'100%',padding:'10px 12px',border:'1px solid #fcd34d',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box',background:'white',letterSpacing:1}}/>
                       </div>
                       <div>
                         <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>携帯電話番号 <span style={{color:'#64748b',fontWeight:'normal'}}>(ハイフン不要)</span></label>
-                        <ImeSafeInput type="tel" inputMode="numeric" value={signupForm.ecMobile} onChange={e=>{const v=toHalfWidth(e.target.value).replace(/[^0-9]/g,'').slice(0,11); setSignupForm(f=>({...f,ecMobile:v,error:''}));}}
+                        <ImeSafeInput type="tel" inputMode="numeric" value={formatJpPhone(signupForm.ecMobile)} onChange={e=>{const v=toHalfWidth(e.target.value).replace(/[^0-9]/g,'').slice(0,11); setSignupForm(f=>({...f,ecMobile:v,error:''}));}}
                           placeholder="09012345678"
                           style={{width:'100%',padding:'10px 12px',border:'1px solid #fcd34d',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box',background:'white',letterSpacing:1}}/>
                       </div>
@@ -19910,13 +19923,13 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               )}
               <div>
                 <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>電話番号 (固定)</label>
-                <ImeSafeInput value={myInfoForm.phone} onChange={e=>setMyInfoForm(f=>({...f,phone:toHankaku(e.target.value).replace(/[^0-9-]/g,''),savedMsg:''}))}
+                <ImeSafeInput value={myInfoForm.phone} onChange={e=>setMyInfoForm(f=>({...f,phone:formatJpPhone(e.target.value),savedMsg:''}))}
                   placeholder="03-XXXX-XXXX" inputMode="numeric"
                   style={{width:'100%',padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
               </div>
               <div>
                 <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>電話番号 (携帯)</label>
-                <ImeSafeInput value={myInfoForm.phoneMobile} onChange={e=>setMyInfoForm(f=>({...f,phoneMobile:toHankaku(e.target.value).replace(/[^0-9-]/g,''),savedMsg:''}))}
+                <ImeSafeInput value={myInfoForm.phoneMobile} onChange={e=>setMyInfoForm(f=>({...f,phoneMobile:formatJpPhone(e.target.value),savedMsg:''}))}
                   placeholder="090-XXXX-XXXX" inputMode="numeric"
                   style={{width:'100%',padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
               </div>
@@ -40446,7 +40459,7 @@ function ContactBookConfigModal({ config, exerciseItems, onClose, onSave, patien
             <h3 className="text-sm font-bold text-slate-500 mb-4 uppercase tracking-wider">基本情報</h3>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-xs font-bold text-slate-700 mb-1">事業所名</label><input type="text" value={localConfig.facilityName || ""} onChange={e => setLocalConfig({...localConfig, facilityName: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl outline-none text-sm font-bold" /></div>
-              <div><label className="block text-xs font-bold text-slate-700 mb-1">電話番号</label><input type="text" value={localConfig.facilityPhone || ""} onChange={e => setLocalConfig({...localConfig, facilityPhone: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl outline-none text-sm font-bold" /></div>
+              <div><label className="block text-xs font-bold text-slate-700 mb-1">電話番号</label><ImeSafeInput type="text" inputMode="tel" data-testid="cb-facility-phone" value={localConfig.facilityPhone || ""} onChange={e => setLocalConfig({...localConfig, facilityPhone: tsuPhoneIn(e.target.value)})} className="w-full px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl outline-none text-sm font-bold" /></div>
             </div>
           </div>
           <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
@@ -41006,7 +41019,7 @@ function PickupCallField({ value, onChange, disabled, patient }) {
       {v.callTo === 'other' && (
         <div className="flex gap-2">
           <input disabled={disabled} value={v.name || ''} onChange={e => onChange({ ...v, name: e.target.value })} placeholder="相手（例: 長女）" data-testid="pickup-call-name" className="w-2/5 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none" />
-          <input disabled={disabled} value={v.phone || ''} onChange={e => onChange({ ...v, phone: e.target.value })} placeholder="電話番号" inputMode="tel" data-testid="pickup-call-phone" className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none" />
+          <ImeSafeInput disabled={disabled} value={v.phone || ''} onChange={e => onChange({ ...v, phone: tsuPhoneIn(e.target.value) })} placeholder="電話番号" inputMode="tel" data-testid="pickup-call-phone" className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none" />
         </div>
       )}
     </div>
@@ -46968,9 +46981,12 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     _saveSchedResult(newPat, newShifts, '✓ 基本利用日の履歴を削除しました');
   };
   const handleKpInput = (nv) => { setKeypad(p => ({ ...p, value: nv, isFirstInput: false }));
-    if (keypad.field === 'plannedExercise' && localPatient) updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [keypad.exerciseId]: nv });
+    // ★ 2026-12-08 1208c(本部「数値を入れてから確定を押さずに横の欄へ移ると 分・回 が付かない」):
+    //   単位は「閉じるとき」に付けていたので、テンキーを閉じずに次の欄を押すと(テンキーは閉じずに移る)付かないままだった。
+    //   → 提供記録入力と同じく、打つたびに単位つきで入れる(applyExUnits は何度かけても同じ)。テンキーの中の数字(keypad.value)は単位なしのまま
+    if (keypad.field === 'plannedExercise' && localPatient) { const _it = (effExerciseItemsLatest(appData.systemSettings)).find(e => e.id === keypad.exerciseId); updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [keypad.exerciseId]: applyExUnits(nv, _it) }); }
     // ★ 個別運動メニューの基準値をテンキーで入力
-    if (keypad.field === 'individualDefault' && localPatient) updateLP('individualExercises', (localPatient.individualExercises||[]).map(x => x.itemId===keypad.exerciseId ? {...x, defaultValue: nv} : x));
+    if (keypad.field === 'individualDefault' && localPatient) { const _it = (appData.systemSettings?.individualExerciseItems || []).find(e => e.id === keypad.exerciseId); updateLP('individualExercises', (localPatient.individualExercises||[]).map(x => x.itemId===keypad.exerciseId ? {...x, defaultValue: applyExUnits(nv, _it)} : x)); }
   };
   // ★ テンキー(点キー)の表示ON/OFF。 OFFなら運動メニュー欄も通常キーボードで直接入力
   const _mKeypadOn = (appData.systemSettings?.keypadDisabled !== true);
@@ -48206,10 +48222,10 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   基準値の入れ方: <b>数値</b>（例: 10分・20回）＝その方がふだん行う量。<b>「ー」＝この運動は行わない（運動なし）</b>。提供記録の「運動を一括で○」でも○は付きません。<br/>
                   提供記録では <b>○</b>＝基準値どおり実施／<b>×</b>＝基準値はあるが、その日は行わなかった／<b>ー</b>＝運動なし（基準値が「ー」）です。
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">{(effExerciseItemsLatest(appData.systemSettings)).filter(item => item.type !== 'individual').map(item => { const isActive = keypad.isOpen && keypad.exerciseId === item.id; return (<div key={item.id} className={`p-2.5 rounded-xl border ${isActive ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-300' : 'bg-slate-50 border-slate-200'}`}><label className="block text-[12px] font-bold text-slate-500 mb-1 text-center leading-tight" style={{wordBreak:'break-all'}}>{item.name}{(item.defaultUnit || item.defaultUnit2) && item.type !== 'individual' && <span className="text-[9px] text-slate-400 font-normal ml-1 whitespace-nowrap">({[item.defaultUnit, item.defaultUnit2].filter(Boolean).join('/')})</span>}</label><input type="text" inputMode="text" readOnly={_mKeypadOn} disabled={isOff} value={(localPatient.plannedExercises && localPatient.plannedExercises[item.id]) || ""}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">{(effExerciseItemsLatest(appData.systemSettings)).filter(item => item.type !== 'individual').map(item => { const isActive = keypad.isOpen && keypad.exerciseId === item.id; return (<div key={item.id} className={`p-2.5 rounded-xl border ${isActive ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-300' : 'bg-slate-50 border-slate-200'}`}><label className="block text-[12px] font-bold text-slate-500 mb-1 text-center leading-tight" style={{wordBreak:'break-all'}}>{item.name}{(item.defaultUnit || item.defaultUnit2) && item.type !== 'individual' && <span className="text-[9px] text-slate-400 font-normal ml-1 whitespace-nowrap">({[item.defaultUnit, item.defaultUnit2].filter(Boolean).join('/')})</span>}</label><input type="text" inputMode="text" data-testid={`pm-ex-${item.id}`} readOnly={_mKeypadOn} disabled={isOff} value={(localPatient.plannedExercises && localPatient.plannedExercises[item.id]) || ""}
                 onClick={() => { if (!isOff && _mKeypadOn) setKeypad({ isOpen: true, field: 'plannedExercise', exerciseId: item.id, value: (localPatient.plannedExercises && localPatient.plannedExercises[item.id]) || "", isFirstInput: true, mode: 'exercise' }); }}
                 onChange={_mKeypadOn ? undefined : (e)=>updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [item.id]: e.target.value })}
-                onBlur={_mKeypadOn ? undefined : (e)=>{ let v=(e.target.value||'').trim(); if(v && item.defaultUnit && /[0-9０-９]/.test(v) && !v.endsWith(item.defaultUnit)) updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [item.id]: `${v}${item.defaultUnit}` }); }}
+                onBlur={_mKeypadOn ? undefined : (e)=>{ const v=(e.target.value||'').trim(); const _fin=applyExUnits(v, item); if(_fin!==(e.target.value||'')) updateLP('plannedExercises', { ...(localPatient.plannedExercises || {}), [item.id]: _fin }); }}
                 placeholder="未設定" className={`keypad-trigger w-full px-2 py-2 border rounded-lg font-bold text-sm text-center outline-none ${_mKeypadOn?'cursor-pointer':''} disabled:opacity-60 disabled:cursor-not-allowed ${isActive ? 'bg-blue-50 border-blue-500' : 'bg-white border-slate-300'}`} /></div>); })}</div></div>
               {(()=>{
                 const indItems = appData.systemSettings?.individualExerciseItems || [];
@@ -52913,8 +52929,8 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-4 space-y-3">
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">事業所名</label><input type="text" value={newOffice.name} onChange={e => setNewOffice({...newOffice, name: e.target.value})} placeholder="例: あおぞら居宅介護" className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-bold text-sm"/></div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話番号</label><input type="tel" value={newOffice.phone} onChange={e => setNewOffice({...newOffice, phone: e.target.value})} className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-bold text-sm"/></div>
-                  <div><label className="block text-sm font-bold text-slate-600 mb-1.5">FAX</label><input type="tel" value={newOffice.fax} onChange={e => setNewOffice({...newOffice, fax: e.target.value})} className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-bold text-sm"/></div>
+                  <div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話番号</label><ImeSafeInput type="tel" value={newOffice.phone} onChange={e => setNewOffice({...newOffice, phone: tsuPhoneIn(e.target.value)})} className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-bold text-sm"/></div>
+                  <div><label className="block text-sm font-bold text-slate-600 mb-1.5">FAX</label><ImeSafeInput type="tel" value={newOffice.fax} onChange={e => setNewOffice({...newOffice, fax: tsuPhoneIn(e.target.value)})} className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-bold text-sm"/></div>
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-slate-600 mb-1.5">郵便番号</label>
@@ -62523,7 +62539,7 @@ function FaxHistoryRecordModal({ defaultRecord, onSave, onClose }) {
           </div>
           <div>
             <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>FAX番号 (任意)</label>
-            <input value={rec.recipientFax} onChange={e=>setRec({...rec,recipientFax:e.target.value})} placeholder="例: 03-1234-5678"
+            <ImeSafeInput inputMode="tel" data-testid="faxrec-fax" value={rec.recipientFax} onChange={e=>setRec({...rec,recipientFax:tsuPhoneIn(e.target.value)})} placeholder="例: 03-1234-5678"
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none font-mono"/>
           </div>
           <div>
@@ -67166,8 +67182,8 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                         <input value={rp.relation||''} onChange={e=>setRp('relation',e.target.value)} placeholder="関係・種別 (例: 訪問看護)" className={inputCls}/>
                         <input value={rp.office||''} onChange={e=>setRp('office',e.target.value)} placeholder="事業所名" className={inputCls}/>
                         <div className="grid grid-cols-2 gap-2">
-                          <input value={rp.phone||''} onChange={e=>setRp('phone',e.target.value)} placeholder="電話" inputMode="tel" className={inputCls}/>
-                          <input value={rp.fax||''} onChange={e=>setRp('fax',e.target.value)} placeholder="FAX" inputMode="tel" className={inputCls}/>
+                          <ImeSafeInput data-testid="fs-rp-phone" value={rp.phone||''} onChange={e=>setRp('phone',tsuPhoneIn(e.target.value))} placeholder="電話" inputMode="tel" className={inputCls}/>
+                          <ImeSafeInput data-testid="fs-rp-fax" value={rp.fax||''} onChange={e=>setRp('fax',tsuPhoneIn(e.target.value))} placeholder="FAX" inputMode="tel" className={inputCls}/>
                         </div>
                       </div>
                     </div>
@@ -67191,7 +67207,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
               </Field>
             </div>
             <Field label="連絡先">
-              <input value={fs.medicalContact} onChange={e=>update('medicalContact', e.target.value)}
+              <ImeSafeInput data-testid="fs-med-contact" inputMode="tel" value={fs.medicalContact} onChange={e=>update('medicalContact', tsuPhoneIn(e.target.value))}
                 placeholder="例: 03-1234-5678" className={inputCls}/>
             </Field>
             {/* ★ 2026-10-01: かかりつけ医の2人目以降(追加・削除) */}
@@ -67208,7 +67224,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                     <Field label="主治医・かかりつけ医"><input value={d.doctor || ''} onChange={e => setD({ doctor: e.target.value })} placeholder="例: △△ 医師" className={inputCls}/></Field>
                     <Field label="医療機関"><input value={d.institution || ''} onChange={e => setD({ institution: e.target.value })} placeholder="例: 〇〇眼科" className={inputCls}/></Field>
                   </div>
-                  <Field label="連絡先"><input value={d.contact || ''} onChange={e => setD({ contact: e.target.value })} placeholder="例: 03-1234-5678" className={inputCls}/></Field>
+                  <Field label="連絡先"><ImeSafeInput data-testid="fs-extra-contact" inputMode="tel" value={d.contact || ''} onChange={e => setD({ contact: tsuPhoneIn(e.target.value) })} placeholder="例: 03-1234-5678" className={inputCls}/></Field>
                 </div>
               );
             })}
