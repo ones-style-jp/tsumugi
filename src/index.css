@@ -390,7 +390,10 @@ input.tsu-fit[type="time"], input.tsu-fit[type="date"], input.tsu-fit[type="mont
 
 /* ★ 2026-10-08(ユーザー要望): スマホの連絡帳「操作」の中 = 提供記録・各種入力・印刷設定・空印刷・ダウンロード を1行に */
 @media (max-width: 767px) {
-  .tsu-cb-bar { flex-wrap: nowrap !important; padding: 8px 6px !important; gap: 4px !important; }
+  /* ★ 2026-12-08 trial710(本部の写真「連絡帳の操作が見切れている」): trial636 で「表示 一覧／全員の紙」が同じ行に増えて 1 行に入らなくなり、
+     左の「提供記録」「各種入力」が画面の外に出て押せなかった。→ 入らない分は次の行へ送る(左から並べる)。「表示」の切り替えは自分の行に */
+  .tsu-cb-bar { flex-wrap: wrap !important; justify-content: flex-start !important; padding: 8px 6px !important; gap: 4px !important; row-gap: 6px !important; }
+  .tsu-cb-bar > [data-testid="cb-phonemode"] { flex: 0 0 100%; }
   .tsu-cb-bar > button, .tsu-cb-bar > div > button { padding: 0 7px !important; height: 40px; font-size: 12px !important; white-space: nowrap; }
   .tsu-cb-bar > button svg { display: none; }
   /* ★ 2026-10-09(ユーザー要望): 送迎表の「操作」は日付の帯の「下」に開く(上の固定部分は動かさない・他の画面と同じ)。
