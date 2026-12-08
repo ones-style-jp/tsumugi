@@ -10,6 +10,7 @@
 import sys, json, re, html as H
 KLBL = {'bug': 'バグ修正', 'feat': '機能追加', 'imp': '改善・調整'}
 def esc(s): return H.escape(str(s or ''), quote=True)
+SEARCH = 'つむぎ(通所介護の管理アプリ)の変更管理台帳です。いつ・どこを・なぜ直したかを 1 件ずつ記録した一覧で、種類(バグ修正・機能追加・改善)や領域のボタンと検索で絞り込めます。件数のカードの下に、新しい順の記事が並びます。変更履歴・チェンジログとも呼びます。'
 def art(e):
     k = e['k']; assert k in KLBL, k
     return ('<article class="row k-%s" data-kind="%s" data-crit="%d" data-area="%s" data-text="%s">\n'
@@ -44,6 +45,9 @@ def add(html, entries, rev):
         last = max(e['date'] for e in new)
         html = re.sub(r'(記録期間 <b class="tnum">2026-07-16 〜 )[^<]*(</b>)', lambda mm: mm.group(1) + last[5:] + mm.group(2), html, count=1)
     if rev: html = re.sub(r'(<span>版 <b>)rev\.[^<]*(</b>)', lambda mm: mm.group(1) + 'rev. ' + esc(rev) + mm.group(2), html, count=1)
+    # 公開の決まり: <title> のすぐ後ろに、ページの説明(検索用)を 1 つ置く(無ければ足す)
+    if '<meta name="claude:search"' not in html:
+        html = html.replace('</title>', '</title>\n<meta name="claude:search" content="%s">' % esc(SEARCH), 1)
     return recount(html), len(new)
 def main():
     a = sys.argv[1:]; rev = None
