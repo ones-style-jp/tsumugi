@@ -66565,7 +66565,8 @@ const dayOfWeekJp = (yyyy_mm_dd) => {
 //   (印刷・一覧・古い記録と互換)。開催理由は選んだ種類と介護度の変更も別の項目(reasonType/reasonNote/careBefore/careAfter)に控える
 const TSU_MEET_ATTENDEES = ['ご本人', 'ご家族', '担当ケアマネジャー', '当事業所', '訪問介護（ヘルパー）', '訪問看護', '訪問リハビリ', '通所リハビリ', '福祉用具', '主治医', '地域包括支援センター', '他の事業所'];
 // 開催理由(サービス担当者会議の開催が求められる主な場面: 新規・更新認定・区分変更・計画の変更・サービスの追加・福祉用具・住宅改修・退院退所・状態変化 ほか)
-const TSU_MEET_REASONS = ['初回（契約・通所開始前）', '介護認定の更新', '区分変更（介護度の変更）', 'ケアプランの変更（サービス内容・回数）', '新しいサービスの導入', '福祉用具の導入・変更', '住宅改修', '退院・退所に伴う調整', '心身の状態の変化', 'ケアマネジャーの変更', '事業所の変更', '定期的な見直し', 'ご家族の状況の変化', 'ご本人・ご家族の希望', 'その他'];
+// ★ 2026-12-08 trial706(本部「介護認定の更新・区分変更のほかに、短期目標の更新と長期目標の更新をそれぞれ入れてほしい」): 区分変更のあとに 2 つ足した(カレンダーの予定と担当者会議記録で同じ一覧)
+const TSU_MEET_REASONS = ['初回（契約・通所開始前）', '介護認定の更新', '区分変更（介護度の変更）', '短期目標の更新', '長期目標の更新', 'ケアプランの変更（サービス内容・回数）', '新しいサービスの導入', '福祉用具の導入・変更', '住宅改修', '退院・退所に伴う調整', '心身の状態の変化', 'ケアマネジャーの変更', '事業所の変更', '定期的な見直し', 'ご家族の状況の変化', 'ご本人・ご家族の希望', 'その他'];
 const TSU_CARE_LEVELS = ['事業対象者', '要支援1', '要支援2', '要介護1', '要介護2', '要介護3', '要介護4', '要介護5'];
 const tsuMeetAttLabel = (key, patient) => key === '担当ケアマネジャー' ? (patient && patient.cmName ? `担当ケアマネジャー（${patient.cmName}）` : key) : key;
 const tsuMeetAttParse = (str, patient) => { const sel = new Set(); const other = []; let family = ''; String(str || '').split(/[\/／、,，\n]+/).map(x => x.trim()).filter(Boolean).forEach(x => { const k = TSU_MEET_ATTENDEES.find(k2 => x === k2 || x === tsuMeetAttLabel(k2, patient) || x.startsWith(k2)); if (k === 'ご家族') { const mm = x.match(/^ご家族[（(](.+?)[）)]$/); if (mm) family = mm[1]; } if (k) sel.add(k); else other.push(x); }); return { sel, other: other.join('／'), family }; };
