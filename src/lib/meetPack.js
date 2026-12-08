@@ -9,10 +9,13 @@ export const MEET_PACK_ITER = 150000;
 const _isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // 会議の日(YYYY-MM-DD)の翌日の終わり(端末の時刻)。日付が読めなければ今から 2 日
-export function meetPackExpiresAt(meetingIso, now = Date.now()) {
+// ★ 2026-12-08 trial707: 残す期間を選べる(keepDays = 会議の日から何日後の終わりまで。0 = 会議の日・1 = 翌日(今まで)・3・7)。分からない値は 1
+export const MEET_PACK_KEEPS = [{ days: 0, label: '会議の日まで' }, { days: 1, label: '翌日まで' }, { days: 3, label: '3日後まで' }, { days: 7, label: '1週間後まで' }];
+export function meetPackExpiresAt(meetingIso, now = Date.now(), keepDays = 1) {
+  const kd = MEET_PACK_KEEPS.some(k => k.days === Number(keepDays)) ? Number(keepDays) : 1;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(meetingIso || ''));
-  if (!m) return now + 2 * 86400000;
-  const d = new Date(+m[1], +m[2] - 1, +m[3] + 1, 23, 59, 59, 999);
+  if (!m) return now + (kd + 1) * 86400000;
+  const d = new Date(+m[1], +m[2] - 1, +m[3] + kd, 23, 59, 59, 999);
   return d.getTime();
 }
 // 設定から、端末に持ち出さない項目を外す(パスワードの控え・鍵・本部の設定など)

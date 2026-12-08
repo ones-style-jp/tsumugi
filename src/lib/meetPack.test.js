@@ -19,6 +19,11 @@ describe('会議の控え(trial699)', () => {
   it('期限は会議の日の翌日の終わり', () => {
     const t = new Date(meetPackExpiresAt('2026-12-09', NOW)); expect([t.getFullYear(), t.getMonth() + 1, t.getDate(), t.getHours()]).toEqual([2026, 12, 10, 23]);
     expect(meetPackExpiresAt('', NOW)).toBe(NOW + 2 * 86400000);
+    // trial707: 残す期間
+    const dd = (k) => { const t2 = new Date(meetPackExpiresAt('2026-12-09', NOW, k)); return [t2.getMonth() + 1, t2.getDate(), t2.getHours(), t2.getMinutes()]; };
+    expect(dd(0)).toEqual([12, 9, 23, 59]); expect(dd(1)).toEqual([12, 10, 23, 59]); expect(dd(3)).toEqual([12, 12, 23, 59]); expect(dd(7)).toEqual([12, 16, 23, 59]);
+    expect(dd(99)).toEqual([12, 10, 23, 59]); expect(dd('x')).toEqual([12, 10, 23, 59]);
+    expect(meetPackExpiresAt('', NOW, 0)).toBe(NOW + 86400000);
   });
   it('持ち出さない: パスワードの控え・名刺の画像・職員の暗証の控え', () => {
     const s = meetPackSettings(ad().systemSettings); expect(s.adminAuth).toBeUndefined(); expect(s.careManagers[0].businessCard).toBeUndefined(); expect(s.facilityInfo.name).toBe('見本の事業所');

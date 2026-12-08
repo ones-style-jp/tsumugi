@@ -28,8 +28,9 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
-import { MEET_PACK_MIN_PIN, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote } from './lib/meetPack.js'; // ★ trial699 会議の控え
+import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
@@ -22964,7 +22965,10 @@ function tsuReloginClear() { try { localStorage.removeItem('tsumugiRelogin'); } 
 function StaffLoginGate({ onLogin }) {
   useEffect(() => { tsuReloginClear(); }, []); // ★ 2026-10-31: 「続ける」の控えは使わない(古い端末に残っていれば消す)
   const [packN, setPackN] = useState(0); // ★ trial699: この端末にある「会議の控え」の数(期限の過ぎたものは先に消す)
-  useEffect(() => { let dead = false; (async () => { try { await meetPackPurge(); const a = await meetPackList(); if (!dead) setPackN(a.length); } catch {} })(); return () => { dead = true; }; }, []);
+  // ★ trial707: ログイン画面を開いたままでも、画面に戻ったときに期限の過ぎた控えを外す(前は開いたときの 1 回だけ)
+  useEffect(() => { let dead = false; const run = async () => { try { await meetPackPurge(); const a = await meetPackList(); if (!dead) setPackN(a.length); } catch {} }; run();
+    const onVis = () => { if (document.visibilityState === 'visible') run(); }; document.addEventListener('visibilitychange', onVis); window.addEventListener('focus', onVis);
+    return () => { dead = true; document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', onVis); }; }, []);
   const [form, setForm] = useState({ username:'', password:'', error:'', loading:false, showPw:false, code:'', needCode:false, hint:'', sent:false, sentAt:'', mailErr:'', pkBusy:'' }); // ★ 2026-10-19: 本部の2段階認証(code) ★ 2026-10-26: 送信済み(時刻)・送れなかった理由 ★ 2026-11-01 trial497: pkBusy=指紋・顔のあと「ログインしています…」
   // ★ 2026-11-01 trial497(ユーザー「自動入力のパスキーで指紋が通ったあと、何も入力されていないログイン画面がしばらく出てからログインされる。ラグをなくすか、ログインしていますと回る印を」):
   //   指紋・顔が終わった瞬間(サーバーの確認の前)から画面全体に「ログインしています…」(回る印)。iPhone/iPad はログイン後に読み込み直す(2026-10-08 の白画面対策)ので、
@@ -41076,7 +41080,8 @@ const tsuTpImportPatch = (plan0, log, ds, opts) => {
           (_dropSrc.walkers||[]).forEach(m => { _dw2[String(m.pid)] = true; });
           (_dropSrc.others||[]).forEach(m => { _do2[String(m.pid)] = true; });
           // ★ 2026-10-15(ユーザー要望): 送迎表の運転者(迎え=運転者の選択・送り=座席表の運転席)と時間(迎えの到着・送りの出発)も入れる。名前が同じ職員にチェック
-          const _sids = (nm) => (ds.staff||[]).filter(x => x && x.name && nm && normalizeName(x.name) === normalizeName(nm)).map(x => x.id);
+          // ★ 2026-12-08 trial707(本部「ある職員だけ運転者が日誌に入らない」): 前は名前が 1 文字も違わないときだけ → 空白の有り無しは見ない・姓だけ/フルネームの違いは、その日の名簿で 1 人に決まるとき(lib/driverMatch.js)
+          const _sids = (nm) => drvStaffIds(nm, ds.staff, tsuStaffAsOf(ds.staff, (opts && opts.iso) || undefined));
           const _drv2 = { ...(log.driver||{}) }; const _ct2 = { ...(log.carTimes||{}) }; const _pad = (v) => { const m = String(v||'').match(/(\d{1,2}):(\d{2})/); return m ? `${m[1].padStart(2,'0')}:${m[2]}` : ''; };
           const _setDrv = (pref, map) => Object.keys(map||{}).forEach(cid => { const ids = _sids(map[cid]); if (!ids.length) return; Object.keys(_drv2).forEach(k => { if (k.startsWith(`${pref}_${cid}_`)) delete _drv2[k]; }); ids.forEach(id => { _drv2[`${pref}_${cid}_${id}`] = true; }); });
           _setDrv('a', plan.driver);
@@ -41085,7 +41090,11 @@ const tsuTpImportPatch = (plan0, log, ds, opts) => {
           // ★ 2026-10-21(不具合修正・ユーザー報告「3台→2台に直して取り込み直しても日誌は3台のまま」): 送迎表でその向きに誰も乗っていない車は、運転者と時間を消す
           { const _pickUsed = new Set(Object.keys(plan.cars||{}).filter(cid => ((plan.cars||{})[cid]||[]).length));
             const _dropUsed = new Set(Object.keys(_dropSrc.cars||{}).filter(cid => ((_dropSrc.cars||{})[cid]||[]).length));
-            const _cids = new Set([...(ds.cars||[]).map(c => c && c.id).filter(Boolean), ...Object.keys(_ct2), ...Object.keys(_drv2).map(k => { const m = k.match(/^[ad]_(.+)_[^_]+$/); return m ? m[1] : ''; }).filter(Boolean)]);
+            // ★ 2026-12-08 trial707 / 1208b(本部「ある職員だけ運転者が日誌に入らない」): 前は鍵の「最後の _ より前」を車の番号と読んでいた →
+            //   スタッフ管理から入った職員(番号 ds_sync_…)は車を読み違えて、下の「誰も乗っていない車」の片付けで運転者の印が消えていた。drvKeyCar で読む
+            const _knownCars = [...new Set([...(ds.cars||[]).map(c => c && c.id).filter(Boolean), ...Object.keys(_ct2), ...Object.keys(plan.cars||{}), ...Object.keys(_dropSrc.cars||{})])];
+            const _knownStaff = (ds.staff||[]).map(x => x && x.id).filter(Boolean);
+            const _cids = new Set([..._knownCars, ...Object.keys(_drv2).map(k => drvKeyCar(k, _knownCars, _knownStaff)).filter(Boolean)]);
             _cids.forEach(cid => {
               if (!_pickUsed.has(cid)) { Object.keys(_drv2).forEach(k => { if (k.startsWith(`a_${cid}_`)) delete _drv2[k]; }); if (_ct2[cid] && 'arrive' in _ct2[cid]) { const { arrive, ...rest } = _ct2[cid]; _ct2[cid] = rest; } }
               if (!_dropUsed.has(cid)) { Object.keys(_drv2).forEach(k => { if (k.startsWith(`d_${cid}_`)) delete _drv2[k]; }); if (_ct2[cid] && 'depart' in _ct2[cid]) { const { depart, ...rest } = _ct2[cid]; _ct2[cid] = rest; } }
@@ -56031,6 +56040,13 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
               if (!window.confirm(_past ? '送迎表の内容を、この日誌の迎え／送り／運転者／時間に入れます。\n（送迎表に出てこない方の印はそのまま残します）\nよろしいですか？' : '送迎表の内容で、この日誌の迎え／送り／運転者／時間を入れ直します。よろしいですか？')) return;
               updateLog({ ...tsuTpImportPatch(plan, log, ds, _past ? { confirm: (m) => window.confirm(m), keepUnknown: true, iso: selectedDate } : { confirm: () => true, iso: selectedDate }), _fromTp: true, _tpSrc: 'tp', _tpAt: Date.now(), _tpManual: false, _sougeiPending: {} }); }} className="underline">{(!log._tpManual && String(selectedDate) < TSU_DIARY_TP_AUTO_FROM) ? '送迎表から入れる' : '送迎表に合わせ直す'}</button>}
           </span>); })()}
+        {/* ★ 2026-12-08 trial707: 送迎表の運転者が日誌に入っていないとき(前に開いた日誌・名前が合わない)。足せる分は「入れる」(その車に運転者がまだいないときだけ・押したときだけ)。合う職員がいない名前は知らせるだけ */}
+        {tsumugiTransportOn(appData) && tsuTpPlanHas(appData, selectedDate, ampm) && (() => { const _g = drvGap((appData.transportPlans||{})[`${selectedDate}_${ampm}`], log.driver, ds.staff, tsuStaffAsOf(ds.staff, selectedDate)); if (!_g.names.length && !_g.miss.length) return null; return (
+          <span data-testid="diary-tp-drv-gap" className="text-[11px] font-bold rounded-lg px-2 py-1.5 border border-orange-300 bg-orange-50 text-orange-800 inline-flex items-center gap-1 flex-wrap" style={{justifyContent:'flex-start'}}>
+            {_g.names.length > 0 && <>送迎表の運転者（{_g.names.join('・')}）が日誌に入っていません
+              <button type="button" disabled={isReadOnly} data-testid="diary-tp-drv-add" onClick={() => updateLog({ driver: { ...(log.driver||{}), ..._g.add }, _fromTp: true })} className="ml-1 px-2 py-0.5 rounded border border-orange-400 bg-white text-orange-800">入れる</button></>}
+            {_g.miss.length > 0 && <span data-testid="diary-tp-drv-miss">{_g.names.length > 0 ? '／' : ''}送迎表の運転者「{_g.miss.join('」「')}」は、日誌の職員に同じ名前の方がいません<TsuHint className="ml-1">送迎表の運転者は名前の文字で覚えています。各種設定 → 日誌 → 職員 の名前と、送迎表(基本の送迎表も)で選んだ運転者をそろえると入ります。送迎表で運転者を選び直すのが早いです(職員の登録し直しは要りません)。</TsuHint></span>}
+          </span>); })()}
         {/* 送迎車割り当て */}
         <button disabled={isReadOnly} onClick={()=>{setCarAssignModal({prefix:'pick'});setCarAssignSelections({});}}
           className="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-xl font-bold text-sm hover:bg-slate-50 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
@@ -66862,6 +66878,9 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
   useTsuBackLock(true);
   const pt = ((appData && appData.patients) || []).find(p => p && String(p.id) === String(pid));
   const [day, setDay] = React.useState(tsuTodayIso());
+  // ★ 2026-12-08 trial707(本部「会議が終わったら、残しておく期間を決めておいて、過ぎたら自動で外してほしい。ずっと残ると邪魔」): 残す期間を選べる(端末が覚える・既定は今までどおり翌日まで)
+  const [keep, setKeep] = React.useState(() => { try { const v = localStorage.getItem('tsumugiMeetPackKeep'); return MEET_PACK_KEEPS.some(k => String(k.days) === v) ? Number(v) : 1; } catch { return 1; } });
+  const pickKeep = (d) => { setKeep(d); try { localStorage.setItem('tsumugiMeetPackKeep', String(d)); } catch {} };
   const [pin, setPin] = React.useState(''); const [pin2, setPin2] = React.useState('');
   const [busy, setBusy] = React.useState(''); const [msg, setMsg] = React.useState(''); const [done, setDone] = React.useState(null);
   const [packs, setPacks] = React.useState([]);
@@ -66881,7 +66900,7 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
       setBusy('端末に入れています…');
       const data = buildMeetPackData(appData, pt.id, rows);
       const fi = (appData.systemSettings && appData.systemSettings.facilityInfo) || {};
-      const expiresAt = meetPackExpiresAt(day);
+      const expiresAt = meetPackExpiresAt(day, Date.now(), keep);
       const meta = { storeId: String(storeId), storeName: fi.name || '', pid: pt.id, name: pt.name || '', meetingDate: day, preparedAt: Date.now(), expiresAt, by: recorderName || '' };
       const blob = await meetPackEncrypt({ meta, data }, pin);
       const ok = await meetPackPut({ key: `${storeId}:${pt.id}`, storeId: String(storeId), expiresAt, preparedAt: meta.preparedAt, blob });
@@ -66899,12 +66918,17 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
       <div onClick={e => e.stopPropagation()} role="dialog" aria-label="会議の準備" className="tsu-cap-dvh-top" style={{background:'white',borderRadius:16,width:460,maxWidth:'100%',maxHeight:'88vh',overflowY:'auto',overflowX:'hidden',overscrollBehavior:'contain',padding:'16px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
         <div style={{display:'flex',alignItems:'center',gap:6}}>
           <div style={{fontSize:17,fontWeight:'bold',color:'#1e293b'}}>会議の準備（電波が無い所で使う）</div>
-          <TsuHint>利用者のお宅など電波が無い所で担当者会議をするとき、この方の分析（個人）・提供記録・体力測定・モニタリング・計画書・会議記録を、前もってこの端末に入れておきます。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から、ここで決めた番号で開きます。担当者会議記録も書けます（電波が戻ってログインすると記録に入ります）。控えは会議の日の翌日の終わりに自動で消えます。</TsuHint>
+          <TsuHint>利用者のお宅など電波が無い所で担当者会議をするとき、この方の分析（個人）・提供記録・体力測定・モニタリング・計画書・会議記録を、前もってこの端末に入れておきます。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から、ここで決めた番号で開きます。担当者会議記録も書けます（電波が戻ってログインすると記録に入ります）。控えは、下の「控えを残す期間」で選んだ日の終わりに自動で消えます。</TsuHint>
           <button type="button" aria-label="閉じる" data-testid="meet-prep-close" disabled={!!busy} onClick={onClose} style={{marginLeft:'auto',width:44,height:44,border:'none',background:'transparent',color:'#64748b',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}><X size={20}/></button>
         </div>
         <div style={{fontSize:15,fontWeight:'bold',color:'#065f46',margin:'6px 0 12px'}}>{pt ? pt.name : '（利用者が見つかりません）'}</div>
         <label style={{display:'block',fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の日</label>
         <input type="date" data-testid="meet-prep-day" value={day} onChange={e => setDay(e.target.value)} style={{...inp, letterSpacing:0, marginBottom:12, display:'block', width:200, maxWidth:'100%', minWidth:0, minHeight:44, WebkitAppearance:'none', appearance:'none', background:'white', textAlign:'left'}}/>{/* ★ trial700: iPad の日付欄は決まった形のままだと枠より広がって横に動いた → 決まった形を外して狭く */}
+        <label style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>控えを残す期間<TsuHint>選んだ日の終わりを過ぎると、この端末から自動で消えます（ログイン画面の「会議の控えを見る」からも外れます）。もう一度使うときは、準備し直してください。</TsuHint></label>
+        <div role="group" aria-label="控えを残す期間" data-testid="meet-prep-keep" style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start',marginBottom:4}}>
+          {MEET_PACK_KEEPS.map(k => <button key={k.days} type="button" data-testid={`meet-prep-keep-${k.days}`} aria-pressed={keep === k.days} onClick={() => pickKeep(k.days)} style={{minHeight:44,padding:'0 12px',borderRadius:10,border:keep === k.days ? '2px solid #16a34a' : '1px solid #cbd5e1',background:keep === k.days ? '#ecfdf5' : 'white',color:keep === k.days ? '#065f46' : '#334155',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{k.label}</button>)}
+        </div>
+        <div data-testid="meet-prep-keep-until" style={{fontSize:13,color:'#475569',marginBottom:12}}>{_tsuMd(meetPackExpiresAt(day, Date.now(), keep))}の終わりに自動で消えます</div>
         <label style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の番号（{MEET_PACK_MIN_PIN} けた以上の数字）<TsuHint>控えを開くときに入れる番号です。この番号が無いと中身は読めません（端末をなくしても見られないように）。ほかの方に分からない番号にして、会議に行く職員だけで覚えておいてください。10 回まちがえると控えは消えます。</TsuHint></label>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-prep-pin" value={pin} maxLength={12} onChange={e => setPin(e.target.value.trim())} placeholder="番号" style={{...inp, marginBottom:8}}/>
         <input type="password" inputMode="numeric" autoComplete="off" data-testid="meet-prep-pin2" value={pin2} maxLength={12} onChange={e => setPin2(e.target.value.trim())} placeholder="もう一度" style={{...inp, marginBottom:12}}/>
