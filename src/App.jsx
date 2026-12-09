@@ -21098,6 +21098,12 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
       )}
   </>);
 }
+// ★ 2026-12-09 trial714(本部「PIN で入ったあとに、管理者か生活相談員かを選ぶのは、かえって手間が 1 つ増えている」):
+//   同じ名前の行(役職ちがい)が複数ある方は、聞かずに入る。管理者の行があれば その行(できることが多い方)、無ければ PIN・アカウントに結ばれた行。
+//   記録に残るのは名前だけで、役職で変わるのは「管理者としてできること」と サイドバーの表示だけ(10/26 の役職の選択 trial411 はやめた)
+const tsuPickRoleRow = (m, members) => { if (!m || m.id === 'hq_viewer') return m; const k = normalizeName(m.name || '').trim(); if (!k) return m;
+  const rows = (members || []).filter(x => x && x.id !== 'hq_viewer' && normalizeName(x.name || '').trim() === k); if (rows.length < 2) return m;
+  const adm = rows.find(x => x.isAdmin || x.roleLabel === '管理者'); return adm ? { ...adm, isAdmin: true } : m; };
 function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdmin, onSelect, onAddMember, onRemoveMember, onTransferAdmin, onLogout, onBackToStores, adminAuth, onSetAdminAuth, pinDeadline, loading, roleChoices, pinMembers, onVerifyPin, pinRequired, onPinLogin }) {
   // ★ 2026-10-19(ユーザー要望「ステップを減らす」): PIN を持つ職員がいる店舗では、名前をタップせずに PIN を入れるだけで本人として入れる
   const [quickPin, setQuickPin] = React.useState(''); const [quickErr, setQuickErr] = React.useState(''); const [quickBusy, setQuickBusy] = React.useState(false);
@@ -21111,10 +21117,8 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
   //   本部が管理局で承認すると 役職の入れ替え＋管理者パスワードの消去が全端末に届き、新しい管理者は自分を選んで(自分の PIN)そのまま使える。
   const _pinReq = !!pinRequired || (!!pinDeadline && /^\d{4}-\d{2}-\d{2}$/.test(String(pinDeadline)) && tsuTodayIso() >= String(pinDeadline)); // ★ 2026-11-22 trial609: 期限を過ぎたら PIN 必須(この画面の中で判定)
   const [pendingPin, setPendingPin] = React.useState(null); // ★ 2026-10-19 段階4: 本人アカウント＋PIN のある職員 → PIN 待ち
-  // ★ 2026-10-26(ユーザー要望「同じ人で役職が複数ある人は、PIN のあとにどちらにするか選べるように」): 同じ名前の行が複数あれば役職を選んでから入る
-  const [roleChoice, setRoleChoice] = React.useState(null);
-  const _sameName = (m) => { const k = normalizeName(m.name || '').trim(); return (members || []).filter(x => x && x.id !== 'hq_viewer' && normalizeName(x.name || '').trim() === k); };
-  const afterPin = (m) => { const rows = _sameName(m); if (rows.length > 1) { setRoleChoice({ base: m, rows }); return; } onSelect(m); };
+  // ★ trial714: PIN のあとは役職を聞かずに入る(tsuPickRoleRow)。管理者の行で入るときは「管理者として確かめた」印も付ける
+  const afterPin = (m) => { const pick = tsuPickRoleRow(m, members); try { if (pick && (pick.isAdmin || pick.roleLabel === '管理者')) sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} onSelect(pick); };
   // 管理者メンバーを選んだ時はパスワード認証を挟む。 ★ つむぎ管理局(super_admin)は本部認証済みなので店舗のPINを省略して入れる
   const selectMember = (m) => {
     tsumugiMaybeAutoFullscreen(); // ★ 端末設定ONなら、このクリックで全画面に
@@ -21276,18 +21280,6 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
       })()}
       {!isSuperAdmin && !loading && <TsuAdminHandover members={members} adminAuth={adminAuth} onSetAdminAuth={onSetAdminAuth} roleChoices={roleChoices} storeName={storeName} storeId={storeId}/>}{/* ★ 2026-11-23 trial617: 部品化(各種設定→ログイン・管理者 からも同じ申請ができる) */}
       {pendingPin && <TsuPinPrompt member={pendingPin} onCancel={() => setPendingPin(null)} onVerify={async (pin) => { const m = pendingPin; await onVerifyPin(m, pin); setPendingPin(null); try { if (m.isAdmin || m.roleLabel === '管理者') sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} afterPin(m); }} />}
-      {roleChoice && (
-        <div data-testid="role-choice" style={{position:'fixed',inset:0,zIndex:10070,background:'rgba(15,23,42,0.45)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={() => setRoleChoice(null)}>
-          <div onClick={e => e.stopPropagation()} style={{background:'white',borderRadius:16,padding:'20px 22px',maxWidth:420,width:'100%',boxShadow:'0 20px 60px rgba(0,0,0,0.35)'}}>
-            <div style={{fontSize:16,fontWeight:'bold',color:'#1e293b',marginBottom:4}}>{roleChoice.base.name} さん　どの役職で入りますか</div>
-            <div style={{fontSize:12,color:'#64748b',marginBottom:12}}>記録に残る役職が変わります</div>
-            <div style={{display:'flex',flexDirection:'column',gap:8}}>
-              {roleChoice.rows.map(r => <button key={r.id} type="button" data-testid={`role-choice-${r.id}`} onClick={() => { const m = { ...r, isAdmin: r.isAdmin || r.roleLabel === '管理者' }; setRoleChoice(null); try { if (m.isAdmin) sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} onSelect(m); }} style={{padding:'12px 14px',background: String(r.id) === String(roleChoice.base.id) ? '#7daa3d' : '#f8fafc',color: String(r.id) === String(roleChoice.base.id) ? 'white' : '#1e293b',border:'1px solid #cbd5e1',borderRadius:12,fontSize:15,fontWeight:'bold',cursor:'pointer',textAlign:'left'}}>{r.roleLabel || '役職なし'}</button>)}
-            </div>
-            <div style={{textAlign:'right',marginTop:10}}><button type="button" onClick={() => setRoleChoice(null)} style={{padding:'6px 14px',background:'#f1f5f9',color:'#475569',border:'none',borderRadius:8,fontSize:12,fontWeight:'bold',cursor:'pointer'}}>やめる</button></div>
-          </div>
-        </div>
-      )}
       {pendingAdmin && (
         <AdminAuthModal
           mode={adminAuth?.passwordHash ? 'verify' : 'set'}
@@ -25961,6 +25953,7 @@ export default function App() {
   // ★ 2026-10-17(ユーザー要望「再読み込みしても今表示している画面に戻ってほしい」): 見ている画面・利用者・日付・午前/午後を常に控える(更新ボタンのときだけだったのを常時に)
   useEffect(() => { try { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: currentView, pid: targetPatientId ?? null, date: selectedDate || null, ampm: sharedAmpm, t: Date.now() })); } catch {} }, [currentView, targetPatientId, selectedDate, sharedAmpm]);
   const [pendingStaffSwitch, setPendingStaffSwitch] = useState(null); // サイドバーのスタッフ切替で管理者を選んだ→認証待ち
+  const _personOnly = !!(staffSession && staffSession.kind === 'person' && staffSession.role !== 'super_admin'); // ★ trial714: 本人のログイン(メールアドレス・パスキー)= スタッフ切替を出さない
   const [bugReport, setBugReport] = useState(null); // {desc, sending, sent, err} | null  不具合レポート
   const [staffPolicyView, setStaffPolicyView] = useState(false); // ★ 利用規約・同意ポリシーの閲覧(スタッフ用・タブ 'office'|'family')
   // 管理者パスワードを保存 (RecorderPicker/スタッフ切替 共通)
@@ -26040,7 +26033,7 @@ export default function App() {
     if (m && (m.isAdmin || m.roleLabel === '管理者')) { try { sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} } return m || null; }, [staffSession?.token, mergedStaffMembers]);
   useEffect(() => {
     if (!isSupabaseEnabled || !staffSession?.storeId || staffSession.kind !== 'person' || !staffSession.memberId || activeRecorder) return;
-    const m = mergedStaffMembers.find(x => String(x.id) === String(staffSession.memberId));
+    const m = tsuPickRoleRow(mergedStaffMembers.find(x => String(x.id) === String(staffSession.memberId)), mergedStaffMembers); // ★ trial714: 役職が 2 つある方は、管理者の行があれば その行
     if (m) { sessionStorage.setItem('tsumugiActiveRecorder', JSON.stringify(m)); setActiveRecorder(m); }
   }, [staffSession?.storeId, staffSession?.kind, staffSession?.memberId, activeRecorder, mergedStaffMembers]); // eslint-disable-line react-hooks/exhaustive-deps
   const _sec = tsuSecurity(appData);
@@ -27295,7 +27288,7 @@ export default function App() {
     return <StaffLoginGate onLogin={(sess) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), staffSession: sess }; }} />;
   }
   if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#picker') { // ★ 段階4 の自動テスト: PIN 先行の「どなたですか」(本番では空)
-    const _ms = [{ id: 'm1', name: '見本 花子', roleLabel: '介護職員' }, { id: 'm2', name: '見本 次郎', roleLabel: '生活相談員' }, ...((window.__tsumugiE2E && window.__tsumugiE2E.multiRole) ? [{ id: 'm3', name: '見本 花子', roleLabel: '生活相談員' }] : [])]; // ★ 2026-10-26: 同じ名前で役職が複数(役職の選択の自動テスト)
+    const _ms = [{ id: 'm1', name: '見本 花子', roleLabel: '介護職員' }, { id: 'm2', name: '見本 次郎', roleLabel: '生活相談員' }, ...((window.__tsumugiE2E && window.__tsumugiE2E.multiRole) ? [{ id: 'm3', name: '見本 花子', roleLabel: window.__tsumugiE2E.multiRole === 'admin' ? '管理者' : '生活相談員' }] : [])]; // ★ 2026-10-26: 同じ名前で役職が複数(役職の選択の自動テスト)
     return <RecorderPickerGate storeName="テスト店" storeId="s1" members={_ms} canManage={false} isSuperAdmin={false} roleChoices={['介護職員']} pinMembers={new Set(['m1'])} pinRequired={!!(window.__tsumugiE2E && window.__tsumugiE2E.pinRequired)} pinDeadline={(window.__tsumugiE2E && window.__tsumugiE2E.pinDeadline) || ''}
       onPinLogin={async (pin) => { if (pin === '1234') return _ms[0]; throw new Error('PIN が違います'); }} onVerifyPin={async (m, pin) => { if (pin !== '1234') throw new Error('PIN が違います'); }}
       onSelect={(m) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), picked: m.id }; }} onLogout={() => {}} />;
@@ -28082,7 +28075,12 @@ export default function App() {
               </div>
             )}
             {/* スタッフ切替 (一番下) — ドロップダウン形式でホーム画面のままスタッフを切り替え */}
-            {activeRecorder && (
+            {/* ★ 2026-12-09 trial714(本部「個人のメールアドレスで入ったときは、スタッフ切替は要らないので なしに」): 本人のログイン(kind=person)は名前だけ出す。
+                ほかの方が使うときは ログアウト(または 管理者の「この端末をみんなで使う」)。スタッフの追加・編集は 各種設定 → スタッフ管理 */}
+            {activeRecorder && _personOnly && (
+              <div data-testid="side-recorder-fixed" className="px-4 py-2 bg-emerald-900/40 border-b border-emerald-700/50 text-[11px] font-bold text-emerald-200 truncate">{activeRecorder.name} さん{activeRecorder.roleLabel && <span className="text-[9px] opacity-70 ml-1">({activeRecorder.roleLabel})</span>}</div>
+            )}
+            {activeRecorder && !_personOnly && (
               <div className="border-b border-emerald-700/50">
                 <button onClick={()=>setStaffDropdownOpen(v=>!v)} className="w-full px-4 py-2 bg-emerald-900/40 hover:bg-emerald-900/60 flex items-center justify-between gap-2 transition-colors">
                   <span className="text-[11px] font-bold text-emerald-200 truncate flex items-center gap-1.5">
