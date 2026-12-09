@@ -33,8 +33,8 @@ const go = async (page, view, extra) => { await page.evaluate(([k, v]) => sessio
   { const ids = await setup('', ''); const t = await openPt(ids[0]); r.a3_plain_address = t === '住所: 東京都見本区検査1丁目2番3号'; const t2 = await openPt(ids[1]); r.a4_other_patient = t2 === '住所: 東京都見本区検査2丁目2番3号'; }
   await ctx.close(); }
 
-// ---------- B この端末の通知:「管理者だけ」も届ける
-{ const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); await ctx.grantPermissions(['notifications'], { origin: `http://localhost:${PORT}` });
+// ---------- B この端末の通知:「管理者だけ」も届ける(安定版にまだ無いあいだは --stable で飛ばす)
+if (!process.argv.includes('--stable')) { const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); await ctx.grantPermissions(['notifications'], { origin: `http://localhost:${PORT}` });
   const calls = []; const sv = { registered: true, admin: false, adminSet: false, adminOk: true };
   await ctx.route('**/api/push', async (route) => { const body = JSON.parse(route.request().postData() || '{}'); calls.push(body);
     let j = { ok: true, count: 1 }; let code = 200;
