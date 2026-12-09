@@ -15744,7 +15744,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             {/* ★ 2026-11-30 trial670: 見せる範囲(管理者として入っているときだけ選べる) */}
             {_schAdmin && <div style={card} data-testid="sch-scope-card">
               {row('見せる範囲', <>
-                <TsuHint>「管理者だけ」にすると、管理者として入っているときだけ、カレンダー・ホーム・スマホの「今日の予定」に出ます。みんなの通知と、ご家族へのお知らせには出しません。管理者の方が 各種設定 → システム →「この端末の通知」で「管理者だけの予定も届ける」を入れた端末には、見出しだけの通知（例: 管理者の予定30分前）が届きます。画面で隠すだけなので、見られて困ることは書かないでください。</TsuHint>
+                <TsuHint>「管理者だけ」にすると、管理者として入っているときだけ、カレンダー・ホーム・スマホの「今日の予定」に出ます。みんなの通知と、ご家族へのお知らせには出しません。管理者の方が 各種設定 → システム →「この端末の通知」で「管理者だけの予定も届ける」を入れた端末には、「管理者の予定30分前」などの見出しで、中身（ラベル・題名・利用者名）つきの通知が届きます。画面で隠すだけなので、見られて困ることは書かないでください。</TsuHint>
                 <div role="group" aria-label="見せる範囲" style={{display:'inline-flex',borderRadius:10,overflow:'hidden',border:'1px solid #cbd5e1'}}>
                   <button type="button" data-testid="sch-scope-all" aria-pressed={modal.adminOnly !== true} onClick={()=>setModal(m=>({...m,adminOnly:false}))} style={{minHeight:_schPhone?44:36,padding:'0 16px',border:'none',fontSize:14,fontWeight:'bold',cursor:'pointer',background:modal.adminOnly !== true?'#16a34a':'white',color:modal.adminOnly !== true?'white':'#475569'}}>全員</button>
                   <button type="button" data-testid="sch-scope-admin" aria-pressed={modal.adminOnly === true} onClick={()=>setModal(m=>({...m,adminOnly:true,notify:false}))} style={{minHeight:_schPhone?44:36,padding:'0 16px',border:'none',borderLeft:'1px solid #cbd5e1',fontSize:14,fontWeight:'bold',cursor:'pointer',background:modal.adminOnly === true?'#c2410c':'white',color:modal.adminOnly === true?'white':'#475569'}}>管理者だけ</button>
@@ -50924,7 +50924,7 @@ async function tsuPushTest(admin) {
 }
 // ★ 2026-12-09 trial712(本部「管理者の予定やタスクの通知は、今は全体のものしか来ない。受け取れるように」):
 //   見せる範囲が「管理者だけ」の予定・タスクの通知を、この端末にも届ける/届けない。入れられるのは、今 管理者として入っている方だけ(サーバーでも確かめる)。
-//   通知は見出しだけ(題名・利用者名は出ない)。送るたびに、入れた方が今も管理者かをサーバーが確かめる(管理者を外れたら届かなくなる)
+//   ★ trial713(本部 12/9「中身は管理者でも見せて大丈夫」): 中身(ラベル・題名・利用者名)は みんなの通知と同じ決まりで出る(trial712 は見出しだけだった)。送るたびに、入れた方が今も管理者かをサーバーが確かめる(管理者を外れたら届かなくなる)
 const tsuPushAdminRec = () => { try { const rec = JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder') || 'null'); if (!rec || rec.id == null || rec.id === 'hq_viewer' || rec.isSuperAdmin) return null; return isMemberAdmin(rec, (typeof window !== 'undefined' && window.__tsuGateSS) || null) ? rec : null; } catch { return null; } };
 async function tsuPushAdminSet(on) {
   const sub = await tsuPushCurrentSub(); if (!sub) throw new Error('この端末はまだ通知を受け取る設定になっていません');
@@ -51007,10 +51007,10 @@ function TsuPushDeviceCard() {
             <div data-testid="push-admin-box" className="mt-3 pt-3 border-t border-slate-200 space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-bold text-slate-800">「管理者だけ」の予定・タスク</span>
-                <TsuHint>見せる範囲を「管理者だけ」にした予定・タスクの通知を、この端末にも届けます。通知は見出しだけです（例: 管理者の予定30分前 ／ 10:00 予定）。題名や利用者名は出ません。中身は つむぎ を開いて確かめます。みんなで使う端末では入れないでください。入れた方が管理者でなくなると、届かなくなります。</TsuHint>
+                <TsuHint>見せる範囲を「管理者だけ」にした予定・タスクの通知を、この端末にも届けます。見出しは「管理者の予定30分前」などで、中身（ラベル・題名・利用者名）も みんなの通知と同じように出ます。ほかの方も使う端末では入れないでください。入れた方が管理者でなくなると、届かなくなります。</TsuHint>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span data-testid="push-admin-state" data-on={st.admin ? '1' : '0'} className={`text-sm font-bold px-3 py-1 rounded-full ${st.admin ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{st.admin ? 'この端末に届きます（見出しだけ）' : (st.adminSet ? '入れた方が今は管理者ではないため、届きません' : 'この端末には届きません')}</span>
+                <span data-testid="push-admin-state" data-on={st.admin ? '1' : '0'} className={`text-sm font-bold px-3 py-1 rounded-full ${st.admin ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{st.admin ? 'この端末に届きます' : (st.adminSet ? '入れた方が今は管理者ではないため、届きません' : 'この端末には届きません')}</span>
               </div>
               <div className="flex gap-2 flex-wrap">
                 {st.isAdminRec && !st.admin && <button type="button" data-testid="push-admin-on" disabled={busy} onClick={() => run(() => tsuPushAdminSet(true), '✓ 「管理者だけ」の予定・タスクも、この端末に届くようにしました')} className={`${btn} bg-blue-600 text-white`} style={{ minHeight: 44 }}>管理者だけの予定も届ける</button>}

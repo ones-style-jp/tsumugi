@@ -1,5 +1,5 @@
 // 2026-12-09 trial712: 「管理者だけ」の予定・タスクの通知を、管理者が入れた端末にだけ送る
-//   ① 決める側(api/_push_plan.js): みんなの通知は前と同じ・管理者の通知は別の鍵と見出し・文に中身が入らない
+//   ① 決める側(api/_push_plan.js): みんなの通知は前と同じ・管理者の通知は別の鍵と見出し・中身は みんなの通知と同じ決まりで出す(trial713)
 //   ② 今も管理者か(isStoreAdminNow): スタッフ切替の名簿・日誌の担当職員(役職の履歴)・一時的な譲り先
 //   ③ 送る側(api/push.js): 入れた端末にだけ届く・管理者を外れたら届かない・入れる/外す/状態/テスト
 //   偽の Supabase と偽の送り先で通す(本物へはつながない)。
@@ -22,16 +22,18 @@ const times = [J(2026, 12, 6, 17, 0), J(2026, 12, 7, 9, 0), J(2026, 12, 7, 13, 4
 r.plan_normal_unchanged = times.every(t => strip(planStore({ ...base, events: [E1, A1, T1, M1] }, t, {})) === JSON.stringify(planStore({ ...base, events: [E1] }, t, {})));
 { const it = planStore({ ...base, events: [E1, A1, T1, M1] }, J(2026, 12, 7, 13, 45), {}); const ad = it.filter(x => x.adminOnly);
   const b = ad.find(x => x.key === 's1|adm|b|a1|2026-12-07'), t = ad.find(x => x.key === 's1|adm|b|t1|2026-12-07');
-  r.plan_adm_before = !!b && b.title === '管理者の予定30分前' && b.body === '14:15 予定' && b.tag === 'tsumugi-b-a1-2026-12-07' && b.ttl === 1800 && b.at === J(2026, 12, 7, 14, 15) && !b.full && b.kind === 'before';
-  r.plan_adm_task = !!t && t.title === '管理者のタスク30分前' && t.body === '14:15 タスク' && !t.full;
-  r.plan_adm_no_content = ad.length === 3 && ad.some(x => x.kind === 'taskMorning') && !/賞与|給与|契約|申し送り|様/.test(JSON.stringify(ad)); // 30分前 2 つ + 朝のタスクのまとめ(9 時を過ぎていてまだ送っていない)
+  r.plan_adm_before = !!b && b.title === '管理者の予定30分前' && /^14:15 /.test(b.body) && !/賞与|様/.test(b.body) && b.tag === 'tsumugi-b-a1-2026-12-07' && b.ttl === 1800 && b.at === J(2026, 12, 7, 14, 15) && !!b.full && b.full.title === '管理者の予定30分前' && /^14:15 .*賞与の面談/.test(b.full.body) && b.needNames === true && b.kind === 'before';
+  r.plan_adm_task = !!t && t.title === '管理者のタスク30分前' && t.body === '14:15 タスク' && !!t.full && t.full.title === '管理者のタスク30分前' && t.full.body === '14:15 タスク：給与の締め';
+  r.plan_adm_content = ad.length === 3 && ad.some(x => x.kind === 'taskMorning') && !/申し送り/.test(JSON.stringify(ad)) && !/賞与|給与/.test(JSON.stringify(ad.map(x => [x.title, x.body])));
+  { const wn = planStore({ ...base, events: [A1], names: { 5: '見本 五郎' } }, J(2026, 12, 7, 13, 45), {}).find(x => x.key === 's1|adm|b|a1|2026-12-07'); r.plan_adm_name = !!wn && /賞与の面談（見本 五郎様）$/.test(wn.full.body) && !/見本/.test(wn.body); }
+  { const nd = planStore({ ...base, events: [A1, T1], cfg: { detail: false } }, J(2026, 12, 7, 13, 45), {}).filter(x => x.adminOnly); r.plan_adm_detail_off = nd.length === 3 && nd.every(x => !x.full) && !/賞与|給与/.test(JSON.stringify(nd)); } // 30分前 2 つ + 朝のタスクのまとめ(9 時を過ぎていてまだ送っていない)
   r.plan_normal_has_no_admin = !/賞与|給与/.test(strip(it)) && it.filter(x => !x.adminOnly && !x.skip).length === 1; }
 { const it = planStore({ ...base, events: [E1, A1, T1] }, J(2026, 12, 7, 14, 15), {}).filter(x => x.adminOnly);
   r.plan_adm_start = it.some(x => x.title === '管理者の予定の時刻' && x.tag === 'tsumugi-s-a1-2026-12-07' && x.ttl === 900) && it.some(x => x.title === '管理者のタスクの時刻'); }
 { const it = planStore({ ...base, events: [E1, A1, T1] }, J(2026, 12, 6, 17, 0), {}); const n = it.find(x => x.kind === 'dayBefore' && !x.adminOnly), a = it.find(x => x.kind === 'dayBefore' && x.adminOnly);
-  r.plan_adm_daybefore = !!n && !!a && /^あすの予定 1件/.test(n.title) && n.tag === 'tsumugi-d-2026-12-07' && /^管理者のあすの予定 1件/.test(a.title) && a.tag === 'tsumugi-da-2026-12-07' && a.body === '14:15 予定' && a.key === 's1|adm|d|2026-12-07'; }
+  r.plan_adm_daybefore = !!n && !!a && /^あすの予定 1件/.test(n.title) && n.tag === 'tsumugi-d-2026-12-07' && /^管理者のあすの予定 1件/.test(a.title) && a.tag === 'tsumugi-da-2026-12-07' && /^14:15 /.test(a.body) && !/賞与/.test(a.body) && /^管理者のあすの予定 1件/.test(a.full.title) && /^14:15 .*賞与の面談/.test(a.full.body) && a.key === 's1|adm|d|2026-12-07' && !/賞与/.test(JSON.stringify(n)); }
 { const it = planStore({ ...base, events: [E1, A1, T1] }, J(2026, 12, 7, 9, 0), {}); const a = it.find(x => x.kind === 'taskMorning');
-  r.plan_adm_taskmorning = !!a && a.adminOnly === true && a.title === '管理者の今日のタスク 1件' && a.tag === 'tsumugi-tma-2026-12-07' && !/給与/.test(JSON.stringify(a)) && !it.some(x => x.kind === 'taskMorning' && !x.adminOnly); }
+  r.plan_adm_taskmorning = !!a && a.adminOnly === true && a.title === '管理者の今日のタスク 1件' && a.tag === 'tsumugi-tma-2026-12-07' && !/給与/.test(a.title + a.body) && a.full.title === '管理者の今日のタスク 1件' && a.full.body === '給与の締め' && !it.some(x => x.kind === 'taskMorning' && !x.adminOnly); }
 { const it = planStore({ ...base, events: [E1, A1, T1], cfg: { offColors: ['#EF4444'] } }, J(2026, 12, 7, 13, 45), {}).filter(x => x.adminOnly);
   r.plan_adm_offcolor = !it.some(x => /予定/.test(x.title)) && it.some(x => x.title === '管理者のタスク30分前'); }
 r.plan_adm_off = planStore({ ...base, events: [A1], cfg: { on: false } }, J(2026, 12, 7, 13, 45), {}).length === 0;
@@ -92,7 +94,7 @@ const titlesOf = (n) => got.filter(g => g.url === `/push/${n}`).map(g => dec(g).
   r.cron_counts = c.sent === 5 && got.length === 5;
   r.cron_admin_only_to_admin_device = JSON.stringify(titlesOf('d2')) === JSON.stringify(['予定30分前', '管理者の予定30分前'].sort());
   r.cron_others_normal_only = ['d1', 'd3', 'd4'].every(n => JSON.stringify(titlesOf(n)) === JSON.stringify(['予定30分前']));
-  const pl = got.filter(g => g.url === '/push/d2').map(dec).find(x => /管理者/.test(x.title)); r.cron_admin_payload = !!pl && pl.body === '14:15 予定' && pl.tag === 'tsumugi-b-a1-2026-12-07' && pl.at === J(2026, 12, 7, 14, 15) && !/賞与/.test(JSON.stringify(pl));
+  const pl = got.filter(g => g.url === '/push/d2').map(dec).find(x => /管理者/.test(x.title)); r.cron_admin_payload = !!pl && /^14:15 /.test(pl.body) && pl.tag === 'tsumugi-b-a1-2026-12-07' && pl.at === J(2026, 12, 7, 14, 15) && !/賞与/.test(JSON.stringify(pl));
   const lg = JSON.parse(secrets.push_log || '{}').list || []; const la = lg.find(x => x.adm === 1), ln = lg.find(x => !x.adm);
   r.cron_log = lg.length === 2 && !!la && la.ok === 1 && la.k === 's1|adm|b|a1|2026-12-07' && !!ln && ln.ok === 4; }
 // 管理者を外れた → 開始の通知は みんなの分だけ
@@ -122,6 +124,12 @@ got.length = 0;
 { const a = await call({ action: 'test', token: tk, endpoint: epOf('d3'), admin: true }); r.api_test_admin_refused = a.code === 403 && got.length === 0; }
 { const a = await call({ action: 'test', token: tk, endpoint: epOf('d1') }); const pl = got.map(dec)[0] || {}; r.api_test_plain_same = a.code === 200 && pl.title === 'つむぎ 通知のテスト'; }
 { const a = await call({ action: 'admin', token: tk, endpoint: epOf('d1'), on: false }); const s2 = await call({ action: 'status', token: tk, endpoint: epOf('d1') }); r.api_admin_off = a.code === 200 && a.j.admin === false && !subRow('d1').admin && s2.j.admin === false && s2.j.adminSet === false; }
+// ★ trial713: 店舗の設定が「中身を出す」のとき、管理者あての通知にも題名が入る。長く開いていない端末は伏せた文(みんなの通知と同じ決まり)
+state.s1.systemSettings.pushNotify = { beforeMin: 30 }; state.s1.scheduleEvents = [{ ...A1, id: 'a5', start: '16:30', patientId: null }];
+{ const k = `push_sub_${subId(epOf('d4'), 's1')}`; const row = JSON.parse(secrets[k]); row.admin = { member: 'm1', at: 'x' }; row.seen = new Date(J(2026, 11, 20, 9, 0)).toISOString(); secrets[k] = JSON.stringify(row); }
+got.length = 0;
+{ const c = await runCron(J(2026, 12, 7, 16, 0, 2)); const p2 = got.filter(g => g.url === '/push/d2').map(dec)[0] || {}, p4 = got.filter(g => g.url === '/push/d4').map(dec)[0] || {};
+  r.cron_admin_detail = c.sent === 2 && got.length === 2 && p2.title === '管理者の予定30分前' && /^16:30 .*賞与の面談/.test(p2.body) && p4.title === '管理者の予定30分前' && /^16:30 /.test(p4.body) && !/賞与/.test(p4.body); }
 pushSrv.close(); sbSrv.close();
 const bad = Object.keys(r).filter(k => r[k] !== true);
 console.log(JSON.stringify(r, null, 1)); console.log(bad.length ? 'NG: ' + bad.join(', ') : `ALL OK (${Object.keys(r).length})`);

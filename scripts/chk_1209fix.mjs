@@ -60,7 +60,7 @@ if (!process.argv.includes('--stable')) { const ctx = await b.newContext({ viewp
   r.b1_admin_box_off = (await cnt('push-admin-box')) === 1 && (await stTxt()) === 'この端末には届きません' && (await cnt('push-admin-on')) === 1 && (await cnt('push-admin-off')) === 0 && (await cnt('push-admin-test')) === 0;
   await page.getByTestId('push-admin-on').click(); await page.waitForTimeout(900);
   { const c = calls.filter(x => x.action === 'admin').pop() || {}; r.b2_on_call = c.on === true && c.member_id === 'm_adm' && c.endpoint === 'https://push.example.test/abc'; }
-  r.b3_on_state = (await stTxt()) === 'この端末に届きます（見出しだけ）' && (await cnt('push-admin-on')) === 0 && (await cnt('push-admin-off')) === 1 && (await cnt('push-admin-test')) === 1 && /届くようにしました/.test(await page.getByTestId('push-msg').innerText().catch(() => ''));
+  r.b3_on_state = (await stTxt()) === 'この端末に届きます' && (await cnt('push-admin-on')) === 0 && (await cnt('push-admin-off')) === 1 && (await cnt('push-admin-test')) === 1 && /届くようにしました/.test(await page.getByTestId('push-msg').innerText().catch(() => ''));
   await page.getByTestId('push-admin-test').click(); await page.waitForTimeout(700);
   { const c = calls.filter(x => x.action === 'test').pop() || {}; r.b4_test_call = c.admin === true; }
   await page.waitForTimeout(15500); // 届いた知らせを待つ時間(見本のブラウザには届かない)
@@ -75,7 +75,7 @@ if (!process.argv.includes('--stable')) { const ctx = await b.newContext({ viewp
   r.b8_non_admin_hidden = (await cnt('push-device-card')) === 1 && (await cnt('push-admin-box')) === 0;
   // 管理者でない方でも、入っている端末では外せる(入れる・テストは出ない)
   sv.adminSet = true; sv.adminOk = true; await openCard(STF);
-  r.b9_non_admin_can_off = (await cnt('push-admin-box')) === 1 && (await cnt('push-admin-off')) === 1 && (await cnt('push-admin-on')) === 0 && (await cnt('push-admin-test')) === 0 && (await stTxt()) === 'この端末に届きます（見出しだけ）';
+  r.b9_non_admin_can_off = (await cnt('push-admin-box')) === 1 && (await cnt('push-admin-off')) === 1 && (await cnt('push-admin-on')) === 0 && (await cnt('push-admin-test')) === 0 && (await stTxt()) === 'この端末に届きます';
   // 入れた方が管理者でなくなった
   sv.adminOk = false; await openCard(STF);
   r.b10_demoted_text = (await stTxt()) === '入れた方が今は管理者ではないため、届きません' && (await cnt('push-admin-off')) === 1;
