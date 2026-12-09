@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer, cmCardsPreferStored } from './logic.js';
 import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
 import { msPickPid } from './msMerge.js'; // ★ 2026-12-02 1202b: 月間の予定の消した行を戻さない
+import { tsuDeviceSigOf, tsuWhoHash, deviceNameSameGuess } from './deviceSame.js'; // ★ 2026-12-08 trial703: 同じ端末の別のブラウザを見分ける手がかり
 
 const url = import.meta.env.VITE_SUPABASE_URL || '';
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -62,7 +63,7 @@ export function getSyncLog() { try { return JSON.parse(localStorage.getItem(_SYN
 // ★ 2026-12-04(扇橋店 12/3 午前の iPad の調べ): ふつうの記録は末尾 20 件しか送らず、失敗の記録が「alive」などで数分で流れて、
 //   あとから原因が分からなかった。失敗・容量・止まりの記録だけを日付つきで別に 40 件残し、診断(diag)に imp として載せる(名前や中身は入らない)
 const _SYNCIMP_KEY = 'tsumugiSyncImp_v1';
-const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale|push-lag|vv-stuck/; /* ★ 2026-12-09: スマホで固定の帯がずれた記録(vv-stuck)も残す */ // ★ 2026-12-08: 通知が遅れて届いた記録も残す
+const _IMP_RE = /fail|error|timeout|give-up|quota|stall|reject|denied|pend|stale|meet-offline|push-lag|vv-stuck/; // ★ 2026-12-09: スマホで固定の帯がずれた記録(vv-stuck)も残す // ★ 2026-12-08: 通知が遅れて届いた記録も残す // ★ trial700: 会議の控えの出し入れも残す
 let _impMem = null;
 function _impNote(ev, detail) {
   try {
@@ -231,7 +232,12 @@ export const deviceIdentityReady = (async () => {
 const DIAG_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 // (name, ver) で呼ぶ。鍵は端末ID。古い版が書いた「端末名|版」の鍵は同じ端末名なら消す(同じ端末が2行に見えないように)
 let _diagLastSig = '', _diagLastAt = 0; // ★ 2026-11-22 trial608(P1-4): 前回送った内容。変化が無ければ 15 分に 1 回だけ書く(生存の更新)
-export async function supabaseUploadSyncDiag(storeId, name, ver, use) { // ★ 2026-10-23: use=画面を開いた回数(月ごと・任意)
+// ★ 2026-12-08 trial703: この端末の手がかり { sig(種類と画面の大きさ), sid(職員 ID の短い印) }。端末の控え(diag)に載せ、別のブラウザで開いたときに照らす
+export function tsuDeviceWho(username) {
+  let sig = ''; try { sig = tsuDeviceSigOf({ ua: navigator.userAgent, touch: navigator.maxTouchPoints, w: window.screen && window.screen.width, h: window.screen && window.screen.height, dpr: window.devicePixelRatio }); } catch { sig = ''; }
+  return { sig, sid: username ? tsuWhoHash(username) : '' };
+}
+export async function supabaseUploadSyncDiag(storeId, name, ver, use, who) { // ★ 2026-10-23: use=画面を開いた回数(月ごと・任意) ★ trial703: who=端末の手がかり
   if (!supabase || !storeId) return false;
   try {
     const logs = getSyncLog().slice(-20); // ★ 2026-10-17: 記録が無くても送る(端末の生存確認と証の有無を管理局で見るため) ★ 2026-11-22 P1-4: 60件→20件
@@ -252,7 +258,7 @@ export async function supabaseUploadSyncDiag(storeId, name, ver, use) { // ★ 2
       if (d.__names && typeof d.__names === 'object' && d.__names[id] && d.__names[id] !== nm) d.__names = { ...d.__names, [id]: nm };
       const perf = getPerfSum(); // ★ trial656: かかった時間のまとめ(数字だけ)
       const imp = getSyncImpLog().slice(-40); // ★ 2026-12-04
-      d[id] = { at: now, logs, sb, name: nm, ver: vr, ...(imp.length ? { imp } : {}), ...((use && typeof use === 'object' && Object.keys(use).length) ? { use } : {}), ...(perf ? { perf } : {}) };
+      d[id] = { at: now, logs, sb, name: nm, ver: vr, ...((who && who.sig && who.sid) ? { sig: String(who.sig).slice(0, 40), sid: String(who.sid).slice(0, 16) } : {}), ...(imp.length ? { imp } : {}), ...((use && typeof use === 'object' && Object.keys(use).length) ? { use } : {}), ...(perf ? { perf } : {}) };
       return d;
     }, { maxRetries: 1 });
     if (r && r.ok) { _diagLastSig = _sig; _diagLastAt = Date.now(); }
@@ -264,10 +270,12 @@ export async function supabaseUploadSyncDiag(storeId, name, ver, use) { // ★ 2
 export async function supabaseClaimDeviceName(storeId, prefix) { const r = await supabaseClaimDeviceNameEx(storeId, prefix); return r ? r.name : null; }
 // ★ 2026-11-07 trial529: { name, existed, others }。existed=この端末の印に前から名前がある(前に付けた名前=最後に知らせた名前を返す・確認画面は出さない)。
 //   others=この店舗でほかの端末が使っている名前(新しい順)。同じ iPhone の Safari・Chrome・ホーム画面のアプリは保存先が別々で別の端末に見えるので、前に決めた名前を選べるように
-export async function supabaseClaimDeviceNameEx(storeId, prefix) {
+// ★ 2026-12-08 trial703(本部「Safari と Chrome で毎回聞かれないように」): who = { sig, sid }。スマホで、同じ職員 ID・同じ機種の端末がこの店舗に 1 つだけなら、
+//   同じ端末の別のブラウザとみて、その名前を聞かずに使う(same:true)。iPad・パソコンや、名前が 2 つ以上あるときは今までどおり聞く(候補の先頭に出す)
+export async function supabaseClaimDeviceNameEx(storeId, prefix, who) {
   if (!supabase || !storeId) return null;
   const id = getDeviceId(); const pf = String(prefix || '端末').slice(0, 20);
-  let picked = null, existed = false, others = [];
+  let picked = null, existed = false, others = [], same = false;
   const _named = (v) => !!(v && v.name && v.name !== '名称未設定の端末' && v.name !== '管理局');
   try {
     const r = await supabaseCasUpdate(`diag_${storeId}`, (cur) => {
@@ -276,6 +284,9 @@ export async function supabaseClaimDeviceNameEx(storeId, prefix) {
       others = Object.keys(d).filter(k => !k.startsWith('__') && k !== id && _named(d[k])).sort((a, b) => (Number(d[b].at) || 0) - (Number(d[a].at) || 0)).map(k => String(d[k].name));
       others = [...new Set(others)].slice(0, 8);
       if (names[id] || _named(d[id])) { picked = _named(d[id]) ? String(d[id].name) : names[id]; existed = true; return null; } // すでに名前がある → 書き込まない(最後に知らせた名前を優先: 設定で変えた名前)
+      same = false; const g = deviceNameSameGuess(d, id, who); // ★ trial703
+      if (g.cands.length) others = [...new Set([...g.cands, ...others])].slice(0, 8);
+      if (g.name) { picked = g.name; same = true; names[id] = picked; d.__names = names; return d; }
       const used = new Set(Object.values(names));
       for (const k of Object.keys(d)) { if (k.startsWith('__')) continue; const v = d[k]; if (v && v.name) used.add(v.name); if (k.includes('|')) used.add(k.slice(0, k.lastIndexOf('|'))); }
       let n = 1; while (used.has(`${pf}${n}`)) n++;
@@ -283,8 +294,8 @@ export async function supabaseClaimDeviceNameEx(storeId, prefix) {
       return d;
     }, { maxRetries: 2 });
     if (r && r.ok === false && !picked) return null;
-    return picked ? { name: picked, existed, others: others.filter(n => n !== picked) } : null;
-  } catch { return picked ? { name: picked, existed, others } : null; }
+    return picked ? { name: picked, existed, same, others: others.filter(n => n !== picked) } : null;
+  } catch { return picked ? { name: picked, existed, same, others } : null; }
 }
 // ★ 2026-11-08 trial530(ユーザー「端末名が 扇橋店36 など増えすぎ。使っていない・別の名前に変わった端末の控えは消してほしい」): 管理局から端末の控え(と名前の割当)を消す。
 //   記録に残っている端末名は変わらない。今も使っている端末を消しても、名前は端末の中にあるので次の知らせで同じ名前で戻る。消した番号は空く
@@ -2249,6 +2260,7 @@ export async function supabaseStaffInviteAccept({ code, username, password }) {
   return { ...(j.staff || {}), _token: j.token || '', _pin: j.pin || '' };
 }
 export async function supabaseStaffPinSet(token, pin) { return staffApi({ action: 'pin_set', token, pin_hash: await hashPin(pin) }); }
+export async function supabaseStaffPinChange(token, storeId, memberId, oldPin, pin) { return staffApi({ action: 'pin_change', token, store_id: storeId || '', member_id: String(memberId), old_pin_hash: await hashPin(oldPin), pin_hash: await hashPin(pin) }); } // ★ trial715: みんなで使う端末で、今の PIN を入れて自分の PIN を変える
 export async function supabaseStaffPinUnlock(token, storeId) { return staffApi({ action: 'pin_unlock', token, store_id: storeId }); }
 export async function supabaseStaffPinGuardStatus(token, storeId) { try { return await staffApi({ action: 'pin_guard_status', token, store_id: storeId }); } catch { return { hard: false, minutes: 0 }; } }
 export async function supabaseStaffPinLogin(token, pin) { return staffApi({ action: 'pin_login', token, pin_hash: await hashPin(pin), device: _devName() }); }

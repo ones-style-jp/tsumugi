@@ -1,4 +1,4 @@
-// 2026-10-26 試験版 trial411: ①本部: 確認コードで入れると hq_trust が端末に残り、次のログインは hq_trust を送ってコードなしで入れる ②事業所: 「○○さんとして続ける」は出ない(2026-10-31 に廃止・控えは消える) ③同じ名前で役職が複数 → PIN のあとに役職を選ぶ
+// 2026-10-26 試験版 trial411: ①本部: 確認コードで入れると hq_trust が端末に残り、次のログインは hq_trust を送ってコードなしで入れる ②事業所: 「○○さんとして続ける」は出ない(2026-10-31 に廃止・控えは消える) ③同じ名前で役職が複数 → PIN のあとに役職を選ぶ(2026-12-09 trial714 で やめた: 聞かずに入る)
 import { chromium } from 'playwright';
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4173'; })();
 const b = await chromium.launch(); const r = {};
@@ -29,15 +29,30 @@ const ctx = async () => { const c = await b.newContext({ viewport: { width: 420,
   r.noBox = (await page.getByTestId('relogin-box').count()) === 0 && !/として続ける|さっきログアウト/.test(body) && (await page.locator('button[type=submit]').count()) === 1;
   r.ticketCleared = await page.evaluate(() => localStorage.getItem('tsumugiRelogin') === null);
   await page.context().close(); }
-// ③ 役職の選択
+// ③ 役職が 2 つある方 ★ 2026-12-09 trial714(本部「PIN のあとに役職を選ぶのは手間」): 聞かずに入る。管理者の行があれば その行・無ければ PIN に結ばれた行
+const pinKeys = async (page, last) => { for (const d of ['1', '2', '3', '4']) { const k = last ? page.locator('button', { hasText: new RegExp('^' + d + '$') }).last() : page.getByTestId('quick-pin').locator('button', { hasText: new RegExp('^' + d + '$') }); await k.click(); await page.waitForTimeout(80); } await page.waitForTimeout(500); };
 { const page = await ctx(); await page.goto(`http://localhost:${PORT}/#picker`, { waitUntil: 'networkidle' }); await page.waitForTimeout(500);
-  for (const d of ['1', '2', '3', '4']) { await page.getByTestId('quick-pin').locator('button', { hasText: new RegExp('^' + d + '$') }).click(); await page.waitForTimeout(80); } await page.waitForTimeout(500);
-  const rc = page.getByTestId('role-choice'); r.roleChoiceShown = (await rc.count()) === 1 && /介護職員/.test(await rc.innerText()) && /生活相談員/.test(await rc.innerText());
-  await page.getByTestId('role-choice-m3').click(); await page.waitForTimeout(300);
-  r.rolePicked = (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm3' && (await page.getByTestId('role-choice').count()) === 0;
-  // 名前を押して PIN → 役職の選択
+  await pinKeys(page, false);
+  r.noRoleChoice = (await page.getByTestId('role-choice').count()) === 0 && !/どの役職で入りますか/.test(await page.evaluate(() => document.body.innerText));
+  r.pickedPinRow = (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm1';
+  // 名前を押して PIN → 役職は聞かずに入る。★ 2026-12-10 trial715: 一覧のいちばん上の「見本 花子」は生活相談員の行(m3・PIN は介護職員の行 m1 に結ばれている)。
+  //   その行を押しても ご本人の PIN を聞き、合えば押した行(m3)で入る(前は PIN を聞かずに入れた)
   await page.evaluate(() => { window.__tsumugiE2E.picked = null; }); await page.locator('button', { hasText: /見本 花子/ }).first().click(); await page.waitForTimeout(300);
-  for (const d of ['1', '2', '3', '4']) { await page.locator('button', { hasText: new RegExp('^' + d + '$') }).last().click(); await page.waitForTimeout(80); } await page.locator('button', { hasText: /^(決定|確定|入る)$/ }).last().click().catch(() => {}); await page.waitForTimeout(500);
-  r.roleChoiceAfterName = (await page.getByTestId('role-choice').count()) === 1; await page.getByTestId('role-choice-m1').click(); await page.waitForTimeout(200); r.rolePicked2 = (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm1';
+  r.pinAskedOnOtherRoleRow = (await page.getByTestId('pin-prompt').count()) === 1 && (await page.evaluate(() => window.__tsumugiE2E.picked)) === null;
+  await pinKeys(page, true); await page.locator('button', { hasText: /^(決定|確定|入る)$/ }).last().click().catch(() => {}); await page.waitForTimeout(400);
+  r.noRoleChoiceAfterName = (await page.getByTestId('role-choice').count()) === 0 && (await page.getByTestId('pin-prompt').count()) === 0 && (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm3';
+  await page.context().close(); }
+// ③-2 同じ名前の行に管理者がある → 管理者の行で入る(管理者として確かめた印も付く)
+{ const page = await ctx(); await page.evaluate(() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), multiRole: 'admin' }; }); await page.addInitScript(() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), multiRole: 'admin' }; });
+  await page.goto(`http://localhost:${PORT}/#picker`, { waitUntil: 'networkidle' }); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(500);
+  await pinKeys(page, false);
+  r.adminRowPicked = (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm3' && (await page.getByTestId('role-choice').count()) === 0;
+  r.adminVerified = (await page.evaluate(() => sessionStorage.getItem('tsumugiAdminVerified'))) === '1';
+  await page.context().close(); }
+// ③-3 役職が 1 つだけの方は今までどおり
+{ const page = await ctx(); await page.addInitScript(() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), multiRole: false }; });
+  await page.goto(`http://localhost:${PORT}/#picker`, { waitUntil: 'networkidle' }); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(500);
+  await pinKeys(page, false);
+  r.singleRole = (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm1';
   await page.context().close(); }
 console.log(r, Object.values(r).every(Boolean) ? 'PASS' : 'FAIL'); await b.close();
