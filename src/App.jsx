@@ -15744,7 +15744,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             {/* ★ 2026-11-30 trial670: 見せる範囲(管理者として入っているときだけ選べる) */}
             {_schAdmin && <div style={card} data-testid="sch-scope-card">
               {row('見せる範囲', <>
-                <TsuHint>「管理者だけ」にすると、管理者として入っているときだけ、カレンダー・ホーム・スマホの「今日の予定」に出ます。通知と、ご家族へのお知らせには出しません。画面で隠すだけなので、見られて困ることは書かないでください。</TsuHint>
+                <TsuHint>「管理者だけ」にすると、管理者として入っているときだけ、カレンダー・ホーム・スマホの「今日の予定」に出ます。みんなの通知と、ご家族へのお知らせには出しません。管理者の方が 各種設定 → システム →「この端末の通知」で「管理者だけの予定も届ける」を入れた端末には、見出しだけの通知（例: 管理者の予定30分前）が届きます。画面で隠すだけなので、見られて困ることは書かないでください。</TsuHint>
                 <div role="group" aria-label="見せる範囲" style={{display:'inline-flex',borderRadius:10,overflow:'hidden',border:'1px solid #cbd5e1'}}>
                   <button type="button" data-testid="sch-scope-all" aria-pressed={modal.adminOnly !== true} onClick={()=>setModal(m=>({...m,adminOnly:false}))} style={{minHeight:_schPhone?44:36,padding:'0 16px',border:'none',fontSize:14,fontWeight:'bold',cursor:'pointer',background:modal.adminOnly !== true?'#16a34a':'white',color:modal.adminOnly !== true?'white':'#475569'}}>全員</button>
                   <button type="button" data-testid="sch-scope-admin" aria-pressed={modal.adminOnly === true} onClick={()=>setModal(m=>({...m,adminOnly:true,notify:false}))} style={{minHeight:_schPhone?44:36,padding:'0 16px',border:'none',borderLeft:'1px solid #cbd5e1',fontSize:14,fontWeight:'bold',cursor:'pointer',background:modal.adminOnly === true?'#c2410c':'white',color:modal.adminOnly === true?'white':'#475569'}}>管理者だけ</button>
@@ -41076,6 +41076,34 @@ const tsuInstallKbClose = () => {
   window.addEventListener('resize', place);
 };
 if (typeof window !== 'undefined') tsuInstallKbClose();
+// ★ 2026-12-09(本部「スマホで下にスクロールすると、送迎表や提供記録で下のタブが一緒に動く。動かないように固定して」・画面の写し: 下のタブが画面の真ん中に浮き、上の見出しが消えている):
+//   下のタブも上の見出しも「画面に固定」(position:fixed)で、手元の Chromium・WebKit ではスクロールしても動かない。写しの形(下のタブがキーボードの高さぶん上・上の見出しが画面の外)は、
+//   iPhone が「見えている範囲」を、ページの固定の枠から下へずらしたまま(visualViewport.offsetTop が 0 に戻らない)のときの形。文字を打ってキーボードを閉じたあとに残ることがある。
+//   対策: スマホ幅で、文字を打っていない・指で拡大していないのに ずれ(offsetTop)が残っているとき
+//     ① ずれの分だけ、上の見出し・下のタブ・提供記録/連絡帳の札を動かして、見えている画面の端に付け直す(--tsu-vv-shift・index.css)
+//     ② ページの位置を置き直して、iPhone に数え直させる(3 回まで)
+//     ③ そのときの数字を診断に残す(vv-stuck・1 分に 1 回まで)。直らないときに、本部の SQL で端末が何を返したかを見る
+let _tsuVvFixOn = false;
+const tsuInstallVvResync = () => {
+  if (_tsuVvFixOn || typeof window === 'undefined' || typeof document === 'undefined') return; _tsuVvFixOn = true;
+  const vv = window.visualViewport; if (!vv) return;
+  const root = document.documentElement; let last = 0, logged = 0, tries = 0, tm = [];
+  const typing = () => { const el = document.activeElement; if (!el) return false; const tag = (el.tagName || '').toUpperCase(); if (tag === 'TEXTAREA' || tag === 'SELECT') return true; if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['checkbox', 'radio', 'button', 'submit', 'range', 'file', 'color'].includes(t); } return !!el.isContentEditable; };
+  const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); return v >= 2 ? v : 0; } catch { return 0; } };
+  const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); } catch {} } return sh; };
+  const resync = () => {
+    const sh = apply(); if (!sh) { tries = 0; return; }
+    if (!logged || Date.now() - logged > 60000) { logged = Date.now(); try { syncLog('vv-stuck', { off: sh, vh: Math.round(vv.height || 0), ih: window.innerHeight, sy: Math.round(window.scrollY || 0), dh: document.documentElement.scrollHeight, sa: tsuIsStandaloneApp() ? 1 : 0 }); } catch {} }
+    if (tries < 3) { tries++; try { const y = window.scrollY; if (tries === 1) window.scrollTo(window.scrollX, y); else { window.scrollTo(window.scrollX, y + 1); requestAnimationFrame(() => { try { window.scrollTo(window.scrollX, y); } catch {} apply(); }); } } catch {} }
+  };
+  const later = () => { tm.forEach(clearTimeout); tm = [150, 450, 1000, 2000].map(ms => setTimeout(resync, ms)); };
+  try { vv.addEventListener('resize', later); vv.addEventListener('scroll', apply); } catch {}
+  document.addEventListener('focusout', later); document.addEventListener('focusin', () => setTimeout(apply, 60));
+  window.addEventListener('orientationchange', later); window.addEventListener('pageshow', later);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); });
+  window.__tsuVvApply = apply; // 検査用
+};
+if (typeof window !== 'undefined') tsuInstallVvResync();
 // ★ 2026-10-15(ユーザー報告「日誌の車で、各種設定は1号車・2号車だけなのに車の名前も出る。名前を変えても前の名前が残る」):
 //   車の欄は 9/12 に「名前」1つにまとめた(車種の欄は廃止)が、以前の車種(type)が残っている車がある。表示する名前は1つだけ:
 //   名前が「1号車」のような番号だけ(または空)で車種があれば車種(ユーザー指示「下に車の名前がある店舗は車の名前を優先」)、それ以外は名前。
@@ -44611,7 +44639,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           <div className="fixed inset-0 bg-slate-900/60 flex items-start justify-center p-4 pt-24" style={{zIndex:10000}} onClick={()=>setEditP(null)}>
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5" onClick={e=>e.stopPropagation()}>
               <div className="font-bold text-slate-800 text-lg mb-1">{pt.name} 様</div>
-              <div className="text-xs text-slate-500 mb-1">住所: {pt.address || '（未入力・利用者マスタで入力）'}</div>
+              {/* ★ 2026-12-09(本部「マンションの方は、マンション名や部屋番号が出ず、何丁目何番何号までしか出ない」): 建物名・部屋番号も出す(スマホの一覧・印刷と同じ tsuBldRoom) */}
+              <div className="text-xs text-slate-500 mb-1" data-testid="tp-editp-addr">住所: {[pt.address, tsuBldRoom(pt.addressBuilding, pt.addressRoom)].map(v => String(v || '').trim()).filter(Boolean).join(' ') || '（未入力・利用者マスタで入力）'}</div>
               {/* ★ 2026-11-18 trial587(ユーザー要望「パソコン版の送迎表で名前を押した小窓に、住所のほかに電話番号も。押して電話をかけて確認したい」):
                   送迎時の連絡先の順(tsumugiPickupCalls: かける相手→本人の携帯→固定)で番号を並べ、押すと tel: で発信(スマホ/iPad)。番号が無ければ「電話未登録」 */}
               {(() => { const _cs = tsumugiPickupCalls(pt); return (
@@ -50887,11 +50916,20 @@ function tsuPushWaitArrive(ms) {
   });
 }
 // 戻り値: null=時間内に届いた知らせなし / { shown:true } 表示した / { shown:false } 届いたが表示を許されなかった
-async function tsuPushTest() {
+async function tsuPushTest(admin) {
   const sub = await tsuPushCurrentSub(); if (!sub) throw new Error('この端末はまだ通知を受け取る設定になっていません');
   const wait = tsuPushWaitArrive(TSU_PUSH_WAIT_MS); // 送る前から待つ(すぐ届いたときに取りこぼさない)
-  await tsuPushApi({ action: 'test', endpoint: sub.endpoint });
+  await tsuPushApi({ action: 'test', endpoint: sub.endpoint, ...(admin ? { admin: true } : {}) });
   return wait;
+}
+// ★ 2026-12-09 trial712(本部「管理者の予定やタスクの通知は、今は全体のものしか来ない。受け取れるように」):
+//   見せる範囲が「管理者だけ」の予定・タスクの通知を、この端末にも届ける/届けない。入れられるのは、今 管理者として入っている方だけ(サーバーでも確かめる)。
+//   通知は見出しだけ(題名・利用者名は出ない)。送るたびに、入れた方が今も管理者かをサーバーが確かめる(管理者を外れたら届かなくなる)
+const tsuPushAdminRec = () => { try { const rec = JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder') || 'null'); if (!rec || rec.id == null || rec.id === 'hq_viewer' || rec.isSuperAdmin) return null; return isMemberAdmin(rec, (typeof window !== 'undefined' && window.__tsuGateSS) || null) ? rec : null; } catch { return null; } };
+async function tsuPushAdminSet(on) {
+  const sub = await tsuPushCurrentSub(); if (!sub) throw new Error('この端末はまだ通知を受け取る設定になっていません');
+  const rec = tsuPushAdminRec(); if (on && !rec) throw new Error('管理者の方だけが入れられます。スタッフ切替で管理者の方を選んでから、もう一度押してください');
+  return tsuPushApi({ action: 'admin', endpoint: sub.endpoint, on: !!on, ...(on ? { member_id: String(rec.id) } : {}) });
 }
 // 通知が出ないときの案内(この端末の種類に合わせて1つだけ出す)
 const tsuPushOsHelp = () => {
@@ -50933,15 +50971,16 @@ function TsuPushDeviceCard() {
   const [testRes, setTestRes] = React.useState(null); // ★ 2026-10-27: テスト通知の結果 'shown' | 'blocked' | 'none'
   const load = React.useCallback(async () => {
     const supported = tsuPushSupported(); const perm = supported ? Notification.permission : 'unsupported';
-    let sub = supported ? await tsuPushCurrentSub() : null; let count = null, registered = null;
-    try { const j = await tsuPushApi({ action: 'status', endpoint: sub ? sub.endpoint : '' }); count = j.count; registered = j.registered; } catch {}
-    if (sub && perm === 'granted' && registered === false && _tsuPushWanted()) { try { await tsuPushRefresh(); const j2 = await tsuPushApi({ action: 'status', endpoint: sub.endpoint }); count = j2.count; registered = j2.registered; } catch {} } // ★ 2026-10-27: 外れていたら戻す
-    setSt({ loading: false, supported, perm, on: !!sub && perm === 'granted' && registered !== false, count, otherOnly: !!sub && registered === false });
+    let sub = supported ? await tsuPushCurrentSub() : null; let count = null, registered = null, admin = false, adminSet = false;
+    try { const j = await tsuPushApi({ action: 'status', endpoint: sub ? sub.endpoint : '' }); count = j.count; registered = j.registered; admin = j.admin === true; adminSet = j.adminSet === true; } catch {}
+    if (sub && perm === 'granted' && registered === false && _tsuPushWanted()) { try { await tsuPushRefresh(); const j2 = await tsuPushApi({ action: 'status', endpoint: sub.endpoint }); count = j2.count; registered = j2.registered; admin = j2.admin === true; adminSet = j2.adminSet === true; } catch {} } // ★ 2026-10-27: 外れていたら戻す
+    setSt({ loading: false, supported, perm, on: !!sub && perm === 'granted' && registered !== false, count, otherOnly: !!sub && registered === false, admin, adminSet, isAdminRec: !!tsuPushAdminRec() }); // ★ trial712
   }, []);
   React.useEffect(() => { load(); }, [load]);
   const run = async (fn, okMsg) => { setBusy(true); setMsg(''); setTestRes(null); try { await fn(); setMsg(okMsg); } catch (e) { setMsg(`⚠ ${(e && e.message) || '失敗しました'}`); } setBusy(false); load(); };
-  const runTest = async () => { setBusy(true); setTestRes(null); setMsg('テスト通知を送りました。この端末に届くのを待っています…');
-    try { const a = await tsuPushTest(); setTestRes(a ? (a.shown ? 'shown' : 'blocked') : 'none'); setMsg(''); } catch (e) { setMsg(`⚠ ${(e && e.message) || '失敗しました'}`); }
+  const [testAdm, setTestAdm] = React.useState(false); // ★ trial712: どちらのテストか(結果の文に出す見出し)
+  const runTest = async (adm) => { const A = adm === true; setBusy(true); setTestRes(null); setTestAdm(A); setMsg('テスト通知を送りました。この端末に届くのを待っています…');
+    try { const a = await tsuPushTest(A); setTestRes(a ? (a.shown ? 'shown' : 'blocked') : 'none'); setMsg(''); } catch (e) { setMsg(`⚠ ${(e && e.message) || '失敗しました'}`); }
     setBusy(false); };
   const iosNeedsHome = tsuIsIOSDevice() && !tsuIsStandaloneApp();
   const btn = 'px-4 py-2 rounded-lg text-sm font-bold disabled:opacity-50';
@@ -50959,17 +50998,34 @@ function TsuPushDeviceCard() {
           {st.perm === 'denied' && <div className="text-xs text-amber-800">端末の「設定」（またはブラウザのサイトの設定）で、つむぎ の通知を「許可」にしてから、下のボタンを押してください。</div>}
           <div className="flex gap-2 flex-wrap">
             {!st.on && <button type="button" data-testid="push-enable" disabled={busy} onClick={() => run(tsuPushEnable, '✓ この端末に通知が届くようにしました。「テスト通知」で確かめてください')} className={`${btn} bg-blue-600 text-white`}>この端末に通知を届ける</button>}
-            {st.on && <button type="button" data-testid="push-test" disabled={busy} onClick={runTest} className={`${btn} bg-white border border-blue-300 text-blue-700`}>テスト通知を送る</button>}
+            {st.on && <button type="button" data-testid="push-test" disabled={busy} onClick={() => runTest(false)} className={`${btn} bg-white border border-blue-300 text-blue-700`}>テスト通知を送る</button>}
             {st.on && <button type="button" data-testid="push-disable" disabled={busy} onClick={() => run(tsuPushDisable, 'この端末には届かないようにしました')} className={`${btn} bg-white border border-slate-300 text-slate-600`}>この端末には届けない</button>}
           </div>
           {st.on && <div data-testid="push-lock-help" className="text-xs text-slate-700 leading-relaxed"><b>ロック中は中身を隠すには:</b> {tsuPushLockHelp()}</div>}
+          {/* ★ 2026-12-09 trial712: 「管理者だけ」の予定・タスクの通知。入れる所は管理者として入っているときだけ出す。入っている端末では、だれでも外せる */}
+          {st.on && (st.isAdminRec || st.adminSet) && (
+            <div data-testid="push-admin-box" className="mt-3 pt-3 border-t border-slate-200 space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-bold text-slate-800">「管理者だけ」の予定・タスク</span>
+                <TsuHint>見せる範囲を「管理者だけ」にした予定・タスクの通知を、この端末にも届けます。通知は見出しだけです（例: 管理者の予定30分前 ／ 10:00 予定）。題名や利用者名は出ません。中身は つむぎ を開いて確かめます。みんなで使う端末では入れないでください。入れた方が管理者でなくなると、届かなくなります。</TsuHint>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span data-testid="push-admin-state" data-on={st.admin ? '1' : '0'} className={`text-sm font-bold px-3 py-1 rounded-full ${st.admin ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{st.admin ? 'この端末に届きます（見出しだけ）' : (st.adminSet ? '入れた方が今は管理者ではないため、届きません' : 'この端末には届きません')}</span>
+              </div>
+              <div className="flex gap-2 flex-wrap">
+                {st.isAdminRec && !st.admin && <button type="button" data-testid="push-admin-on" disabled={busy} onClick={() => run(() => tsuPushAdminSet(true), '✓ 「管理者だけ」の予定・タスクも、この端末に届くようにしました')} className={`${btn} bg-blue-600 text-white`} style={{ minHeight: 44 }}>管理者だけの予定も届ける</button>}
+                {st.admin && st.isAdminRec && <button type="button" data-testid="push-admin-test" disabled={busy} onClick={() => runTest(true)} className={`${btn} bg-white border border-blue-300 text-blue-700`} style={{ minHeight: 44 }}>管理者の通知をテスト</button>}
+                {st.adminSet && <button type="button" data-testid="push-admin-off" disabled={busy} onClick={() => run(() => tsuPushAdminSet(false), '「管理者だけ」の予定・タスクは、この端末に届かないようにしました')} className={`${btn} bg-white border border-slate-300 text-slate-600`} style={{ minHeight: 44 }}>管理者だけの予定は届けない</button>}
+              </div>
+            </div>
+          )}
         </div>
       )}
       {msg && <div data-testid="push-msg" className="mt-2 text-xs font-bold text-slate-700">{msg}</div>}
       {testRes && (
         <div data-testid="push-test-result" data-res={testRes} className={`mt-2 rounded-xl border px-3 py-2 text-xs leading-relaxed ${testRes === 'shown' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
           <div className="font-bold text-sm">{testRes === 'shown' ? '✓ この端末に届きました' : testRes === 'blocked' ? 'この端末に届きましたが、表示が止められています' : `${TSU_PUSH_WAIT_MS / 1000}秒待っても、この端末に届いた知らせがありません`}</div>
-          {testRes === 'shown' && <div className="mt-1">画面の端に「つむぎ 通知のテスト」が出ます。出ていないときは、端末の通知の設定でブラウザの通知が止まっています。</div>}
+          {testRes === 'shown' && <div className="mt-1">画面の端に「{testAdm ? '管理者の予定30分前' : 'つむぎ 通知のテスト'}」が出ます。出ていないときは、端末の通知の設定でブラウザの通知が止まっています。</div>}
           {testRes === 'none' && <div className="mt-1">ブラウザを一度閉じて開き直してから、もう一度「テスト通知を送る」を押してください。続くときは「この端末には届けない」を押してから「この端末に通知を届ける」を押し直してください。</div>}
           {testRes !== 'none' && <div className="mt-1 font-bold">出ないとき: {tsuPushOsHelp()}</div>}
         </div>

@@ -12,6 +12,9 @@
 //     ロック中に隠すのは端末の設定(iPhone=プレビューを表示「ロックされていないとき」・Android=ロック画面の通知「内容を隠す」)
 //   ・2026-11-30 trial670(本部「管理者だけに見せる予定」): 見せる範囲が「管理者だけ」の予定・タスク(adminOnly:true)は、どの通知にも数えない・出さない
 //     (通知はお店の端末みんなに届くので、管理者だけのものを載せると中身が見えてしまう)。画面の方(App.jsx tsuEvHidden)は管理者のときだけ出す
+//   ・2026-12-09 trial712(本部「管理者の予定やタスクの通知は、今は全体のものしか来ない。受け取れるように」): 「管理者だけ」の予定・タスクは、
+//     みんなの通知には今までどおり数えない・出さない。別の通知(adminOnly:true の印・見出し「管理者の予定30分前」など・題名/ラベル/利用者名は出さない)を作り、
+//     管理者が「管理者だけの予定もこの端末に届ける」を入れた端末にだけ送る(api/push.js が、送る前に その方が今も管理者かを isStoreAdminNow で確かめる)
 export const JST_OFF = 9 * 60 * 60 * 1000;
 export const PUSH_DEFAULTS = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7 }; // ★ 2026-11-02: atStart=開始の時刻ちょうどにも1通 ★ 2026-11-27 trial645: detail=中身を出す・detailDays=何日開いていない端末は伏せるか
 // 画面(カレンダー)の既定のラベル。店舗が変えていれば systemSettings.scheduleColorLabels を使う
@@ -109,7 +112,7 @@ export function openTaskCounts(events, today, ctx) {
 }
 
 // 1店舗ぶんの「いま送るもの」を返す。sent = 送った鍵の控え(重ねて送らない)
-export function planStore({ storeId, events, colorLabels, cfg, closedDays, holidays, names }, nowMs, sent) {
+export function planStore({ storeId, events, colorLabels, cfg, closedDays, holidays, names, _adm }, nowMs, sent) {
   const c = { ...PUSH_DEFAULTS, ...((cfg && typeof cfg === 'object') ? cfg : {}) };
   if (c.on === false) return [];
   const j = new Date(nowMs + JST_OFF); const hm = j.getUTCHours() * 60 + j.getUTCMinutes();
@@ -194,5 +197,33 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
       } else out.push({ key: keyP, kind: 'none', skip: true });
     }
   }
+  // ★ 2026-12-09 trial712: 「管理者だけ」の予定・タスクの通知(上の決まりを そのまま使い、控えの鍵は <店舗>|adm|… で分ける)。
+  //   題名・ラベルの色・利用者を外してから数えるので、文に中身は入らない(「10:00 予定」「10:00 タスク」・件数だけ)。中身つきの文(full)も作らない
+  if (!_adm) {
+    const A = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && e.date && e.kind !== 'memo' && e.adminOnly === true && (isTask(e) || !off.has(String(e.color || '').toLowerCase())));
+    if (A.length) {
+      const inner = planStore({ storeId: `${storeId}|adm`, events: A.map(e => ({ ...e, adminOnly: false, color: '', title: '', patientId: null })), colorLabels: [], cfg: { ...c, detail: false, offColors: [] }, closedDays, holidays, _adm: true }, nowMs, sent);
+      inner.forEach(it => { if (it.skip) { out.push(it); return; }
+        out.push({ ...it, adminOnly: true, title: `管理者の${it.title}`, tag: String(it.tag || '').replace(/^tsumugi-(d|tm|tp)-/, 'tsumugi-$1a-') }); }); // 前日・朝のまとめは、みんなの通知と同じ印(tag)にしない(上書きされる)
+    }
+  }
   return out;
+}
+// ★ 2026-12-09 trial712: その方(スタッフ切替・担当職員の番号)が、今日 その店舗の管理者か。画面(App.jsx isMemberAdmin / tsuMemberRoleNow / tsuStaffRoleOn)と同じ決まり。
+//   d = { storeMembers, staff(日誌の担当職員), adminDelegate(管理者の一時的な譲り先) }・today = 'YYYY-MM-DD'(日本の日付)
+const nfkc = (v) => String(v || '').normalize('NFKC').trim();
+const stActiveOn = (st, d) => !!st && (!st._from || st._from <= d) && (!st._to || st._to >= d);
+const stRoleOn = (st, d) => { const h = Array.isArray(st && st._roles) ? st._roles.filter(x => x && x.until && x.until >= d).sort((a, b) => String(a.until).localeCompare(String(b.until))) : []; return h.length ? (h[0].role || '') : ((st && st.role) || ''); };
+const memberRoleNow = (m, staff, d) => { const nm = nfkc(m && m.name); const lab = (m && m.roleLabel) || ''; if (!nm) return lab;
+  const same = staff.filter(x => x && !x._tempHelp && nfkc(x.name) === nm && stActiveOn(x, d)); if (!same.length) return lab;
+  if (same.some(x => stRoleOn(x, d) === lab)) return lab;
+  const hit = same.find(x => (x.role || '') === lab || (Array.isArray(x._roles) ? x._roles : []).some(h => h && (h.role || '') === lab)); return hit ? stRoleOn(hit, d) : lab; };
+export function isStoreAdminNow(memberId, d, today) {
+  const id = String(memberId == null ? '' : memberId); if (!id || id === 'hq_viewer' || !d || !today) return false;
+  const staff = Array.isArray(d.staff) ? d.staff : [];
+  const dl = d.adminDelegate; if (dl && typeof dl === 'object' && String(dl.memberId) === id && (!dl.from || today >= dl.from) && (!dl.until || today <= dl.until)) return true;
+  const m = (Array.isArray(d.storeMembers) ? d.storeMembers : []).find(x => x && String(x.id) === id && !x._deleted);
+  if (m && (m.isAdmin === true || memberRoleNow(m, staff, today) === '管理者')) return true;
+  const s = staff.find(x => x && String(x.id) === id && !x._tempHelp && !x._deleted);
+  return !!(s && stActiveOn(s, today) && stRoleOn(s, today) === '管理者');
 }
