@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS } from './relParties.js';
+import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS, relFindSame, relAddTo } from './relParties.js';
 
 const P = () => [
   { id: 1, name: '見本 一郎', relatedParties: [
@@ -76,4 +76,35 @@ describe('relApplyEdit', () => {
     expect(r.patients[0].relatedParties).toHaveLength(1);
     expect(r.patients[0].relatedParties[0].phone).toBe('2'); // 直した行が残る
   });
+});
+
+// ★ 2026-12-10 trial716
+describe('relFindSame 同じ方かもしれない関係者', () => {
+  const pts = [
+    { id: 1, relatedParties: [{ name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '' }] },
+    { id: 2, relatedParties: [{ name: '検査 次郎', relation: '福祉用具', office: '見本福祉用具', phone: '', fax: '' }] },
+  ];
+  const all = relAggregate(pts);
+  it('名前が同じなら知らせる(空白のあり・なし、全角の空白は見ない)', () => {
+    expect(relFindSame(all, { name: '検査花子' }).map(e => e.name)).toEqual(['検査 花子']);
+    expect(relFindSame(all, { name: '検査　花子', office: '別の事業所' }).length).toBe(1);
+  });
+  it('名前がちがえば知らせない', () => { expect(relFindSame(all, { name: '検査 三郎', office: '見本ヘルパーステーション' })).toEqual([]); });
+  it('名前が空で事業所だけなら、その事業所の方', () => { expect(relFindSame(all, { name: '', office: '見本福祉用具' }).map(e => e.name)).toEqual(['検査 次郎']); });
+  it('中身がまったく同じなら知らせない(もう そろっている)', () => {
+    expect(relFindSame(all, { name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '' })).toEqual([]);
+  });
+  it('何も入っていなければ空', () => { expect(relFindSame(all, { name: '', office: '' })).toEqual([]); expect(relFindSame(null, null)).toEqual([]); });
+});
+describe('relAddTo 一覧から新しく登録', () => {
+  const pts = [{ id: 1, name: 'A' }, { id: 2, name: 'B', relatedParties: [{ name: '検査 花子', office: '見本ヘルパーステーション' }] }, { id: 3, name: 'C' }];
+  const e = { name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '', cards: [{ id: 'c1', storagePath: 'misc/rel/x.jpg' }], isNew: true, pids: [1, 2] };
+  it('選んだ利用者にだけ足す・もう入っている利用者はそのまま・ほかの利用者は同じ物', () => {
+    const r = relAddTo(pts, [1, 2], e);
+    expect(r.changed).toBe(1);
+    expect(r.patients[0].relatedParties).toEqual([{ name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '', cards: [{ id: 'c1', storagePath: 'misc/rel/x.jpg' }] }]);
+    expect(r.patients[1]).toBe(pts[1]); expect(r.patients[2]).toBe(pts[2]);
+  });
+  it('名前も事業所も無ければ何もしない', () => { const r = relAddTo(pts, [1], { name: '', office: '' }); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
+  it('だれも変わらなければ元の並びを返す', () => { const r = relAddTo(pts, [2], e); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
 });

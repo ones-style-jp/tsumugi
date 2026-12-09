@@ -100,5 +100,38 @@ export function relApplyEdit(patients, key, next) {
   });
   return { patients: changed ? out : patients, changed };
 }
+// ★ 2026-12-10 trial716(本部「名前を入れたとき、すでにいる方なら重複していますと出るように」):
+//   list(relAggregate の結果)から、rp と同じ方かもしれない関係者を返す。
+//   ・名前が入っていれば 名前が同じ方(空白のあり・なし、全角・半角のちがいは見ない。事業所がちがっても知らせる)
+//   ・名前が空で事業所だけなら、その事業所の方
+//   ・中身(名前・事業所・種別・電話・FAX)がまったく同じなら返さない(もう そろっている)
+const _nk = (v) => _s(v).replace(/[\s　]/g, '');
+export function relFindSame(list, rp) {
+  const n = _nk(rp && rp.name), o = _nk(rp && rp.office);
+  if (!n && !o) return [];
+  return (Array.isArray(list) ? list : []).filter(e => {
+    if (!e) return false;
+    const hit = n ? _nk(e.name) === n : _nk(e.office) === o;
+    if (!hit) return false;
+    const same = ['name', 'office', 'relation', 'phone', 'fax'].every(f => _s(e[f]) === _s(rp && rp[f]));
+    return !same;
+  });
+}
+// 一覧から新しく登録: 選んだ利用者の その他関係者 に足す(同じ名前・事業所の方がもう入っている利用者は そのまま)
+//   返り値 = { patients, changed }(変わった利用者だけ新しい物に)
+export function relAddTo(patients, pids, entry) {
+  const c = relCopyFor(entry);
+  if (!c.name && !c.office) return { patients, changed: 0 };
+  const ids = new Set((Array.isArray(pids) ? pids : []).map(String));
+  let changed = 0;
+  const out = (Array.isArray(patients) ? patients : []).map(p => {
+    if (!p || !ids.has(String(p.id))) return p;
+    const arr = Array.isArray(p.relatedParties) ? p.relatedParties : [];
+    if (arr.some(rp => relHasName(rp) && relKey(rp) === relKey(c))) return p;
+    changed++;
+    return { ...p, relatedParties: [...arr, { ...c, ...(c.cards ? { cards: c.cards.map(x => ({ ...x })) } : {}) }] };
+  });
+  return { patients: changed ? out : patients, changed };
+}
 // 担当者会議の出席者の「その他」に足す言葉(事業所 名前様)
 export const relAttendeeLabel = (rp) => { const o = _s(rp && rp.office), n = _s(rp && rp.name); return [o, n ? `${n}様` : ''].filter(Boolean).join(' '); };

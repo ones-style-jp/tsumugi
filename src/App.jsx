@@ -30,7 +30,8 @@ import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyS
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
-import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
+import { capTodayCut, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
+import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, relFindSame, relAddTo } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
@@ -11686,6 +11687,27 @@ const cleanupStaleEmptyRecords = (next, prevP, nextP, prevShifts) => {
 //   例 (土日定休): 土曜→金曜(後退) / 日曜→月曜(前進)。 距離が同じなら 日曜だけ前進、他は後退。
 //   日誌・提供記録など全カレンダー共通で使う。
 const _isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+// ★ 2026-12-10 1210b / trial716(本部「稼働率 76% はおかしくない?」): 稼働率(定員ベース)の今日の分。
+//   提供記録(出席・振替・臨時)がまだ 1 件も無い時間帯のコマ数を返す(分母から外す)。ホームと分析(稼働)で同じ数え方。
+//   前は、朝いちばんでも今日の午前・午後の 2 コマ(定員 10 名なら 20 枠)を分母に入れていて、月の初めほど低く出ていた。
+const tsuTodayCapCut = (appData) => { try {
+  const now = new Date(); const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate(), dow = now.getDay(); const iso = tsuTodayIso();
+  const closed = appData?.systemSettings?.facilityInfo?.closedDays || [0];
+  let hol; (appData?.holidays || []).forEach(h => { const ds = String((h && (h.date || h)) || ''); if (ds === iso) hol = (h && h.ampm && h.ampm !== '1日') ? h.ampm : '1日'; });
+  const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return 0;
+  const pmAll = new Map((appData?.patients || []).map(p => [p.id, p])); const halves = [];
+  (appData?.ticketRecords || []).forEach(r => {
+    if (!r || (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時')) return;
+    const t = String(r.date || ''); const dm = t.match(/(\d+)月(\d+)日/); const im = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (dm) { if (Number(dm[1]) !== m || Number(dm[2]) !== d) return; if (r.year && Number(r.year) !== y) return; }
+    else if (im) { if (t.slice(0, 10) !== iso) return; }
+    else return;
+    const p = pmAll.get(r.patientId); if (!recordWithinPatientPeriod(r, p)) return;
+    if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) { halves.push(r.furikaeAmpm); return; }
+    halves.push(p ? (getScheduleOnDate(p, iso)[dow] || '') : '');
+  });
+  return capTodayCut(open, halves);
+} catch { return 0; } };
 const nearestOpenDate = (isoDate, closedDays, holidays) => {
   if (!isoDate) return isoDate;
   const closed = Array.isArray(closedDays) ? closedDays : [0];
@@ -14084,6 +14106,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           // ★ 2026-10-27(ユーザー「定員・今日までのコマ数は不要。前月から増えたか減ったかが分かる方がよい」): 月の稼働率を関数にして前月(丸1か月)も出す
           const _rateOf = (yy, mm, lastDay) => { // mm=0始まり・lastDay=その月の何日まで数えるか
             let slots = 0; for (let d = 1; d <= lastDay; d++) { const dt = new Date(yy, mm, d); if (closed.includes(dt.getDay())) continue; const iso = `${yy}-${String(mm+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; const h = holMap.get(iso); if (h === '1日') continue; slots += (h === 'AM' || h === 'PM') ? 1 : 2; }
+            if (yy === now.getFullYear() && mm === now.getMonth() && lastDay >= now.getDate()) slots = Math.max(0, slots - tsuTodayCapCut(appData)); // ★ 1210b: 今日のまだ記録が無い時間帯は分母に入れない
             // ★ 2026-10-23(ユーザー指摘「分析(稼働)は83%なのにホームは75%」): 分析(稼働)の periodCapStats と同じ数え方(利用期間内の記録・年月一致・その日まで・出席/振替/臨時・1日利用=2コマ)
             const ymNow = `${yy}-${String(mm+1).padStart(2,'0')}`; const pmAll = new Map((appData.patients||[]).map(p => [p.id, p]));
             const recsM = (appData.ticketRecords||[]).filter(r => { if (!r || !recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return false; const mM = String(r.date||'').match(/(\d+)月/); if (!mM) return false; const mo = parseInt(mM[1]); const matched = r.year ? (`${r.year}-${String(mo).padStart(2,'0')}` === ymNow) : (mo === mm+1); if (!matched) return false; const dm = String(r.date).match(/(\d+)月(\d+)日/); return !(dm && parseInt(dm[2]) > lastDay); });
@@ -37039,22 +37062,26 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     return m;
   }, [appData.holidays]);
   // その年月の営業コマ数など。 uptoToday=true なら当月は今日までで数える(未来分を分母に入れない)
+  const _todayCut = React.useMemo(() => tsuTodayCapCut(appData), [appData.ticketRecords, appData.patients, appData.holidays, appData.systemSettings]); // ★ 1210b
   const calcMonthSlots = React.useCallback((yr, mo, uptoToday) => {
     const daysInMonth = new Date(yr, mo, 0).getDate();
     const _now = new Date();
     const lastD = (uptoToday && yr === _now.getFullYear() && mo === (_now.getMonth()+1)) ? Math.min(daysInMonth, _now.getDate()) : daysInMonth;
-    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0;
+    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0, todayCut = 0;
+    const _isCur = uptoToday && yr === _now.getFullYear() && mo === (_now.getMonth()+1);
     for (let d = 1; d <= lastD; d++) {
       const dow = new Date(yr, mo-1, d).getDay();
       if (_closedDows.includes(dow)) continue; // 定休日はそもそも営業日でない
       const iso = `${yr}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const hol = _holidayMap.get(iso);
       if (hol === '1日') { kyugyoDays++; kyugyoSlots += 2; continue; }        // 臨時休業(全日): 稼働日数に含めない
-      if (hol === 'AM' || hol === 'PM') { kyugyoSlots += 1; slots += 1; bizDays++; continue; } // 半日休業: 営業は1コマだけ
-      slots += 2; bizDays++;
+      // ★ 2026-12-10 1210b: 今日は、提供記録がまだ無い時間帯のコマを分母に入れない(_todayCut)
+      const _open = (hol === 'AM' || hol === 'PM') ? 1 : 2; if (_open === 1) kyugyoSlots += 1; // 半日休業: 営業は1コマだけ
+      const _cut = (_isCur && d === _now.getDate()) ? Math.min(_open, _todayCut) : 0;
+      todayCut += _cut; slots += _open - _cut; if (_open - _cut > 0) bizDays++;
     }
-    return { slots, bizDays, kyugyoDays, kyugyoSlots };
-  }, [_closedDows, _holidayMap]);
+    return { slots, bizDays, kyugyoDays, kyugyoSlots, todayCut };
+  }, [_closedDows, _holidayMap, _todayCut]);
   // 記録1件の利用コマ重み(出席/振替のみ・1日利用=2コマ)
   const _recWeight = React.useCallback((r) => {
     if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return 0;
@@ -37076,16 +37103,16 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       months = [...set].sort();
     }
     const _now = new Date();
-    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0;
+    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0, todayCut = 0;
     months.forEach(ym => {
       const [y, mo] = ym.split('-').map(Number);
       if (y > _now.getFullYear() || (y === _now.getFullYear() && mo > _now.getMonth()+1)) return; // 未来月は含めない
       const s = calcMonthSlots(y, mo, true);
-      slots += s.slots; bizDays += s.bizDays; kyugyoDays += s.kyugyoDays; kyugyoSlots += s.kyugyoSlots;
+      slots += s.slots; bizDays += s.bizDays; kyugyoDays += s.kyugyoDays; kyugyoSlots += s.kyugyoSlots; todayCut += s.todayCut || 0;
     });
     const attendedW = recsAP.reduce((a, r) => a + _recWeight(r), 0);
     const capSlots = _capacity * slots;
-    return { slots, bizDays, kyugyoDays, kyugyoSlots, capacity: _capacity, capSlots, attendedW, rate: capSlots ? Math.round(attendedW / capSlots * 100) : 0 };
+    return { slots, bizDays, kyugyoDays, kyugyoSlots, todayCut, capacity: _capacity, capSlots, attendedW, rate: capSlots ? Math.round(attendedW / capSlots * 100) : 0 };
   }, [targetMonths, recsAP, calcMonthSlots, _recWeight, _capacity, appData.ticketRecords]);
 
   // 月別稼働率（棒グラフ用）
@@ -37534,7 +37561,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
               従来の「予定に対する出席」は出席率として併記。 休業日は営業日から除外し、日数も表示 */}
           <div data-print-id="rate-stats" style={{display:'flex',alignItems:'center',gap:24,flexWrap:'wrap'}}>
             <div style={{textAlign:'center',minWidth:80}}>
-              <div style={{fontSize:48,fontWeight:'bold',lineHeight:1,color:RC(periodCapStats.rate)}}>{periodCapStats.rate}<span style={{fontSize:20}}>%</span></div>
+              <div data-testid="ops-cap-rate" style={{fontSize:48,fontWeight:'bold',lineHeight:1,color:RC(periodCapStats.rate)}}>{periodCapStats.rate}<span style={{fontSize:20}}>%</span></div>
               <div style={{fontSize:13,color:'#64748b',marginTop:4}}>稼働率</div>
               <div style={{fontSize:10,color:'#94a3b8',marginTop:2}}>定員ベース</div>
             </div>
@@ -37554,10 +37581,10 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
             <div style={{flex:1,minWidth:180}}>
               <div data-print-id="rate-bar" style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
                 <RateBar rate={periodCapStats.rate} color='#3b82f6'/>
-                <span style={{fontSize:13,color:'#475569',whiteSpace:'nowrap'}}>{periodCapStats.attendedW}/{periodCapStats.capSlots}枠</span>
+                <span data-testid="ops-cap-frac" style={{fontSize:13,color:'#475569',whiteSpace:'nowrap'}}>{periodCapStats.attendedW}/{periodCapStats.capSlots}枠</span>
               </div>
-              <div style={{fontSize:11,color:'#64748b',marginBottom:8,lineHeight:1.6}}>
-                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}）
+              <div data-testid="ops-cap-note" data-today-cut={periodCapStats.todayCut||0} style={{fontSize:11,color:'#64748b',marginBottom:8,lineHeight:1.6}}>
+                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}{periodCapStats.todayCut?`・今日のまだ記録が無い${periodCapStats.todayCut}コマは入れていません`:''}）
                 {periodCapStats.kyugyoDays > 0 && <span style={{marginLeft:8,color:'#92400e',fontWeight:'bold'}}>休業日 {periodCapStats.kyugyoDays}日（稼働日数に含めていません）</span>}
               </div>
               <div data-print-id="rate-counts" style={{display:'flex',gap:16,flexWrap:'wrap'}}>
@@ -48330,7 +48357,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                           _deletedEC: [...(localPatient._deletedEC||[]).filter(k=>k!==_key), _key],
                         });
                       }} className="text-slate-300 hover:text-red-400 text-xs font-bold">✕</button>}</div>
-                      <div className="grid grid-cols-2 gap-3 mb-2"><div><label className="block text-sm font-bold text-slate-600 mb-1.5">氏名</label><input disabled={isOff} value={ec.name} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],name:e.target.value};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="氏名"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">続柄</label><input disabled={isOff} value={ec.relation} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],relation:e.target.value};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="例: 長男"/></div></div>
+                      <div className="grid grid-cols-2 gap-3 mb-2"><div><label className="block text-sm font-bold text-slate-600 mb-1.5">氏名</label><TsuSeiMei testid={`pm-ec-name-${ei}`} disabled={isOff} value={ec.name||''} onChange={v=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],name:v};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" phSei="姓" phMei="名"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">続柄</label><input disabled={isOff} value={ec.relation} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],relation:e.target.value};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="例: 長男"/></div></div>
                       <div className="grid grid-cols-3 gap-3"><div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話（固定）</label><ImeSafeInput type="tel" disabled={isOff} value={formatJpPhone(ec.phone||'')} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],phone:toHankaku(e.target.value).replace(/[^0-9]/g,'')};updateLP('emergencyContacts',a);}} inputMode="numeric" className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="03-XXXX-XXXX"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話（携帯）</label><ImeSafeInput type="tel" disabled={isOff} value={formatJpPhone(ec.phoneMobile||'')} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],phoneMobile:toHankaku(e.target.value).replace(/[^0-9]/g,'')};updateLP('emergencyContacts',a);}} inputMode="numeric" className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="090-XXXX-XXXX"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">メール</label><input type="email" disabled={isOff} value={ec.email||''} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],email:e.target.value};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="mail@example.com"/></div></div>
                     </div>
                   ))}
@@ -58062,15 +58089,15 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                     <div className="text-sm font-bold text-blue-700 mb-2">目標の推移（見直し比較・新しい順）</div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs border-collapse whitespace-pre-wrap">
-                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left w-24">作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標(機能/活動)</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標(機能)</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th></tr></thead>
+                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left" style={{whiteSpace:'nowrap'}}>作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標(機能/活動)</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標(機能)</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th></tr></thead>
                         <tbody>
                           {records.slice(0,4).map((r,i)=>(
                             <tr key={r.id} className={i===0?'bg-emerald-50':''}>
-                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top">{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
+                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top" style={{whiteSpace:'nowrap'}}>{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{[r.shortKinou,r.shortKatsudo].filter(Boolean).join(' / ')||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.shortAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.shortAchieve||'—'}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{r.longKinou||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.longAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.longAchieve||'—'}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -58121,11 +58148,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           </tbody></table>
           <table style={{width:'100%',borderCollapse:'collapse',marginTop:'-1px'}}><tbody>
             <tr>
-              <td style={{...cell,width:'34%'}}><div style={{fontSize:'8px'}}>ふりがな　{patient?.kana||''}</div><div style={{fontSize:'12px',fontWeight:'bold'}}>{patient?.name||''}</div></td>
-              <td style={{...cell,width:'10%'}}>性別<br/>{patient?.gender||''}</td>
-              <td style={{...cell,width:'24%'}}>{bd?`${bd.getFullYear()}年${bd.getMonth()+1}月${bd.getDate()}日生（${_age(patient?.birthDate)}歳）`:'　年　月　日生（　歳）'}</td>
-              <td style={{...cell,width:'12%'}}>要介護度<br/>{patient?.careLevel||''}</td>
-              <td style={cell}>計画作成者：{pr.author||''}<br/>職種：{pr.authorJob||''}<br/>共同作成者：{pr.coAuthors||''}</td>
+              <td style={{...cell,width:'26%'}}><div style={{fontSize:'8px'}}>ふりがな　{patient?.kana||''}</div><div style={{fontSize:'12px',fontWeight:'bold'}}>{patient?.name||''}</div></td>
+              <td style={{...cell,width:'7%'}}>性別<br/>{patient?.gender||''}</td>
+              <td style={{...cell,width:'23%'}}>{bd?`${bd.getFullYear()}年${bd.getMonth()+1}月${bd.getDate()}日生（${_age(patient?.birthDate)}歳）`:'　年　月　日生（　歳）'}</td>
+              <td style={{...cell,width:'10%'}}>要介護度<br/>{patient?.careLevel||''}</td>
+              <td data-testid="kk-author-cell" style={cell}>計画作成者：{pr.author||''}<br/>職種：{pr.authorJob||''}<br/>共同作成者：{pr.coAuthors||''}</td>{/* ★ 1210b: この欄を広く(名前・性別・生年月日・要介護度を狭めた) */}
             </tr>
           </tbody></table>
           <table style={{width:'100%',borderCollapse:'collapse',marginTop:'-1px'}}><tbody>
@@ -59198,15 +59225,15 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                     <div className="text-sm font-bold text-blue-700 mb-2">目標の推移（見直し比較・新しい順）</div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs border-collapse whitespace-pre-wrap">
-                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left w-24">作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th></tr></thead>
+                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left" style={{whiteSpace:'nowrap'}}>作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th></tr></thead>
                         <tbody>
                           {records.slice(0,4).map((r,i)=>(
                             <tr key={r.id} className={i===0?'bg-emerald-50':''}>
-                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top">{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
+                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top" style={{whiteSpace:'nowrap'}}>{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{r.shortGoal||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.shortAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.shortAchieve||'—'}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{r.longGoal||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.longAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.longAchieve||'—'}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -64883,12 +64910,33 @@ async function tsuRelCardUpload(fileList) {
   if (ng) tsuRelToast(`名刺を ${ng} 枚 入れられませんでした。電波のあるところで、もう一度入れてください`);
   return out;
 }
+// ★ 2026-12-10 trial716(本部「姓と名は分けた方がいい」): 名前の欄を 姓 / 名 の 2 つに。保存は今までどおり 1 つの項目に「姓 名」(あいだは半角 1 つ・trial532 の決まり)。
+//   ・項目の形を変えないので、記録・印刷・同期・前の版の端末はそのまま
+//   ・姓の欄に「山田 花子」とまとめて打ったら、欄を離れたときに 姓 と 名 に分ける。空白は全角でも半角でもよい
+//   ・さわっていない名前は書きかえない(3 語以上の名前などを勝手に詰めない)
+const _tsuSmSplit = (t) => { const a = String(t || '').split(/[\s　]+/).filter(Boolean); return [a[0] || '', a.slice(1).join('')]; };
+const _tsuSmJoin = (a, b) => { a = String(a || '').trim(); b = String(b || '').replace(/[\s　]/g, ''); if (!b && /[\s　]/.test(a)) { const x = _tsuSmSplit(a); return x[1] ? `${x[0]} ${x[1]}` : x[0]; } a = a.replace(/[\s　]/g, ''); return a && b ? `${a} ${b}` : (a || b || ''); }; // 姓の欄にまとめて打ったときは、打っているあいだも「姓 名」で持つ
+function TsuSeiMei({ value, onChange, testid = 'seimei', className, style, disabled, phSei = '姓', phMei = '名', gap = 6 }) {
+  const [loc, setLoc] = useState(() => _tsuSmSplit(value));
+  const dirty = useRef(false);
+  const cur = _tsuSmJoin(loc[0], loc[1]) === String(value || '') ? loc : _tsuSmSplit(value);
+  const set = (i, v) => { const n = i === 0 ? [v, cur[1]] : [cur[0], v]; dirty.current = true; setLoc(n); onChange(_tsuSmJoin(n[0], n[1])); };
+  const blur = () => { if (!dirty.current) return; dirty.current = false;
+    const a = String(cur[0] || '').trim(), b = String(cur[1] || '').trim();
+    const n = (/[\s　]/.test(a) && !b) ? _tsuSmSplit(a) : [a.replace(/[\s　]/g, ''), b.replace(/[\s　]/g, '')];
+    setLoc(n); const j = _tsuSmJoin(n[0], n[1]); if (j !== String(value || '')) onChange(j); };
+  return (
+    <div data-testid={testid} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap, minWidth: 0 }}>
+      <input data-testid={`${testid}-sei`} aria-label={phSei} disabled={disabled} value={cur[0]} onChange={e => set(0, e.target.value)} onBlur={blur} placeholder={phSei} className={className} style={{ minWidth: 0, ...(style || {}) }} />
+      <input data-testid={`${testid}-mei`} aria-label={phMei} disabled={disabled} value={cur[1]} onChange={e => set(1, e.target.value)} onBlur={blur} placeholder={phMei} className={className} style={{ minWidth: 0, ...(style || {}) }} />
+    </div>);
+}
 function TsuRelKindChips({ value, onPick, testid = 'rel-kind' }) {
   const cur = String(value || '').trim() ? relKindOf(value).key : '';
   return (
     <div data-testid={testid} role="group" aria-label="種別を選ぶ" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-start' }}>
       {REL_KINDS.map(k => { const on = cur === k.key; return (
-        <button key={k.key} type="button" data-testid={`${testid}-${k.key}`} aria-pressed={on} onClick={() => onPick(k.label)} title={k.label}
+        <button key={k.key} type="button" data-testid={`${testid}-${k.key}`} aria-pressed={on} onClick={() => onPick(on ? '' : k.label)} title={on ? `${k.label}（もう一度押すと外れます）` : k.label}
           style={{ minHeight: 40, padding: '0 12px', borderRadius: 20, border: on ? '2px solid #16a34a' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontSize: 13, fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap' }}>{k.short}</button>); })}
     </div>);
 }
@@ -64958,6 +65006,13 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
   const save = () => {
     if (!ed) return;
     if (!String(ed.name || '').trim() && !String(ed.office || '').trim()) { alert('事業所名か、関係者名のどちらかを入れてください'); return; }
+    if (ed.isNew) { // ★ trial716: 一覧から新しく登録(入れる利用者を選ぶ。関係者は利用者のフェイスシートに入る作りのため)
+      if (!(ed.pids || []).length) { alert('この関係者を入れる利用者を、1 名以上 選んでください'); return; }
+      const rA = relAddTo(appData.patients, ed.pids, { ...ed, cards: relCleanCards(ed.cards, !isSupabaseEnabled) });
+      if (rA.changed) onSave({ ...appData, patients: rA.patients }, { manual: true, message: `✓ ${rA.changed}名の利用者の その他関係者 に足しました` });
+      else alert('選んだ利用者には、同じ関係者（名前と事業所が同じ）がもう入っています');
+      setEd(null); return;
+    }
     const r = relApplyEdit(appData.patients, ed.key, { ...ed, cards: relCleanCards(ed.cards, !isSupabaseEnabled) });
     if (r.changed) onSave({ ...appData, patients: r.patients }, { manual: true, message: `✓ ${r.changed}名の利用者の その他関係者 を直しました` });
     setEd(null);
@@ -64968,8 +65023,9 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
     <div data-testid="rel-list" style={{ position: 'fixed', inset: 0, zIndex: 1500, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }} onClick={() => { if (!ed) onClose(); }}>
       <div className="tsu-cap-dvh" onClick={e => e.stopPropagation()} style={{ background: '#f8fafc', borderRadius: 16, width: 760, maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 8px', background: 'white' }}>
-          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b', flex: 1, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>{ed ? '関係者を直す' : 'その他の関係者（ヘルパー・他のデイ・福祉用具など）'}
-            {!ed && <TsuHint>利用者のフェイスシートの「その他関係者」に入っている方を、種別ごとにまとめた一覧です。足すときは、利用者のフェイスシートから入れてください（ほかの利用者には「これまでの関係者から選ぶ」で足せます）。ここで直すと、その関係者が入っている利用者ぜんぶに反映されます。</TsuHint>}</div>
+          <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b', flex: 1, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>{ed ? (ed.isNew ? '関係者を新しく登録' : '関係者を直す') : 'その他の関係者（ヘルパー・他のデイ・福祉用具など）'}
+            {!ed && <TsuHint>利用者のフェイスシートの「その他関係者」に入っている方を、種別ごとにまとめた一覧です。「＋ 新しく登録」から足せます（入れる利用者を選びます）。利用者のフェイスシートからも足せます。ここで直すと、その関係者が入っている利用者ぜんぶに反映されます。</TsuHint>}</div>
+          {!ed && <button type="button" data-testid="rel-list-new" onClick={() => setEd({ isNew: true, key: '', name: '', relation: '', office: '', phone: '', fax: '', cards: [], pids: [] })} style={{ flexShrink: 0, minHeight: 44, padding: '0 14px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 14, cursor: 'pointer', whiteSpace: 'nowrap' }}>＋ 新しく登録</button>}
           <button type="button" aria-label="閉じる" data-testid="rel-list-close" onClick={() => { if (ed) setEd(null); else onClose(); }} style={{ width: 44, height: 44, border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
         </div>
         {!ed && <div style={{ padding: '0 16px 10px', background: 'white', borderBottom: '1px solid #e2e8f0' }}>
@@ -64982,23 +65038,41 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
             <div style={{ marginTop: 6 }}><TsuRelKindChips testid="rel-edit-kind" value={ed.relation} onPick={v => setEd(x => ({ ...x, relation: v }))} /></div>
             <div style={lb}>事業所名</div>
             <input data-testid="rel-edit-office" value={ed.office} onChange={e => setEd(x => ({ ...x, office: e.target.value }))} style={inp} />
-            <div style={lb}>関係者名（担当の方）</div>
-            <input data-testid="rel-edit-name" value={ed.name} onChange={e => setEd(x => ({ ...x, name: e.target.value }))} style={inp} />
+            <div style={lb}>関係者名（担当の方・姓 / 名）</div>
+            <TsuSeiMei testid="rel-edit-name" value={ed.name} onChange={v => setEd(x => ({ ...x, name: v }))} style={inp} phSei="姓 例: 山田" phMei="名 例: 花子" gap={8} />
+            {ed.isNew && (() => { const same = relFindSame(all, ed).slice(0, 3); if (!same.length) return null; return (
+              <div data-testid="rel-edit-same" style={{ marginTop: 8, border: '1px solid #fdba74', background: '#fff7ed', borderRadius: 10, padding: '8px 10px' }}>
+                <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412' }}>同じ{String(ed.name || '').trim() ? '名前の方' : '事業所の方'}が、すでに入っています</div>
+                {same.map(e => (
+                  <div key={e.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+                    <div style={{ flex: '1 1 200px', minWidth: 0, fontSize: 13, color: '#1e293b' }}><b>{tsuRelRowText(e)}</b><span style={{ color: '#64748b' }}>{[e.relation, e.phone ? `電話 ${e.phone}` : '', `${e.pids.length}名の利用者`].filter(Boolean).map(t => `・${t}`).join('')}</span></div>
+                    <button type="button" data-testid="rel-edit-same-open" onClick={() => setEd({ key: e.key, name: e.name, relation: e.relation, office: e.office, phone: e.phone, fax: e.fax, cards: e.cards, pids: e.pids })} style={{ flexShrink: 0, minHeight: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>この方を開く</button>
+                  </div>))}
+              </div>); })()}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <div><div style={lb}>電話</div><ImeSafeInput data-testid="rel-edit-phone" inputMode="tel" value={ed.phone} onChange={e => { const v = tsuPhoneIn(e.target.value); setEd(x => ({ ...x, phone: v })); }} style={inp} /></div>
               <div><div style={lb}>FAX</div><ImeSafeInput data-testid="rel-edit-fax" inputMode="tel" value={ed.fax} onChange={e => { const v = tsuPhoneIn(e.target.value); setEd(x => ({ ...x, fax: v })); }} style={inp} /></div>
             </div>
             <div style={lb}>名刺</div>
             <TsuRelCards testid="rel-edit-cards" cards={ed.cards} onChange={fn => setEd(x => x ? ({ ...x, cards: fn(x.cards) }) : x)} size={84} />
-            <div style={{ fontSize: 13, color: '#475569', marginTop: 12 }}>この関係者が入っている利用者（{ed.pids.length}名）: {ed.pids.map(pName).filter(Boolean).join('・')}</div>
+            {ed.isNew ? (
+              <div data-testid="rel-new-patients">
+                <div style={lb}>この関係者を入れる利用者（1 名以上）</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start', marginBottom: 6 }}>
+                  {ed.pids.map(pid => (
+                    <button key={pid} type="button" data-testid="rel-new-patient-chip" onClick={() => setEd(x => ({ ...x, pids: x.pids.filter(v => String(v) !== String(pid)) }))} title="押すと外れます" style={{ minHeight: 40, padding: '0 12px', borderRadius: 20, border: '1px solid #6ee7b7', background: '#ecfdf5', color: '#065f46', fontSize: 13, fontWeight: 'bold', cursor: 'pointer' }}>{pName(pid)} 様 ×</button>))}
+                </div>
+                <TsuSearchPick testid="rel-new-patient" title="入れる利用者を選ぶ" value="" noneLabel="＋ 利用者を選んで足す" options={tsuPatientPickOpts((_pts || []).filter(p => p && !p._deleted && !ed.pids.some(v => String(v) === String(p.id))))} onChange={v => { if (v === '' || v == null) return; setEd(x => (x.pids.some(q => String(q) === String(v)) ? x : { ...x, pids: [...x.pids, v] })); }} style={{ ...inp, textAlign: 'left', cursor: 'pointer' }} />
+              </div>
+            ) : <div style={{ fontSize: 13, color: '#475569', marginTop: 12 }}>この関係者が入っている利用者（{ed.pids.length}名）: {ed.pids.map(pName).filter(Boolean).join('・')}</div>}
             <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
               <button type="button" data-testid="rel-edit-cancel" onClick={() => setEd(null)} style={{ minHeight: 44, padding: '0 18px', borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる</button>
-              <button type="button" data-testid="rel-edit-save" onClick={save} style={{ minHeight: 44, padding: '0 22px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>{ed.pids.length}名にまとめて保存</button>
+              <button type="button" data-testid="rel-edit-save" onClick={save} style={{ minHeight: 44, padding: '0 22px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>{ed.isNew ? `${ed.pids.length}名に登録` : `${ed.pids.length}名にまとめて保存`}</button>
             </div>
           </div>
         ) : (
           <div style={{ overflowY: 'auto', padding: '10px 16px 16px', flex: 1, minHeight: 0 }}>
-            {!groups.length && <div data-testid="rel-list-empty" style={{ fontSize: 14, color: '#64748b', padding: '16px 0', lineHeight: 1.8 }}>{all.length ? '当てはまる関係者がいません。' : 'まだ入っていません。利用者マスタ → フェイスシートで編集 →「その他関係者」から入れると、ここに並びます。'}</div>}
+            {!groups.length && <div data-testid="rel-list-empty" style={{ fontSize: 14, color: '#64748b', padding: '16px 0', lineHeight: 1.8 }}>{all.length ? '当てはまる関係者がいません。' : 'まだ入っていません。右上の「＋ 新しく登録」か、利用者マスタ → フェイスシートで編集 →「その他関係者」から入れると、ここに並びます。'}</div>}
             {groups.map(g => (
               <div key={g.kind.key} data-testid={`rel-list-group-${g.kind.key}`} style={{ marginBottom: 14 }}>
                 <div style={{ fontSize: 13, fontWeight: 'bold', color: '#047857', padding: '4px 0 6px' }}>{g.kind.label}（{g.items.length}）</div>
@@ -68019,6 +68093,8 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   const [attachLabel, setAttachLabel] = useState(ATTACH_LABELS[0]);
   const update = (key, val) => setFs(prev => ({ ...prev, [key]: val }));
   const [relPick, setRelPick] = useState(false); // ★ trial705: これまでの関係者から選ぶ小窓
+  const _relPid = patient && patient.id; const _relPts = appData && appData.patients;
+  const relOthers = React.useMemo(() => relAggregate(_relPts, { skip: (p) => String(p.id) === String(_relPid) }), [_relPts, _relPid]); // ★ trial716: ほかの利用者に入っている関係者(同じ方の知らせ用)
   // ★ フォーム保存時にまとめて「ゴミ箱」へ移す削除予定の添付 (キャンセル時は移動しない)
   const [removedAtts, setRemovedAtts] = useState([]);
   // ★ 連絡先(代表家族＋追加緊急連絡先)をフェイスシートからも編集可能に。保存時に patient へ書き戻す(双方向・同名upsert)。
@@ -68209,8 +68285,8 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
             <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 mb-3">
               <div className="text-[11px] text-emerald-700 mb-2 font-bold">利用者の基本情報（ここで編集すると利用者マスタに反映されます）</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="氏名"><input value={fs.name} onChange={e=>update('name', e.target.value)} className={inputCls}/></Field>
-                <Field label="フリガナ"><input value={fs.kana} onChange={e=>update('kana', e.target.value)} className={inputCls}/></Field>
+                <Field label="氏名（姓 / 名）"><TsuSeiMei testid="fs-name" value={fs.name||''} onChange={v=>update('name', v)} className={inputCls} phSei="姓" phMei="名"/></Field>
+                <Field label="フリガナ（セイ / メイ）"><TsuSeiMei testid="fs-kana" value={fs.kana||''} onChange={v=>update('kana', v)} className={inputCls} phSei="セイ" phMei="メイ"/></Field>
                 <Field label="性別">
                   <select value={fs.gender} onChange={e=>update('gender', e.target.value)} className={inputCls}>
                     <option value="">未選択</option><option value="男性">男性</option><option value="女性">女性</option>
@@ -68266,7 +68342,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
           </div>
           {/* ③ 連絡先(緊急連絡先・関係者)。家族構成・ジェノグラム・キーパーソンは廃止(緊急連絡先で登録・最初の方がキーパーソン: 2026-10-03 ユーザー指示) */}
           <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
-            <div className="text-sm font-bold text-amber-800 mb-3" data-fs-sec="contacts">③ 連絡先（緊急連絡先・関係者）</div>
+            <div className="text-sm font-bold text-amber-800 mb-3" data-fs-sec="contacts">③ 連絡先（緊急連絡先・ご家族）</div>
             {canEditContacts ? (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-2">
                 <div className="flex items-center justify-between mb-2">
@@ -68284,7 +68360,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                           className="text-[11px] font-bold text-red-600 bg-white border border-red-200 px-2 py-0.5 rounded hover:bg-red-50">削除</button>
                       </div>
                       <div className="grid grid-cols-2 gap-2 mb-1">
-                        <input value={c.name} onChange={e=>setContact(i,{name:e.target.value})} placeholder="氏名" className="px-2 py-1 border border-slate-300 rounded text-[13px] outline-none"/>
+                        <TsuSeiMei testid={`fs-contact-name-${i}`} value={c.name||''} onChange={v=>setContact(i,{name:v})} phSei="姓" phMei="名" gap={4} className="px-2 py-1 border border-slate-300 rounded text-[13px] outline-none"/>
                         <input value={c.relation} onChange={e=>setContact(i,{relation:e.target.value})} placeholder="続柄(例:長女)" className="px-2 py-1 border border-slate-300 rounded text-[13px] outline-none"/>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -68310,44 +68386,6 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
               </div>
             )}
             <div className="tsu-hint-row mb-2"><TsuHint>※ 緊急連絡先の1番目の方がキーパーソン（主たる介護者・意思決定者）です</TsuHint></div>
-            <div data-fs-sec="related"></div>
-            <Field label="その他関係者 (訪問看護・かかりつけ以外の連携先 等)">
-              <div className="space-y-2">
-                {(fs.relatedParties||[]).length===0 && <div className="text-[12px] text-slate-400">未登録（「＋関係者を追加」から追加できます）。</div>}
-                {(fs.relatedParties||[]).map((rp,ri)=>{
-                  const setRp=(field,val)=>{ const arr=[...(fs.relatedParties||[])]; arr[ri]={...arr[ri],[field]:val}; update('relatedParties', arr); };
-                  return (
-                    <div key={ri} className="border border-slate-200 rounded-lg p-2.5 bg-white relative">
-                      <button type="button" onClick={()=>update('relatedParties',(fs.relatedParties||[]).filter((_,i)=>i!==ri))} className="absolute top-2 right-2 text-red-400 hover:text-red-600" title="削除"><Trash2 size={14}/></button>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-6">
-                        <input value={rp.name||''} onChange={e=>setRp('name',e.target.value)} placeholder="関係者名 (例: 山田 花子)" className={inputCls}/>
-                        <input value={rp.relation||''} onChange={e=>setRp('relation',e.target.value)} placeholder="関係・種別 (例: 訪問看護)" className={inputCls}/>
-                        <input value={rp.office||''} onChange={e=>setRp('office',e.target.value)} placeholder="事業所名" className={inputCls}/>
-                        <div className="grid grid-cols-2 gap-2">
-                          <ImeSafeInput data-testid="fs-rp-phone" value={rp.phone||''} onChange={e=>setRp('phone',tsuPhoneIn(e.target.value))} placeholder="電話" inputMode="tel" className={inputCls}/>
-                          <ImeSafeInput data-testid="fs-rp-fax" value={rp.fax||''} onChange={e=>setRp('fax',tsuPhoneIn(e.target.value))} placeholder="FAX" inputMode="tel" className={inputCls}/>
-                        </div>
-                      </div>
-                      {/* ★ 2026-12-08 trial705: 種別を選ぶボタン(「関係・種別」の欄に文字が入る)・名刺(写真置き場へ。ケアマネの画面では出さない) */}
-                      <div className="mt-2" data-testid={`fs-rel-row-${ri}`}>
-                        <div className="text-[11px] font-bold text-slate-500 mb-1">種別を選ぶ（押すと「関係・種別」に入ります）</div>
-                        <TsuRelKindChips testid={`fs-rel-kind-${ri}`} value={rp.relation} onPick={v=>setRp('relation', v)} />
-                        {!isCmAccount && <div className="mt-2">
-                          <div className="text-[11px] font-bold text-slate-500 mb-1">名刺</div>
-                          <TsuRelCards testid={`fs-rel-cards-${ri}`} cards={rp.cards} onChange={fn=>setFs(prev=>{ const arr=[...(prev.relatedParties||[])]; if(!arr[ri]) return prev; const nc=relCleanCards(fn(arr[ri].cards), !isSupabaseEnabled); const n={...arr[ri]}; if(nc.length) n.cards=nc; else delete n.cards; arr[ri]=n; return {...prev, relatedParties: arr}; })} />
-                        </div>}
-                      </div>
-                    </div>
-                  );
-                })}
-                <div className="flex flex-wrap gap-2" style={{justifyContent:'flex-start'}}>
-                  <button type="button" data-testid="fs-rel-add" onClick={()=>update('relatedParties',[...(fs.relatedParties||[]), {name:'',relation:'',office:'',phone:'',fax:''}])} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">＋ 関係者を追加</button>
-                  {!isCmAccount && <button type="button" data-testid="fs-rel-pick" onClick={()=>setRelPick(true)} className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold">これまでの関係者から選ぶ</button>}
-                  {!isCmAccount && <TsuHint>ほかの利用者のフェイスシートに入っているヘルパー・デイサービス・福祉用具などの事業所を、そのまま足せます（名刺も付いてきます）。お店ぜんぶの一覧は、サイドバー「ケアマネ事業所・担当者」の「その他の関係者」から見られます。</TsuHint>}
-                </div>
-                {relPick && <TsuRelPickModal appData={appData} excludeKeys={(fs.relatedParties||[]).filter(relHasName).map(relKey)} onClose={()=>setRelPick(false)} onPick={(c)=>{ setFs(prev=>({ ...prev, relatedParties: [...(prev.relatedParties||[]).filter(x=>x && (relHasName(x) || x.relation || x.phone || x.fax)), c] })); setRelPick(false); }} />}
-              </div>
-            </Field>
           </div>
           {/* ⑤ 医療・健康情報 */}
           <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
@@ -68434,9 +68472,61 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
             </Field>
             {/* ★ 2026-10-03 ユーザー指示: 現在の状況・本人家族の意向は計画書で作成するため廃止。他サービス・社会資源は備考へ */}
           </div>
+          {/* ★ 2026-12-10 trial716(本部「その他関係者の場所は連絡先ではない気がする。ケアマネジメント関連か、独立させるか」): 独立した段に(ケアマネジメント関連のすぐ下) */}
+          <div className="border border-slate-200 rounded-xl p-4 bg-slate-50" data-testid="fs-sec-related">
+            <div className="text-sm font-bold text-amber-800 mb-3" data-fs-sec="related">⑥ その他関係者</div>
+            <Field label="関係者（ヘルパー・ほかのデイサービス・福祉用具・訪問看護 など）">
+              <div className="space-y-2">
+                {(fs.relatedParties||[]).length===0 && <div className="text-[12px] text-slate-400">未登録（「＋関係者を追加」から追加できます）。</div>}
+                {(fs.relatedParties||[]).map((rp,ri)=>{
+                  const setRp=(field,val)=>{ const arr=[...(fs.relatedParties||[])]; arr[ri]={...arr[ri],[field]:val}; update('relatedParties', arr); };
+                  return (
+                    <div key={ri} className="border border-slate-200 rounded-lg p-2.5 bg-white relative">
+                      <button type="button" onClick={()=>update('relatedParties',(fs.relatedParties||[]).filter((_,i)=>i!==ri))} className="absolute top-2 right-2 text-red-400 hover:text-red-600" title="削除"><Trash2 size={14}/></button>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-6">
+                        <TsuSeiMei testid={`fs-rp-name-${ri}`} value={rp.name||''} onChange={v=>setRp('name',v)} className={inputCls} phSei="関係者の姓 (例: 山田)" phMei="名 (例: 花子)"/>
+                        <input value={rp.relation||''} onChange={e=>setRp('relation',e.target.value)} placeholder="関係・種別 (例: 訪問看護)" className={inputCls}/>
+                        <input value={rp.office||''} onChange={e=>setRp('office',e.target.value)} placeholder="事業所名" className={inputCls}/>
+                        <div className="grid grid-cols-2 gap-2">
+                          <ImeSafeInput data-testid="fs-rp-phone" value={rp.phone||''} onChange={e=>setRp('phone',tsuPhoneIn(e.target.value))} placeholder="電話" inputMode="tel" className={inputCls}/>
+                          <ImeSafeInput data-testid="fs-rp-fax" value={rp.fax||''} onChange={e=>setRp('fax',tsuPhoneIn(e.target.value))} placeholder="FAX" inputMode="tel" className={inputCls}/>
+                        </div>
+                      </div>
+                      {/* ★ 2026-12-08 trial705: 種別を選ぶボタン(「関係・種別」の欄に文字が入る)・名刺(写真置き場へ。ケアマネの画面では出さない) */}
+                      <div className="mt-2" data-testid={`fs-rel-row-${ri}`}>
+                        <div className="text-[11px] font-bold text-slate-500 mb-1">種別を選ぶ（押すと「関係・種別」に入ります。もう一度押すと外れます）</div>
+                        <TsuRelKindChips testid={`fs-rel-kind-${ri}`} value={rp.relation} onPick={v=>setRp('relation', v)} />
+                        {/* ★ 2026-12-10 trial716(本部「名前を入れたとき、すでにいる方なら重複していますと出るように」): ほかの利用者に同じ名前の方がいれば知らせる */}
+                        {!isCmAccount && (() => { const same = relFindSame(relOthers, rp).slice(0, 3); if (!same.length) return null; return (
+                          <div data-testid={`fs-rel-same-${ri}`} className="mt-2" style={{ border: '1px solid #fdba74', background: '#fff7ed', borderRadius: 10, padding: '8px 10px' }}>
+                            <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>同じ{String(rp.name || '').trim() ? '名前の方' : '事業所の方'}が、ほかの利用者にすでに入っています
+                              <TsuHint>同じ方なら「この方の内容を使う」を押してください。事業所・種別・電話・FAX・名刺がそろい、全体の一覧でも 1 人にまとまります。別の方なら、このまま入れてかまいません。</TsuHint></div>
+                            {same.map(e => (
+                              <div key={e.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+                                <div style={{ flex: '1 1 200px', minWidth: 0, fontSize: 13, color: '#1e293b' }}><b>{tsuRelRowText(e)}</b><span style={{ color: '#64748b' }}>{[e.relation, e.phone ? `電話 ${e.phone}` : '', e.cards.length ? `名刺 ${e.cards.length}枚` : '', `${e.pids.length}名の利用者`].filter(Boolean).map(t => `・${t}`).join('')}</span></div>
+                                <button type="button" data-testid={`fs-rel-same-use-${ri}`} onClick={() => setFs(prev => { const arr = [...(prev.relatedParties || [])]; if (!arr[ri]) return prev; arr[ri] = { ...arr[ri], ...relCopyFor(e) }; return { ...prev, relatedParties: arr }; })} style={{ flexShrink: 0, minHeight: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>この方の内容を使う</button>
+                              </div>))}
+                          </div>); })()}
+                        {!isCmAccount && <div className="mt-2">
+                          <div className="text-[11px] font-bold text-slate-500 mb-1">名刺</div>
+                          <TsuRelCards testid={`fs-rel-cards-${ri}`} cards={rp.cards} onChange={fn=>setFs(prev=>{ const arr=[...(prev.relatedParties||[])]; if(!arr[ri]) return prev; const nc=relCleanCards(fn(arr[ri].cards), !isSupabaseEnabled); const n={...arr[ri]}; if(nc.length) n.cards=nc; else delete n.cards; arr[ri]=n; return {...prev, relatedParties: arr}; })} />
+                        </div>}
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="flex flex-wrap gap-2" style={{justifyContent:'flex-start'}}>
+                  <button type="button" data-testid="fs-rel-add" onClick={()=>update('relatedParties',[...(fs.relatedParties||[]), {name:'',relation:'',office:'',phone:'',fax:''}])} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">＋ 関係者を追加</button>
+                  {!isCmAccount && <button type="button" data-testid="fs-rel-pick" onClick={()=>setRelPick(true)} className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold">これまでの関係者から選ぶ</button>}
+                  {!isCmAccount && <TsuHint>ほかの利用者のフェイスシートに入っているヘルパー・デイサービス・福祉用具などの事業所を、そのまま足せます（名刺も付いてきます）。お店ぜんぶの一覧は、サイドバー「ケアマネ事業所・担当者」の「その他の関係者」から見られます。</TsuHint>}
+                </div>
+                {relPick && <TsuRelPickModal appData={appData} excludeKeys={(fs.relatedParties||[]).filter(relHasName).map(relKey)} onClose={()=>setRelPick(false)} onPick={(c)=>{ setFs(prev=>({ ...prev, relatedParties: [...(prev.relatedParties||[]).filter(x=>x && (relHasName(x) || x.relation || x.phone || x.fax)), c] })); setRelPick(false); }} />}
+              </div>
+            </Field>
+          </div>
           {/* ⑥ 備考・追記(自由入力) */}
           <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
-            <div className="text-sm font-bold text-amber-800 mb-2">⑥ 備考・追記</div>
+            <div className="text-sm font-bold text-amber-800 mb-2">⑦ 備考・追記</div>
             <Field label="備考（他サービス・社会資源の利用状況など）">
               <textarea rows={2} maxLength={200} value={fs.bikou} onChange={e=>update('bikou', tsuNlFit(e, FS_NL_C, 200, fs.bikou || ''))} onCompositionStart={tsuNlCompStart} onCompositionEnd={e=>{ const t = tsuNlCompEnd(e, FS_NL_C, 200); if (t != null) update('bikou', t); }} placeholder="訪問看護 / 福祉用具レンタル / ボランティア など" className={textareaCls}/>
               <div className="text-right"><CharCount value={fs.bikou} max={200} c={FS_NL_C}/></div>
