@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS, relFindSame, relAddTo } from './relParties.js';
+import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS, relFindSame, relAddTo, relRemove } from './relParties.js';
 
 const P = () => [
   { id: 1, name: '見本 一郎', relatedParties: [
@@ -107,4 +107,14 @@ describe('relAddTo 一覧から新しく登録', () => {
   });
   it('名前も事業所も無ければ何もしない', () => { const r = relAddTo(pts, [1], { name: '', office: '' }); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
   it('だれも変わらなければ元の並びを返す', () => { const r = relAddTo(pts, [2], e); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
+});
+describe('relRemove 一覧から外す', () => {
+  const pts = [{ id: 1, relatedParties: [{ name: '検査 花子', office: 'A' }, { name: '検査 次郎', office: 'B' }] }, { id: 2, relatedParties: [{ name: '検査 花子', office: 'A' }] }, { id: 3, relatedParties: [{ name: '検査 花子', office: 'べつ' }] }, { id: 4 }];
+  it('名前と事業所が同じ方だけを、入っている利用者ぜんぶから外す', () => {
+    const r = relRemove(pts, '検査 花子|A');
+    expect(r.changed).toBe(2);
+    expect(r.patients[0].relatedParties).toEqual([{ name: '検査 次郎', office: 'B' }]); expect(r.patients[1].relatedParties).toEqual([]);
+    expect(r.patients[2]).toBe(pts[2]); expect(r.patients[3]).toBe(pts[3]);
+  });
+  it('当てはまる方がいなければ元の並び', () => { const r = relRemove(pts, 'いない|X'); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
 });

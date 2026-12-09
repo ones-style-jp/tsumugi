@@ -31,7 +31,7 @@ import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { capTodayCut, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
-import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, relFindSame, relAddTo } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
+import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, relFindSame, relAddTo, relRemove } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
@@ -65017,6 +65017,15 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
     if (r.changed) onSave({ ...appData, patients: r.patients }, { manual: true, message: `✓ ${r.changed}名の利用者の その他関係者 を直しました` });
     setEd(null);
   };
+  // ★ trial716: 一覧から外す(その関係者が入っている利用者ぜんぶから。まちがえて登録したときの片付け)
+  const remove = () => {
+    if (!ed || ed.isNew) return;
+    const who = tsuRelRowText(ed) || 'この関係者';
+    if (!window.confirm(`「${who}」を、入っている ${ed.pids.length}名の利用者の その他関係者 から外します。よろしいですか？\n（フェイスシートの その他関係者 からも消えます）`)) return;
+    const r = relRemove(appData.patients, ed.key);
+    if (r.changed) onSave({ ...appData, patients: r.patients }, { manual: true, message: `✓ ${r.changed}名の利用者の その他関係者 から外しました` });
+    setEd(null);
+  };
   const inp = { width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '0 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, outline: 'none', background: 'white' };
   const lb = { fontSize: 12, fontWeight: 'bold', color: '#64748b', margin: '8px 0 4px' };
   return ReactDOM.createPortal(
@@ -65062,10 +65071,11 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
                   {ed.pids.map(pid => (
                     <button key={pid} type="button" data-testid="rel-new-patient-chip" onClick={() => setEd(x => ({ ...x, pids: x.pids.filter(v => String(v) !== String(pid)) }))} title="押すと外れます" style={{ minHeight: 40, padding: '0 12px', borderRadius: 20, border: '1px solid #6ee7b7', background: '#ecfdf5', color: '#065f46', fontSize: 13, fontWeight: 'bold', cursor: 'pointer' }}>{pName(pid)} 様 ×</button>))}
                 </div>
-                <TsuSearchPick testid="rel-new-patient" title="入れる利用者を選ぶ" value="" noneLabel="＋ 利用者を選んで足す" options={tsuPatientPickOpts((_pts || []).filter(p => p && !p._deleted && !ed.pids.some(v => String(v) === String(p.id))))} onChange={v => { if (v === '' || v == null) return; setEd(x => (x.pids.some(q => String(q) === String(v)) ? x : { ...x, pids: [...x.pids, v] })); }} style={{ ...inp, textAlign: 'left', cursor: 'pointer' }} />
+                <TsuSearchPick testid="rel-new-patient" title="入れる利用者を選ぶ" value="" noneLabel="＋ 利用者を選んで足す" options={tsuPatientPickOpts((_pts || []).filter(p => p && !p._deleted && !isPatientResigned(p) && !ed.pids.some(v => String(v) === String(p.id))))} onChange={v => { if (v === '' || v == null) return; setEd(x => (x.pids.some(q => String(q) === String(v)) ? x : { ...x, pids: [...x.pids, v] })); }} style={{ ...inp, textAlign: 'left', cursor: 'pointer' }} />
               </div>
             ) : <div style={{ fontSize: 13, color: '#475569', marginTop: 12 }}>この関係者が入っている利用者（{ed.pids.length}名）: {ed.pids.map(pName).filter(Boolean).join('・')}</div>}
-            <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              {!ed.isNew && <button type="button" data-testid="rel-edit-remove" onClick={remove} style={{ minHeight: 44, padding: '0 14px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 14, cursor: 'pointer', marginRight: 'auto' }}>この関係者を外す</button>}
               <button type="button" data-testid="rel-edit-cancel" onClick={() => setEd(null)} style={{ minHeight: 44, padding: '0 18px', borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる</button>
               <button type="button" data-testid="rel-edit-save" onClick={save} style={{ minHeight: 44, padding: '0 22px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>{ed.isNew ? `${ed.pids.length}名に登録` : `${ed.pids.length}名にまとめて保存`}</button>
             </div>

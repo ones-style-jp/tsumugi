@@ -5,6 +5,7 @@
 //   ④ ほかの利用者に同じ名前の方がいると知らせが出る →「この方の内容を使う」で事業所・種別・電話がそろう → 知らせは消える
 //   ⑤ 全体の一覧「＋ 新しく登録」: 同じ名前の知らせ・利用者を選んで登録 → 選んだ利用者に入る
 //   ⑥ 緊急連絡先・利用者の氏名とフリガナも 姓 / 名 の欄(さわらなければ中身は変わらない)
+//   ⑦ 一覧の「直す」→「この関係者を外す」で、入っている利用者ぜんぶから外れる
 //   実行: node scripts/chk_1210rel.mjs [port]
 import { chromium } from 'playwright';
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175';
@@ -81,6 +82,13 @@ const c1 = await rpOf(S.p1), c3 = await rpOf(S.p3), c2 = await rpOf(S.p2);
 r.new_added = c1.length === 2 && c3.length === 1 && c2.length === 1 && c3[0].name === '検査 次郎' && c3[0].office === '見本福祉用具' && c3[0].relation === '福祉用具' && c3[0].phone === '03-0000-0002';
 if (!r.new_added) console.log('NEW', JSON.stringify([c1, c2, c3]).slice(0, 400));
 r.list_two_rows = (await page.getByTestId('rel-list-row').count()) === 2;
+// ⑦ 一覧から外す(入っている利用者ぜんぶから)
+await page.locator('[data-testid="rel-list-row"]', { hasText: '見本福祉用具' }).getByTestId('rel-list-edit').click(); await page.getByTestId('rel-edit').waitFor({ timeout: 5000 });
+dlg = ''; await page.getByTestId('rel-edit-remove').click(); await page.waitForTimeout(1500);
+const d1 = await rpOf(S.p1), d3 = await rpOf(S.p3);
+r.remove_confirm = /2名の利用者/.test(dlg) && /から外します/.test(dlg);
+r.removed_all = d1.length === 1 && d1[0].name === '検査 花子' && d3.length === 0 && (await page.getByTestId('rel-list-row').count()) === 1;
+if (!r.removed_all) console.log('RM', dlg, JSON.stringify([d1, d3]).slice(0, 300));
 // ⑥ 利用者マスタの緊急連絡先
 await page.getByTestId('rel-list-close').click().catch(() => {}); await openMaster(S.p3);
 r.pm_ec_split = (await page.locator('[data-testid^="pm-ec-name-"][data-testid$="-sei"]').count()) >= 0; // 緊急連絡先が無い見本では 0 件(欄があれば 姓 / 名)

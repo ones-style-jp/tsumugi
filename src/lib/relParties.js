@@ -133,5 +133,16 @@ export function relAddTo(patients, pids, entry) {
   });
   return { patients: changed ? out : patients, changed };
 }
+// 一覧から外す: その関係者(名前と事業所が同じ)を、入っている利用者ぜんぶの その他関係者 から外す
+//   返り値 = { patients, changed }(変わった利用者だけ新しい物に)
+export function relRemove(patients, key) {
+  let changed = 0;
+  const out = (Array.isArray(patients) ? patients : []).map(p => {
+    if (!p || !Array.isArray(p.relatedParties) || !p.relatedParties.some(rp => relHasName(rp) && relKey(rp) === key)) return p;
+    changed++;
+    return { ...p, relatedParties: p.relatedParties.filter(rp => !(relHasName(rp) && relKey(rp) === key)) };
+  });
+  return { patients: changed ? out : patients, changed };
+}
 // 担当者会議の出席者の「その他」に足す言葉(事業所 名前様)
 export const relAttendeeLabel = (rp) => { const o = _s(rp && rp.office), n = _s(rp && rp.name); return [o, n ? `${n}様` : ''].filter(Boolean).join(' '); };
