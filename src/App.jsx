@@ -30,6 +30,7 @@ import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyS
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
+import { capTodayCut, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
 import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
@@ -11686,6 +11687,27 @@ const cleanupStaleEmptyRecords = (next, prevP, nextP, prevShifts) => {
 //   例 (土日定休): 土曜→金曜(後退) / 日曜→月曜(前進)。 距離が同じなら 日曜だけ前進、他は後退。
 //   日誌・提供記録など全カレンダー共通で使う。
 const _isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+// ★ 2026-12-10 1210b / trial716(本部「稼働率 76% はおかしくない?」): 稼働率(定員ベース)の今日の分。
+//   提供記録(出席・振替・臨時)がまだ 1 件も無い時間帯のコマ数を返す(分母から外す)。ホームと分析(稼働)で同じ数え方。
+//   前は、朝いちばんでも今日の午前・午後の 2 コマ(定員 10 名なら 20 枠)を分母に入れていて、月の初めほど低く出ていた。
+const tsuTodayCapCut = (appData) => { try {
+  const now = new Date(); const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate(), dow = now.getDay(); const iso = tsuTodayIso();
+  const closed = appData?.systemSettings?.facilityInfo?.closedDays || [0];
+  let hol; (appData?.holidays || []).forEach(h => { const ds = String((h && (h.date || h)) || ''); if (ds === iso) hol = (h && h.ampm && h.ampm !== '1日') ? h.ampm : '1日'; });
+  const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return 0;
+  const pmAll = new Map((appData?.patients || []).map(p => [p.id, p])); const halves = [];
+  (appData?.ticketRecords || []).forEach(r => {
+    if (!r || (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時')) return;
+    const t = String(r.date || ''); const dm = t.match(/(\d+)月(\d+)日/); const im = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (dm) { if (Number(dm[1]) !== m || Number(dm[2]) !== d) return; if (r.year && Number(r.year) !== y) return; }
+    else if (im) { if (t.slice(0, 10) !== iso) return; }
+    else return;
+    const p = pmAll.get(r.patientId); if (!recordWithinPatientPeriod(r, p)) return;
+    if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) { halves.push(r.furikaeAmpm); return; }
+    halves.push(p ? (getScheduleOnDate(p, iso)[dow] || '') : '');
+  });
+  return capTodayCut(open, halves);
+} catch { return 0; } };
 const nearestOpenDate = (isoDate, closedDays, holidays) => {
   if (!isoDate) return isoDate;
   const closed = Array.isArray(closedDays) ? closedDays : [0];
@@ -14084,6 +14106,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           // ★ 2026-10-27(ユーザー「定員・今日までのコマ数は不要。前月から増えたか減ったかが分かる方がよい」): 月の稼働率を関数にして前月(丸1か月)も出す
           const _rateOf = (yy, mm, lastDay) => { // mm=0始まり・lastDay=その月の何日まで数えるか
             let slots = 0; for (let d = 1; d <= lastDay; d++) { const dt = new Date(yy, mm, d); if (closed.includes(dt.getDay())) continue; const iso = `${yy}-${String(mm+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; const h = holMap.get(iso); if (h === '1日') continue; slots += (h === 'AM' || h === 'PM') ? 1 : 2; }
+            if (yy === now.getFullYear() && mm === now.getMonth() && lastDay >= now.getDate()) slots = Math.max(0, slots - tsuTodayCapCut(appData)); // ★ 1210b: 今日のまだ記録が無い時間帯は分母に入れない
             // ★ 2026-10-23(ユーザー指摘「分析(稼働)は83%なのにホームは75%」): 分析(稼働)の periodCapStats と同じ数え方(利用期間内の記録・年月一致・その日まで・出席/振替/臨時・1日利用=2コマ)
             const ymNow = `${yy}-${String(mm+1).padStart(2,'0')}`; const pmAll = new Map((appData.patients||[]).map(p => [p.id, p]));
             const recsM = (appData.ticketRecords||[]).filter(r => { if (!r || !recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return false; const mM = String(r.date||'').match(/(\d+)月/); if (!mM) return false; const mo = parseInt(mM[1]); const matched = r.year ? (`${r.year}-${String(mo).padStart(2,'0')}` === ymNow) : (mo === mm+1); if (!matched) return false; const dm = String(r.date).match(/(\d+)月(\d+)日/); return !(dm && parseInt(dm[2]) > lastDay); });
@@ -37039,22 +37062,26 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     return m;
   }, [appData.holidays]);
   // その年月の営業コマ数など。 uptoToday=true なら当月は今日までで数える(未来分を分母に入れない)
+  const _todayCut = React.useMemo(() => tsuTodayCapCut(appData), [appData.ticketRecords, appData.patients, appData.holidays, appData.systemSettings]); // ★ 1210b
   const calcMonthSlots = React.useCallback((yr, mo, uptoToday) => {
     const daysInMonth = new Date(yr, mo, 0).getDate();
     const _now = new Date();
     const lastD = (uptoToday && yr === _now.getFullYear() && mo === (_now.getMonth()+1)) ? Math.min(daysInMonth, _now.getDate()) : daysInMonth;
-    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0;
+    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0, todayCut = 0;
+    const _isCur = uptoToday && yr === _now.getFullYear() && mo === (_now.getMonth()+1);
     for (let d = 1; d <= lastD; d++) {
       const dow = new Date(yr, mo-1, d).getDay();
       if (_closedDows.includes(dow)) continue; // 定休日はそもそも営業日でない
       const iso = `${yr}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const hol = _holidayMap.get(iso);
       if (hol === '1日') { kyugyoDays++; kyugyoSlots += 2; continue; }        // 臨時休業(全日): 稼働日数に含めない
-      if (hol === 'AM' || hol === 'PM') { kyugyoSlots += 1; slots += 1; bizDays++; continue; } // 半日休業: 営業は1コマだけ
-      slots += 2; bizDays++;
+      // ★ 2026-12-10 1210b: 今日は、提供記録がまだ無い時間帯のコマを分母に入れない(_todayCut)
+      const _open = (hol === 'AM' || hol === 'PM') ? 1 : 2; if (_open === 1) kyugyoSlots += 1; // 半日休業: 営業は1コマだけ
+      const _cut = (_isCur && d === _now.getDate()) ? Math.min(_open, _todayCut) : 0;
+      todayCut += _cut; slots += _open - _cut; if (_open - _cut > 0) bizDays++;
     }
-    return { slots, bizDays, kyugyoDays, kyugyoSlots };
-  }, [_closedDows, _holidayMap]);
+    return { slots, bizDays, kyugyoDays, kyugyoSlots, todayCut };
+  }, [_closedDows, _holidayMap, _todayCut]);
   // 記録1件の利用コマ重み(出席/振替のみ・1日利用=2コマ)
   const _recWeight = React.useCallback((r) => {
     if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return 0;
@@ -37076,16 +37103,16 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       months = [...set].sort();
     }
     const _now = new Date();
-    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0;
+    let slots = 0, bizDays = 0, kyugyoDays = 0, kyugyoSlots = 0, todayCut = 0;
     months.forEach(ym => {
       const [y, mo] = ym.split('-').map(Number);
       if (y > _now.getFullYear() || (y === _now.getFullYear() && mo > _now.getMonth()+1)) return; // 未来月は含めない
       const s = calcMonthSlots(y, mo, true);
-      slots += s.slots; bizDays += s.bizDays; kyugyoDays += s.kyugyoDays; kyugyoSlots += s.kyugyoSlots;
+      slots += s.slots; bizDays += s.bizDays; kyugyoDays += s.kyugyoDays; kyugyoSlots += s.kyugyoSlots; todayCut += s.todayCut || 0;
     });
     const attendedW = recsAP.reduce((a, r) => a + _recWeight(r), 0);
     const capSlots = _capacity * slots;
-    return { slots, bizDays, kyugyoDays, kyugyoSlots, capacity: _capacity, capSlots, attendedW, rate: capSlots ? Math.round(attendedW / capSlots * 100) : 0 };
+    return { slots, bizDays, kyugyoDays, kyugyoSlots, todayCut, capacity: _capacity, capSlots, attendedW, rate: capSlots ? Math.round(attendedW / capSlots * 100) : 0 };
   }, [targetMonths, recsAP, calcMonthSlots, _recWeight, _capacity, appData.ticketRecords]);
 
   // 月別稼働率（棒グラフ用）
@@ -37534,7 +37561,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
               従来の「予定に対する出席」は出席率として併記。 休業日は営業日から除外し、日数も表示 */}
           <div data-print-id="rate-stats" style={{display:'flex',alignItems:'center',gap:24,flexWrap:'wrap'}}>
             <div style={{textAlign:'center',minWidth:80}}>
-              <div style={{fontSize:48,fontWeight:'bold',lineHeight:1,color:RC(periodCapStats.rate)}}>{periodCapStats.rate}<span style={{fontSize:20}}>%</span></div>
+              <div data-testid="ops-cap-rate" style={{fontSize:48,fontWeight:'bold',lineHeight:1,color:RC(periodCapStats.rate)}}>{periodCapStats.rate}<span style={{fontSize:20}}>%</span></div>
               <div style={{fontSize:13,color:'#64748b',marginTop:4}}>稼働率</div>
               <div style={{fontSize:10,color:'#94a3b8',marginTop:2}}>定員ベース</div>
             </div>
@@ -37554,10 +37581,10 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
             <div style={{flex:1,minWidth:180}}>
               <div data-print-id="rate-bar" style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
                 <RateBar rate={periodCapStats.rate} color='#3b82f6'/>
-                <span style={{fontSize:13,color:'#475569',whiteSpace:'nowrap'}}>{periodCapStats.attendedW}/{periodCapStats.capSlots}枠</span>
+                <span data-testid="ops-cap-frac" style={{fontSize:13,color:'#475569',whiteSpace:'nowrap'}}>{periodCapStats.attendedW}/{periodCapStats.capSlots}枠</span>
               </div>
-              <div style={{fontSize:11,color:'#64748b',marginBottom:8,lineHeight:1.6}}>
-                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}）
+              <div data-testid="ops-cap-note" data-today-cut={periodCapStats.todayCut||0} style={{fontSize:11,color:'#64748b',marginBottom:8,lineHeight:1.6}}>
+                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}{periodCapStats.todayCut?`・今日のまだ記録が無い${periodCapStats.todayCut}コマは入れていません`:''}）
                 {periodCapStats.kyugyoDays > 0 && <span style={{marginLeft:8,color:'#92400e',fontWeight:'bold'}}>休業日 {periodCapStats.kyugyoDays}日（稼働日数に含めていません）</span>}
               </div>
               <div data-print-id="rate-counts" style={{display:'flex',gap:16,flexWrap:'wrap'}}>
@@ -58062,15 +58089,15 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                     <div className="text-sm font-bold text-blue-700 mb-2">目標の推移（見直し比較・新しい順）</div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs border-collapse whitespace-pre-wrap">
-                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left w-24">作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標(機能/活動)</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標(機能)</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th></tr></thead>
+                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left" style={{whiteSpace:'nowrap'}}>作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標(機能/活動)</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標(機能)</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th></tr></thead>
                         <tbody>
                           {records.slice(0,4).map((r,i)=>(
                             <tr key={r.id} className={i===0?'bg-emerald-50':''}>
-                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top">{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
+                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top" style={{whiteSpace:'nowrap'}}>{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{[r.shortKinou,r.shortKatsudo].filter(Boolean).join(' / ')||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.shortAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.shortAchieve||'—'}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{r.longKinou||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.longAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.longAchieve||'—'}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -58121,11 +58148,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           </tbody></table>
           <table style={{width:'100%',borderCollapse:'collapse',marginTop:'-1px'}}><tbody>
             <tr>
-              <td style={{...cell,width:'34%'}}><div style={{fontSize:'8px'}}>ふりがな　{patient?.kana||''}</div><div style={{fontSize:'12px',fontWeight:'bold'}}>{patient?.name||''}</div></td>
-              <td style={{...cell,width:'10%'}}>性別<br/>{patient?.gender||''}</td>
-              <td style={{...cell,width:'24%'}}>{bd?`${bd.getFullYear()}年${bd.getMonth()+1}月${bd.getDate()}日生（${_age(patient?.birthDate)}歳）`:'　年　月　日生（　歳）'}</td>
-              <td style={{...cell,width:'12%'}}>要介護度<br/>{patient?.careLevel||''}</td>
-              <td style={cell}>計画作成者：{pr.author||''}<br/>職種：{pr.authorJob||''}<br/>共同作成者：{pr.coAuthors||''}</td>
+              <td style={{...cell,width:'26%'}}><div style={{fontSize:'8px'}}>ふりがな　{patient?.kana||''}</div><div style={{fontSize:'12px',fontWeight:'bold'}}>{patient?.name||''}</div></td>
+              <td style={{...cell,width:'7%'}}>性別<br/>{patient?.gender||''}</td>
+              <td style={{...cell,width:'23%'}}>{bd?`${bd.getFullYear()}年${bd.getMonth()+1}月${bd.getDate()}日生（${_age(patient?.birthDate)}歳）`:'　年　月　日生（　歳）'}</td>
+              <td style={{...cell,width:'10%'}}>要介護度<br/>{patient?.careLevel||''}</td>
+              <td data-testid="kk-author-cell" style={cell}>計画作成者：{pr.author||''}<br/>職種：{pr.authorJob||''}<br/>共同作成者：{pr.coAuthors||''}</td>{/* ★ 1210b: この欄を広く(名前・性別・生年月日・要介護度を狭めた) */}
             </tr>
           </tbody></table>
           <table style={{width:'100%',borderCollapse:'collapse',marginTop:'-1px'}}><tbody>
@@ -59198,15 +59225,15 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                     <div className="text-sm font-bold text-blue-700 mb-2">目標の推移（見直し比較・新しい順）</div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs border-collapse whitespace-pre-wrap">
-                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left w-24">作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標</th><th className="border border-slate-200 px-2 py-1 w-14">達成</th></tr></thead>
+                        <thead><tr className="bg-slate-50 text-slate-500"><th className="border border-slate-200 px-2 py-1 text-left" style={{whiteSpace:'nowrap'}}>作成日</th><th className="border border-slate-200 px-2 py-1 text-left">短期目標</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th><th className="border border-slate-200 px-2 py-1 text-left">長期目標</th><th className="border border-slate-200 px-2 py-1" style={{whiteSpace:'nowrap'}}>達成</th></tr></thead>
                         <tbody>
                           {records.slice(0,4).map((r,i)=>(
                             <tr key={r.id} className={i===0?'bg-emerald-50':''}>
-                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top">{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
+                              <td className="border border-slate-200 px-2 py-1 font-bold text-slate-700 align-top" style={{whiteSpace:'nowrap'}}>{r.createdDate||'—'}{i===0&&<span className="ml-1 text-[9px] text-emerald-600">最新</span>}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{r.shortGoal||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.shortAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.shortAchieve||'—'}</td>
                               <td className="border border-slate-200 px-2 py-1 align-top">{r.longGoal||'—'}</td>
-                              <td className="border border-slate-200 px-2 py-1 text-center align-top">{r.longAchieve||'—'}</td>
+                              <td data-testid="goal-hist-ach" className="border border-slate-200 px-2 py-1 text-center align-top" style={{whiteSpace:'nowrap'}}>{r.longAchieve||'—'}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -64888,7 +64915,7 @@ function TsuRelKindChips({ value, onPick, testid = 'rel-kind' }) {
   return (
     <div data-testid={testid} role="group" aria-label="種別を選ぶ" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-start' }}>
       {REL_KINDS.map(k => { const on = cur === k.key; return (
-        <button key={k.key} type="button" data-testid={`${testid}-${k.key}`} aria-pressed={on} onClick={() => onPick(k.label)} title={k.label}
+        <button key={k.key} type="button" data-testid={`${testid}-${k.key}`} aria-pressed={on} onClick={() => onPick(on ? '' : k.label)} title={on ? `${k.label}（もう一度押すと外れます）` : k.label}
           style={{ minHeight: 40, padding: '0 12px', borderRadius: 20, border: on ? '2px solid #16a34a' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontSize: 13, fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap' }}>{k.short}</button>); })}
     </div>);
 }
@@ -68330,7 +68357,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                       </div>
                       {/* ★ 2026-12-08 trial705: 種別を選ぶボタン(「関係・種別」の欄に文字が入る)・名刺(写真置き場へ。ケアマネの画面では出さない) */}
                       <div className="mt-2" data-testid={`fs-rel-row-${ri}`}>
-                        <div className="text-[11px] font-bold text-slate-500 mb-1">種別を選ぶ（押すと「関係・種別」に入ります）</div>
+                        <div className="text-[11px] font-bold text-slate-500 mb-1">種別を選ぶ（押すと「関係・種別」に入ります。もう一度押すと外れます）</div>
                         <TsuRelKindChips testid={`fs-rel-kind-${ri}`} value={rp.relation} onPick={v=>setRp('relation', v)} />
                         {!isCmAccount && <div className="mt-2">
                           <div className="text-[11px] font-bold text-slate-500 mb-1">名刺</div>
