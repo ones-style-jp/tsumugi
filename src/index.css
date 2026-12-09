@@ -605,6 +605,10 @@ html.tsu-ios #record-table { -webkit-text-size-adjust: none; text-size-adjust: n
     background: rgba(255,255,255,0.96); -webkit-backdrop-filter: saturate(180%) blur(12px); backdrop-filter: saturate(180%) blur(12px);
     border-top: 1px solid #e2e8f0; box-shadow: 0 -2px 12px rgba(15,23,42,0.06); transition: transform .18s ease; }
   .tsu-tabbar.tsu-tabbar-hide { transform: translateY(120%); pointer-events: none; }
+  /* ★ 2026-12-09(本部「スマホで下にスクロールすると下のタブが一緒に動く」): iPhone が見えている範囲を下へずらしたまま戻さないとき(キーボードを閉じたあと)、
+     ずれの分(--tsu-vv-shift・App.jsx tsuInstallVvResync が測る)だけ動かして、下のタブ・上の見出し・提供記録/連絡帳の札を見えている画面の端に付け直す */
+  html.tsu-vv-shifted .tsu-tabbar { bottom: calc(0px - var(--tsu-vv-shift, 0px)); }
+  html.tsu-vv-shifted #appMainArea > header.tsu-app-header, html.tsu-vv-shifted .tsu-pairtabs { top: var(--tsu-vv-shift, 0px); }
   .tsu-tabbar > button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
     padding: 6px 2px 6px; background: none; border: 0; color: #64748b; font-size: 11px; font-weight: 700; line-height: 1; position: relative;
     -webkit-tap-highlight-color: transparent; touch-action: manipulation; }

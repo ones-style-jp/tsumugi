@@ -40875,6 +40875,34 @@ const tsuInstallKbClose = () => {
   window.addEventListener('resize', place);
 };
 if (typeof window !== 'undefined') tsuInstallKbClose();
+// ★ 2026-12-09(本部「スマホで下にスクロールすると、送迎表や提供記録で下のタブが一緒に動く。動かないように固定して」・画面の写し: 下のタブが画面の真ん中に浮き、上の見出しが消えている):
+//   下のタブも上の見出しも「画面に固定」(position:fixed)で、手元の Chromium・WebKit ではスクロールしても動かない。写しの形(下のタブがキーボードの高さぶん上・上の見出しが画面の外)は、
+//   iPhone が「見えている範囲」を、ページの固定の枠から下へずらしたまま(visualViewport.offsetTop が 0 に戻らない)のときの形。文字を打ってキーボードを閉じたあとに残ることがある。
+//   対策: スマホ幅で、文字を打っていない・指で拡大していないのに ずれ(offsetTop)が残っているとき
+//     ① ずれの分だけ、上の見出し・下のタブ・提供記録/連絡帳の札を動かして、見えている画面の端に付け直す(--tsu-vv-shift・index.css)
+//     ② ページの位置を置き直して、iPhone に数え直させる(3 回まで)
+//     ③ そのときの数字を診断に残す(vv-stuck・1 分に 1 回まで)。直らないときに、本部の SQL で端末が何を返したかを見る
+let _tsuVvFixOn = false;
+const tsuInstallVvResync = () => {
+  if (_tsuVvFixOn || typeof window === 'undefined' || typeof document === 'undefined') return; _tsuVvFixOn = true;
+  const vv = window.visualViewport; if (!vv) return;
+  const root = document.documentElement; let last = 0, logged = 0, tries = 0, tm = [];
+  const typing = () => { const el = document.activeElement; if (!el) return false; const tag = (el.tagName || '').toUpperCase(); if (tag === 'TEXTAREA' || tag === 'SELECT') return true; if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['checkbox', 'radio', 'button', 'submit', 'range', 'file', 'color'].includes(t); } return !!el.isContentEditable; };
+  const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); return v >= 2 ? v : 0; } catch { return 0; } };
+  const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); } catch {} } return sh; };
+  const resync = () => {
+    const sh = apply(); if (!sh) { tries = 0; return; }
+    if (!logged || Date.now() - logged > 60000) { logged = Date.now(); try { syncLog('vv-stuck', { off: sh, vh: Math.round(vv.height || 0), ih: window.innerHeight, sy: Math.round(window.scrollY || 0), dh: document.documentElement.scrollHeight, sa: tsuIsStandaloneApp() ? 1 : 0 }); } catch {} }
+    if (tries < 3) { tries++; try { const y = window.scrollY; if (tries === 1) window.scrollTo(window.scrollX, y); else { window.scrollTo(window.scrollX, y + 1); requestAnimationFrame(() => { try { window.scrollTo(window.scrollX, y); } catch {} apply(); }); } } catch {} }
+  };
+  const later = () => { tm.forEach(clearTimeout); tm = [150, 450, 1000, 2000].map(ms => setTimeout(resync, ms)); };
+  try { vv.addEventListener('resize', later); vv.addEventListener('scroll', apply); } catch {}
+  document.addEventListener('focusout', later); document.addEventListener('focusin', () => setTimeout(apply, 60));
+  window.addEventListener('orientationchange', later); window.addEventListener('pageshow', later);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); });
+  window.__tsuVvApply = apply; // 検査用
+};
+if (typeof window !== 'undefined') tsuInstallVvResync();
 // ★ 2026-10-15(ユーザー報告「日誌の車で、各種設定は1号車・2号車だけなのに車の名前も出る。名前を変えても前の名前が残る」):
 //   車の欄は 9/12 に「名前」1つにまとめた(車種の欄は廃止)が、以前の車種(type)が残っている車がある。表示する名前は1つだけ:
 //   名前が「1号車」のような番号だけ(または空)で車種があれば車種(ユーザー指示「下に車の名前がある店舗は車の名前を優先」)、それ以外は名前。
@@ -44410,7 +44438,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           <div className="fixed inset-0 bg-slate-900/60 flex items-start justify-center p-4 pt-24" style={{zIndex:10000}} onClick={()=>setEditP(null)}>
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5" onClick={e=>e.stopPropagation()}>
               <div className="font-bold text-slate-800 text-lg mb-1">{pt.name} 様</div>
-              <div className="text-xs text-slate-500 mb-1">住所: {pt.address || '（未入力・利用者マスタで入力）'}</div>
+              {/* ★ 2026-12-09(本部「マンションの方は、マンション名や部屋番号が出ず、何丁目何番何号までしか出ない」): 建物名・部屋番号も出す(スマホの一覧・印刷と同じ tsuBldRoom) */}
+              <div className="text-xs text-slate-500 mb-1" data-testid="tp-editp-addr">住所: {[pt.address, tsuBldRoom(pt.addressBuilding, pt.addressRoom)].map(v => String(v || '').trim()).filter(Boolean).join(' ') || '（未入力・利用者マスタで入力）'}</div>
               {/* ★ 2026-11-18 trial587(ユーザー要望「パソコン版の送迎表で名前を押した小窓に、住所のほかに電話番号も。押して電話をかけて確認したい」):
                   送迎時の連絡先の順(tsumugiPickupCalls: かける相手→本人の携帯→固定)で番号を並べ、押すと tel: で発信(スマホ/iPad)。番号が無ければ「電話未登録」 */}
               {(() => { const _cs = tsumugiPickupCalls(pt); return (
