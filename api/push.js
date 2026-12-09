@@ -214,7 +214,7 @@ export default async function handler(req, res) {
       if (body.admin === true) {
         let ok = false; try { ok = subAdminOk(sv, await storeAdminData(storeId), Date.now()); } catch {}
         if (!ok) return res.status(403).json({ error: 'この端末には「管理者だけ」の通知を届ける設定が入っていません' });
-        const r2 = await sendTo(sv, { title: '管理者の予定30分前', body: '10:00 予定（テスト・中身は つむぎ を開いて確かめます）', tag: `tsumugi-test-${Date.now()}`, url: (okOrigin(sv.origin) ? sv.origin : PROD) + '/' }, await vapid());
+        const r2 = await sendTo(sv, { title: '管理者の予定30分前', body: '10:00 予定：ここに題名が出ます（テスト）', tag: `tsumugi-test-${Date.now()}`, url: (okOrigin(sv.origin) ? sv.origin : PROD) + '/' }, await vapid());
         if (r2.gone) await delSub(id);
         return r2.ok ? res.status(200).json({ ok: true }) : res.status(502).json({ error: `通知を送れませんでした(${r2.status || '通信'})。もう一度「この端末に通知を届ける」を押してください` });
       }

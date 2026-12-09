@@ -51,7 +51,10 @@ const p6 = plan(at(today, 9, 45), { atStart: false, dayBefore: false, taskMornin
 ok('6 印が無ければ全部送る(開始前 5 通)', p6.length === 5, p6.map(x => x.key));
 const p7 = plan(at(today, 17, 5), { before: false, atStart: false, taskMorning: false }, plain).filter(x => !x.skip);
 ok('7 印が無ければ前日のまとめは 3 件', p7.length === 1 && /あすの予定 3件/.test(p7[0].title), p7.map(x => x.title));
-// ⑧ trial712: 管理者あての通知(別の通知)には、題名・ラベル・中身つきの文を入れない
+// ⑧ trial712 → trial713: 管理者あての通知(別の通知)は見出しが「管理者の…」。中身つきの文(full)には題名が入る(本部 12/9)・伏せた文(title/body)には入らない
 const p8 = [at(today, 9, 5), at(today, 9, 45), at(today, 10, 2), at(today, 17, 5)].flatMap(ms => planAll(ms, {}).filter(x => x.adminOnly));
-ok('8 管理者あての通知: 見出しは「管理者の…」・題名は入らない', p8.length >= 6 && p8.every(x => /^管理者の/.test(x.title) && !x.full) && !/面談|管理者ミーティング|毎日の確認|評価の下書き|先月の締め|その他|行事/.test(JSON.stringify(p8.map(x => [x.title, x.body]))), p8.map(x => [x.title, x.body]));
+const T8 = /面談の準備|管理者ミーティング|毎日の確認|評価の下書き|先月の締め/;
+ok('8 管理者あての通知: 見出しは「管理者の…」・中身つきの文に題名・伏せた文には入らない', p8.length >= 6 && p8.every(x => /^管理者の/.test(x.title) && !!x.full && /^管理者の/.test(x.full.title)) && !T8.test(JSON.stringify(p8.map(x => [x.title, x.body]))) && ['面談の準備', '管理者ミーティング', '評価の下書き'].every(w => JSON.stringify(p8.map(x => x.full.body)).includes(w)), p8.map(x => [x.title, x.body, x.full && x.full.body]));
+const p9 = [at(today, 9, 5), at(today, 9, 45), at(today, 10, 2), at(today, 17, 5)].flatMap(ms => planAll(ms, { detail: false }).filter(x => x.adminOnly));
+ok('9 店舗の設定で中身を出さないとき: 管理者あての通知にも題名は入らない', p9.length >= 6 && p9.every(x => !x.full) && !T8.test(JSON.stringify(p9)), p9.map(x => [x.title, x.body]));
 const ng = R.filter(x => !x[1]); console.log(ng.length ? 'NG ' + ng.map(x => x[0]).join(' / ') : 'ALL OK ' + R.length); process.exit(ng.length ? 1 : 0);

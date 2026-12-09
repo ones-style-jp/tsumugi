@@ -15,6 +15,8 @@
 //   ・2026-12-09 trial712(本部「管理者の予定やタスクの通知は、今は全体のものしか来ない。受け取れるように」): 「管理者だけ」の予定・タスクは、
 //     みんなの通知には今までどおり数えない・出さない。別の通知(adminOnly:true の印・見出し「管理者の予定30分前」など・題名/ラベル/利用者名は出さない)を作り、
 //     管理者が「管理者だけの予定もこの端末に届ける」を入れた端末にだけ送る(api/push.js が、送る前に その方が今も管理者かを isStoreAdminNow で確かめる)
+//   ・2026-12-09 trial713(本部「通知の中身は管理者でも見せて大丈夫。その方が分かって作業しやすい」): 管理者あての通知にも、みんなの通知と同じ決まりで中身を出す
+//     (ラベル・題名・利用者名。店舗の設定 detail が on で、detailDays 日以内に開いた端末だけ。ほかはラベルと時刻)。見出しは「管理者の…」のまま。みんなの通知には今までどおり出さない
 export const JST_OFF = 9 * 60 * 60 * 1000;
 export const PUSH_DEFAULTS = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7 }; // ★ 2026-11-02: atStart=開始の時刻ちょうどにも1通 ★ 2026-11-27 trial645: detail=中身を出す・detailDays=何日開いていない端末は伏せるか
 // 画面(カレンダー)の既定のラベル。店舗が変えていれば systemSettings.scheduleColorLabels を使う
@@ -198,13 +200,13 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
     }
   }
   // ★ 2026-12-09 trial712: 「管理者だけ」の予定・タスクの通知(上の決まりを そのまま使い、控えの鍵は <店舗>|adm|… で分ける)。
-  //   題名・ラベルの色・利用者を外してから数えるので、文に中身は入らない(「10:00 予定」「10:00 タスク」・件数だけ)。中身つきの文(full)も作らない
+  //   ★ trial713: 中身(ラベル・題名・利用者名)は、みんなの通知と同じ決まりで出す(trial712 では題名・色・利用者を外していた)。届くのは管理者が入れた端末だけ(api/push.js)
   if (!_adm) {
     const A = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && e.date && e.kind !== 'memo' && e.adminOnly === true && (isTask(e) || !off.has(String(e.color || '').toLowerCase())));
     if (A.length) {
-      const inner = planStore({ storeId: `${storeId}|adm`, events: A.map(e => ({ ...e, adminOnly: false, color: '', title: '', patientId: null })), colorLabels: [], cfg: { ...c, detail: false, offColors: [] }, closedDays, holidays, _adm: true }, nowMs, sent);
+      const inner = planStore({ storeId: `${storeId}|adm`, events: A.map(e => ({ ...e, adminOnly: false })), colorLabels, cfg: c, closedDays, holidays, names, _adm: true }, nowMs, sent);
       inner.forEach(it => { if (it.skip) { out.push(it); return; }
-        out.push({ ...it, adminOnly: true, title: `管理者の${it.title}`, tag: String(it.tag || '').replace(/^tsumugi-(d|tm|tp)-/, 'tsumugi-$1a-') }); }); // 前日・朝のまとめは、みんなの通知と同じ印(tag)にしない(上書きされる)
+        out.push({ ...it, adminOnly: true, title: `管理者の${it.title}`, ...(it.full ? { full: { ...it.full, title: `管理者の${it.full.title}` } } : {}), tag: String(it.tag || '').replace(/^tsumugi-(d|tm|tp)-/, 'tsumugi-$1a-') }); }); // 前日・朝のまとめは、みんなの通知と同じ印(tag)にしない(上書きされる)
     }
   }
   return out;
