@@ -30,6 +30,7 @@ r.kind_pressed = (await page.getByTestId('fs-rel-kind-0-helper').getAttribute('a
 await page.getByTestId('fs-rel-cards-0-file').setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PNG }); await page.waitForTimeout(800);
 // 向きの確認の小窓 → そのまま進む
 await page.getByTestId('tsu-rotate-ok').click({ timeout: 8000 }).catch(() => {});
+await page.getByTestId('fs-rel-cards-0-side-front').click({ timeout: 8000 }).catch(() => {}); // trial717: 「裏も撮りますか？」→ 表だけで登録
 await page.waitForTimeout(1500);
 r.card_added = (await page.getByTestId('fs-rel-cards-0-item').count()) === 1;
 if (!r.card_added) { console.log('BUTTONS', JSON.stringify(await page.locator('button:visible').allInnerTexts().then(a => a.filter(x => x && x.length < 14).slice(-25)))); }

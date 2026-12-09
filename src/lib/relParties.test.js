@@ -118,3 +118,13 @@ describe('relRemove 一覧から外す', () => {
   });
   it('当てはまる方がいなければ元の並び', () => { const r = relRemove(pts, 'いない|X'); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
 });
+describe('relFindSame の prefix(名前を打っているあいだの候補)', () => {
+  const pts = [
+    { id: 1, endDate: '2026-01-31', relatedParties: [{ name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001' }] },
+    { id: 2, relatedParties: [{ name: '検査 花代', office: '見本デイ' }, { name: '見本 太郎', office: '見本福祉用具' }] },
+  ];
+  const all = relAggregate(pts);
+  it('姓だけ打っても、その姓で始まる方が候補に出る(利用が終わった利用者に入っていた方も)', () => { expect(relFindSame(all, { name: '検査' }, { prefix: true }).map(e => e.name).sort()).toEqual(['検査 花代', '検査 花子']); });
+  it('prefix なしでは、同じ名前のときだけ', () => { expect(relFindSame(all, { name: '検査' })).toEqual([]); });
+  it('同じ名前の方が先に並ぶ', () => { const p2 = [...pts, { id: 3, relatedParties: [{ name: '検査 花', office: 'X' }] }]; expect(relFindSame(relAggregate(p2), { name: '検査花' }, { prefix: true })[0].name).toBe('検査 花'); });
+});

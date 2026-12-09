@@ -106,16 +106,19 @@ export function relApplyEdit(patients, key, next) {
 //   ・名前が空で事業所だけなら、その事業所の方
 //   ・中身(名前・事業所・種別・電話・FAX)がまったく同じなら返さない(もう そろっている)
 const _nk = (v) => _s(v).replace(/[\s　]/g, '');
-export function relFindSame(list, rp) {
+//   opts.prefix = true のとき(名前を打っているあいだ): 打った文字で始まる名前の方も返す(姓だけ打っても候補に出る)。同じ名前の方を先に
+export function relFindSame(list, rp, opts = {}) {
   const n = _nk(rp && rp.name), o = _nk(rp && rp.office);
   if (!n && !o) return [];
-  return (Array.isArray(list) ? list : []).filter(e => {
+  const out = (Array.isArray(list) ? list : []).filter(e => {
     if (!e) return false;
-    const hit = n ? _nk(e.name) === n : _nk(e.office) === o;
+    const en = _nk(e.name);
+    const hit = n ? (opts.prefix ? (!!en && en.startsWith(n)) : en === n) : _nk(e.office) === o;
     if (!hit) return false;
     const same = ['name', 'office', 'relation', 'phone', 'fax'].every(f => _s(e[f]) === _s(rp && rp[f]));
     return !same;
   });
+  return opts.prefix && n ? out.slice().sort((x, y) => (_nk(y.name) === n) - (_nk(x.name) === n)) : out;
 }
 // 一覧から新しく登録: 選んだ利用者の その他関係者 に足す(同じ名前・事業所の方がもう入っている利用者は そのまま)
 //   返り値 = { patients, changed }(変わった利用者だけ新しい物に)

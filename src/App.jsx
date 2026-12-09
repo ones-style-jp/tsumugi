@@ -30,7 +30,7 @@ import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyS
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
-import { capTodayCut, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
+import { capTodayCounted, capTodayWeight, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
 import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, relFindSame, relAddTo, relRemove } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
@@ -11687,27 +11687,25 @@ const cleanupStaleEmptyRecords = (next, prevP, nextP, prevShifts) => {
 //   例 (土日定休): 土曜→金曜(後退) / 日曜→月曜(前進)。 距離が同じなら 日曜だけ前進、他は後退。
 //   日誌・提供記録など全カレンダー共通で使う。
 const _isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-// ★ 2026-12-10 1210b / trial716(本部「稼働率 76% はおかしくない?」): 稼働率(定員ベース)の今日の分。
-//   提供記録(出席・振替・臨時)がまだ 1 件も無い時間帯のコマ数を返す(分母から外す)。ホームと分析(稼働)で同じ数え方。
+// ★ 2026-12-10 1210b / trial716・717(本部「稼働率 76% はおかしくない?」→「午前は 0 時から 12 時、午後は 12 時 1 分から 24 時、のように反映させれば いつ見ても間違いなく出る」):
+//   稼働率(定員ベース)の今日の分。終わった時間帯だけを数える = 午前のコマは 12 時を過ぎてから、午後のコマは日付が変わってから(あす)。
+//   分母(営業コマ)だけでなく分子(今日の出席の記録)も同じ決まりで数えるので、いつ見ても「終わった分の実績」になる。
+//   12 時を過ぎても午前の記録(出席・振替・臨時)が 1 件も無いあいだは、まだ入れていないとみて数えない(入れた時点で数える)。
 //   前は、朝いちばんでも今日の午前・午後の 2 コマ(定員 10 名なら 20 枠)を分母に入れていて、月の初めほど低く出ていた。
-const tsuTodayCapCut = (appData) => { try {
+//   返り値 = { cut: 今日 分母に入れないコマの数, counted: 数える時間帯, isToday(r), w(r): 今日の記録 1 件の重み }。ホームと分析(稼働)で同じ数え方
+const tsuTodayCap = (appData) => { const none = { cut: 0, counted: [], isToday: () => false, w: () => 0 }; try {
   const now = new Date(); const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate(), dow = now.getDay(); const iso = tsuTodayIso();
   const closed = appData?.systemSettings?.facilityInfo?.closedDays || [0];
   let hol; (appData?.holidays || []).forEach(h => { const ds = String((h && (h.date || h)) || ''); if (ds === iso) hol = (h && h.ampm && h.ampm !== '1日') ? h.ampm : '1日'; });
-  const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return 0;
-  const pmAll = new Map((appData?.patients || []).map(p => [p.id, p])); const halves = [];
-  (appData?.ticketRecords || []).forEach(r => {
-    if (!r || (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時')) return;
-    const t = String(r.date || ''); const dm = t.match(/(\d+)月(\d+)日/); const im = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (dm) { if (Number(dm[1]) !== m || Number(dm[2]) !== d) return; if (r.year && Number(r.year) !== y) return; }
-    else if (im) { if (t.slice(0, 10) !== iso) return; }
-    else return;
-    const p = pmAll.get(r.patientId); if (!recordWithinPatientPeriod(r, p)) return;
-    if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) { halves.push(r.furikaeAmpm); return; }
-    halves.push(p ? (getScheduleOnDate(p, iso)[dow] || '') : '');
-  });
-  return capTodayCut(open, halves);
-} catch { return 0; } };
+  const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return none;
+  const pmAll = new Map((appData?.patients || []).map(p => [p.id, p]));
+  const att = (r) => !!r && (r.status === '出席' || r.status === '振替' || r.status === '臨時');
+  const isToday = (r) => { const t = String((r && r.date) || ''); const dm = t.match(/(\d+)月(\d+)日/); if (dm) return Number(dm[1]) === m && Number(dm[2]) === d && (!r.year || Number(r.year) === y); return /^\d{4}-\d{2}-\d{2}/.test(t) && t.slice(0, 10) === iso; };
+  const halfOf = (r) => { if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return r.furikaeAmpm; const p = pmAll.get(r.patientId); return p ? (getScheduleOnDate(p, iso)[dow] || '') : ''; };
+  const halves = []; (appData?.ticketRecords || []).forEach(r => { if (!att(r) || !isToday(r)) return; if (!recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return; halves.push(halfOf(r)); });
+  const counted = capTodayCounted(open, halves, now.getHours());
+  return { cut: open.length - counted.length, counted, isToday, w: (r) => (att(r) ? capTodayWeight(halfOf(r), counted) : 0) };
+} catch { return none; } };
 const nearestOpenDate = (isoDate, closedDays, holidays) => {
   if (!isoDate) return isoDate;
   const closed = Array.isArray(closedDays) ? closedDays : [0];
@@ -14104,13 +14102,14 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           const cap = Number(ss.facilityInfo?.capacity) || 10; const closed = ss.facilityInfo?.closedDays || [0];
           const holMap = new Map(); (appData.holidays||[]).forEach(h => { const d = String((h && (h.date||h)) || ''); if (d) holMap.set(d, (h && h.ampm && h.ampm !== '1日') ? h.ampm : '1日'); });
           // ★ 2026-10-27(ユーザー「定員・今日までのコマ数は不要。前月から増えたか減ったかが分かる方がよい」): 月の稼働率を関数にして前月(丸1か月)も出す
+          const _capT = tsuTodayCap(appData); // ★ 1210b: 今日の分の数え方(分析と同じ)
           const _rateOf = (yy, mm, lastDay) => { // mm=0始まり・lastDay=その月の何日まで数えるか
             let slots = 0; for (let d = 1; d <= lastDay; d++) { const dt = new Date(yy, mm, d); if (closed.includes(dt.getDay())) continue; const iso = `${yy}-${String(mm+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; const h = holMap.get(iso); if (h === '1日') continue; slots += (h === 'AM' || h === 'PM') ? 1 : 2; }
-            if (yy === now.getFullYear() && mm === now.getMonth() && lastDay >= now.getDate()) slots = Math.max(0, slots - tsuTodayCapCut(appData)); // ★ 1210b: 今日のまだ記録が無い時間帯は分母に入れない
+            if (yy === now.getFullYear() && mm === now.getMonth() && lastDay >= now.getDate()) slots = Math.max(0, slots - _capT.cut); // ★ 1210b: 今日のまだ終わっていない時間帯は分母に入れない(午前は 12 時すぎ・午後はあすから)
             // ★ 2026-10-23(ユーザー指摘「分析(稼働)は83%なのにホームは75%」): 分析(稼働)の periodCapStats と同じ数え方(利用期間内の記録・年月一致・その日まで・出席/振替/臨時・1日利用=2コマ)
             const ymNow = `${yy}-${String(mm+1).padStart(2,'0')}`; const pmAll = new Map((appData.patients||[]).map(p => [p.id, p]));
             const recsM = (appData.ticketRecords||[]).filter(r => { if (!r || !recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return false; const mM = String(r.date||'').match(/(\d+)月/); if (!mM) return false; const mo = parseInt(mM[1]); const matched = r.year ? (`${r.year}-${String(mo).padStart(2,'0')}` === ymNow) : (mo === mm+1); if (!matched) return false; const dm = String(r.date).match(/(\d+)月(\d+)日/); return !(dm && parseInt(dm[2]) > lastDay); });
-            const used = recsM.reduce((a, r) => { if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return a; if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return a + (r.furikaeAmpm === '1日' ? 2 : 1); const p = pmAll.get(r.patientId); const dm = String(r.date||'').match(/(\d+)月(\d+)日/); if (p && dm && r.year) { const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2])); if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return a + (ap === '1日' ? 2 : 1); } } return a + 1; }, 0);
+            const used = recsM.reduce((a, r) => { if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return a; if (_capT.isToday(r)) return a + _capT.w(r); /* ★ 1210b: 今日の記録も、終わった時間帯の分だけ */ if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return a + (r.furikaeAmpm === '1日' ? 2 : 1); const p = pmAll.get(r.patientId); const dm = String(r.date||'').match(/(\d+)月(\d+)日/); if (p && dm && r.year) { const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2])); if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return a + (ap === '1日' ? 2 : 1); } } return a + 1; }, 0);
             return { slots, used, rate: slots ? Math.round(used / (cap * slots) * 100) : 0 }; };
           const _rc = _rateOf(now.getFullYear(), now.getMonth(), now.getDate()); const slots = _rc.slots; const rate = _rc.rate;
           const _pm = now.getMonth() === 0 ? { y: now.getFullYear() - 1, m: 11 } : { y: now.getFullYear(), m: now.getMonth() - 1 }; const _rp = _rateOf(_pm.y, _pm.m, new Date(_pm.y, _pm.m + 1, 0).getDate());
@@ -37062,7 +37061,9 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     return m;
   }, [appData.holidays]);
   // その年月の営業コマ数など。 uptoToday=true なら当月は今日までで数える(未来分を分母に入れない)
-  const _todayCut = React.useMemo(() => tsuTodayCapCut(appData), [appData.ticketRecords, appData.patients, appData.holidays, appData.systemSettings]); // ★ 1210b
+  const _capHour = new Date().getHours(); // 12 時をまたいだら数え直す
+  const _todayCap = React.useMemo(() => tsuTodayCap(appData), [appData.ticketRecords, appData.patients, appData.holidays, appData.systemSettings, _capHour]); // ★ 1210b
+  const _todayCut = _todayCap.cut;
   const calcMonthSlots = React.useCallback((yr, mo, uptoToday) => {
     const daysInMonth = new Date(yr, mo, 0).getDate();
     const _now = new Date();
@@ -37075,7 +37076,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       const iso = `${yr}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const hol = _holidayMap.get(iso);
       if (hol === '1日') { kyugyoDays++; kyugyoSlots += 2; continue; }        // 臨時休業(全日): 稼働日数に含めない
-      // ★ 2026-12-10 1210b: 今日は、提供記録がまだ無い時間帯のコマを分母に入れない(_todayCut)
+      // ★ 2026-12-10 1210b: 今日は、まだ終わっていない時間帯のコマを分母に入れない(_todayCut・午前は 12 時すぎ・午後はあすから)
       const _open = (hol === 'AM' || hol === 'PM') ? 1 : 2; if (_open === 1) kyugyoSlots += 1; // 半日休業: 営業は1コマだけ
       const _cut = (_isCur && d === _now.getDate()) ? Math.min(_open, _todayCut) : 0;
       todayCut += _cut; slots += _open - _cut; if (_open - _cut > 0) bizDays++;
@@ -37085,6 +37086,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
   // 記録1件の利用コマ重み(出席/振替のみ・1日利用=2コマ)
   const _recWeight = React.useCallback((r) => {
     if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return 0;
+    if (_todayCap.isToday(r)) return _todayCap.w(r); // ★ 1210b: 今日の記録は、終わった時間帯の分だけ(分母と同じ決まり)
     if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return r.furikaeAmpm === '1日' ? 2 : 1;
     const p = patMap[r.patientId];
     const dm = String(r.date||'').match(/(\d+)月(\d+)日/);
@@ -37093,7 +37095,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return ap === '1日' ? 2 : 1; /* ★ 1129a/trial660: その日の基本利用日 */ }
     }
     return 1;
-  }, [patMap]);
+  }, [patMap, _todayCap]);
   // 選択期間全体の定員ベース稼働率
   const periodCapStats = React.useMemo(() => {
     let months = targetMonths;
@@ -37584,7 +37586,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                 <span data-testid="ops-cap-frac" style={{fontSize:13,color:'#475569',whiteSpace:'nowrap'}}>{periodCapStats.attendedW}/{periodCapStats.capSlots}枠</span>
               </div>
               <div data-testid="ops-cap-note" data-today-cut={periodCapStats.todayCut||0} style={{fontSize:11,color:'#64748b',marginBottom:8,lineHeight:1.6}}>
-                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}{periodCapStats.todayCut?`・今日のまだ記録が無い${periodCapStats.todayCut}コマは入れていません`:''}）
+                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}{periodCapStats.todayCut?`・今日の${periodCapStats.todayCut}コマはまだ入れていません（午前は12時すぎ・午後はあすから）`:''}）
                 {periodCapStats.kyugyoDays > 0 && <span style={{marginLeft:8,color:'#92400e',fontWeight:'bold'}}>休業日 {periodCapStats.kyugyoDays}日（稼働日数に含めていません）</span>}
               </div>
               <div data-print-id="rate-counts" style={{display:'flex',gap:16,flexWrap:'wrap'}}>
@@ -64892,23 +64894,42 @@ function TsuCmCard({ file, className, style }) {
 //   ・写真置き場の写真は、外しても消さない(ほかの利用者の行が同じ写真を指していることがある・[[tsumugi-storage-paths]])
 const TSU_REL_CARD_PREFIX = 'misc/rel';
 const tsuRelToast = (msg) => { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg } })); } catch {} };
+// 1 枚を写真置き場へ(res = processUploadFile の結果)。置けたら名刺の 1 件・置けなかったら null(店舗のデータに写真そのものを入れない)
+async function tsuRelCardStore(res, fileName) {
+  if (!res) return null;
+  const today = new Date().toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
+  const card = { id: `rc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, name: fileName || 'card.jpg', type: res.contentType || 'image/jpeg', uploadedAt: today };
+  if (!isSupabaseEnabled) return res.dataUrl ? { ...card, data: res.dataUrl } : null; // 見本の画面(クラウドなし)だけ、写真そのものを持つ
+  let st = null;
+  if (res.blob) { try { st = await supabaseUploadFile(res.blob, { name: card.type === 'image/jpeg' ? 'card.jpg' : (fileName || 'card'), contentType: card.type, prefix: TSU_REL_CARD_PREFIX }); } catch { st = null; } }
+  if (!(st && st.path)) return null;
+  if (res.dataUrl && /^image\//.test(card.type)) _signedUrlCache.set(st.path, { url: res.dataUrl, t: Date.now() });
+  return { ...card, storagePath: st.path };
+}
 async function tsuRelCardUpload(fileList) {
   const files = rejectVideos(fileList); if (!files.length) return [];
   const rot = await tsumugiAskRotations(files); if (!rot) return [];
-  const today = new Date().toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
   const out = []; let ng = 0;
   for (const f of files) {
     let res = null; try { res = await processUploadFile(f, 1600, 0.7, rot.get(f) || 0); } catch { res = null; }
-    if (!res) { ng++; continue; }
-    const card = { id: `rc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, name: f.name, type: res.contentType || f.type || 'image/jpeg', uploadedAt: today };
-    if (!isSupabaseEnabled) { if (res.dataUrl) out.push({ ...card, data: res.dataUrl }); else ng++; continue; } // 見本の画面(クラウドなし)だけ、写真そのものを持つ
-    let st = null;
-    if (res.blob) { try { st = await supabaseUploadFile(res.blob, { name: card.type === 'image/jpeg' ? 'card.jpg' : f.name, contentType: card.type, prefix: TSU_REL_CARD_PREFIX }); } catch { st = null; } }
-    if (st && st.path) { out.push({ ...card, storagePath: st.path }); if (res.dataUrl && /^image\//.test(card.type)) _signedUrlCache.set(st.path, { url: res.dataUrl, t: Date.now() }); }
-    else ng++;
+    const c = res ? await tsuRelCardStore(res, f.name) : null;
+    if (c) out.push(c); else ng++;
   }
   if (ng) tsuRelToast(`名刺を ${ng} 枚 入れられませんでした。電波のあるところで、もう一度入れてください`);
   return out;
+}
+// ★ 2026-12-10 trial717(本部「名刺は表裏があるので、表を撮ったあとに裏も撮るか選べるように。1 つの写真として登録できれば」):
+//   表と裏を 1 枚の写真に(上が表・下が裏)。幅をそろえ、あいだに細い白の帯。合わせられなければ null
+async function tsuRelCardJoin(a, b) {
+  const load = (res) => new Promise((ok) => { const src = (res && res.dataUrl) || ''; if (!src) { ok(null); return; } const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = src; });
+  const [ia, ib] = await Promise.all([load(a), load(b)]); if (!ia || !ib || !ia.width || !ib.width) return null;
+  const W = Math.min(1600, Math.max(ia.width, ib.width)); const ha = Math.max(1, Math.round(ia.height * W / ia.width)), hb = Math.max(1, Math.round(ib.height * W / ib.width)); const gap = Math.round(W * 0.02);
+  try {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = ha + gap + hb; const g = cv.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(ia, 0, 0, W, ha); g.drawImage(ib, 0, ha + gap, W, hb);
+    const dataUrl = cv.toDataURL('image/jpeg', 0.72); const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.72));
+    return blob ? { blob, dataUrl, contentType: 'image/jpeg' } : null;
+  } catch { return null; }
 }
 // ★ 2026-12-10 trial716(本部「姓と名は分けた方がいい」): 名前の欄を 姓 / 名 の 2 つに。保存は今までどおり 1 つの項目に「姓 名」(あいだは半角 1 つ・trial532 の決まり)。
 //   ・項目の形を変えないので、記録・印刷・同期・前の版の端末はそのまま
@@ -64944,7 +64965,25 @@ function TsuRelKindChips({ value, onPick, testid = 'rel-kind' }) {
 function TsuRelCards({ cards, onChange, testid = 'rel-cards', size = 64 }) {
   const list = Array.isArray(cards) ? cards.filter(c => c && (c.storagePath || c.data)) : [];
   const [busy, setBusy] = useState(false);
-  const add = async (e) => { const input = e.target; setBusy(true); try { const added = await tsuRelCardUpload(input.files); if (added.length) onChange(prev => [...(Array.isArray(prev) ? prev : []), ...added]); } finally { setBusy(false); try { input.value = ''; } catch {} } };
+  const [side, setSide] = useState(null); // ★ trial717: { front, name } = 表を入れたあと「裏も撮りますか」を聞いているあいだ
+  const one = async (f) => { const rot = await tsumugiAskRotations([f]); if (!rot) return null; let res = null; try { res = await processUploadFile(f, 1600, 0.7, rot.get(f) || 0); } catch { res = null; } return res || false; }; // null = やめた・false = 読めなかった
+  const add = async (e) => { const input = e.target; setBusy(true); try {
+    const files = rejectVideos(input.files);
+    if (files.length === 1 && /^image\//.test(files[0].type || '')) { // 写真 1 枚 = 表。裏も撮るかを聞く(PDF・まとめて選んだときは今までどおり)
+      const res = await one(files[0]); if (res === null) return;
+      if (!res || !res.dataUrl) { tsuRelToast('名刺を読めませんでした。もう一度 入れてください'); return; }
+      setSide({ front: res, name: files[0].name }); return;
+    }
+    const added = await tsuRelCardUpload(input.files); if (added.length) onChange(prev => [...(Array.isArray(prev) ? prev : []), ...added]);
+  } finally { setBusy(false); try { input.value = ''; } catch {} } };
+  const finish = async (res, name) => { setBusy(true); try { const c = await tsuRelCardStore(res, name); if (c) onChange(prev => [...(Array.isArray(prev) ? prev : []), c]); else tsuRelToast('名刺を 1 枚 入れられませんでした。電波のあるところで、もう一度入れてください'); } finally { setBusy(false); setSide(null); } };
+  const addBack = async (e) => { const input = e.target; try {
+    const f = rejectVideos(input.files)[0]; if (!f || !side) return;
+    const rb = await one(f); if (rb === null) return;
+    const j = rb ? await tsuRelCardJoin(side.front, rb) : null;
+    if (!j) { tsuRelToast('裏の写真を合わせられませんでした。もう一度 撮るか、「表だけで登録」を押してください'); return; }
+    await finish(j, side.name);
+  } finally { try { input.value = ''; } catch {} } };
   if (!list.length && !onChange) return null;
   return (
     <div data-testid={testid} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'flex-start' }}>
@@ -64958,6 +64997,22 @@ function TsuRelCards({ cards, onChange, testid = 'rel-cards', size = 64 }) {
         {busy ? '入れています…' : '名刺を足す'}
         <input type="file" accept="image/*,application/pdf" multiple className="hidden" data-testid={`${testid}-file`} disabled={busy} onChange={add} />
       </label>}
+      {side && ReactDOM.createPortal(
+        <div data-testid={`${testid}-side`} onClick={(e) => e.stopPropagation()} style={{ position: 'fixed', inset: 0, zIndex: 1600, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+          <div style={{ background: 'white', borderRadius: 16, width: 380, maxWidth: '100%', padding: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
+            <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b' }}>裏も撮りますか？</div>
+            <div style={{ fontSize: 14, color: '#475569', marginTop: 4, lineHeight: 1.6 }}>裏も撮ると、表と裏を 1 枚の写真にまとめて登録します。</div>
+            {side.front.dataUrl && <img alt="表" src={side.front.dataUrl} style={{ display: 'block', maxWidth: '100%', maxHeight: 160, margin: '10px auto 0', border: '1px solid #e2e8f0', borderRadius: 8, objectFit: 'contain' }} />}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
+              <label data-testid={`${testid}-side-back`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: 10, background: busy ? '#94a3b8' : '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 16, cursor: busy ? 'default' : 'pointer' }}>
+                {busy ? '入れています…' : '裏も撮る・選ぶ'}
+                <input type="file" accept="image/*" className="hidden" data-testid={`${testid}-back-file`} disabled={busy} onChange={addBack} />
+              </label>
+              <button type="button" data-testid={`${testid}-side-front`} disabled={busy} onClick={() => finish(side.front, side.name)} style={{ minHeight: 48, borderRadius: 10, border: '1px solid #6ee7b7', background: 'white', color: '#047857', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>表だけで登録</button>
+              <button type="button" data-testid={`${testid}-side-cancel`} disabled={busy} onClick={() => setSide(null)} style={{ minHeight: 44, borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる</button>
+            </div>
+          </div>
+        </div>, document.body)}
     </div>);
 }
 const tsuRelRowText = (e) => [e.office, e.name ? `${e.name} 様` : ''].filter(Boolean).join('　');
@@ -65049,9 +65104,9 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
             <input data-testid="rel-edit-office" value={ed.office} onChange={e => setEd(x => ({ ...x, office: e.target.value }))} style={inp} />
             <div style={lb}>関係者名（担当の方・姓 / 名）</div>
             <TsuSeiMei testid="rel-edit-name" value={ed.name} onChange={v => setEd(x => ({ ...x, name: v }))} style={inp} phSei="姓 例: 山田" phMei="名 例: 花子" gap={8} />
-            {ed.isNew && (() => { const same = relFindSame(all, ed).slice(0, 3); if (!same.length) return null; return (
+            {ed.isNew && (() => { const same = relFindSame(all, ed, { prefix: true }).slice(0, 4); if (!same.length) return null; const exact = relFindSame(all, ed).length > 0; return (
               <div data-testid="rel-edit-same" style={{ marginTop: 8, border: '1px solid #fdba74', background: '#fff7ed', borderRadius: 10, padding: '8px 10px' }}>
-                <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412' }}>同じ{String(ed.name || '').trim() ? '名前の方' : '事業所の方'}が、すでに入っています</div>
+                <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412' }}>{exact ? `同じ${String(ed.name || '').trim() ? '名前の方' : '事業所の方'}が、すでに入っています` : 'すでに入っている方（この方なら「この方を開く」）'}</div>
                 {same.map(e => (
                   <div key={e.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
                     <div style={{ flex: '1 1 200px', minWidth: 0, fontSize: 13, color: '#1e293b' }}><b>{tsuRelRowText(e)}</b><span style={{ color: '#64748b' }}>{[e.relation, e.phone ? `電話 ${e.phone}` : '', `${e.pids.length}名の利用者`].filter(Boolean).map(t => `・${t}`).join('')}</span></div>
@@ -68104,7 +68159,8 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   const update = (key, val) => setFs(prev => ({ ...prev, [key]: val }));
   const [relPick, setRelPick] = useState(false); // ★ trial705: これまでの関係者から選ぶ小窓
   const _relPid = patient && patient.id; const _relPts = appData && appData.patients;
-  const relOthers = React.useMemo(() => relAggregate(_relPts, { skip: (p) => String(p.id) === String(_relPid) }), [_relPts, _relPid]); // ★ trial716: ほかの利用者に入っている関係者(同じ方の知らせ用)
+  const relOthers = React.useMemo(() => relAggregate(_relPts, { skip: (p) => String(p.id) === String(_relPid) }), [_relPts, _relPid]); // ★ trial716: ほかの利用者に入っている関係者(同じ方の知らせ用・利用が終わった利用者の分も入る)
+  const [relTyping, setRelTyping] = useState(-1); // ★ trial717: いま名前を打っている行(その行だけ、前から合う候補も出す)
   // ★ フォーム保存時にまとめて「ゴミ箱」へ移す削除予定の添付 (キャンセル時は移動しない)
   const [removedAtts, setRemovedAtts] = useState([]);
   // ★ 連絡先(代表家族＋追加緊急連絡先)をフェイスシートからも編集可能に。保存時に patient へ書き戻す(双方向・同名upsert)。
@@ -68494,7 +68550,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                     <div key={ri} className="border border-slate-200 rounded-lg p-2.5 bg-white relative">
                       <button type="button" onClick={()=>update('relatedParties',(fs.relatedParties||[]).filter((_,i)=>i!==ri))} className="absolute top-2 right-2 text-red-400 hover:text-red-600" title="削除"><Trash2 size={14}/></button>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-6">
-                        <TsuSeiMei testid={`fs-rp-name-${ri}`} value={rp.name||''} onChange={v=>setRp('name',v)} className={inputCls} phSei="関係者の姓 (例: 山田)" phMei="名 (例: 花子)"/>
+                        <TsuSeiMei testid={`fs-rp-name-${ri}`} value={rp.name||''} onChange={v=>{ setRelTyping(ri); setRp('name',v); }} className={inputCls} phSei="関係者の姓 (例: 山田)" phMei="名 (例: 花子)"/>
                         <input value={rp.relation||''} onChange={e=>setRp('relation',e.target.value)} placeholder="関係・種別 (例: 訪問看護)" className={inputCls}/>
                         <input value={rp.office||''} onChange={e=>setRp('office',e.target.value)} placeholder="事業所名" className={inputCls}/>
                         <div className="grid grid-cols-2 gap-2">
@@ -68506,15 +68562,17 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                       <div className="mt-2" data-testid={`fs-rel-row-${ri}`}>
                         <div className="text-[11px] font-bold text-slate-500 mb-1">種別を選ぶ（押すと「関係・種別」に入ります。もう一度押すと外れます）</div>
                         <TsuRelKindChips testid={`fs-rel-kind-${ri}`} value={rp.relation} onPick={v=>setRp('relation', v)} />
-                        {/* ★ 2026-12-10 trial716(本部「名前を入れたとき、すでにいる方なら重複していますと出るように」): ほかの利用者に同じ名前の方がいれば知らせる */}
-                        {!isCmAccount && (() => { const same = relFindSame(relOthers, rp).slice(0, 3); if (!same.length) return null; return (
-                          <div data-testid={`fs-rel-same-${ri}`} className="mt-2" style={{ border: '1px solid #fdba74', background: '#fff7ed', borderRadius: 10, padding: '8px 10px' }}>
-                            <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>同じ{String(rp.name || '').trim() ? '名前の方' : '事業所の方'}が、ほかの利用者にすでに入っています
-                              <TsuHint>同じ方なら「この方の内容を使う」を押してください。事業所・種別・電話・FAX・名刺がそろい、全体の一覧でも 1 人にまとまります。別の方なら、このまま入れてかまいません。</TsuHint></div>
+                        {/* ★ 2026-12-10 trial716・717(本部「名前を入れたとき、もう その他関係者に入っていたら、その人を選択できるように。利用者が辞めて浮いた方も」):
+                             名前を打つと、その他関係者に登録済みの方(辞めた利用者に入っていた方も)が候補に出て、選ぶと事業所・種別・電話・FAX・名刺が入る。
+                             打っている行は前から合うもの(姓だけでも)・そのほかの行は同じ名前のときだけ知らせる */}
+                        {!isCmAccount && (() => { const same = relFindSame(relOthers, rp, { prefix: relTyping === ri }).slice(0, 4); if (!same.length) return null; const exact = relFindSame(relOthers, rp).length > 0; return (
+                          <div data-testid={`fs-rel-same-${ri}`} data-exact={exact ? '1' : '0'} className="mt-2" style={{ border: '1px solid #fdba74', background: '#fff7ed', borderRadius: 10, padding: '8px 10px' }}>
+                            <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>{exact ? `同じ${String(rp.name || '').trim() ? '名前の方' : '事業所の方'}が、その他関係者にすでに入っています` : 'その他関係者に入っている方から選べます'}
+                              <TsuHint>同じ方なら「この方を選ぶ」を押してください。事業所・種別・電話・FAX・名刺が入り、全体の一覧でも 1 人にまとまります。別の方なら、このまま入れてかまいません。利用が終わった利用者に入っていた方も、ここに出ます。</TsuHint></div>
                             {same.map(e => (
                               <div key={e.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
                                 <div style={{ flex: '1 1 200px', minWidth: 0, fontSize: 13, color: '#1e293b' }}><b>{tsuRelRowText(e)}</b><span style={{ color: '#64748b' }}>{[e.relation, e.phone ? `電話 ${e.phone}` : '', e.cards.length ? `名刺 ${e.cards.length}枚` : '', `${e.pids.length}名の利用者`].filter(Boolean).map(t => `・${t}`).join('')}</span></div>
-                                <button type="button" data-testid={`fs-rel-same-use-${ri}`} onClick={() => setFs(prev => { const arr = [...(prev.relatedParties || [])]; if (!arr[ri]) return prev; arr[ri] = { ...arr[ri], ...relCopyFor(e) }; return { ...prev, relatedParties: arr }; })} style={{ flexShrink: 0, minHeight: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>この方の内容を使う</button>
+                                <button type="button" data-testid={`fs-rel-same-use-${ri}`} onClick={() => { setRelTyping(-1); setFs(prev => { const arr = [...(prev.relatedParties || [])]; if (!arr[ri]) return prev; arr[ri] = { ...arr[ri], ...relCopyFor(e) }; return { ...prev, relatedParties: arr }; }); }} style={{ flexShrink: 0, minHeight: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>この方を選ぶ</button>
                               </div>))}
                           </div>); })()}
                         {!isCmAccount && <div className="mt-2">
