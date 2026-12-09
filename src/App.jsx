@@ -30,7 +30,7 @@ import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyS
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
-import { capTodayCut, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
+import { capTodayCounted, capTodayWeight, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
 import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
@@ -11687,27 +11687,25 @@ const cleanupStaleEmptyRecords = (next, prevP, nextP, prevShifts) => {
 //   例 (土日定休): 土曜→金曜(後退) / 日曜→月曜(前進)。 距離が同じなら 日曜だけ前進、他は後退。
 //   日誌・提供記録など全カレンダー共通で使う。
 const _isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-// ★ 2026-12-10 1210b / trial716(本部「稼働率 76% はおかしくない?」): 稼働率(定員ベース)の今日の分。
-//   提供記録(出席・振替・臨時)がまだ 1 件も無い時間帯のコマ数を返す(分母から外す)。ホームと分析(稼働)で同じ数え方。
+// ★ 2026-12-10 1210b / trial716・717(本部「稼働率 76% はおかしくない?」→「午前は 0 時から 12 時、午後は 12 時 1 分から 24 時、のように反映させれば いつ見ても間違いなく出る」):
+//   稼働率(定員ベース)の今日の分。終わった時間帯だけを数える = 午前のコマは 12 時を過ぎてから、午後のコマは日付が変わってから(あす)。
+//   分母(営業コマ)だけでなく分子(今日の出席の記録)も同じ決まりで数えるので、いつ見ても「終わった分の実績」になる。
+//   12 時を過ぎても午前の記録(出席・振替・臨時)が 1 件も無いあいだは、まだ入れていないとみて数えない(入れた時点で数える)。
 //   前は、朝いちばんでも今日の午前・午後の 2 コマ(定員 10 名なら 20 枠)を分母に入れていて、月の初めほど低く出ていた。
-const tsuTodayCapCut = (appData) => { try {
+//   返り値 = { cut: 今日 分母に入れないコマの数, counted: 数える時間帯, isToday(r), w(r): 今日の記録 1 件の重み }。ホームと分析(稼働)で同じ数え方
+const tsuTodayCap = (appData) => { const none = { cut: 0, counted: [], isToday: () => false, w: () => 0 }; try {
   const now = new Date(); const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate(), dow = now.getDay(); const iso = tsuTodayIso();
   const closed = appData?.systemSettings?.facilityInfo?.closedDays || [0];
   let hol; (appData?.holidays || []).forEach(h => { const ds = String((h && (h.date || h)) || ''); if (ds === iso) hol = (h && h.ampm && h.ampm !== '1日') ? h.ampm : '1日'; });
-  const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return 0;
-  const pmAll = new Map((appData?.patients || []).map(p => [p.id, p])); const halves = [];
-  (appData?.ticketRecords || []).forEach(r => {
-    if (!r || (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時')) return;
-    const t = String(r.date || ''); const dm = t.match(/(\d+)月(\d+)日/); const im = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (dm) { if (Number(dm[1]) !== m || Number(dm[2]) !== d) return; if (r.year && Number(r.year) !== y) return; }
-    else if (im) { if (t.slice(0, 10) !== iso) return; }
-    else return;
-    const p = pmAll.get(r.patientId); if (!recordWithinPatientPeriod(r, p)) return;
-    if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) { halves.push(r.furikaeAmpm); return; }
-    halves.push(p ? (getScheduleOnDate(p, iso)[dow] || '') : '');
-  });
-  return capTodayCut(open, halves);
-} catch { return 0; } };
+  const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return none;
+  const pmAll = new Map((appData?.patients || []).map(p => [p.id, p]));
+  const att = (r) => !!r && (r.status === '出席' || r.status === '振替' || r.status === '臨時');
+  const isToday = (r) => { const t = String((r && r.date) || ''); const dm = t.match(/(\d+)月(\d+)日/); if (dm) return Number(dm[1]) === m && Number(dm[2]) === d && (!r.year || Number(r.year) === y); return /^\d{4}-\d{2}-\d{2}/.test(t) && t.slice(0, 10) === iso; };
+  const halfOf = (r) => { if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return r.furikaeAmpm; const p = pmAll.get(r.patientId); return p ? (getScheduleOnDate(p, iso)[dow] || '') : ''; };
+  const halves = []; (appData?.ticketRecords || []).forEach(r => { if (!att(r) || !isToday(r)) return; if (!recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return; halves.push(halfOf(r)); });
+  const counted = capTodayCounted(open, halves, now.getHours());
+  return { cut: open.length - counted.length, counted, isToday, w: (r) => (att(r) ? capTodayWeight(halfOf(r), counted) : 0) };
+} catch { return none; } };
 const nearestOpenDate = (isoDate, closedDays, holidays) => {
   if (!isoDate) return isoDate;
   const closed = Array.isArray(closedDays) ? closedDays : [0];
@@ -14104,13 +14102,14 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           const cap = Number(ss.facilityInfo?.capacity) || 10; const closed = ss.facilityInfo?.closedDays || [0];
           const holMap = new Map(); (appData.holidays||[]).forEach(h => { const d = String((h && (h.date||h)) || ''); if (d) holMap.set(d, (h && h.ampm && h.ampm !== '1日') ? h.ampm : '1日'); });
           // ★ 2026-10-27(ユーザー「定員・今日までのコマ数は不要。前月から増えたか減ったかが分かる方がよい」): 月の稼働率を関数にして前月(丸1か月)も出す
+          const _capT = tsuTodayCap(appData); // ★ 1210b: 今日の分の数え方(分析と同じ)
           const _rateOf = (yy, mm, lastDay) => { // mm=0始まり・lastDay=その月の何日まで数えるか
             let slots = 0; for (let d = 1; d <= lastDay; d++) { const dt = new Date(yy, mm, d); if (closed.includes(dt.getDay())) continue; const iso = `${yy}-${String(mm+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; const h = holMap.get(iso); if (h === '1日') continue; slots += (h === 'AM' || h === 'PM') ? 1 : 2; }
-            if (yy === now.getFullYear() && mm === now.getMonth() && lastDay >= now.getDate()) slots = Math.max(0, slots - tsuTodayCapCut(appData)); // ★ 1210b: 今日のまだ記録が無い時間帯は分母に入れない
+            if (yy === now.getFullYear() && mm === now.getMonth() && lastDay >= now.getDate()) slots = Math.max(0, slots - _capT.cut); // ★ 1210b: 今日のまだ終わっていない時間帯は分母に入れない(午前は 12 時すぎ・午後はあすから)
             // ★ 2026-10-23(ユーザー指摘「分析(稼働)は83%なのにホームは75%」): 分析(稼働)の periodCapStats と同じ数え方(利用期間内の記録・年月一致・その日まで・出席/振替/臨時・1日利用=2コマ)
             const ymNow = `${yy}-${String(mm+1).padStart(2,'0')}`; const pmAll = new Map((appData.patients||[]).map(p => [p.id, p]));
             const recsM = (appData.ticketRecords||[]).filter(r => { if (!r || !recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return false; const mM = String(r.date||'').match(/(\d+)月/); if (!mM) return false; const mo = parseInt(mM[1]); const matched = r.year ? (`${r.year}-${String(mo).padStart(2,'0')}` === ymNow) : (mo === mm+1); if (!matched) return false; const dm = String(r.date).match(/(\d+)月(\d+)日/); return !(dm && parseInt(dm[2]) > lastDay); });
-            const used = recsM.reduce((a, r) => { if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return a; if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return a + (r.furikaeAmpm === '1日' ? 2 : 1); const p = pmAll.get(r.patientId); const dm = String(r.date||'').match(/(\d+)月(\d+)日/); if (p && dm && r.year) { const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2])); if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return a + (ap === '1日' ? 2 : 1); } } return a + 1; }, 0);
+            const used = recsM.reduce((a, r) => { if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return a; if (_capT.isToday(r)) return a + _capT.w(r); /* ★ 1210b: 今日の記録も、終わった時間帯の分だけ */ if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return a + (r.furikaeAmpm === '1日' ? 2 : 1); const p = pmAll.get(r.patientId); const dm = String(r.date||'').match(/(\d+)月(\d+)日/); if (p && dm && r.year) { const d = new Date(Number(r.year), Number(dm[1])-1, Number(dm[2])); if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return a + (ap === '1日' ? 2 : 1); } } return a + 1; }, 0);
             return { slots, used, rate: slots ? Math.round(used / (cap * slots) * 100) : 0 }; };
           const _rc = _rateOf(now.getFullYear(), now.getMonth(), now.getDate()); const slots = _rc.slots; const rate = _rc.rate;
           const _pm = now.getMonth() === 0 ? { y: now.getFullYear() - 1, m: 11 } : { y: now.getFullYear(), m: now.getMonth() - 1 }; const _rp = _rateOf(_pm.y, _pm.m, new Date(_pm.y, _pm.m + 1, 0).getDate());
@@ -37062,7 +37061,9 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     return m;
   }, [appData.holidays]);
   // その年月の営業コマ数など。 uptoToday=true なら当月は今日までで数える(未来分を分母に入れない)
-  const _todayCut = React.useMemo(() => tsuTodayCapCut(appData), [appData.ticketRecords, appData.patients, appData.holidays, appData.systemSettings]); // ★ 1210b
+  const _capHour = new Date().getHours(); // 12 時をまたいだら数え直す
+  const _todayCap = React.useMemo(() => tsuTodayCap(appData), [appData.ticketRecords, appData.patients, appData.holidays, appData.systemSettings, _capHour]); // ★ 1210b
+  const _todayCut = _todayCap.cut;
   const calcMonthSlots = React.useCallback((yr, mo, uptoToday) => {
     const daysInMonth = new Date(yr, mo, 0).getDate();
     const _now = new Date();
@@ -37075,7 +37076,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       const iso = `${yr}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const hol = _holidayMap.get(iso);
       if (hol === '1日') { kyugyoDays++; kyugyoSlots += 2; continue; }        // 臨時休業(全日): 稼働日数に含めない
-      // ★ 2026-12-10 1210b: 今日は、提供記録がまだ無い時間帯のコマを分母に入れない(_todayCut)
+      // ★ 2026-12-10 1210b: 今日は、まだ終わっていない時間帯のコマを分母に入れない(_todayCut・午前は 12 時すぎ・午後はあすから)
       const _open = (hol === 'AM' || hol === 'PM') ? 1 : 2; if (_open === 1) kyugyoSlots += 1; // 半日休業: 営業は1コマだけ
       const _cut = (_isCur && d === _now.getDate()) ? Math.min(_open, _todayCut) : 0;
       todayCut += _cut; slots += _open - _cut; if (_open - _cut > 0) bizDays++;
@@ -37085,6 +37086,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
   // 記録1件の利用コマ重み(出席/振替のみ・1日利用=2コマ)
   const _recWeight = React.useCallback((r) => {
     if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return 0;
+    if (_todayCap.isToday(r)) return _todayCap.w(r); // ★ 1210b: 今日の記録は、終わった時間帯の分だけ(分母と同じ決まり)
     if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return r.furikaeAmpm === '1日' ? 2 : 1;
     const p = patMap[r.patientId];
     const dm = String(r.date||'').match(/(\d+)月(\d+)日/);
@@ -37093,7 +37095,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       if (!isNaN(d.getTime())) { const ap = getScheduleOnDate(p, _isoOf(d))[d.getDay()] || ''; return ap === '1日' ? 2 : 1; /* ★ 1129a/trial660: その日の基本利用日 */ }
     }
     return 1;
-  }, [patMap]);
+  }, [patMap, _todayCap]);
   // 選択期間全体の定員ベース稼働率
   const periodCapStats = React.useMemo(() => {
     let months = targetMonths;
@@ -37584,7 +37586,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                 <span data-testid="ops-cap-frac" style={{fontSize:13,color:'#475569',whiteSpace:'nowrap'}}>{periodCapStats.attendedW}/{periodCapStats.capSlots}枠</span>
               </div>
               <div data-testid="ops-cap-note" data-today-cut={periodCapStats.todayCut||0} style={{fontSize:11,color:'#64748b',marginBottom:8,lineHeight:1.6}}>
-                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}{periodCapStats.todayCut?`・今日のまだ記録が無い${periodCapStats.todayCut}コマは入れていません`:''}）
+                枠数 = 定員{periodCapStats.capacity}名 × 営業{periodCapStats.slots}コマ（営業日{periodCapStats.bizDays}日 × 午前/午後{periodCapStats.kyugyoSlots?`・半日休業等で${periodCapStats.kyugyoSlots}コマ除外`:''}{periodCapStats.todayCut?`・今日の${periodCapStats.todayCut}コマはまだ入れていません（午前は12時すぎ・午後はあすから）`:''}）
                 {periodCapStats.kyugyoDays > 0 && <span style={{marginLeft:8,color:'#92400e',fontWeight:'bold'}}>休業日 {periodCapStats.kyugyoDays}日（稼働日数に含めていません）</span>}
               </div>
               <div data-print-id="rate-counts" style={{display:'flex',gap:16,flexWrap:'wrap'}}>
