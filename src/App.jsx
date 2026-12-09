@@ -20950,7 +20950,7 @@ function StaffInviteAcceptView({ code, onLogin }) {
         {done.self && <div data-testid="staff-invite-pin-selfdone" style={{fontSize:13,fontWeight:'bold',color:'#166534',marginBottom:8}}>自分で決めた番号にしました。</div>}
         <button type="button" data-testid="staff-invite-pin-self" onClick={() => setPinSelf(true)} style={{width:'100%',minHeight:44,marginBottom:10,padding:'10px 14px',background:'white',color:'#3d5021',border:'2px solid #94c456',borderRadius:10,fontSize:14,fontWeight:'bold',cursor:'pointer'}}>覚えやすい番号に自分で決め直す</button>
         {pinSelf && <TsuPinChangeModal name="" needOld={false} onClose={() => setPinSelf(false)} onSubmit={async (o, n) => { await supabaseStaffPinSet(done.session.token, n); setDone(dn => ({ ...dn, pin: n, self: true })); }} />}
-        <div style={{fontSize:12,color:'#64748b',lineHeight:1.6}}>忘れたときは、ご自身の ID・パスワードで入って 各種設定 →「ログインとロックの設定」で決め直せます。店舗の管理者に「PIN を作り直す」で新しい番号を出してもらうこともできます。</div>
+        <div style={{fontSize:12,color:'#64748b',lineHeight:1.6}}>忘れたときは、ご自身の ID・パスワードで入って 各種設定 → ログイン・管理者 →「ログインとロックの設定」で決め直せます。店舗の管理者に「PIN を作り直す」で新しい番号を出してもらうこともできます。</div>
         {tsuPasskeyAvailable() && (
           <div data-testid="staff-invite-passkey" style={{marginTop:14,padding:'10px 12px',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12}}>
             <div style={{fontSize:13,fontWeight:'bold',color:'#1e293b'}}>この端末に指紋・顔のログインを登録（任意）</div>
