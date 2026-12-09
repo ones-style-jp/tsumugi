@@ -729,8 +729,12 @@ html.tsu-ios #record-table { -webkit-text-size-adjust: none; text-size-adjust: n
     background: rgba(255,255,255,0.97); -webkit-backdrop-filter: saturate(180%) blur(12px); backdrop-filter: saturate(180%) blur(12px); border-bottom: 1px solid #e2e8f0; }
   .tsu-pairtabs > button { flex: 1 1 0; min-width: 0; border: 0; background: none; font-size: 15px; font-weight: 700; color: #64748b; position: relative; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: color .18s ease; }
   .tsu-pairtabs > button.on { color: #1e293b; }
-  .tsu-pairtabs::after { content: ''; position: absolute; left: calc((100% - 44px) * 0.25 - 32px); bottom: 0; width: 64px; height: 3px; border-radius: 3px 3px 0 0; background: #3c8d47; transition: left .22s ease; }
-  .tsu-pairtabs[data-on="print"]::after { left: calc((100% - 44px) * 0.75 - 32px); }
+  .tsu-pairtabs::after { content: ''; position: absolute; left: calc((100% - var(--tsu-pair-side, 44px)) * 0.25 - 32px); bottom: 0; width: 64px; height: 3px; border-radius: 3px 3px 0 0; background: #3c8d47; transition: left .22s ease; }
+  .tsu-pairtabs[data-on="print"]::after { left: calc((100% - var(--tsu-pair-side, 44px)) * 0.75 - 32px); }
+  /* ★ 2026-12-10 trial715: いま入っている方の名字と「交代」(上の見出しが無い画面)。幅は App.jsx が決める(--tsu-pair-side に足す) */
+  .tsu-pairtabs > .tsu-pair-who { min-width: 0; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 2px; font-size: 12px; font-weight: 700; color: #065f46; }
+  .tsu-pairtabs > .tsu-pair-who .nm { min-width: 0; max-width: 3.7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tsu-pairtabs > .tsu-pair-who .pill { flex: 0 0 auto; background: #047857; color: #fff; border-radius: 999px; padding: 3px 8px; font-size: 12px; line-height: 1.3; }
   /* 横スワイプで切り替わるとき、中身を一瞬うすくしてから出す(透明度だけ=軽い。指に付いてくる動きは2画面を同時に描く必要があり重くなるので採らない) */
   #tsuContentScroller.tsu-swap { animation: tsuSwap .16s ease-out; }
   @keyframes tsuSwap { from { opacity: .3; } to { opacity: 1; } }

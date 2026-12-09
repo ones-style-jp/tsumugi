@@ -19,7 +19,8 @@
 //   invite_create        { token, store_id, member_id, name, role, email? }   → { invite:{code, expires_at} }  店舗管理者 or 本部
 //   invite_lookup        { code }                                             → { invite:{store_id, store_name, name, role} }  ログイン不要(400ms 遅延)
 //   invite_accept        { code, username, password_hash, pin_hash?, device? }→ { staff, token, sb_token... }  本人アカウント作成＋ログイン
-//   pin_set              { token, pin_hash }                                  → { ok }           本人(person)だけ
+//   pin_set              { token, pin_hash }                                  → { ok }           本人(person)だけ。★ 2026-12-10 trial715: 本人が自分で決める(本人のログインのとき・今の PIN は聞かない)
+//   pin_change           { token, member_id, old_pin_hash, pin_hash }         → { ok }           ★ trial715: みんなで使う端末で、今の PIN を入れて自分の PIN を変える
 //   pin_verify           { token, member_id, pin_hash, device? }              → { ok, staff }    店舗共通ログイン中に操作者を PIN で切替
 //   pin_login            { token, pin_hash, device? }                         → { ok, staff }    PIN だけで本人を特定(店舗内で PIN は重複しないので名前のタップが要らない)
 //   pin_unlock           { token, store_id }                                  → { ok }           PIN の停止(15回失敗)を管理者が解除
@@ -49,6 +50,7 @@ import crypto from 'crypto';
 import { getSecret } from './_secrets.js';
 import { sendMailAny, mailConfig } from './_mail.js';
 import { verifyRegistration, verifyAuthentication, b64u as wb64u, unb64u as wunb64u } from './_webauthn.js';
+import { pinWeakReason } from '../src/lib/pinRule.js'; // ★ trial715: 使えない PIN の決まり(画面と同じもの)
 
 const SUPA_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -241,9 +243,26 @@ function readToken(token) {
 // ★ 2026-11-01 段階4(10/23 ユーザー決定): PIN はつむぎが乱数4桁を作る(本人は決めない・変えられない・忘れたら管理者が作り直す)。
 //   分かりやすい並び(同じ数字・2桁の繰り返し・連番・19xx/20xx)は避け、同じ店舗の中で重ならない。ハッシュは端末の hashPin と同じ(sha256('tsumugi_v1_pin:'+pin))
 const pinHashOf = (pin) => crypto.createHash('sha256').update('tsumugi_v1_pin:' + String(pin)).digest('hex');
-function pinWeak(t) { if (!/^\d{4}$/.test(t)) return true; if (/^(\d)\1{3}$/.test(t)) return true; if (/^(\d\d)\1$/.test(t)) return true;
-  const d = [...t].map(Number); const up = d.every((v, i) => i === 0 || v === (d[i - 1] + 1) % 10); const dn = d.every((v, i) => i === 0 || v === (d[i - 1] + 9) % 10);
-  if (up || dn) return true; if (/^(19|20)\d\d$/.test(t)) return true; return false; }
+// ★ 2026-12-10 trial715(本部「PIN は自分で決められる方がよい。生年月日や 0000・1234 など かぶりそうな数字は無しに。店舗と PIN はしっかり結び付けて、別の店舗で同じ PIN でも混ざらないように」):
+//   ・使えない番号の決まりは src/lib/pinRule.js の 1 か所(画面と同じ)。つむぎが作る PIN も同じ決まりで避ける
+//   ・端末は PIN をハッシュで送る。4 桁は 1 万通りなので、サーバーは表を作ってハッシュから番号に戻し、決まりを確かめる(番号は保存しない・記録にも出さない)
+//   ・PIN は必ず「その店舗の中」で探す(pin_login / pin_verify / pin_change は store_id を条件に入れる)。別の店舗に同じ番号の方がいても関係しない
+//   ・同じ店舗の中では重ねられない(PIN だけで本人を決めるため)。ただ「その番号は ほかの方が使っています」と答えると、その番号で その方として入れてしまう。
+//     そこで、店舗ごとに決まった約 1 割の番号を わざと使えなくし(pinDecoy)、重なったときと同じ文で断る(断られた番号が だれかの PIN とは限らない)
+function pinWeak(t) { return pinWeakReason(t) !== ''; }
+let _pinTable = null;
+const pinFromHash = (h) => { if (!_pinTable) { _pinTable = new Map(); for (let i = 0; i < 10000; i++) { const pn = String(i).padStart(4, '0'); _pinTable.set(pinHashOf(pn), pn); } } return _pinTable.get(String(h || '')) || null; };
+const pinDecoy = (storeId, pin) => crypto.createHmac('sha256', 'tsumugi-pin-decoy|' + SERVICE_KEY).update(String(storeId) + '|' + String(pin)).digest()[0] < 26;
+const PIN_NG = 'この番号は使えません。別の番号にしてください';
+// 自分で決めた PIN(ハッシュ)を確かめる。使えるなら null・使えないなら { code, error }
+async function pinSelfCheck(storeId, selfId, hash) {
+  const pin = pinFromHash(hash); if (!pin) return { code: 400, error: 'PIN は数字 4 桁で入れてください' };
+  const why = pinWeakReason(pin); if (why) return { code: 400, error: why };
+  if (pinDecoy(storeId, pin)) return { code: 409, error: PIN_NG };
+  const pd = await sb(`staff?select=id&store_id=eq.${encodeURIComponent(storeId)}&pin_hash=eq.${encodeURIComponent(hash)}&deleted_at=is.null&limit=2`);
+  if (Array.isArray(pd) && pd.some(x => String(x.id) !== String(selfId))) return { code: 409, error: PIN_NG };
+  return null;
+}
 async function genStorePin(storeId, exceptId) {
   for (let i = 0; i < 60; i++) {
     const pin = String(crypto.randomInt(0, 10000)).padStart(4, '0'); if (pinWeak(pin)) continue; const h = pinHashOf(pin);
@@ -543,15 +562,29 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, pin: gp.pin });
     }
     if (action === 'pin_set') {
-      // ★ 2026-11-01(10/23 ユーザー決定): PIN は本人が決めない。忘れたら管理者が pin_reset で作り直す
-      return res.status(403).json({ error: 'PIN は本人登録のときに表示された番号です。忘れたときは店舗の管理者が「PIN を作り直す」で新しい番号を発行します' });
-      // eslint-disable-next-line no-unreachable
-      const pin = String(body.pin_hash || '').trim(); if (!/^[0-9a-f]{64}$/.test(pin)) return res.status(400).json({ error: 'PIN が不正です' });
-      const me = await sb(`staff?select=id,store_id,kind&id=eq.${encodeURIComponent(t.sid)}&limit=1`); const row = Array.isArray(me) ? me[0] : null;
-      if (!row || row.kind !== 'person') return res.status(403).json({ error: '本人アカウントだけ PIN を設定できます' });
-      const pd = await sb(`staff?select=id&store_id=eq.${encodeURIComponent(row.store_id)}&pin_hash=eq.${encodeURIComponent(pin)}&is_active=eq.true&deleted_at=is.null&limit=1`);
-      if (Array.isArray(pd) && pd.some(x => String(x.id) !== String(row.id))) return res.status(409).json({ error: 'この PIN は同じ店舗で既に使われています。別の番号にしてください' });
-      await sb(`staff?id=eq.${encodeURIComponent(row.id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ pin_hash: pin }) });
+      // ★ 2026-12-10 trial715(本部「忘れてしまうので自分で決められる方がよい」): 本人のログイン(ご自身の ID・パスワード / パスキー)のときは、今の PIN を聞かずに決め直せる。
+      //   (11/1 に「本人は決めない」にして止めていた。)「この端末をみんなで使う」の証(shared)は、設定した管理者の番号で動いているので使わせない
+      if (t.shared || isHq) return res.status(403).json({ error: 'ご自身のログイン（ID・パスワード）で入っているときだけ、この画面で PIN を決められます' });
+      const hash = String(body.pin_hash || '').trim(); if (!/^[0-9a-f]{64}$/.test(hash)) return res.status(400).json({ error: 'PIN は数字 4 桁で入れてください' });
+      const me = await sb(`staff?select=id,store_id,kind,is_active,deleted_at&id=eq.${encodeURIComponent(t.sid)}&limit=1`); const row = Array.isArray(me) ? me[0] : null;
+      if (!row || row.kind !== 'person' || row.is_active === false || row.deleted_at || !row.store_id) return res.status(403).json({ error: 'ご自身のログイン（ID・パスワード）で入っているときだけ、この画面で PIN を決められます' });
+      const ng = await pinSelfCheck(row.store_id, row.id, hash); if (ng) return res.status(ng.code).json({ error: ng.error });
+      await sb(`staff?id=eq.${encodeURIComponent(row.id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ pin_hash: hash }) });
+      return res.status(200).json({ ok: true });
+    }
+    if (action === 'pin_change') {
+      // ★ trial715: みんなで使う端末(店舗の ID で入っている)で、今の PIN を入れて自分の PIN を変える。今の PIN の確かめは pin_verify と同じ(その店舗の中だけ・間違いが続くと止める)
+      await sleep(300);
+      const sid = String(t.store_id || body.store_id || ''); const mid = String(body.member_id || ''); const oldH = String(body.old_pin_hash || '').trim(); const hash = String(body.pin_hash || '').trim();
+      if (!sid || !mid || !/^[0-9a-f]{64}$/.test(oldH)) return res.status(400).json({ error: '今の PIN が違います' });
+      if (!/^[0-9a-f]{64}$/.test(hash)) return res.status(400).json({ error: 'PIN は数字 4 桁で入れてください' });
+      { const lk = await pinGuardCheck(sid); if (lk === -1) return res.status(423).json({ error: 'PIN の間違いが続いたため、管理者が解除するまで PIN は使えません(各種設定 → システム)', hard: true }); if (lk) return res.status(429).json({ error: `PIN の間違いが続いたため、${lk} 分ほど待ってからやり直してください` }); }
+      const rows = await sb(`staff?select=id,store_id&store_id=eq.${encodeURIComponent(sid)}&member_id=eq.${encodeURIComponent(mid)}&kind=eq.person&pin_hash=eq.${encodeURIComponent(oldH)}&is_active=eq.true&deleted_at=is.null&limit=1`);
+      const st = Array.isArray(rows) ? rows[0] : null;
+      if (!st) { const lk = await pinGuardFail(sid); return res.status(lk === 'hard' ? 423 : 401).json({ error: lk === 'hard' ? 'PIN の間違いが続いたため停止しました。管理者が解除するまで PIN は使えません' : '今の PIN が違います', hard: lk === 'hard', old_ng: true }); }
+      await pinGuardOk(sid);
+      const ng = await pinSelfCheck(sid, st.id, hash); if (ng) return res.status(ng.code).json({ error: ng.error });
+      await sb(`staff?id=eq.${encodeURIComponent(st.id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ pin_hash: hash }) });
       return res.status(200).json({ ok: true });
     }
     if (action === 'pin_verify') {

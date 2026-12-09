@@ -35,10 +35,12 @@ const pinKeys = async (page, last) => { for (const d of ['1', '2', '3', '4']) { 
   await pinKeys(page, false);
   r.noRoleChoice = (await page.getByTestId('role-choice').count()) === 0 && !/どの役職で入りますか/.test(await page.evaluate(() => document.body.innerText));
   r.pickedPinRow = (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm1';
-  // 名前を押して PIN → 聞かずに入る
+  // 名前を押して PIN → 役職は聞かずに入る。★ 2026-12-10 trial715: 一覧のいちばん上の「見本 花子」は生活相談員の行(m3・PIN は介護職員の行 m1 に結ばれている)。
+  //   その行を押しても ご本人の PIN を聞き、合えば押した行(m3)で入る(前は PIN を聞かずに入れた)
   await page.evaluate(() => { window.__tsumugiE2E.picked = null; }); await page.locator('button', { hasText: /見本 花子/ }).first().click(); await page.waitForTimeout(300);
+  r.pinAskedOnOtherRoleRow = (await page.getByTestId('pin-prompt').count()) === 1 && (await page.evaluate(() => window.__tsumugiE2E.picked)) === null;
   await pinKeys(page, true); await page.locator('button', { hasText: /^(決定|確定|入る)$/ }).last().click().catch(() => {}); await page.waitForTimeout(400);
-  r.noRoleChoiceAfterName = (await page.getByTestId('role-choice').count()) === 0 && (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm1';
+  r.noRoleChoiceAfterName = (await page.getByTestId('role-choice').count()) === 0 && (await page.getByTestId('pin-prompt').count()) === 0 && (await page.evaluate(() => window.__tsumugiE2E.picked)) === 'm3';
   await page.context().close(); }
 // ③-2 同じ名前の行に管理者がある → 管理者の行で入る(管理者として確かめた印も付く)
 { const page = await ctx(); await page.evaluate(() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), multiRole: 'admin' }; }); await page.addInitScript(() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), multiRole: 'admin' }; });

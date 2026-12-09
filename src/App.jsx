@@ -28,6 +28,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel } from './lib/relParties.js'; // ★ 2026-12-08 trial705: その他関係者(種別・名刺・全体の一覧)
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
@@ -72,7 +73,7 @@ import {
   supabaseListSyncDiag, supabaseClaimDeviceName, supabaseClaimDeviceNameEx, supabaseDeleteSyncDiagDevices, // ★ 2026-11-08 trial530: 端末の控えを消す ★ ★ 2026-10-17 データ保護(段階2): 管理局の端末一覧・端末名の自動付与
   deviceIdentityReady, kvGet, kvSet, lsSetSmall, deviceStorageStatus, // ★ 2026-10-18: 端末ID・端末名の第2・第3の保存先(IndexedDB・Cookie)と保存の状態
   setFilesContext, // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名はサーバー(/api/files)で
-  supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
+  supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinChange, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
   cloudUndoPush, cloudUndoList, cloudUndoDelete,
   storeItemsList, storeItemsPut, // ★ 2026-12-03 段 2: 新しい表 store_items
@@ -12676,10 +12677,16 @@ const tsuTabBarOn = () => { try { return localStorage.getItem(TSU_TABBAR_KEY) !=
 //   ②画面の右端から左へスワイプで縦のメニュー(サイドバー)(trial558で左端→右端に) ③下のバーの4つ目は「この端末の自由枠」(長押しで選ぶ・既定は連絡帳)
 const TSU_TABCUSTOM_KEY = 'tsumugiPhoneTabCustom';
 const tsuTabCustom = () => { try { return localStorage.getItem(TSU_TABCUSTOM_KEY) || ''; } catch { return ''; } }; // ''=未設定(既定は App で決める: 送迎表の店は日誌・使わない店はカレンダー)
-function TsuPhonePairTabs({ items, active, onPick, onMenu }) {
+// ★ 2026-12-10 trial715: who=いま入っている方の名字・onHandover=交代(店舗の ID で入っているときだけ)。この画面は上の見出しが無いので、ここに出す。
+//   下線の位置は右側の幅(--tsu-pair-side = 3本線 44px + 名前の枠)から計算する(index.css)
+function TsuPhonePairTabs({ items, active, onPick, onMenu, who, onHandover }) {
+  const _whoW = who ? (onHandover ? 96 : 60) : 0;
   return (
-    <div data-testid="tsu-pair" className="tsu-pairtabs no-print" data-on={active} role="tablist" aria-label="提供記録と連絡帳">{/* ★ trial548: class 名は html の印 tsu-pair と別にする(同じ名前だと html 自体が固定・高さ40pxになり縦にスクロールできなくなった) */}
+    <div data-testid="tsu-pair" className="tsu-pairtabs no-print" data-on={active} role="tablist" aria-label="提供記録と連絡帳" style={_whoW ? { '--tsu-pair-side': `${44 + _whoW}px` } : undefined}>{/* ★ trial548: class 名は html の印 tsu-pair と別にする(同じ名前だと html 自体が固定・高さ40pxになり縦にスクロールできなくなった) */}
       {items.map(it => <button key={it.key} type="button" role="tab" aria-selected={active === it.key} data-testid={`tsu-pair-${it.key}`} className={active === it.key ? 'on' : ''} onClick={() => { if (active !== it.key) onPick(it.key); }}>{it.label}</button>)}
+      {who && (onHandover
+        ? <button type="button" className="tsu-pair-who" data-testid="tsu-pair-handover" onClick={onHandover} aria-label={`いま ${who} さんで入っています。押すと交代します`} style={{ flex: `0 0 ${_whoW}px` }}><span className="nm" data-testid="tsu-pair-who">{who}</span><span className="pill">交代</span></button>
+        : <span className="tsu-pair-who" style={{ flex: `0 0 ${_whoW}px` }}><span className="nm" data-testid="tsu-pair-who">{who}</span></span>)}
       {onMenu && <button type="button" className="tsu-pair-menu" data-testid="tsu-pair-menu" onClick={onMenu} aria-label="メニュー"><Menu size={22} /></button>}{/* ★ trial568: 右上の3本線(見出しが無い画面) */}
     </div>
   );
@@ -20916,6 +20923,7 @@ function StaffInviteAcceptView({ code, onLogin }) {
   const [inv, setInv] = React.useState(null); const [err, setErr] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const [f, setF] = React.useState({ username: '', password: '', password2: '' });
   const [done, setDone] = React.useState(null); // ★ 2026-11-01: { pin, session } 登録できたら PIN を一度だけ見せてから入る
+  const [pinSelf, setPinSelf] = React.useState(false); // ★ trial715: 自分で決めた番号に変える小窓
   const [pk, setPk] = React.useState({ busy: false, done: false, msg: '' }); // ★ 2026-11-01 従業員のパスキー(10/23 決定②: 本人登録の流れで一緒に登録)
   const registerPasskey = async () => { if (!done || pk.busy) return; setPk({ busy: true, done: false, msg: '' });
     try { await supabaseHqPasskeyRegister(done.session.token); try { localStorage.setItem('tsumugiStaffPasskeyDev', '1'); } catch {} setPk({ busy: false, done: true, msg: 'この端末に登録しました。次からはログイン画面の「パスキーで入る」で、ID・パスワードなしで入れます。' }); }
@@ -20939,7 +20947,10 @@ function StaffInviteAcceptView({ code, onLogin }) {
         <div style={{fontSize:18,fontWeight:'bold',color:'#3d5021',marginBottom:6}}>登録できました</div>
         <div style={{fontSize:14,color:'#334155',lineHeight:1.7}}>あなたの <b>PIN（4桁）</b> です。みんなで使う iPad で「自分に切り替える」ときに入力します。<b>この画面を閉じると二度と表示されません</b>。手帳などに控えてください。</div>
         <div data-testid="staff-invite-pin-value" style={{margin:'16px 0',textAlign:'center',fontSize:44,fontWeight:'bold',letterSpacing:14,color:'#1e293b',background:'#f0f7e0',border:'2px solid #c5dea0',borderRadius:14,padding:'14px 0'}}>{done.pin}</div>
-        <div style={{fontSize:12,color:'#64748b',lineHeight:1.6}}>忘れたときは、店舗の管理者が「PIN を作り直す」で新しい番号を発行できます（利用者マスタ管理 → スタッフ → あなたの名前）。</div>
+        {done.self && <div data-testid="staff-invite-pin-selfdone" style={{fontSize:13,fontWeight:'bold',color:'#166534',marginBottom:8}}>自分で決めた番号にしました。</div>}
+        <button type="button" data-testid="staff-invite-pin-self" onClick={() => setPinSelf(true)} style={{width:'100%',minHeight:44,marginBottom:10,padding:'10px 14px',background:'white',color:'#3d5021',border:'2px solid #94c456',borderRadius:10,fontSize:14,fontWeight:'bold',cursor:'pointer'}}>覚えやすい番号に自分で決め直す</button>
+        {pinSelf && <TsuPinChangeModal name="" needOld={false} onClose={() => setPinSelf(false)} onSubmit={async (o, n) => { await supabaseStaffPinSet(done.session.token, n); setDone(dn => ({ ...dn, pin: n, self: true })); }} />}
+        <div style={{fontSize:12,color:'#64748b',lineHeight:1.6}}>忘れたときは、ご自身の ID・パスワードで入って 各種設定 →「ログインとロックの設定」で決め直せます。店舗の管理者に「PIN を作り直す」で新しい番号を出してもらうこともできます。</div>
         {tsuPasskeyAvailable() && (
           <div data-testid="staff-invite-passkey" style={{marginTop:14,padding:'10px 12px',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12}}>
             <div style={{fontSize:13,fontWeight:'bold',color:'#1e293b'}}>この端末に指紋・顔のログインを登録（任意）</div>
@@ -20968,12 +20979,52 @@ function StaffInviteAcceptView({ code, onLogin }) {
             <div><div style={{fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>ログインID <span style={{color:'#dc2626'}}>*</span>{inv && inv.email ? <span style={{fontWeight:'normal',color:'#64748b',marginLeft:6}}>（メールアドレスがそのままログインIDになります。別のIDにしたいときは書き換えてください）</span> : null}</div>{inp('username','text','例: hanako_m（4文字以上の半角英数字）',{autoCapitalize:'none',autoCorrect:'off'})}</div>
             <div><div style={{fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>パスワード <span style={{color:'#dc2626'}}>*</span>（8文字以上・英字と数字）</div>{inp('password','password','パスワード')}</div>
             <div>{inp('password2','password','パスワード（確認）')}</div>
-            <div style={{fontSize:12,color:'#64748b',lineHeight:1.6,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'8px 10px'}}>登録が終わると、みんなで使う iPad で「自分に切り替える」ための <b>4桁の PIN</b> が一度だけ表示されます（つむぎが自動で決めます）。</div>
+            <div style={{fontSize:12,color:'#64748b',lineHeight:1.6,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'8px 10px'}}>登録が終わると、みんなで使う iPad で「自分に切り替える」ための <b>4桁の PIN</b> が表示されます（つむぎが自動で決めます。その画面で、覚えやすい番号に自分で決め直せます）。</div>
           </div>
           <button type="submit" disabled={busy} style={{marginTop:16,width:'100%',minHeight:48,padding:'12px 16px',background:busy?'#a3b98a':'#7daa3d',color:'white',border:'none',borderRadius:12,fontSize:16,fontWeight:'bold',cursor:'pointer'}}>{busy ? '登録中…' : '登録してログイン'}</button>
         </>)}
         <button type="button" onClick={() => { try { history.replaceState(null, '', location.pathname); } catch {} location.reload(); }} style={{marginTop:10,width:'100%',minHeight:40,background:'none',border:'none',color:'#64748b',fontSize:13,cursor:'pointer'}}>ログイン画面へ戻る</button>
       </form>
+    </div>
+  );
+}
+// ★ 2026-12-10 trial715(本部「PIN は忘れてしまうので自分で決められる方がよい。生年月日や 0000・1234 など かぶりそうな数字は無しに」):
+//   PIN を自分で決める小窓。キーの絵で入れる(iPad の日本語入力に左右されない)。needOld=今の PIN から(みんなで使う端末)／false=新しい PIN から(本人のログイン)。
+//   使えない番号は lib/pinRule.js(サーバーも同じ決まりで確かめる)。同じ店舗でほかの方と重なる番号は、サーバーが「この番号は使えません」と返す
+function TsuPinChangeModal({ name, needOld, onSubmit, onClose }) {
+  useTsuBackLock(true);
+  const [step, setStep] = React.useState(needOld ? 'old' : 'new'); // old → new → again → done
+  const [oldPin, setOldPin] = React.useState(''); const [newPin, setNewPin] = React.useState(''); const [cur, setCur] = React.useState('');
+  const [err, setErr] = React.useState(''); const [busy, setBusy] = React.useState(false);
+  const finish = async (o, n) => { setBusy(true); setErr('');
+    try { await onSubmit(o, n); setCur(''); setStep('done'); setBusy(false); }
+    catch (e) { const st = e && e.status; const oldNg = !!(needOld && ((e && e.data && e.data.old_ng) || st === 423 || st === 429));
+      setErr((e && e.message) || 'PIN を決められませんでした。もう一度お試しください'); setCur(''); setNewPin(''); if (oldNg) setOldPin(''); setStep(oldNg ? 'old' : 'new'); setBusy(false); } };
+  const press = (d) => { if (busy || step === 'done') return; const n = (cur + d).slice(0, 4); setCur(n); if (n.length < 4) return;
+    if (step === 'old') { setOldPin(n); setCur(''); setErr(''); setStep('new'); return; }
+    if (step === 'new') { const why = pinWeakReason(n); if (why) { setErr(why); setCur(''); return; } if (needOld && n === oldPin) { setErr('今の PIN と同じ番号です。別の番号にしてください'); setCur(''); return; } setNewPin(n); setCur(''); setErr(''); setStep('again'); return; }
+    if (n !== newPin) { setErr('1 回目と違う番号でした。もう一度、新しい PIN から入れてください'); setCur(''); setNewPin(''); setStep('new'); return; }
+    finish(oldPin, n); };
+  const K = ({ v, children, onClick }) => <button type="button" data-testid={v !== '' ? `pin-change-k-${v}` : undefined} onClick={onClick || (() => press(v))} style={{minHeight:52,fontSize:22,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b'}}>{children ?? v}</button>;
+  const lead = step === 'old' ? '今の PIN を入れてください' : step === 'new' ? '新しい PIN（数字 4 桁）を入れてください' : '確かめのため、新しい PIN をもう一度入れてください';
+  return (
+    <div role="dialog" aria-modal="true" data-testid="pin-change" data-step={step} style={{position:'fixed',inset:0,zIndex:2000020,background:'rgba(15,23,42,0.55)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
+      <div style={{width:'100%',maxWidth:340,background:'white',borderRadius:16,padding:'20px 18px',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+        <div style={{fontSize:16,fontWeight:'bold',color:'#1e293b',display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>{name ? `${name} さんの ` : ''}PIN を決める<TsuHint>使えない番号: 同じ数字の並び（0000・1212 など）・順番の並び（1234 など）・誕生日や西暦に見える番号（0412・1985 など）・よく使われる番号。同じ店舗のほかの方と同じ番号も使えません。</TsuHint></div>
+        {step === 'done' ? (<>
+          <div data-testid="pin-change-done" style={{fontSize:14,color:'#166534',fontWeight:'bold',background:'#f0fdf4',border:'1px solid #86efac',borderRadius:12,padding:'12px 14px',margin:'14px 0',lineHeight:1.7}}>新しい PIN にしました。次から この番号で入ります。</div>
+          <button type="button" data-testid="pin-change-close" onClick={onClose} style={{width:'100%',minHeight:48,background:'#7daa3d',color:'white',border:'none',borderRadius:12,fontSize:16,fontWeight:'bold',cursor:'pointer'}}>閉じる</button>
+        </>) : (<>
+          <div data-testid="pin-change-lead" style={{fontSize:14,color:'#334155',fontWeight:'bold',marginTop:6,marginBottom:12}}>{lead}</div>
+          <div style={{display:'flex',justifyContent:'center',gap:12,marginBottom:12}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: cur.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
+          {err && <div data-testid="pin-change-err" style={{color:'#b45309',fontSize:13,fontWeight:'bold',textAlign:'center',marginBottom:8,lineHeight:1.6}}>{err}</div>}
+          {busy && <div style={{color:'#475569',fontSize:13,textAlign:'center',marginBottom:8}}>確かめています…</div>}
+          <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
+            {['1','2','3','4','5','6','7','8','9'].map(d => <K key={d} v={d}/>)}
+            <K v="" onClick={() => setCur(c => c.slice(0, -1))}>⌫</K><K v="0"/><K v="" onClick={onClose}>やめる</K>
+          </div>
+        </>)}
+      </div>
     </div>
   );
 }
@@ -21117,12 +21168,15 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
   //   本部が管理局で承認すると 役職の入れ替え＋管理者パスワードの消去が全端末に届き、新しい管理者は自分を選んで(自分の PIN)そのまま使える。
   const _pinReq = !!pinRequired || (!!pinDeadline && /^\d{4}-\d{2}-\d{2}$/.test(String(pinDeadline)) && tsuTodayIso() >= String(pinDeadline)); // ★ 2026-11-22 trial609: 期限を過ぎたら PIN 必須(この画面の中で判定)
   const [pendingPin, setPendingPin] = React.useState(null); // ★ 2026-10-19 段階4: 本人アカウント＋PIN のある職員 → PIN 待ち
+  const _tapRef = React.useRef(null); // ★ trial715: 押した行(役職ちがいの行を押したとき、PIN のあと その行で入る)
   // ★ trial714: PIN のあとは役職を聞かずに入る(tsuPickRoleRow)。管理者の行で入るときは「管理者として確かめた」印も付ける
   const afterPin = (m) => { const pick = tsuPickRoleRow(m, members); try { if (pick && (pick.isAdmin || pick.roleLabel === '管理者')) sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} onSelect(pick); };
   // 管理者メンバーを選んだ時はパスワード認証を挟む。 ★ つむぎ管理局(super_admin)は本部認証済みなので店舗のPINを省略して入れる
   const selectMember = (m) => {
     tsumugiMaybeAutoFullscreen(); // ★ 端末設定ONなら、このクリックで全画面に
-    if (!isSuperAdmin && pinMembers && pinMembers.has(String(m.id)) && onVerifyPin) { setPendingPin(m); return; } // ★ 段階4: PIN で本人確認(管理者パスワードの代わり)
+    // ★ trial715: 同じ方の別の役職の行(PIN は もう片方の行に結ばれている)を押しても、その方の PIN を聞く(前は「本人登録が済んでいません」と出た)
+    if (!isSuperAdmin && pinMembers && onVerifyPin) { const _k = normalizeName(m.name || '').trim(); const pm = pinMembers.has(String(m.id)) ? m : (members || []).find(x => x && x.id !== 'hq_viewer' && pinMembers.has(String(x.id)) && normalizeName(x.name || '').trim() === _k);
+      if (pm) { _tapRef.current = m; setPendingPin(pm); return; } } // ★ 段階4: PIN で本人確認(管理者パスワードの代わり)
     if (!isSuperAdmin && _pinReq && m.id !== 'hq_viewer') { alert(`${m.name} さんはまだ本人登録（PIN）が済んでいません。管理者から招待を受けて本人登録をしてから選んでください。`); return; } // ★ 段階4: PIN 必須の店舗
     const isAdminMember = m.isAdmin || m.roleLabel === '管理者';
     if (isAdminMember && !isSuperAdmin) { setPendingAdmin(m); return; }
@@ -21279,7 +21333,7 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
         );
       })()}
       {!isSuperAdmin && !loading && <TsuAdminHandover members={members} adminAuth={adminAuth} onSetAdminAuth={onSetAdminAuth} roleChoices={roleChoices} storeName={storeName} storeId={storeId}/>}{/* ★ 2026-11-23 trial617: 部品化(各種設定→ログイン・管理者 からも同じ申請ができる) */}
-      {pendingPin && <TsuPinPrompt member={pendingPin} onCancel={() => setPendingPin(null)} onVerify={async (pin) => { const m = pendingPin; await onVerifyPin(m, pin); setPendingPin(null); try { if (m.isAdmin || m.roleLabel === '管理者') sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} afterPin(m); }} />}
+      {pendingPin && <TsuPinPrompt member={pendingPin} onCancel={() => setPendingPin(null)} onVerify={async (pin) => { const m = pendingPin; await onVerifyPin(m, pin); setPendingPin(null); const tap = _tapRef.current || m; _tapRef.current = null; afterPin(tap); }} />}
       {pendingAdmin && (
         <AdminAuthModal
           mode={adminAuth?.passwordHash ? 'verify' : 'set'}
@@ -25954,6 +26008,15 @@ export default function App() {
   useEffect(() => { try { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: currentView, pid: targetPatientId ?? null, date: selectedDate || null, ampm: sharedAmpm, t: Date.now() })); } catch {} }, [currentView, targetPatientId, selectedDate, sharedAmpm]);
   const [pendingStaffSwitch, setPendingStaffSwitch] = useState(null); // サイドバーのスタッフ切替で管理者を選んだ→認証待ち
   const _personOnly = !!(staffSession && staffSession.kind === 'person' && staffSession.role !== 'super_admin'); // ★ trial714: 本人のログイン(メールアドレス・パスキー)= スタッフ切替を出さない
+  // ★ 2026-12-10 trial715(本部「交代で PIN はあり」「上部の最終更新の所に ログイン中：〇〇 のように」):
+  //   ・上の帯に、いま入っている方の名前と「交代」。交代を押すと、開いている入力を保存してから「どなたですか」(PIN)に戻る(ID・パスワードは聞かない)
+  //   ・サイドバーのスタッフ切替でも、切り替える相手の PIN を聞く(前は管理者でない方へ確かめなしで切り替わった)
+  const _e2eNow = () => (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.__tsumugiE2E) || null; // 自動テストの見本だけ(本番では null)
+  const _flushAllRef = useRef(null); // 開いている入力画面の未保存を保存する関数(無操作のロックと同じもの)
+  const [switchPin, setSwitchPin] = useState(null); // { pinRow, target } スタッフ切替で PIN 待ち
+  const _canHandover = !_personOnly && ((isSupabaseEnabled && !!staffSession?.storeId) || !!(_e2eNow() && _e2eNow().handoverTest));
+  const handoverRecorder = () => { try { if (_flushAllRef.current) _flushAllRef.current(); } catch {}
+    setTimeout(() => { try { sessionStorage.removeItem('tsumugiActiveRecorder'); sessionStorage.removeItem('tsumugiAdminVerified'); } catch {} setActiveRecorder(null); }, 700); };
   const [bugReport, setBugReport] = useState(null); // {desc, sending, sent, err} | null  不具合レポート
   const [staffPolicyView, setStaffPolicyView] = useState(false); // ★ 利用規約・同意ポリシーの閲覧(スタッフ用・タブ 'office'|'family')
   // 管理者パスワードを保存 (RecorderPicker/スタッフ切替 共通)
@@ -26012,7 +26075,7 @@ export default function App() {
   const [_staffAcct, _setStaffAcct] = useState({ accounts: [], invites: [] });
   const _reloadStaffAcct = React.useCallback(async () => { if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId) return; try { const r = await supabaseStaffMembersStatus(staffSession.token, staffSession.storeId); if (r) _setStaffAcct(r); } catch {} }, [staffSession?.token, staffSession?.storeId]);
   useEffect(() => { _reloadStaffAcct(); }, [_reloadStaffAcct]);
-  const _pinMembers = React.useMemo(() => new Set((_staffAcct.accounts || []).filter(a => a.is_active && a.has_pin && a.member_id).map(a => String(a.member_id))), [_staffAcct]);
+  const _pinMembers = React.useMemo(() => { const e = _e2eNow(); if (e && Array.isArray(e.pinMembers)) return new Set(e.pinMembers.map(String)); /* 自動テストの見本 */ return new Set((_staffAcct.accounts || []).filter(a => a.is_active && a.has_pin && a.member_id).map(a => String(a.member_id))); }, [_staffAcct]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 段階4 続き: 各種設定へ渡す(本人の PIN 設定・この端末をみんなで使う・未登録の職員)
   const _staffCtx = React.useMemo(() => {
     if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId) return null;
@@ -26024,9 +26087,12 @@ export default function App() {
       setPin: async (pin) => { await supabaseStaffPinSet(staffSession.token, pin); const next = { ...staffSession, hasPin: true }; sessionStorage.setItem('tsumugiStaffSession', JSON.stringify(next)); setStaffSession(next); _reloadStaffAcct(); },
       sharedDevice: async () => { const r = await supabaseStaffSharedDevice(staffSession.token); if (!r || !r.token) throw new Error('設定できませんでした'); const next = { ...r.session, token: r.token }; sessionStorage.setItem('tsumugiStaffSession', JSON.stringify(next)); sessionStorage.removeItem('tsumugiActiveRecorder'); window.location.reload(); },
       pinGuardStatus: async () => supabaseStaffPinGuardStatus(staffSession.token, staffSession.storeId),
-      pinUnlock: async () => { await supabaseStaffPinUnlock(staffSession.token, staffSession.storeId); } };
-  }, [staffSession, _staffAcct, mergedStaffMembers, _reloadStaffAcct]); // eslint-disable-line react-hooks/exhaustive-deps
-  const _verifyPin = React.useCallback(async (m, pin) => { await supabaseStaffPinVerify(staffSession.token, m.id, pin); }, [staffSession?.token]);
+      pinUnlock: async () => { await supabaseStaffPinUnlock(staffSession.token, staffSession.storeId); },
+      // ★ trial715: みんなで使う端末で、いま入っている方が自分の PIN を変える(今の PIN を入れる)。PIN が結ばれている行は同じ名前で探す(役職ちがいの行で入っていても変えられる)
+      recorderPin: (() => { if (staffSession.kind === 'person' || !activeRecorder || activeRecorder.id === 'hq_viewer') return null; const k = normalizeName(activeRecorder.name || '').trim(); const row = mergedStaffMembers.find(x => _pinMembers.has(String(x.id)) && normalizeName(x.name || '').trim() === k); return row ? { id: row.id, name: row.name } : null; })(),
+      changePin: async (memberId, oldPin, pin) => { await supabaseStaffPinChange(staffSession.token, staffSession.storeId, memberId, oldPin, pin); } };
+  }, [staffSession, _staffAcct, mergedStaffMembers, _reloadStaffAcct, activeRecorder, _pinMembers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const _verifyPin = React.useCallback(async (m, pin) => { const e = _e2eNow(); if (e && Array.isArray(e.pinMembers)) { if (pin !== '1234') throw new Error('PIN が違います'); return; } /* 自動テストの見本 */ await supabaseStaffPinVerify(staffSession.token, m.id, pin); }, [staffSession?.token]); // eslint-disable-line react-hooks/exhaustive-deps
   const _pinLogin = React.useCallback(async (pin) => { const r = await supabaseStaffPinLogin(staffSession.token, pin); const mid = r && r.staff && r.staff.member_id; const m = mergedStaffMembers.find(x => String(x.id) === String(mid));
     // ★ 2026-11-03 trial504: PIN は合っている(サーバーが本人を返した)のに、この店舗のスタッフ一覧にその職員が居ないときは「PIN が違います」ではなく理由を出す(11/2 テスト店で招待の結び先が一覧に無い登録を作って判明)
     if (mid && !m) throw new Error(`PIN は合っていますが、${r.staff.display_name ? '「' + r.staff.display_name + '」が' : 'この方が'}スタッフ一覧に見つかりません。管理者が「各種設定 → スタッフ管理」でこの方の行があるか（退職・削除になっていないか）を確認し、無ければ行を作って招待を出し直してください`);
@@ -26111,6 +26177,7 @@ export default function App() {
         try { if (pair && pair[1] && typeof pair[1].current === 'function') pair[1].current(); } catch (e) { console.warn('[idle-logout] save failed', e); }
       });
     };
+    _flushAllRef.current = flushAll; // ★ trial715: 「交代」でも同じ保存をする
     let loggingOut = false;
     let lastActive = Date.now();
     const markActive = () => { lastActive = Date.now(); };
@@ -27293,6 +27360,11 @@ export default function App() {
       onPinLogin={async (pin) => { if (pin === '1234') return _ms[0]; throw new Error('PIN が違います'); }} onVerifyPin={async (m, pin) => { if (pin !== '1234') throw new Error('PIN が違います'); }}
       onSelect={(m) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), picked: m.id }; }} onLogout={() => {}} />;
   }
+  if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#pinchange') { // ★ trial715 の自動テスト: PIN を自分で決める小窓(本番では空)。今の PIN は 7391・ほかの方の番号は 4827 とする
+    const _noOld = !!(window.__tsumugiE2E && window.__tsumugiE2E.noOld);
+    return <div style={{minHeight:'100vh'}}><TsuPinChangeModal name="見本 花子" needOld={!_noOld} onClose={() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinChangeClosed: true }; }}
+      onSubmit={async (o, n) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinSubmit: [o, n] }; if (!_noOld && o !== '7391') { const e = new Error('今の PIN が違います'); e.status = 401; e.data = { old_ng: true }; throw e; } if (n === '4827') { const e = new Error('この番号は使えません。別の番号にしてください'); e.status = 409; throw e; } window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinChanged: n }; }} /></div>;
+  }
   if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#pinprompt') {
     return <div style={{minHeight:'100vh'}}><TsuPinPrompt member={{ id: 'm1', name: '見本 花子' }} onCancel={() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinCancel: true }; }} onVerify={async (pin) => { if (pin !== '1234') throw new Error('PIN が違います'); window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinOk: true }; }} /></div>;
   }
@@ -27383,6 +27455,8 @@ export default function App() {
   return (
     <div className="tsu-app-root flex h-screen bg-slate-100 text-slate-800" style={{fontFamily:'"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","YuGothic","Noto Sans JP","メイリオ",Meiryo,sans-serif',fontSize:15,height:'100dvh',position:'fixed',inset:0,width:'100vw',overflow:'hidden'}}>{/* ★ 2026-09-11(店舗要望): 全画面表示と同じfixed固定を常時適用。旧iPadで表が長押しでずれる(文書バウンス)対策。中身は元々すべて内部スクロール */}
       <GlobalStyle />
+      {/* ★ trial715: スタッフ切替で PIN のある方を選んだ → その方の PIN(合えば そのまま切り替わる。管理者の行なら管理者として) */}
+      {switchPin && <TsuPinPrompt member={switchPin.pinRow} onCancel={() => setSwitchPin(null)} onVerify={async (pin) => { const sp = switchPin; await _verifyPin(sp.pinRow, pin); setSwitchPin(null); commitRecorder(sp.target); }} />}
       {/* ★ スタッフ切替で管理者を選んだ時の認証 */}
       {pendingStaffSwitch && (
         <AdminAuthModal
@@ -28109,6 +28183,12 @@ export default function App() {
                                 onClick={() => {
                                   setStaffDropdownOpen(false);
                                   if (isCurrent) return;
+                                  // ★ trial715(本部「交代で PIN はあり」): PIN のある方へ切り替えるときは、その方の PIN を聞く(本部で入っているときは聞かない)
+                                  if (staffSession?.role !== 'super_admin') {
+                                    const pinRow = _pinMembers.has(String(m.id)) ? m : members.find(x => _pinMembers.has(String(x.id)) && _nn(x.name) === _nn(m.name));
+                                    if (pinRow) { setSwitchPin({ pinRow, target: m }); return; }
+                                    if (_sec.pinRequired || tsuPinForced(_sec)) { alert(`${m.name} さんはまだ本人登録（PIN）が済んでいません。管理者から招待を受けて本人登録をしてから切り替えてください。`); return; }
+                                  }
                                   const isAdminMember = m.isAdmin || m.roleLabel === '管理者';
                                   // ★ 管理者へ切替える時はパスワード認証を要求 (未設定なら設定)
                                   if (isAdminMember) { setPendingStaffSwitch(m); return; }
@@ -28299,6 +28379,12 @@ export default function App() {
                 <span>⚠ 未同期</span><span className="hidden sm:inline">· タップで再読み込み</span>
               </div>
             )}
+            {/* ★ 2026-12-10 trial715(本部「上部の最終更新の所に スタッフ：〇〇 / ログイン中：〇〇 のように」「交代で PIN はあり」): いま入っている方の名前。店舗の ID で入っているときは「交代」も(押すと PIN の画面へ)。スマホは名字だけ */}
+            {activeRecorder && (() => { const _nm = String(activeRecorder.name || '').trim(); const _sur = _nm.split(/[\s\u3000]+/)[0] || _nm;
+              const chip = <span data-testid="hdr-recorder" title={`いま ${_nm} さんとして入っています（記録に この名前が残ります）`} className="text-[12px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-full px-2.5 py-1 truncate" style={{maxWidth:'18em'}}><span className="md:hidden">{_sur}</span><span className="hidden md:inline">ログイン中：{_nm}</span></span>;
+              if (!_canHandover) return <div className="flex items-center shrink-0 mr-2 whitespace-nowrap min-w-0">{chip}</div>;
+              return (<button type="button" data-testid="hdr-handover" onClick={handoverRecorder} title="ほかの方に交代します。押すと「どなたですか」（PIN）の画面に戻ります。開いている入力は保存されます" className="flex items-center gap-1.5 shrink-0 mr-2 whitespace-nowrap active:scale-95" style={{minHeight:44,background:'transparent',border:'none',padding:0,cursor:'pointer'}}>
+                {chip}<span className="text-[12px] font-bold text-white bg-emerald-700 rounded-full px-3 py-1">交代</span></button>); })()}
             {/* ★ 最終更新した端末・時刻 (全端末で共有・表示用)。 狭い画面では非表示。 */}
             {(() => {
               const ls = appData._lastSync;
@@ -28492,7 +28578,7 @@ export default function App() {
           </div>
         );
         return (<>
-          {_pairOn && <TsuPhonePairTabs items={[{ key: 'record', label: '提供記録' }, { key: 'print', label: '連絡帳' }]} active={currentView} onPick={_goPair} onMenu={() => setIsSidebarOpen(v => !v)} />}{/* ★ trial568: 見出しの無い画面でも右上に3本線 */}
+          {_pairOn && <TsuPhonePairTabs items={[{ key: 'record', label: '提供記録' }, { key: 'print', label: '連絡帳' }]} active={currentView} onPick={_goPair} onMenu={() => setIsSidebarOpen(v => !v)} who={activeRecorder ? (String(activeRecorder.name || '').trim().split(/[\s\u3000]+/)[0] || '') : ''} onHandover={_canHandover ? handoverRecorder : null} />}{/* ★ trial568: 見出しの無い画面でも右上に3本線 */}
           <TsuPhoneTabBar items={tabs} hidden={isSidebarOpen} />
           {/* ★ trial568: 札のメニュー(TsuPhoneMenu)は下のバーから外した(メニューは右上の3本線→サイドバー)。部品は残す */}
           <TsuPhoneTabPicker open={_tabPickOpen} onClose={() => _setTabPickOpen(false)} groups={groups} current={_customKey} onPick={_pickTab} />
@@ -28584,7 +28670,7 @@ export default function App() {
                       </div>
                       <div className="flex gap-2 mt-2 flex-wrap items-center">{emailInput}<button type="button" data-testid="member-invite-mail" onClick={mail} className="px-3 py-2 rounded-lg text-sm font-bold bg-emerald-600 text-white">招待メールを送る</button><button type="button" data-testid="member-invite-mailstatus" onClick={mailStatus} className="px-3 py-2 rounded-lg text-sm font-bold bg-white border border-slate-300 text-slate-700">届いたか確認</button></div>
                       {staffAddForm.mailMsg && <div data-testid="member-invite-mailmsg" className={`text-xs font-bold mt-1 leading-5 ${/送信済み|配信済み|開封済み/.test(staffAddForm.mailMsg) ? 'text-emerald-700' : 'text-amber-700'}`}>{staffAddForm.mailMsg}</div>}
-                      <div className="tsu-hint-row mt-1"><TsuHint>メールで送るか、このURL（またはコード）を本人に渡します。本人がID・パスワードを決めると登録完了です。PIN はつむぎが自動で決め、本人の画面に一度だけ表示されます。</TsuHint></div>
+                      <div className="tsu-hint-row mt-1"><TsuHint>メールで送るか、このURL（またはコード）を本人に渡します。本人がID・パスワードを決めると登録完了です。PIN はつむぎが自動で決めて本人の画面に表示します（本人が覚えやすい番号に決め直せます）。</TsuHint></div>
                     </div>
                   ) : (
                     <div className="text-sm text-slate-700 leading-6">
@@ -46106,6 +46192,7 @@ function TsuLoginSecurityCard({ appData, onSave, staffCtx, isAdmin }) {
   const Sel = ({ value, opts, onChange }) => <select value={String(value)} onChange={e => onChange(Number(e.target.value))} className="px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold bg-white">{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
   const noAcct = staffCtx.membersWithoutAccount || [];
   const [guard, setGuard] = useState(null);
+  const [pinDlg, setPinDlg] = useState(null); // ★ trial715: 'self'(本人のログイン・今の PIN なし) / 'change'(みんなで使う端末・今の PIN を入れる)
   React.useEffect(() => { let on = true; if (staffCtx.pinGuardStatus) staffCtx.pinGuardStatus().then(g => { if (on) setGuard(g); }).catch(() => {}); return () => { on = false; }; }, [staffCtx]);
   return (
     <SectionCard title="ログインとロックの設定">
@@ -46122,7 +46209,8 @@ function TsuLoginSecurityCard({ appData, onSave, staffCtx, isAdmin }) {
         {staffCtx.kind === 'person' && (
           <div className="mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
             <div className="text-sm font-bold text-emerald-900">本人のログイン（{staffCtx.displayName}）</div>
-            <div className="tsu-hint-row mt-1 mb-2"><TsuHint>みんなで使う iPad で「自分に切り替える」ための PIN（数字4桁）は、本人登録のときに一度だけ表示された番号です{staffCtx.hasPin ? '（設定済み）' : '（未設定）'}。本人は変えられません。忘れたときは店舗の管理者が「PIN を作り直す」で新しい番号を発行します（利用者マスタ管理 → スタッフ → 名前）。</TsuHint></div>
+            <div className="tsu-hint-row mt-1 mb-2"><TsuHint>みんなで使う iPad で「自分に切り替える」ための PIN（数字4桁）です{staffCtx.hasPin ? '（設定済み）' : '（未設定）'}。忘れたとき・覚えやすい番号にしたいときは、下の「PIN を自分で決める」で決め直せます（今の PIN は要りません）。同じ数字の並び・順番の並び・誕生日や西暦に見える番号は使えません。</TsuHint></div>
+            <button type="button" data-testid="pin-self-open" onClick={() => setPinDlg('self')} className="mb-3 px-3 py-2 rounded-lg text-sm font-bold bg-white border border-emerald-400 text-emerald-800" style={{minHeight:44}}>PIN を自分で決める</button>
             <TsuPersonPasskeyBox token={staffCtx.token}/>
             {staffCtx.role === 'manager' && (
               <div className="mt-3 pt-3 border-t border-emerald-200">
@@ -46133,6 +46221,15 @@ function TsuLoginSecurityCard({ appData, onSave, staffCtx, isAdmin }) {
             )}
           </div>
         )}
+        {staffCtx.kind !== 'person' && staffCtx.recorderPin && (
+          <div data-testid="pin-change-box" className="mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
+            <div className="text-sm font-bold text-emerald-900">{staffCtx.recorderPin.name} さんの PIN</div>
+            <div className="tsu-hint-row mt-1 mb-2"><TsuHint>いま入っている方が、自分の PIN を覚えやすい番号に変えられます。今の PIN を入れてから、新しい番号を 2 回入れます。同じ数字の並び・順番の並び・誕生日や西暦に見える番号は使えません。今の PIN を忘れたときは、管理者の「PIN を作り直す」か、ご自身の ID・パスワードで入って決め直します。</TsuHint></div>
+            <button type="button" data-testid="pin-change-open" onClick={() => setPinDlg('change')} className="px-3 py-2 rounded-lg text-sm font-bold bg-white border border-emerald-400 text-emerald-800" style={{minHeight:44}}>PIN を変える</button>
+          </div>
+        )}
+        {pinDlg === 'self' && <TsuPinChangeModal name={staffCtx.displayName} needOld={false} onClose={() => setPinDlg(null)} onSubmit={async (o, n) => { await staffCtx.setPin(n); }} />}
+        {pinDlg === 'change' && staffCtx.recorderPin && <TsuPinChangeModal name={staffCtx.recorderPin.name} needOld={true} onClose={() => setPinDlg(null)} onSubmit={async (o, n) => { await staffCtx.changePin(staffCtx.recorderPin.id, o, n); }} />}
         {(isAdmin || staffCtx.role === 'manager' || staffCtx.role === 'super_admin') ? (
           <div className="grid gap-3">
             <div className="tsu-hint-row"><TsuHint>「PIN を必須にする」と、さわらない時間が過ぎると <b>「どなたですか」(PIN)</b> に戻ります。ID・パスワードは「完全にログアウトするまで」の時間で求めます。</TsuHint></div>
