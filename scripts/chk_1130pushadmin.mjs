@@ -18,7 +18,10 @@ const events = [
   { id: 't2', kind: 'task', date: yst, start: '', title: '掲示の貼り替え', color: '#047857', adminOnly: false },
 ];
 const base = { storeId: 's', events, colorLabels: [], cfg: {}, closedDays: [], holidays: [], names: {} };
-const plan = (ms, cfg, ev) => planStore({ ...base, ...(ev ? { events: ev } : {}), cfg: { ...(cfg || {}) } }, ms, {});
+// ★ 2026-12-09 trial712: 「管理者だけ」の予定・タスクは、別の通知(adminOnly の印・鍵 <店舗>|adm|…)になった。送るのは管理者が入れた端末だけ(chk_1209admpush.mjs)。
+//   ここでは今までどおり「みんなに送る通知には入らない」ことを見る(plan = みんなの分・planAll = 全部)
+const planAll = (ms, cfg, ev) => planStore({ ...base, ...(ev ? { events: ev } : {}), cfg: { ...(cfg || {}) } }, ms, {});
+const plan = (ms, cfg, ev) => planAll(ms, cfg, ev).filter(x => !x.adminOnly && !String(x.key).includes('|adm|'));
 const R = []; const ok = (n, c, d) => { R.push([n, !!c]); console.log((c ? 'PASS ' : 'FAIL ') + n + (d !== undefined ? ' ' + JSON.stringify(d) : '')); };
 const txt = (L) => JSON.stringify(L.map(x => [x.key, x.title, x.body, x.full && x.full.body]));
 const hid = (L) => /a1|a2|a3|\|ta\||\|tb\||面談|管理者ミーティング|毎日の確認|評価の下書き|先月の締め/.test(txt(L));
@@ -48,4 +51,7 @@ const p6 = plan(at(today, 9, 45), { atStart: false, dayBefore: false, taskMornin
 ok('6 印が無ければ全部送る(開始前 5 通)', p6.length === 5, p6.map(x => x.key));
 const p7 = plan(at(today, 17, 5), { before: false, atStart: false, taskMorning: false }, plain).filter(x => !x.skip);
 ok('7 印が無ければ前日のまとめは 3 件', p7.length === 1 && /あすの予定 3件/.test(p7[0].title), p7.map(x => x.title));
+// ⑧ trial712: 管理者あての通知(別の通知)には、題名・ラベル・中身つきの文を入れない
+const p8 = [at(today, 9, 5), at(today, 9, 45), at(today, 10, 2), at(today, 17, 5)].flatMap(ms => planAll(ms, {}).filter(x => x.adminOnly));
+ok('8 管理者あての通知: 見出しは「管理者の…」・題名は入らない', p8.length >= 6 && p8.every(x => /^管理者の/.test(x.title) && !x.full) && !/面談|管理者ミーティング|毎日の確認|評価の下書き|先月の締め|その他|行事/.test(JSON.stringify(p8.map(x => [x.title, x.body]))), p8.map(x => [x.title, x.body]));
 const ng = R.filter(x => !x[1]); console.log(ng.length ? 'NG ' + ng.map(x => x[0]).join(' / ') : 'ALL OK ' + R.length); process.exit(ng.length ? 1 : 0);
