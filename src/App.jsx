@@ -16032,7 +16032,7 @@ function DisasterView({ appData, onSave, staffSession }) {
     //   複数ページになる一覧は行を分割して1ページずつ用紙要素にし、2ページ目以降にも上下左右の余白と見出し行が付くようにする。
     const PER_PAGE = 18;
     const rowList = pats.map(p => {
-      const cs = contactsOf(p).slice(0, 2).map(c => `${esc(c.name || '')}${c.relation ? `(${esc(c.relation)})` : ''} ${esc(c.phoneMobile || c.phone || '')}`).join('<br/>');
+      const cs = contactsOf(p).slice(0, 2).map(c => `${esc(c.name || '')}${c.relation ? `(${esc(c.relation)})` : ''} ${esc(tsuPhoneIn(c.phoneMobile || c.phone || ''))}`).join('<br/>'); // ★ 2026-12-11(総点検): 緊急連絡先の電話は数字だけで持っているので、出すときにハイフンを付ける
       const st = (SAFETY_OPTIONS.find(x => x[0] === safety[String(p.id)]) || [])[1] || '';
       return `<tr><td>${esc(p.name)}</td><td>${esc(st)}</td><td>${esc([p.address, tsuBldRoom(p.addressBuilding, p.addressRoom)].filter(Boolean).join(' '))}</td><td>${esc(p.phoneMobile || p.phone || '')}</td><td>${cs}</td><td>${esc(p.cmOffice || '')}<br/>${esc(p.cmName || '')} ${esc(tsumugiCmContact(p, appData).phone)}</td></tr>`.replace(/<td>/g, '<td style="border:1px solid #999;padding:3px 4px;vertical-align:top;height:8.5mm;">');
     });
@@ -16108,7 +16108,7 @@ function DisasterView({ appData, onSave, staffSession }) {
                         <td data-label="安否" className="px-3 py-2"><div className="flex gap-1 flex-wrap">{SAFETY_OPTIONS.map(([key, lb]) => <button key={key} type="button" onClick={() => setSafety(s => ({ ...s, [k]: s[k] === key ? '' : key }))} className={`px-2 py-1 rounded-lg text-xs font-bold border ${st === key ? chip(key) : 'bg-white border-slate-300 text-slate-600'}`}>{lb}</button>)}</div></td>
                         <td data-label="住所" className="px-3 py-2 text-xs text-slate-700">{[p.address, tsuBldRoom(p.addressBuilding, p.addressRoom)].filter(Boolean).join(' ')}</td>
                         <td data-label="電話" className="px-3 py-2 text-xs whitespace-nowrap">{(p.phoneMobile || p.phone) ? <a href={`tel:${(p.phoneMobile || p.phone).replace(/[^0-9+]/g, '')}`} className="text-blue-700 font-bold">{p.phoneMobile || p.phone}</a> : <span className="text-slate-300">—</span>}</td>
-                        <td data-label="緊急連絡先" className="px-3 py-2 text-xs">{cs.length ? cs.map((c, i) => <div key={i}>{c.name || ''}{c.relation ? `(${c.relation})` : ''} {(c.phoneMobile || c.phone) && <a href={`tel:${String(c.phoneMobile || c.phone).replace(/[^0-9+]/g, '')}`} className="text-blue-700 font-bold">{c.phoneMobile || c.phone}</a>}</div>) : <span className="text-slate-300">—</span>}</td>
+                        <td data-label="緊急連絡先" className="px-3 py-2 text-xs">{cs.length ? cs.map((c, i) => <div key={i}>{c.name || ''}{c.relation ? `(${c.relation})` : ''} {(c.phoneMobile || c.phone) && <a href={`tel:${String(c.phoneMobile || c.phone).replace(/[^0-9+]/g, '')}`} className="text-blue-700 font-bold">{tsuPhoneIn(c.phoneMobile || c.phone)}</a>}</div>) : <span className="text-slate-300">—</span>}</td>
                         <td data-label="担当ケアマネ" className="px-3 py-2 text-xs">{p.cmOffice || p.cmName ? <div>{p.cmOffice}<br/>{p.cmName} {(() => { const _t = tsumugiCmContact(p, appData).phone; return _t ? <a href={`tel:${String(_t).replace(/[^0-9+]/g, '')}`} className="text-blue-700 font-bold">{_t}</a> : null; })()}</div> : <span className="text-slate-300">—</span>}</td>
                       </tr>
                     ); })}
@@ -39236,6 +39236,9 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
           const _hasNum = (v) => /\d/.test(String(v ?? ''));
               const p = (appData.patients||[]).find(pt => pt.id === r.patientId);
               const info = getNextVisitInfo(p, selectedDate, appData.monthlyShifts, appData);
+              // ★ 2026-12-11(総点検): 保存した「未定」は、開き直しても未定のまま見せる(数字が無いので自動の日付・時間に置きかわり、未定の印が外れて見えていた。紙は未定のまま=表示の食い違い)
+              const _tUndec = String(r.nextTimeOverride ?? '').trim() === '未定';
+              if (String(r.nextDateOverride ?? '').trim() === '未定') return { nextDateOverride: '未定', nextTimeOverride: _hasNum(r.nextTimeOverride) ? r.nextTimeOverride : '未定' };
               const _dispDate = _hasNum(r.nextDateOverride) ? r.nextDateOverride : info.date;
               // ★ 時間の自動表示は「表示中の日付」の曜日で計算(2026-08-17・印刷側と同ロジック)
               let _dispTime;
@@ -39256,7 +39259,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                       _dispTime = getPickupTimeForDow(p, new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay(), appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info.time;
                   } else _dispTime = info.time;
               }
-              return { nextDateOverride: _dispDate, nextTimeOverride: _dispTime };
+              return { nextDateOverride: _dispDate, nextTimeOverride: _tUndec ? '未定' : _dispTime };
   };
   useEffect(() => {
       if (isBulkEditOpen || isScheduleModalOpen) {
@@ -44221,7 +44224,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           {(() => { const ul = _undoList(); if (!ul.length || _tpPhone) return null; return (
             <span className="relative inline-flex">{/* ★ 2026-10-25(ユーザー): 「戻す」を押すと一覧。▼はやめた */}
               {undoListOpen && (
-                <div data-testid="tp-undo-menu" className="absolute left-0 top-11 z-[80] bg-white border border-slate-300 rounded-xl shadow-xl w-[22rem] max-h-[60vh] overflow-auto p-2">
+                <div data-testid="tp-undo-menu" ref={el => { if (!el) return; try { const over = el.getBoundingClientRect().right - (window.innerWidth - 8); if (over > 0) el.style.left = `${-Math.ceil(over)}px`; } catch {} }} className="absolute left-0 top-11 z-[80] bg-white border border-slate-300 rounded-xl shadow-xl w-[22rem] max-w-[calc(100vw-1rem)] max-h-[60vh] overflow-auto p-2">{/* ★ 2026-12-11(総点検): 画面の右にはみ出す分だけ左へ寄せる(幅 1366 で 30px はみ出し「閉じる」が切れていた) */}
                   <div className="text-[11px] font-bold text-slate-500 px-1 pb-1">戻せる操作（新しい順）。押すと、その操作の前の状態まで戻します（下の「変更前 → 変更後」が元に戻ります）</div>
                   {[...ul].map((e, i) => ({ e, i })).reverse().map(({ e, i }) => { const _d = new Date(e.at); const when = `${_d.getMonth()+1}/${_d.getDate()} ${_d.getHours()}:${String(_d.getMinutes()).padStart(2, '0')}`; return (
                     <button key={`${e.at}_${i}`} type="button" data-testid={`tp-undo-to-${i}`} onClick={() => undoTo(i)} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-50 border-b border-slate-100 last:border-0">
@@ -55068,7 +55071,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
       markClean();
     }, 1500);
     return () => clearTimeout(t);
-  }, [localLog]); // eslint-disable-line
+  }, [localLog, pendingStaff]); // eslint-disable-line  ★ 2026-12-11(総点検): 担当者の追加・削除(pendingStaff)だけのときも自動保存する(追加が最後の操作だと保存されず、再読み込みで消えていた)
   const toggle = (field, key) => updateLog({ [field]: { ...(log[field]||{}), [key]: !(log[field]||{})[key] } });
   // ★ 2026-10-15: 担当職員のチェック。副役職の欄(_sub)は「職員id@sub:役職」で別に持つ(本来の欄を押しても副役職の欄は付かない)
   const _staffOn = (s) => (s && s._sub) ? diarySubOn(log, s.id, s._subRole, _diaryIsoDate) : !!(log.staff||{})[s.id];
@@ -63749,9 +63752,9 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       if (!t || !t.includes('振替')) return { isFurikae: false, reason: t || '', furikaeNote: '' };
       // "○月○日AMへ振替（理由）" のパターン
       const noteM = t.match(/^(.+?へ振替)/);
-      const reasonM = t.match(/（(.+?)）/);
+      // ★ 2026-12-11(総点検): 理由が「通院・受診（◯◯）」のように括弧を含むとき、最初の「）」で切っていたので「通院・受診（◯◯」と閉じ括弧が欠けて FAX の文面に出ていた。対になる「）」まで読む
+      const reason = (() => { const i = t.indexOf('（'); if (i < 0) return ''; let dep = 0; for (let k = i; k < t.length; k++) { if (t[k] === '（') dep++; else if (t[k] === '）') { dep--; if (dep === 0) return t.slice(i + 1, k); } } return t.slice(i + 1); })();
       const furikaeNote = noteM ? noteM[1].replace('へ振替','振替') : '';
-      const reason = reasonM ? reasonM[1] : '';
       return { isFurikae: true, reason, furikaeNote };
     };
 
@@ -64451,8 +64454,9 @@ function GeneralFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
           <span className="tsu-gf-lbl" style={{fontSize:12,fontWeight:'bold',color:'#cbd5e1'}}>送付件数:</span>
           <button type="button" onClick={()=>setPageCount(c=>Math.max(1,c-1))}
                   style={{width:24,height:26,border:'1px solid rgba(255,255,255,0.25)',borderRadius:6,background:'rgba(255,255,255,0.1)',color:'white',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>−</button>
-          <input type="text" inputMode="numeric" value={pageCount}
-                 onChange={e=>{const v=parseInt(e.target.value)||0; setPageCount(Math.max(1,Math.min(99,v||1)));}}
+          {/* ★ 2026-12-11(総点検): 打っている間は打ったままを見せ、数字になったときだけ枚数に入れる(消した時点で 1 に直していたので、3 のつもりが 13・12 のつもりが 99 になっていた)。全角も受け取る。空のまま離れたら元の枚数 */}
+          <ImeSafeInput type="text" inputMode="numeric" value={pageCount} data-testid="gf-pages"
+                 onChange={e=>{const v=parseInt(toHankaku(e.target.value).replace(/[^0-9]/g,''),10)||0; if (v) setPageCount(Math.max(1,Math.min(99,v)));}}
                  style={{width:46,padding:'4px 0',border:'1px solid rgba(255,255,255,0.25)',borderRadius:6,fontSize:13,fontWeight:'bold',outline:'none',background:'rgba(255,255,255,0.1)',color:'white',textAlign:'center',boxSizing:'border-box'}}/>
           <button type="button" onClick={()=>setPageCount(c=>Math.min(99,c+1))}
                   style={{width:24,height:26,border:'1px solid rgba(255,255,255,0.25)',borderRadius:6,background:'rgba(255,255,255,0.1)',color:'white',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>+</button>
@@ -67367,9 +67371,10 @@ function TsuMeetAttendeesPicker({ value, onChange, patient, fs = 12, dense }) {
         ))}
       </div>
       {/* ★ 2026-10-16 追補(ユーザー「ご家族の誰なのかも入力できるように」): ご家族を選んだら続柄・お名前 */}
-      {sel.has('ご家族') && <input value={family} onChange={e => onChange(tsuMeetAttJoin(sel, other, patient, e.target.value))} placeholder="ご家族のどなたか（例: 長女 ○○様／妹様）" maxLength={40}
+      {sel.has('ご家族') && <ImeSafeInput value={family} onChange={e => onChange(tsuMeetAttJoin(sel, other, patient, e.target.value))} placeholder="ご家族のどなたか（例: 長女 ○○様／妹様）" maxLength={40}
         style={{ marginTop: 6, border: '1px solid #93c5fd', borderRadius: 8, padding: '5px 6px', fontSize: fs, outline: 'none', background: '#eff6ff', width: '100%', boxSizing: 'border-box' }} />}
-      <input value={other} onChange={e => onChange(tsuMeetAttJoin(sel, e.target.value, patient, family))} placeholder="その他（例: ○○訪問看護 △△様）" maxLength={120}
+      {/* ★ 2026-12-11(総点検): 打っている間は打ったままを見せる(1 字ごとに前後の空白を切っていたので「○○訪問看護 △△様」の空白が打てなかった)。上の「ご家族のどなたか」も同じ */}
+      <ImeSafeInput value={other} onChange={e => onChange(tsuMeetAttJoin(sel, e.target.value, patient, family))} placeholder="その他（例: ○○訪問看護 △△様）" maxLength={120}
         style={{ marginTop: 6, border: '1px solid #cbd5e1', borderRadius: 8, padding: '5px 6px', fontSize: fs, outline: 'none', background: 'white', width: '100%', boxSizing: 'border-box' }} />
       {/* ★ 2026-12-08 trial705: この方のフェイスシートの「その他関係者」(ヘルパー・福祉用具など)を、押すだけで「その他」に足せる */}
       {(() => { const rps = (Array.isArray(patient && patient.relatedParties) ? patient.relatedParties : []).filter(relHasName).map(relAttendeeLabel).filter(Boolean); if (!rps.length) return null; return (
