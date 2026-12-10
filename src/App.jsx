@@ -107,6 +107,7 @@ import {
   applyOps,
   senderId as opSenderId,
 } from './lib/syncOps';
+import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
   supabaseLoadStateForStore,
@@ -16143,7 +16144,7 @@ function DisasterView({ appData, onSave, staffSession }) {
                   </div>
                   <div className="mt-3 flex gap-2 flex-wrap">
                     <a href={bcp.hazardUrl || 'https://disaportal.gsi.go.jp/'} target="_blank" rel="noopener" className="px-3 py-2 rounded-xl bg-blue-600 text-white text-sm font-bold">ハザードマップを開く</a>
-                    {fi.address && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('避難所 ' + fi.address)}`} target="_blank" rel="noopener" className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-bold">近くの避難所を地図で探す</a>}
+                    {fi.address && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('避難所 ' + tsuMapAddr(fi.address))}`} target="_blank" rel="noopener" className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-bold">近くの避難所を地図で探す</a>}
                   </div>
                   {bcp.procedure && <div className="mt-3 text-sm text-slate-800 whitespace-pre-wrap bg-slate-50 border border-slate-200 rounded-xl p-3">{bcp.procedure}</div>}
                 </>
@@ -42663,7 +42664,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   //   到着の目安 = 最後の方のお迎え時間 + その方の乗車にかかる時間 + その方の家→施設の移動時間(自動計算で控えた値。無ければGoogleマップで1回だけ調べて控える)。
   //   手で決めた到着はそのまま(目安だけ入れ直す)。保存のたび(savePlan)に入れ直す
   const _facLegOf = (pid, pl) => { const k = String(pid); const a = pl && pl.facLeg && pl.facLeg[k]; if (a != null) return a; if (_tsuFacLegMin.has(k)) return _tsuFacLegMin.get(k); for (const p2 of Object.values(plans || {})) { const v = p2 && p2.facLeg && p2.facLeg[k]; if (v != null) return v; } return null; };
-  const _routeAddrOf = (pid) => { const pt = (appData.patients||[]).find(x => x.id === pid) || {}; const a = String(pt.address||'').trim(); if (!a) return ''; const fa = String(_facilityAddr() || '').replace(/[\s　]/g, ''); const m = fa.match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)(.+?[市区町村])?/); const pref = m ? m[1] : '', city = m ? (m[2] || '') : ''; if (/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/.test(a) || !pref) return a; return /^.{1,5}?[市区町村]/.test(a) ? `${pref}${a}` : `${pref}${city}${a}`; };
+  const _routeAddrOf = (pid) => { const pt = (appData.patients||[]).find(x => x.id === pid) || {}; const a = tsuMapAddr(pt.address); if (!a) return ''; const fa = String(_facilityAddr() || '').replace(/[\s　]/g, ''); const m = fa.match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)(.+?[市区町村])?/); const pref = m ? m[1] : '', city = m ? (m[2] || '') : ''; if (/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/.test(a) || !pref) return a; return /^.{1,5}?[市区町村]/.test(a) ? `${pref}${a}` : `${pref}${city}${a}`; };
   const _askFacLeg = (pid, iso, sl) => { const k = String(pid); if (_tsuFacLegAsk.has(k)) return; _tsuFacLegAsk.add(k); const fac = _facilityAddr(); const addr = _routeAddrOf(pid); if (!fac || !addr) return;
     (async () => { try { const r = await fetch('/api/route-plan', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ origin: fac, stops: [addr], keepOrder: true }) }); const j = await r.json().catch(() => ({})); const sec = Array.isArray(j.legSeconds) ? j.legSeconds[1] : null; if (j.error || sec == null) return; const min = Math.max(1, Math.ceil(sec / 60)); _tsuFacLegMin.set(k, min);
       // 調べ終わったら、描き直したあと(最新の送迎表)にそのコマの目安を入れる(ここで直接書くと、その間に打った時間を古い内容で上書きしてしまう)
@@ -42769,7 +42770,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     if (!fac) { alert('各種設定→事業所情報の「住所」が未入力です。'); return; }
     const pl = getPlan(iso, sl);
     const members = pl.cars?.[cid] || [];
-    const addrs = members.map(m => { const pt = (appData.patients||[]).find(x=>x.id===m.pid) || {}; return `${pt.address||''}`.trim(); }).filter(Boolean);
+    const addrs = members.map(m => _routeAddrOf(m.pid)).filter(Boolean); // ★ 2026-12-11: 番地まで・都道府県と区市町村を補う(経路の計算と同じ住所)
     if (!addrs.length) { alert('住所の入っている乗車者がいません。'); return; }
     const u = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(fac)}&destination=${encodeURIComponent(fac)}&waypoints=${encodeURIComponent(addrs.join('|'))}&travelmode=driving`;
     window.open(u, '_blank');
@@ -43149,7 +43150,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   React.useEffect(() => { try { const j = sessionStorage.getItem('tsumugiTpJump'); if (j) { sessionStorage.removeItem('tsumugiTpJump'); setSelectedDate(j); } } catch {} }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [tpSettings, setTpSettings] = useState(false); // ★ 送迎表の設定モーダル(到着目標・出発・定員)
   const [tpSetCap, setTpSetCap] = useState({}); // ★ 2026-10-15: 設定で入力中の定員(座席表の並びの選択肢を合わせる)
-  const _facilityAddr = () => { const fi = appData.systemSettings?.facilityInfo || {}; return `${fi.address||''}${fi.addressBuilding?(' '+fi.addressBuilding):''}`.trim(); };
+  // ★ 2026-12-11: 地図(ナビ・経路の計算)に渡す事業所の住所。建物名・階が付くと Google マップが「該当する場所がありません」になる店舗があったので番地までにする
+  const _facilityAddr = () => { const fi = appData.systemSettings?.facilityInfo || {}; return tsuMapAddr(fi.address || ''); };
   // ★ 2026-10-01(試験版・ユーザー要望): 地域密着型は事業所と同じ区市町村の方が利用するので、運行表・連絡先一覧の住所は
   //   事業所と同じ「都道府県＋区市町村」(例: 東京都江東区)を省いて表示する。別の区市町村の住所はそのまま。
   //   表示専用(Googleマップ・ナビへは従来どおり完全な住所を送る)。
@@ -43204,7 +43206,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const _facPrefCity = (() => { const fa = String(_facilityAddr() || '').replace(/[\s　]/g, ''); const m = fa.match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)(.+?[市区町村])?/); return m ? { pref: m[1], city: m[2] || '' } : { pref: '', city: '' }; })();
     const _addrOf = (pid) => {
       const pt = (appData.patients||[]).find(x=>x.id===pid) || {};
-      const a = String(pt.address||'').trim(); if (!a) return '';
+      const a = tsuMapAddr(pt.address); if (!a) return '';
       if (/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/.test(a) || !_facPrefCity.pref) return a;
       return /^.{1,5}?[市区町村]/.test(a) ? `${_facPrefCity.pref}${a}` : `${_facPrefCity.pref}${_facPrefCity.city}${a}`;
     };
@@ -44383,7 +44385,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             </div>
             {rm ? <div className="text-[12px] text-red-700 font-bold">{_absReasonOfPid(m.pid, iso, sl)}</div> : (
               <div className="flex items-baseline gap-x-3 gap-y-0 flex-wrap text-[13px] leading-snug">
-                {addr ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([pt.address, pt.addressBuilding].filter(Boolean).join(' '))}`} target="_blank" rel="noopener noreferrer" className="min-w-0 text-[14px] text-slate-800 underline decoration-dotted underline-offset-2">{addr}</a> : <span className="text-[12px] text-slate-400">住所未登録</span>}
+                {addr ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(_routeAddrOf(m.pid) || tsuMapAddr(pt.address))}`} target="_blank" rel="noopener noreferrer" className="min-w-0 text-[14px] text-slate-800 underline decoration-dotted underline-offset-2">{addr}</a> : <span className="text-[12px] text-slate-400">住所未登録</span>}
                 {calls.length ? calls.map((c, i) => <a key={c.phone} href={`tel:${c.phone.replace(/[^0-9+]/g, '')}`} className={`whitespace-nowrap tabular-nums ${i === 0 ? 'text-slate-700' : 'text-slate-500'}`}>{c.label !== '本人' || i > 0 ? `${c.label} ` : ''}{c.phone}</a>) : <span className="text-[12px] text-slate-400">電話未登録</span>}
               </div>)}
           </div>); };
@@ -45091,7 +45093,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                     <div key={m.pid} className="px-2.5 py-1.5">
                       <div className="flex items-center gap-2"><span className="shrink-0 w-6 h-6 rounded-full bg-indigo-600 text-white text-[12px] font-bold flex items-center justify-center">{i + 1}</span><span className="font-bold text-[16px] text-slate-900">{_pname(m.pid)}</span>{_dropAtOf(pl, m.pid) ? <span data-testid={`tp-sv-at-${m.pid}`} className="ml-auto shrink-0 text-[15px] font-bold tabular-nums text-indigo-700">着 {_dropAtOf(pl, m.pid)}{_dropAtAutoOf(pl, m.pid) ? <span className="text-[11px] text-slate-500 ml-0.5">目安</span> : null}</span> : null}</div>
                       <div className="pl-8 flex items-baseline gap-x-3 flex-wrap text-[13px] leading-snug">
-                        {addr ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([pp.address, pp.addressBuilding].filter(Boolean).join(' '))}`} target="_blank" rel="noopener noreferrer" className="text-slate-800 underline decoration-dotted underline-offset-2">{addr}</a> : <span className="text-[12px] text-slate-400">住所未登録</span>}
+                        {addr ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(_routeAddrOf(m.pid) || tsuMapAddr(pp.address))}`} target="_blank" rel="noopener noreferrer" className="text-slate-800 underline decoration-dotted underline-offset-2">{addr}</a> : <span className="text-[12px] text-slate-400">住所未登録</span>}
                         {calls.map((cc, j) => <a key={cc.phone} href={`tel:${cc.phone.replace(/[^0-9+]/g, '')}`} className={`whitespace-nowrap tabular-nums ${j === 0 ? 'text-slate-700' : 'text-slate-500'}`}>{cc.label !== '本人' || j > 0 ? `${cc.label} ` : ''}{cc.phone}</a>)}
                       </div>
                     </div>); })}
