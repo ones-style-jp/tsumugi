@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './bpCarry.js';
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried } from './bpCarry.js';
 
 // 見本(架空)の記録: 午後の開始時に 1 回目 101/62 脈93 を控えて、欄を空にしたところ
 const base = () => ({ id: 'r1', bpUpSt_PM: '', bpDnSt_PM: '', plSt_PM: '', bpRe: [{ phase: 'St', ampm: 'PM', n: 1, up: '101', dn: '62', pl: '93', time: '13:46', at: 'a1' }] });
@@ -62,5 +62,21 @@ describe('tsuBpTicketCells(提供票: 開始=1回目・再検=2回目から測�
     const r = { bpUpSt_AM: '', bpDnSt_AM: '', plSt_AM: '', bpRe: [{ phase: 'St', ampm: 'AM', n: 1, up: '160', dn: '90', pl: '80', time: '9:00' }] };
     const c = tsuBpTicketCells(r);
     expect([c.upSt, c.lines.length]).toEqual(['160', 0]);
+  });
+});
+describe('tsuBpCarried(1211b: 自動で入った値の欄はテンキーを空から始める)', () => {
+  const b = () => ({ id: 'r', bpUpSt_PM: '', bpDnSt_PM: '', plSt_PM: '', bpRe: [{ phase: 'St', ampm: 'PM', n: 1, up: '150', dn: '90', pl: '88', at: 'x' }] });
+  it('血圧を先に入れると脈は前の回のまま → 脈の欄だけ「自動」', () => {
+    const r = tsuBpCarry({ ...b(), bpUpSt_PM: '128', bpDnSt_PM: '76' });
+    expect(r.plSt_PM).toBe('88'); expect(tsuBpCarried(r, 'plSt_PM')).toBe(true); expect(tsuBpCarried(r, 'bpSt_combo_PM')).toBe(false); expect(tsuBpCarried(r, 'plEn_PM')).toBe(false); expect(tsuBpCarried(r, 'plSt_AM')).toBe(false);
+  });
+  it('脈を先に入れると血圧は前の回のまま → 血圧の欄(まとめ・上・下)が「自動」', () => {
+    const r = tsuBpCarry({ ...b(), plSt_PM: '72' });
+    expect(tsuBpCarried(r, 'bpSt_combo_PM')).toBe(true); expect(tsuBpCarried(r, 'bpUpSt_PM')).toBe(true); expect(tsuBpCarried(r, 'bpDnSt_PM')).toBe(true); expect(tsuBpCarried(r, 'plSt_PM')).toBe(false);
+  });
+  it('自分で入れ直したら「自動」ではなくなる・控えの無い記録や関係ない欄は false', () => {
+    const r = tsuBpCarry({ ...b(), bpUpSt_PM: '128', bpDnSt_PM: '76' });
+    const r2 = tsuBpCarryClear({ ...r, plSt_PM: '72' }, 'plSt_PM'); expect(tsuBpCarried(r2, 'plSt_PM')).toBe(false);
+    expect(tsuBpCarried({ id: 'x', plSt_PM: '80' }, 'plSt_PM')).toBe(false); expect(tsuBpCarried(r, 'temp_PM')).toBe(false); expect(tsuBpCarried(null, 'plSt_PM')).toBe(false);
   });
 });
