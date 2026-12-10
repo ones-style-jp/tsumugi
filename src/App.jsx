@@ -28999,6 +28999,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   // ★ 2026-10-02: 編集中の作り直し(mergeDraftRows)用。いまの画面の行と、前回作り直した時点の行
   const _localPatientsRef = React.useRef([]); _localPatientsRef.current = localPatients;
   const _seedBaseRef = React.useRef([]);
+  const _seedTouchRef = React.useRef(false); // ★ 2026-12-10: 画面の行が変わったのは「作り直し」(ほかの端末の変更の取り込みなど)= 入力ではない、の印
   const [localTicketRecords, setLocalTicketRecords] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [patientInfoModal, setPatientInfoModal] = useState(null); // masterData object
@@ -29609,10 +29610,15 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       if (lost.length) syncLog('ex-lost', { tag, n: lost.length, ex: lost.slice(0, 3).join(','), dirty: !!(dirtyRef && dirtyRef.current), obAge }); } catch {} };
     if (_mergeDirty) {
       try {
-        const _mg = mergeDraftRows(filtered, _localPatientsRef.current, _seedBaseRef.current);
-        _seedBaseRef.current = _mg.base;
+        // ★ 2026-12-10(本部「◯ を押したあと、すぐ別の項目に ◯ を付けると空欄に戻る」・手元で再現): 自動保存(約 1.2 秒後)などで店舗のデータが変わり、
+        //   この作り直しが動く直前に押した入力は、まだ画面に描かれていない(_localPatientsRef.current に入っていない)。そこから作った行で
+        //   丸ごと置きかえると、押したばかりの ◯ が消えた。置きかえではなく「そのときいちばん新しい行(prev)」に重ねる。
+        //   前回の土台(_baseAt)はここで控える(同じ計算を 2 回されても同じ結果になるように)
+        const _baseAt = _seedBaseRef.current;
+        const _mg = mergeDraftRows(filtered, _localPatientsRef.current, _baseAt); // 診断の記録用(描いてある行で数える)
         _logExLost(_localPatientsRef.current, _mg.rows, 'merge');
-        setLocalPatients(_mg.rows);
+        _seedTouchRef.current = true; // この変化は作り直し(自動保存の待ちをやり直さない)
+        setLocalPatients(prev => { try { const m2 = mergeDraftRows(filtered, prev, _baseAt); _seedBaseRef.current = m2.base; return m2.rows; } catch { return prev; } });
         if (TABLE_ENABLED) syncLog('seed-merge-dirty', { kept: _mg.kept });
       } catch { if (TABLE_ENABLED) syncLog('seed-skip-dirty', {}); }
       return; // 編集中フラグ・月表示用の控えはそのまま(保存で反映)
@@ -30679,13 +30685,17 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const _recSaveRef = React.useRef(handleSaveClick);
   _recSaveRef.current = handleSaveClick;
   const autoSaveRecTimerRef = React.useRef(null);
+  // ★ 2026-12-10(テスト店舗で確かめた): 画面の作り直し(ほかの端末の変更の取り込み)でも localPatients が変わるので、そのたびに 1.2 秒の待ちが
+  //   やり直しになり、取り込みが 1.2 秒より短い間隔で続くあいだ、入れた内容がずっと保存されなかった。作り直しによる変化では待ちをやり直さない
   React.useEffect(() => {
+    const _fromSeed = _seedTouchRef.current; _seedTouchRef.current = false;
     if (!dirtyRef?.current) return;
+    if (_fromSeed && autoSaveRecTimerRef.current) return; // 作り直し → いまの待ちのまま
     if (autoSaveRecTimerRef.current) clearTimeout(autoSaveRecTimerRef.current);
-    autoSaveRecTimerRef.current = setTimeout(() => { try { _recSaveRef.current && _recSaveRef.current(true); } catch (e) { console.warn('[autosave] record failed', e); } }, 1200);
-    return () => { if (autoSaveRecTimerRef.current) clearTimeout(autoSaveRecTimerRef.current); };
+    autoSaveRecTimerRef.current = setTimeout(() => { autoSaveRecTimerRef.current = null; try { _recSaveRef.current && _recSaveRef.current(true); } catch (e) { console.warn('[autosave] record failed', e); } }, 1200);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localPatients, localTicketRecords, pendingCancellations, pendingFurikaeShifts, pendingFurikaeRecords, pendingAbsFrom]);
+  React.useEffect(() => () => { if (autoSaveRecTimerRef.current) { clearTimeout(autoSaveRecTimerRef.current); autoSaveRecTimerRef.current = null; } }, []); // 画面を離れるときは今までどおり止める
   // ★ 再読み込み/離脱/バックグラウンド化する直前に、入力中の欄を確定(blur)してから即保存。
   //   デバウンス待ちや onBlur 未確定で、再読み込み時にデータが消えるのを防ぐ。
   React.useEffect(() => {
