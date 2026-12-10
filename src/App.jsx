@@ -73,7 +73,7 @@ import {
   supabaseUploadSyncDiag,
   supabaseListSyncDiag, supabaseClaimDeviceName, supabaseClaimDeviceNameEx, supabaseDeleteSyncDiagDevices, // ★ 2026-11-08 trial530: 端末の控えを消す ★ ★ 2026-10-17 データ保護(段階2): 管理局の端末一覧・端末名の自動付与
   deviceIdentityReady, kvGet, kvSet, lsSetSmall, deviceStorageStatus, // ★ 2026-10-18: 端末ID・端末名の第2・第3の保存先(IndexedDB・Cookie)と保存の状態
-  setFilesContext, // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名はサーバー(/api/files)で
+  setFilesContext, tsuFilesCtx, // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名はサーバー(/api/files)で
   supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinChange, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
   cloudUndoPush, cloudUndoList, cloudUndoDelete,
@@ -107,6 +107,7 @@ import {
   applyOps,
   senderId as opSenderId,
 } from './lib/syncOps';
+import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
@@ -58674,6 +58675,156 @@ function TsuUkSeparateSetting({ ss, saveSS }) {
     </div>
   );
 }
+// ★ 2026-12-11 trial721(本部「計画書の AI を早めに使ってみたい」): ケアプラン(居宅サービス計画書)の PDF・写真を AI で読み取り、通所介護計画書の下書きにする。
+//   - まだテスト店舗だけ(架空のケアプランで試す段)。同意書の一文と AI の会社との確認がそろってから店舗へ。サーバー(api/ai-draft.js)でも絞っている
+//   - AI の案は下書き。欄ごとに「ケアプランの文・今の文・入れる文」を並べ、チェックした欄だけ入れる。入力済みで違う欄は初めはチェックなし
+//   - 入れたあと「確かめました」を押すまで、保存して閉じる・ダウンロード・ケアマネ送付セットに進めない
+const TSU_CPAI_STORES = ['store_test'];
+const tsuCpAiAllowed = (appData) => String(import.meta.env.VITE_E2E_DEMO || '') === '1' || TSU_CPAI_STORES.includes(String((appData && appData._sbStoreId) || ''));
+const tsuCpIsPdf = (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(String(f.name || '')));
+const tsuCpFileToB64 = (file) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || '').split(',')[1] || ''); fr.onerror = () => rej(new Error('ファイルを読めませんでした。')); fr.readAsDataURL(file); });
+const tsuCpImageToJpeg = (file) => new Promise((res, rej) => { const url = URL.createObjectURL(file); const img = new Image();
+  img.onload = () => { try { const M = 1568; const k = Math.min(1, M / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.85).split(',')[1] || ''); } catch (e) { rej(e); } finally { URL.revokeObjectURL(url); } };
+  img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('写真を読めませんでした。')); }; img.src = url; });
+function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onClose }) {
+  const [step, setStep] = useState('pick'); // pick(ファイルを選ぶ)/ reading(読み取り中)/ result(読み取り結果)
+  const [files, setFiles] = useState([]);
+  const [err, setErr] = useState('');
+  const [res, setRes] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [sec, setSec] = useState(0);
+  const abortRef = React.useRef(null);
+  React.useEffect(() => { if (step !== 'reading') return undefined; const t0 = Date.now(); setSec(0); const iv = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(iv); }, [step]);
+  React.useEffect(() => () => { try { abortRef.current && abortRef.current.abort(); } catch { /* 閉じるときに止める */ } }, []);
+  const boxOf = (key) => { if (!caps) return null; if (key.startsWith('services.')) return caps.svcContent || null; return caps[key] || null; };
+  const fits = (key, text) => tsuBoxOk(text, boxOf(key));
+  const addFiles = (list) => {
+    const inc = Array.from(list || []); if (!inc.length) return;
+    const next = [...files, ...inc]; const pdfs = next.filter(tsuCpIsPdf); const imgs = next.filter(f => !tsuCpIsPdf(f));
+    if (next.some(f => !tsuCpIsPdf(f) && !/^image\//.test(String(f.type || '')))) { setErr('PDF か写真（JPEG・PNG）を選んでください。'); return; }
+    if (pdfs.reduce((n, f) => n + (f.size || 0), 0) > CP_MAX_PDF_BYTES) { setErr('PDF が大きすぎます（合わせて 3MB まで）。ページを分けるか、写真で試してください。'); return; }
+    if (imgs.length > CP_MAX_IMAGES) { setErr(`写真は ${CP_MAX_IMAGES} 枚までです。`); return; }
+    setErr(''); setFiles(next);
+  };
+  const run = async () => {
+    if (!files.length) { setErr('ケアプランの PDF か写真を選んでください。'); return; }
+    setErr(''); setStep('reading');
+    try {
+      const fs = [];
+      for (const f of files) { if (tsuCpIsPdf(f)) fs.push({ kind: 'pdf', data: await tsuCpFileToB64(f) }); else fs.push({ kind: 'image', mediaType: 'image/jpeg', data: await tsuCpImageToJpeg(f) }); }
+      const body = cpBuildRequest({ files: fs, facilityName: appData.systemSettings?.facilityInfo?.name, planType: editing.planType, careLevel: patient?.careLevel, caps });
+      const ctx = tsuFilesCtx();
+      const ac = new AbortController(); abortRef.current = ac; const to = setTimeout(() => ac.abort(), 175000);
+      let r; try { r = await fetch('/api/ai-draft', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-tsu-token': ctx.staffToken || '' }, body: JSON.stringify({ ...body, storeId: ctx.storeId || '' }), signal: ac.signal }); } finally { clearTimeout(to); }
+      let data = null; try { data = await r.json(); } catch { data = null; }
+      if (r.status === 413) throw new Error('ファイルが大きすぎて送れませんでした。ページを分けるか、写真で試してください。');
+      if (data && data.notConfigured) throw new Error('AI が未設定です。つむぎ管理局の「外部サービス設定」で登録してください。');
+      if (!r.ok) throw new Error((data && ((data.error && data.error.message) || (typeof data.error === 'string' ? data.error : ''))) || `読み取りに失敗しました（${r.status}）。少し待ってからもう一度お試しください。`);
+      const p = cpParseResponse(data); if (!p.ok) throw new Error(p.error);
+      setRes(p);
+      setRows(cpProposals(p.result, editing, { caps, toJp: tkIsoToReiwa }).map(x => ({ ...x, on: x.pick && fits(x.key, x.svc ? x.svc.content : x.next), text: x.svc ? x.svc.content : x.next })));
+      setStep('result');
+    } catch (e) { setErr(e && e.name === 'AbortError' ? '3 分たっても読み取りが終わらなかったので止めました。ページを減らして、もう一度お試しください。' : String((e && e.message) || e)); setStep('pick'); }
+  };
+  const setRow = (i, patch) => setRows(rs => rs.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+  const nOn = rows.filter(x => x.on).length;
+  const apply = () => {
+    const picks = rows.filter(x => x.on && fits(x.key, x.text)).map(x => (x.svc ? { key: x.key, svc: { ...x.svc, content: x.text } } : { key: x.key, next: x.text }));
+    if (!picks.length) { setErr('計画書に入れる欄にチェックを付けてください。'); return; }
+    onApply(cpApply(editing, picks), cpKeep(res.result, { at: Date.now(), file: files.map(f => f.name).join('、') }), { keys: picks.map(p => p.key), usage: res.usage });
+  };
+  const warns = res ? cpWarnings(res.result, { careLevel: patient?.careLevel, days: ['日', '月', '火', '水', '木', '金', '土'].filter((d, i) => !!(tsuSchedNow(patient) || [])[i]), ninteiTo: String(patient?.careLevelTo || '').slice(0, 10) }) : [];
+  const diffs = res && prevKeep ? cpDiffKeep(prevKeep, cpKeep(res.result)) : [];
+  const btn = 'px-4 rounded-lg text-sm font-bold active:scale-95'; const h44 = { minHeight: 44 };
+  return ReactDOM.createPortal((
+    <div data-testid="tk-ai" className="fixed inset-0 flex items-start justify-center bg-black/40 p-3 overflow-y-auto" style={{ zIndex: 10000 }}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full my-4" style={{ maxWidth: step === 'result' ? 980 : 560 }} onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-200">
+          <div className="text-base font-bold text-slate-800">ケアプランから下書きを作る（AI）</div>
+          <span className="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 text-orange-700 text-[11px] font-bold">試験中・テスト店舗だけ</span>
+          <div className="flex-1" />
+          <button type="button" data-testid="tk-ai-close" onClick={onClose} disabled={step === 'reading'} className="px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-bold disabled:opacity-40" style={h44}>閉じる</button>
+        </div>
+        {step !== 'result' && (
+          <div className="p-5 space-y-3">
+            <div className="text-sm text-slate-700 leading-relaxed">ケアマネジャーから届いた居宅サービス計画書（第1表・第2表・第3表）の PDF か写真を選ぶと、AI が読み取って、計画書の欄に入れる案を出します。入れる前に、欄ごとに確かめて直せます。</div>
+            <div className="rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-[13px] text-orange-800 leading-relaxed" data-testid="tk-ai-note">いまは試す段階です。<b>架空のケアプラン</b>で試してください。実際の利用者のケアプランは、同意書の準備がそろってから使えるようにします。</div>
+            <label className={`block rounded-xl border-2 border-dashed px-4 py-5 text-center cursor-pointer ${step === 'reading' ? 'opacity-50 pointer-events-none' : ''} border-emerald-400 bg-emerald-50`}>
+              <input type="file" accept="application/pdf,image/jpeg,image/png" multiple data-testid="tk-ai-file" className="hidden" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+              <span className="text-sm font-bold text-emerald-800">PDF か写真を選ぶ</span>
+              <span className="block text-[12px] text-slate-600 mt-1">PDF は合わせて 3MB まで・写真は {CP_MAX_IMAGES} 枚まで（第2表だけでも読めます）</span>
+            </label>
+            {!!files.length && <div className="space-y-1" data-testid="tk-ai-files">{files.map((f, i) => (
+              <div key={i} className="flex items-center gap-2 text-[13px] text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5"><span className="min-w-0 flex-1 truncate">{f.name}</span><span className="shrink-0 text-slate-500 tabular-nums">{Math.max(1, Math.round((f.size || 0) / 1024))} KB</span>
+                <button type="button" disabled={step === 'reading'} onClick={() => setFiles(fs => fs.filter((_, k) => k !== i))} className="shrink-0 px-2 py-1 rounded border border-slate-300 bg-white text-[12px] font-bold text-slate-600 disabled:opacity-40">外す</button></div>))}</div>}
+            {err && <div data-testid="tk-ai-err" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] font-bold text-orange-800">{err}</div>}
+            {step === 'reading' ? (
+              <div data-testid="tk-ai-reading" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-3 text-sm text-emerald-900"><b>読み取っています…（{sec} 秒）</b><div className="text-[12px] text-slate-600 mt-1">1〜2 分かかることがあります。この画面のまま待ってください。</div></div>
+            ) : (
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button type="button" onClick={onClose} className={`${btn} border border-slate-300 bg-white text-slate-700`} style={h44}>やめる</button>
+                <button type="button" data-testid="tk-ai-run" onClick={run} disabled={!files.length} className={`${btn} bg-emerald-600 text-white disabled:opacity-40`} style={h44}>読み取る</button>
+              </div>)}
+          </div>)}
+        {step === 'result' && res && (
+          <div className="p-5 space-y-4" data-testid="tk-ai-result">
+            <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-[13px] text-slate-700">
+              <span>読み取った表: <b data-testid="tk-ai-tables">{res.result.tables.join('・') || 'なし'}</b></span>
+              <span>読みやすさ: <b>{res.result.readable === 'good' ? 'はっきり読めた' : res.result.readable === 'poor' ? '大半が読みにくい' : '一部読みにくい'}</b></span>
+              {res.result.planDate && <span>作成日: <b>{tkIsoToReiwa(res.result.planDate)}</b></span>}
+              {res.result.careLevel && <span>介護度: <b>{res.result.careLevel}</b></span>}
+              {!!res.result.weekly.days.length && <span>曜日: <b>{res.result.weekly.days.join('・')}</b>{res.result.weekly.timeFrom ? `（${res.result.weekly.timeFrom}〜${res.result.weekly.timeTo}）` : ''}</span>}
+              {!!res.result.dayRows.length && res.result.dayRows[0].frequency && <span>頻度: <b>{res.result.dayRows[0].frequency}</b></span>}
+            </div>
+            {!!warns.length && <div data-testid="tk-ai-warns" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 space-y-1"><div className="text-[13px] font-bold text-orange-800">確かめてほしい食い違い</div>{warns.map(w => <div key={w.k} className="text-[13px] text-orange-900">・{w.text}</div>)}</div>}
+            {!!res.result.unsure.length && <div data-testid="tk-ai-unsure" className="rounded-lg border border-orange-300 bg-white px-3 py-2 space-y-1"><div className="text-[13px] font-bold text-orange-800">AI が読み取りに自信のない所</div>{res.result.unsure.map((u, i) => <div key={i} className="text-[13px] text-slate-700">・{u.field}{u.reason ? `：${u.reason}` : ''}</div>)}</div>}
+            {prevKeep && <div data-testid="tk-ai-cpdiff" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2"><div className="text-[13px] font-bold text-emerald-900 mb-1">前回のケアプランとの違い{diffs.length ? `（${diffs.length} か所）` : ''}</div>
+              {diffs.length ? diffs.map((d, i) => <div key={i} className="text-[13px] text-slate-800 leading-relaxed">・<b>{d.label}</b>：{d.before || '（なし）'} → {d.after || '（なし）'}</div>) : <div className="text-[13px] text-slate-700">通所介護に関わる所は、前回と同じでした。</div>}</div>}
+            {!!res.result.otherServices.length && <div className="text-[12px] text-slate-600">ほかのサービス（参考・計画書には入れません）: {res.result.otherServices.join('、')}</div>}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="text-sm font-bold text-slate-800">計画書に入れる案（{rows.length} 欄）</div>
+              <TsuHint>チェックした欄だけ計画書に入ります。もう入力してある欄は、初めはチェックを外してあります。文はここで直せます。</TsuHint>
+              <div className="flex-1" />
+              <button type="button" data-testid="tk-ai-all" onClick={() => setRows(rs => rs.map(x => ({ ...x, on: fits(x.key, x.text) && !!String(x.text || '').trim() })))} className="px-3 py-1.5 rounded-lg border border-emerald-500 bg-white text-emerald-700 text-[13px] font-bold">全部にチェック</button>
+              <button type="button" data-testid="tk-ai-empty" onClick={() => setRows(rs => rs.map(x => ({ ...x, on: !x.cur && fits(x.key, x.text) && !!String(x.text || '').trim() })))} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-[13px] font-bold">空の欄だけ</button>
+            </div>
+            <div className="space-y-2">
+              {rows.map((x, i) => { const ok = fits(x.key, x.text); const dateRow = /Date$/.test(x.key); return (
+                <div key={x.key} data-testid={`tk-ai-row-${x.key}`} data-on={x.on ? '1' : '0'} className={`rounded-xl border p-3 ${x.on ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-200 bg-white'}`}>
+                  <label className="flex items-center gap-2 cursor-pointer" style={h44}>
+                    <input type="checkbox" data-testid={`tk-ai-on-${x.key}`} checked={!!x.on} disabled={!ok || !String(x.text || '').trim()} onChange={e => setRow(i, { on: e.target.checked })} style={{ width: 20, height: 20 }} />
+                    <span className="text-sm font-bold text-slate-800">{x.label}</span>
+                    <span className="text-[12px] text-slate-500">出どころ: {x.src}</span>
+                    {x.same && <span className="text-[12px] font-bold text-slate-500">今の文と同じ</span>}
+                  </label>
+                  <div className="grid md:grid-cols-2 gap-x-4 gap-y-1 text-[13px] leading-relaxed mb-2">
+                    <div><span className="text-slate-500">ケアプランの文: </span><span className="text-slate-800" data-testid={`tk-ai-ref-${x.key}`}>{x.ref || '（なし）'}</span></div>
+                    <div><span className="text-slate-500">今の計画書: </span><span className="text-slate-800" data-testid={`tk-ai-cur-${x.key}`}>{x.cur || '（空）'}</span></div>
+                  </div>
+                  {x.options && x.options.length > 0 && <div className="flex flex-col gap-1 mb-2" data-testid={`tk-ai-opts-${x.key}`}>{x.options.map((o, k) => (
+                    <button key={k} type="button" data-testid={`tk-ai-opt-${x.key}-${k}`} onClick={() => setRow(i, { text: o.t, cpAsIs: o.kind === 'cp', on: tsuBoxOk(o.t, boxOf(x.key)) })} className={`text-left px-3 py-2 rounded-lg border text-[13px] ${x.text === o.t ? 'border-emerald-500 bg-emerald-50 font-bold text-emerald-900' : 'border-slate-300 bg-white text-slate-700'}`} style={h44}>
+                      <span className={`inline-block mr-2 px-1.5 py-0.5 rounded text-[11px] font-bold border ${o.kind === 'ai' ? 'border-emerald-400 text-emerald-700' : 'border-slate-400 text-slate-600'}`}>{o.kind === 'ai' ? '通所向けの案' : 'ケアプランの文のまま'}</span>{o.t}</button>))}</div>}
+                  {x.cpAsIs && <div className="text-[12px] font-bold text-orange-700 mb-1" data-testid={`tk-ai-asis-${x.key}`}>ケアプランの文をそのまま入れています。通所での具体的な内容を足してください。</div>}
+                  {dateRow ? <div className="text-sm text-slate-900"><span className="text-slate-500 text-[13px]">入れる日付: </span><b data-testid={`tk-ai-next-${x.key}`}>{x.text}</b></div> : (
+                    <div>
+                      <textarea data-testid={`tk-ai-text-${x.key}`} value={x.text} rows={x.key.startsWith('services.') || /Goal$/.test(x.key) ? 2 : 3} onChange={e => { const v = e.target.value; setRow(i, { text: v, cpAsIs: false, ...(tsuBoxOk(v, boxOf(x.key)) ? {} : { on: false }) }); }} className={`w-full px-3 py-2 rounded-lg border text-sm outline-none ${ok ? 'border-slate-300' : 'border-orange-500 bg-orange-50'}`} style={{ userSelect: 'text' }} />
+                      <div className="flex items-center gap-3 text-[12px]">{x.svc && (x.svc.from || x.svc.to) ? <span className="text-slate-600">期間: {x.svc.from || '（なし）'}〜{x.svc.to || '（なし）'}</span> : null}
+                        {!ok && <span className="font-bold text-orange-700" data-testid={`tk-ai-over-${x.key}`}>印刷の枠に入りません。短くするとチェックできます。</span>}</div>
+                    </div>)}
+                </div>); })}
+              {!rows.length && <div className="text-sm text-slate-600 border border-slate-200 rounded-lg px-3 py-4">計画書に入れられる内容を読み取れませんでした。別のファイルでお試しください。</div>}
+            </div>
+            {err && <div data-testid="tk-ai-err" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] font-bold text-orange-800">{err}</div>}
+            <div className="flex items-center gap-2 flex-wrap pt-1">
+              <span className="text-[12px] text-slate-500" data-testid="tk-ai-usage">読み取りに使った量: 入力 {res.usage.input.toLocaleString()}・出力 {res.usage.output.toLocaleString()} トークン</span>
+              <div className="flex-1" />
+              <button type="button" onClick={() => { setStep('pick'); setRes(null); setRows([]); setErr(''); }} className={`${btn} border border-slate-300 bg-white text-slate-700`} style={h44}>別のファイルで読み直す</button>
+              <button type="button" data-testid="tk-ai-apply" onClick={apply} disabled={!nOn} className={`${btn} bg-emerald-600 text-white disabled:opacity-40`} style={h44}>チェックした {nOn} 欄を計画書に入れる</button>
+            </div>
+          </div>)}
+      </div>
+    </div>), document.body);
+}
 function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPreview, navigateTo, targetPatientId, navFocus, onFocusHandled }) {
   const _kkP = kkPresetsOf(appData.systemSettings); const _kkStaff = tsuStaffList(appData); // ★ 2026-10-14: 定型文・職員(各種設定→計画書)
   const markDirty = () => { if (dirtyRef) dirtyRef.current = true; };
@@ -58833,6 +58984,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     markDirty();
   };
   const upd = (patch)=>{ setEditing(e=>({...e,...patch})); markDirty(); };
+  // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)。入れた下書きは「確かめました」を押すまで完成・印刷に進めない
+  const [cpAiOpen, setCpAiOpen] = useState(false);
+  const _cpAiOn = tsuCpAiAllowed(appData);
+  const _aiUnchecked = (r) => !!(r && r.aiDraft && !r.aiDraft.checked);
+  const _aiGate = (r) => { if (_aiUnchecked(r)) { alert('AI の下書きを、まだ確かめていません。\nケアプランの原本と見比べて、「確かめました」を押してからにしてください。'); return true; } return false; };
   // ★ 2026-10-27: 計画書の種類(要介護/要支援)・暫定
   const _tkType = editing ? tkPlanTypeOf(editing, patient) : null; const _shien = _tkType === 'shien';
   const _masterType = kpCareGroup(patient); // kaigo / shien / none(介護度が未登録)
@@ -58875,6 +59031,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   //   一時保存は「画面を戻る前に消えないよう取っておく」用途。 どちらもクラウドへ保存する。
   const saveRecord = (close=true)=>{
     if(!editing) return;
+    if (close && _aiGate(editing)) return; // ★ trial721: AI の下書きを確かめるまで完成にしない(一時保存はできる)
     const list=[...(appData.tsushoKeikakuRecords||[])];
     const idx=list.findIndex(r=>r.id===editing.id);
     const rec={...editing, draft: !close, _savedAt:syncNow()}; // ★ draft=一時保存中(作成予定に「続きから作成」で残す・2026-09-08)
@@ -58898,7 +59055,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _tkIso = (r) => dateIsoAny(r && r.setsumeiDate) || dateIsoAny(r && r.createdDate) || '';
   const _tkMgrAuto = (r) => tsuMgrOn(appData, _tkIso(r));
   const _tkDupAuthor = (r) => { const nm = tsuDupPerson(appData, r.author, _tkIso(r), tsuMgrNow(appData)); if (tsuPersonKey(nm) === tsuPersonKey(r.author)) return {}; const st = tsuStaffAsOf((appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && tsuPersonKey(x.name) === tsuPersonKey(nm)); return { author: nm, authorJob: (st && st.role) || (nm ? '管理者' : '') }; };
-  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
+  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
@@ -58979,16 +59136,26 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         <div className="flex-1"/>
         {!editing && <button onClick={()=>setEditing(newRecord())} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">＋ 新規作成</button>}
         {editing && <>
+          {_cpAiOn && <button type="button" data-testid="tk-ai-open" onClick={()=>setCpAiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="ケアマネジャーから届いた居宅サービス計画書を AI で読み取り、下書きを作ります">ケアプランから下書き（AI）</button>}
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
           <button onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="tsusho"/>}
-        {printRec && <button onClick={()=>onShowPrintPreview(_docTitle(printRec),'A4','tk-print-area')} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
-        {printRec && <button onClick={()=>onShowPrintPreview(`ケアマネ送付セット（${_docTitle(printRec)}）`,'A4','tk-fax-set')} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
+        {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(_docTitle(printRec),'A4','tk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
+        {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(`ケアマネ送付セット（${_docTitle(printRec)}）`,'A4','tk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4">
+            {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} onClose={()=>setCpAiOpen(false)}
+              onApply={(patch, keep, meta)=>{ upd({ ...patch, cpRead: keep, aiDraft: { at: Date.now(), keys: meta.keys, checked: null } }); setCpAiOpen(false); }} />}
+            {editing.aiDraft && (editing.aiDraft.checked ? (
+              <div data-testid="tk-ai-checked" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-[13px] text-emerald-900">AI の下書き（{(editing.aiDraft.keys||[]).length} 欄）は、{new Date(editing.aiDraft.checked.at).toLocaleDateString('ja-JP')} に確かめ済みです。</div>
+            ) : (
+              <div data-testid="tk-ai-banner" className="rounded-xl border-2 border-orange-400 bg-orange-50 px-4 py-3 flex items-center gap-3 flex-wrap">
+                <div className="min-w-0 flex-1 text-sm text-orange-900 leading-relaxed"><b>AI の下書きが {(editing.aiDraft.keys||[]).length} 欄に入っています。</b>ケアプランの原本と見比べて、直す所を直してから「確かめました」を押してください。それまでは、保存して閉じる・ダウンロード・ケアマネ送付セットに進めません（一時保存はできます）。</div>
+                <button type="button" data-testid="tk-ai-confirm" onClick={()=>upd({ aiDraft: { ...editing.aiDraft, checked: { at: Date.now() } } })} className="shrink-0 px-4 rounded-lg bg-emerald-600 text-white text-sm font-bold active:scale-95" style={{minHeight:44}}>確かめました</button>
+              </div>))}
             {/* ★ 2026-10-27: 計画書の種類(要介護/要支援)と暫定 */}
             <div data-testid="tk-type-bar" className={`bg-white rounded-xl border-2 p-4 space-y-2 ${_shien ? 'border-teal-300' : 'border-blue-300'}`}>
               <div className="flex items-center gap-2 flex-wrap">

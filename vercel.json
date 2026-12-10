@@ -70,6 +70,10 @@
     "api/life-readiness.js": {
       "maxDuration": 60,
       "memory": 1024
+    },
+    "api/ai-draft.js": {
+      "maxDuration": 180,
+      "memory": 1024
     }
   }
 }
