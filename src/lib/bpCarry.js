@@ -25,6 +25,13 @@ export const tsuBpCarryClear = (rec, field) => {
   const kind = m[1] === 'pl' ? 'pl' : 'bp'; const last = _bpCarryLast(rec.bpRe, m[2], m[3]); if (!last || last.carry !== kind) return rec;
   return { ...rec, bpRe: rec.bpRe.map(e => (e === last ? (({ carry, ...x }) => { void carry; return x; })(e) : e)) };
 };
+// ★ 2026-12-11 1211b(総点検で見つけた: 再検のあと血圧と脈を両方測り直すと、先に入れた方で前の回の値が自動で入り、あとの欄のテンキーがその値の後ろに続けて「8872」「90128」になる):
+//   その欄の今の値が「前の回のまま」(自動で入れた値)か。テンキーはこのとき空から始める(何も打たずに閉じれば値はそのまま)
+export const tsuBpCarried = (rec, field) => {
+  const m = String(field).match(/^(?:(bpUp|bpDn|pl)(St|En)_(AM|PM)|bp(St|En)_combo_(AM|PM))$/); if (!m || !rec || !Array.isArray(rec.bpRe)) return false;
+  const kind = m[1] === 'pl' ? 'pl' : 'bp'; const last = _bpCarryLast(rec.bpRe, m[2] || m[4], m[3] || m[5]);
+  return !!(last && last.carry === kind);
+};
 export const tsuBpCarryLabel = (e) => (e && e.carry === 'bp' ? '脈だけ再検' : e && e.carry === 'pl' ? '血圧だけ再検' : '');
 // ★ 2026-12-04 trial690(本部「提供票は、開始時の血圧に 1 回目を書き、2 回目からは右の再検の欄に。脈だけなら『2回目 脈』、血圧だけなら『2回目 血圧』」):
 //   提供票(サービス提供記録)の表示用。開始・終了の欄 = 1 回目の値、lines = 2 回目以降(測り直した方だけ)。再測定の無い記録は今までどおり今の値。

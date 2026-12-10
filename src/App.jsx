@@ -35,7 +35,7 @@ import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, 
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -900,6 +900,8 @@ const PickupTimeCell = ({ day, idx, slot, isOff, initial, onCommit }) => {
   const [h, setH] = React.useState(init.h);
   const [m, setM] = React.useState(init.m);
   React.useEffect(() => { const x = splitTime(initial); setH(x.h); setM(x.m); }, [initial]);
+  // ★ 2026-12-11 1211a(総点検): 時を消してから分を消すと「0:--」が残っていた(時を消すと 0 時として持つため)。時を自分で消したあとに分も消したら、時間ごと空にする
+  const hEmptied = React.useRef(false);
   const commit = (newH, newM) => {
     const hh = toHankaku(newH).replace(/[^0-9]/g,'').slice(0,2);
     const mm = toHankaku(newM).replace(/[^0-9]/g,'').slice(0,2);
@@ -918,13 +920,13 @@ const PickupTimeCell = ({ day, idx, slot, isOff, initial, onCommit }) => {
       <div className="flex items-center justify-center gap-1">
         <ImeSafeInput disabled={isOff} type="text" inputMode="numeric" maxLength={2}
           value={h}
-          onChange={e => { const v = toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,2); setH(v); commit(v, m); }}
+          onChange={e => { const v = toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,2); hEmptied.current = v === ''; setH(v); commit(v, m); }}
           placeholder="9"
           className="w-12 px-1.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-sm font-bold text-center outline-none disabled:opacity-60"/>
         <span className="text-sm font-bold text-slate-400">時</span>
         <ImeSafeInput disabled={isOff} type="text" inputMode="numeric" maxLength={2}
           value={m}
-          onChange={e => { const v = toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,2); setM(v); commit(h, v); }}
+          onChange={e => { const v = toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,2); setM(v); if (v === '' && hEmptied.current) { setH(''); commit('', ''); } else commit(h, v); }}
           placeholder="30"
           className="w-12 px-1.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-sm font-bold text-center outline-none disabled:opacity-60"/>
         <span className="text-sm font-bold text-slate-400">分</span>
@@ -30313,6 +30315,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     if (!reopen && keypad.isOpen && keypad.recordId === recordId && keypad.field === field) { _checkVitalRange(keypad.field, keypad.value); setKeypad(prev => ({ ...prev, isOpen: false })); _rvClearSel(); return; }
     { const _oc = window.__tsuKpOutsideClose; const _ev = window.event; if (!reopen && _oc && _oc.key === `${recordId}-${field}` && _ev && _ev.target === _oc.el && Date.now() - _oc.t < 1500) { window.__tsuKpOutsideClose = null; _rvClearSel(); return; } }
     kpConfirmRef.current = false; // 新しいセルを開いたら未確定に
+    // ★ 2026-12-11 1211b: 再検のあと自動で入った「前の回の値」の欄は、テンキーを空から始める(打った数字が後ろに続いて 8872 などになっていた)。何も打たずに閉じれば値はそのまま
+    if (currentValue) { const _cr = ((filterMode === 'single' ? localPatients : localTicketRecords) || []).find(x => x.id === recordId); if (tsuBpCarried(_cr, field)) currentValue = ''; }
     const isEx = !!(effExerciseItems(appData.systemSettings, selectedDate)).find(i => i.id === field);
     // ★ openedValue=開いた時点の値(2026-08-11): 「既に○が入っているセルを開いた時だけ」基準値を
     //   透かし表示するための判定に使う(○を入力した直後は透かしを出さない)。
@@ -30691,9 +30695,16 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   if (saveFnRef) saveFnRef.current = handleSaveClick;
   // ★ 提供記録入力の自動保存: 入力が止まって約1.2秒後に自動でクラウド保存(silent即時push)。
   //   保存ボタンの押し忘れ防止。 dirty のときだけ発火、保存で dirty=false になるのでループしない。
+  const autoSaveRecTimerRef = React.useRef(null);
   const _recSaveRef = React.useRef(handleSaveClick);
   _recSaveRef.current = handleSaveClick;
-  const autoSaveRecTimerRef = React.useRef(null);
+  // ★ 2026-12-11 1211a(総点検で見つけた): 値を入れてすぐ(自動保存の約 1.2 秒より前に)日付を変えると、画面が新しい日付で作り直されて、その入力が保存されずに消えていた。
+  //   この画面の中で日付を変えるときは、未保存の入力があれば先に保存してから変える(自動保存と同じ保存・知らせは出さない)
+  const _rvSetDate = (iso) => {
+    if (!iso || iso === selectedDate) { setSelectedDate(iso); return; }
+    try { if (dirtyRef?.current && _recSaveRef.current) { if (autoSaveRecTimerRef.current) { clearTimeout(autoSaveRecTimerRef.current); autoSaveRecTimerRef.current = null; } _recSaveRef.current(true); if (TABLE_ENABLED) syncLog('date-flush', {}); } } catch (e) { console.warn('[date-flush] failed', e); }
+    setSelectedDate(iso);
+  };
   // ★ 2026-12-10(テスト店舗で確かめた): 画面の作り直し(ほかの端末の変更の取り込み)でも localPatients が変わるので、そのたびに 1.2 秒の待ちが
   //   やり直しになり、取り込みが 1.2 秒より短い間隔で続くあいだ、入れた内容がずっと保存されなかった。作り直しによる変化では待ちをやり直さない
   React.useEffect(() => {
@@ -31013,7 +31024,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           <button type="button" data-testid="rv-marks-clear-phone" onClick={() => _setRvMarks([])} className="ml-auto shrink-0 h-8 px-3 rounded-lg bg-white border border-yellow-400 text-yellow-900 whitespace-nowrap">外す</button>
         </div>) : null} summary={(() => { const _d = new Date(selectedDate + 'T00:00:00'); const _foldNarrow = tsuViewW() < 390; /* ★ 2026-10-22: 360〜375px で「保存」が切れていた → 曜日を外す */ return (<>
         <TsuDatePick testId="rec-fold-date" value={selectedDate} label={isNaN(_d) ? '日付' : (_foldNarrow ? `${_d.getMonth()+1}/${_d.getDate()}` : `${_d.getMonth()+1}/${_d.getDate()}(${'日月火水木金土'[_d.getDay()]})`)}
-          onChange={v => { const closed=(appData.systemSettings?.facilityInfo?.closedDays||[0]); setSelectedDate(nearestOpenDate(v, closed, [])); }} />
+          onChange={v => { const closed=(appData.systemSettings?.facilityInfo?.closedDays||[0]); _rvSetDate(nearestOpenDate(v, closed, [])); }} />
         <div className="flex rounded-lg overflow-hidden border border-slate-300 shrink-0">
           {['AM','PM'].map(v=>(<button key={v} type="button" onClick={()=>setTimeFilter(v)} className={`${_foldNarrow ? 'px-1.5' : 'px-2'} h-10 text-sm font-bold ${timeFilter===v?'bg-blue-600 text-white':'bg-white text-slate-600'}`}>{v}</button>))}
         </div>
@@ -31035,7 +31046,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   // ★ 定休日だけ近い営業日にずらす。 休業日(臨時休業)は選択・閲覧可能にする(店舗要望:
                   //   休業日の記録確認や事後入力ができないと困るため)。
                   const closed=(appData.systemSettings?.facilityInfo?.closedDays||[0]);
-                  setSelectedDate(nearestOpenDate(e.target.value, closed, []));
+                  _rvSetDate(nearestOpenDate(e.target.value, closed, []));
                 }} className={`bg-slate-50 border border-slate-300 rounded-xl ${_iconBar ? 'px-2' : 'px-3'} py-2 text-sm font-bold outline-none cursor-pointer text-slate-700 hidden sm:block sm:shrink-0`} style={{minHeight:40,minWidth:_iconBar ? 148 : 150, ...(_iconBar ? { width: 148 } : {})}} />{/* ★ 2026-10-23: 130px だと日付が暦の印と重なる(iPad) */}
                   {/* ★ 2026-10-08(ユーザー指示): スマホは1行目(要約)に AM/PM・保存・連絡帳があるので、開いた中には出さない */}
                   <div className="hidden sm:flex rounded-xl overflow-hidden border border-slate-300 shrink-0">
@@ -31055,7 +31066,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                 if(!e.target.value) return;
                 // ★ 定休日だけずらす(休業日は選択・閲覧可能)
                 const closed=(appData.systemSettings?.facilityInfo?.closedDays||[0]);
-                setSelectedDate(nearestOpenDate(e.target.value, closed, []));
+                _rvSetDate(nearestOpenDate(e.target.value, closed, []));
               }} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
                 <TsuSearchPick testid="rv-month-patient" title="利用者を選ぶ" unit="名" value={monthPatientId || ((appData.patients||[])[0]?.id) || ''} options={tsuPatientPickOpts((appData.patients||[]).filter(p=>p.status!=='退所'))} onChange={v=>setMonthPatientId(v)}
                   className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700" style={{minWidth:150,maxWidth:220}}/>
@@ -31335,7 +31346,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                           </span>
                         );
                         return (
-                          <tr key={iso} onClick={()=>{ setSelectedDate(iso); setSearchQuery(''); }}
+                          <tr key={iso} onClick={()=>{ _rvSetDate(iso); setSearchQuery(''); }}
                             className={`cursor-pointer group ${dim?'bg-slate-50':'bg-white'} hover:bg-blue-50`} title="タップするとこの日の入力へ移動します">
                             <td className="px-2 py-2 font-bold text-slate-700 border border-slate-300 whitespace-nowrap group-hover:text-blue-700">{label}</td>
                             <td className={`px-2 py-2 text-xs font-bold text-center border border-slate-300 ${stCls}`}>{st}</td>
@@ -31459,7 +31470,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                           <span className="text-[12px] font-bold text-slate-600">{lbl}</span>
                           <input type="text" inputMode={isBp?'text':'decimal'} placeholder={isBp?'上/下':'—'} disabled={dis} data-bp-input={isBp ? `${p.id}-${field}` : undefined}
                             key={`mk-${p.id}-${field}-${cur}`} defaultValue={cur||''}
-                            onBlur={(e)=>{ const val=e.target.value; if(isBp){ const c=(val||'').replace(/[^0-9/]/g,''); const parts=c.split('/'); const isStart=field.startsWith('bpSt'); const fBu=`${isStart?'bpUpSt':'bpUpEn'}_${tf}`, fBd=`${isStart?'bpDnSt':'bpDnEn'}_${tf}`; updateRecord(p.id,fBu,(parts[0]||'').trim()); updateRecord(p.id,fBd,(parts[1]||'').trim()); } else { updateRecord(p.id, field, (val||'').trim()); } }}
+                            onBlur={(e)=>{ const val=e.target.value; if(isBp){ const c=toHankaku(val||'').replace(/／/g,'/').replace(/[^0-9/]/g,''); const parts=c.split('/'); const isStart=field.startsWith('bpSt'); const fBu=`${isStart?'bpUpSt':'bpUpEn'}_${tf}`, fBd=`${isStart?'bpDnSt':'bpDnEn'}_${tf}`; updateRecord(p.id,fBu,(parts[0]||'').trim()); updateRecord(p.id,fBd,(parts[1]||'').trim()); } else { updateRecord(p.id, field, (val||'').trim()); } }}
                             className={`w-full text-center text-base font-bold outline-none border border-slate-200 rounded mt-0.5 disabled:opacity-40 placeholder:text-slate-500 placeholder:font-bold ${colorCls||''}`} style={{height:32}} />
                         </div>
                       );
@@ -31777,7 +31788,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                       {!_keypadOn ? (
                         <input type="text" inputMode="text" placeholder="上/下" disabled={isAbsent || isReadOnly || isPause} data-bp-input={`${p.id}-${fBpCombo}`}
                           key={`bpk-${p.id}-${fBpCombo}-${vBu}-${vBd}`} defaultValue={(vBu && vBd) ? `${vBu}/${vBd}` : (vBu||'')}
-                          onBlur={(e)=>{ const c=(e.target.value||'').replace(/[^0-9/]/g,''); const parts=c.split('/'); updateRecord(p.id,fBu,(parts[0]||'').trim()); updateRecord(p.id,fBd,(parts[1]||'').trim()); }}
+                          onBlur={(e)=>{ const c=toHankaku(e.target.value||'').replace(/／/g,'/').replace(/[^0-9/]/g,''); const parts=c.split('/'); updateRecord(p.id,fBu,(parts[0]||'').trim()); updateRecord(p.id,fBd,(parts[1]||'').trim()); }}
                           style={{width:78,padding:'3px 2px',textAlign:'center',fontSize:tsuFz(14),fontWeight:'bold',height:42,boxSizing:'border-box'}}
                           className={`border rounded-lg outline-none text-black shadow-inner disabled:bg-transparent disabled:opacity-50 ${isReadOnly ? 'border-transparent shadow-none' : 'border-slate-300 bg-white'}`} />
                       ) : isEditingThis ? (
@@ -31811,7 +31822,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                       {!_keypadOn ? (
                         <input type="text" inputMode="text" placeholder="上/下" disabled={isAbsent || isReadOnly || isPause} data-bp-input={`${p.id}-${fBpCombo}`}
                           key={`bpk-${p.id}-${fBpCombo}-${vBu}-${vBd}`} defaultValue={(vBu && vBd) ? `${vBu}/${vBd}` : (vBu||'')}
-                          onBlur={(e)=>{ const c=(e.target.value||'').replace(/[^0-9/]/g,''); const parts=c.split('/'); updateRecord(p.id,fBu,(parts[0]||'').trim()); updateRecord(p.id,fBd,(parts[1]||'').trim()); }}
+                          onBlur={(e)=>{ const c=toHankaku(e.target.value||'').replace(/／/g,'/').replace(/[^0-9/]/g,''); const parts=c.split('/'); updateRecord(p.id,fBu,(parts[0]||'').trim()); updateRecord(p.id,fBd,(parts[1]||'').trim()); }}
                           style={{width:78,padding:'3px 2px',textAlign:'center',fontSize:tsuFz(14),fontWeight:'bold',height:42,boxSizing:'border-box'}}
                           className={`border rounded-lg outline-none text-black shadow-inner disabled:bg-transparent disabled:opacity-50 ${isReadOnly ? 'border-transparent shadow-none' : 'border-slate-300 bg-white'}`} />
                       ) : isEditingThis ? (
@@ -40079,12 +40090,12 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                           <div className={`flex items-center gap-1 p-1.5 border rounded-lg ${/\d|未定/.test(String(r.nextDateOverride ?? '')) ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
                             <ImeSafeInput type="text" inputMode="numeric" value={curMonth} maxLength={2} readOnly={_tpOn} onClick={_tpOn ? _goMonthly : undefined} data-testid={`cb-next-month-${r.patientId}`}
                               onBlur={()=>_skipClosedDate(r.id, r.patientId)}
-                              onChange={e=>updateOverride('date', e.target.value.replace(/\D/g,''), curDay, curHour, curMin)}
+                              onChange={e=>updateOverride('date', toHankaku(e.target.value).replace(/\D/g,''), curDay, curHour, curMin)}
                               placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
                             <span className="text-xs font-bold text-slate-500">月</span>
                             <ImeSafeInput type="text" inputMode="numeric" value={curDay} maxLength={2} readOnly={_tpOn} onClick={_tpOn ? _goMonthly : undefined} data-testid={`cb-next-day-${r.patientId}`}
                               onBlur={()=>_skipClosedDate(r.id, r.patientId)}
-                              onChange={e=>updateOverride('date', curMonth, e.target.value.replace(/\D/g,''), curHour, curMin)}
+                              onChange={e=>updateOverride('date', curMonth, toHankaku(e.target.value).replace(/\D/g,''), curHour, curMin)}
                               placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
                             <span className="text-xs font-bold text-slate-500">日</span>
                             {/* ★ 曜日は判断材料になるため大きく濃く表示(2026-08-21)。 日曜=赤/土曜=青 */}
@@ -40105,9 +40116,9 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                           {/* ★ 2026-10-06: 送迎表を使わない店舗は、ここで時間を入れる(空なら利用者マスタのお迎え時間) */}
                           <div className="text-[10px] font-bold text-slate-400 mb-1">お迎え時間{(() => { const _dm = _dStr.match(/(\d+)月(\d+)日/); if (!_dm || !_rp) return null; const _y = new Date().getFullYear(); const _c = new Date(_y, +_dm[1]-1, +_dm[2]); const _base = getPickupTimeForDow(_rp, _c.getDay(), appData); return _base ? <span className="ml-1 font-normal text-slate-500">（空欄なら利用者マスタの {_base}）</span> : null; })()}</div>
                           <div className={`flex items-center gap-1 p-1.5 border rounded-lg ${_undec ? 'border-slate-300 bg-slate-100' : 'border-slate-300 bg-white'}`} data-testid={`cb-next-time-${r.patientId}`}>
-                            <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curHour} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, e.target.value.replace(/\D/g,''), curMin)} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
+                            <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curHour} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, toHankaku(e.target.value).replace(/\D/g,''), curMin)} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
                             <span className="text-xs font-bold text-slate-500">時</span>
-                            <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curMin} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, curHour, e.target.value.replace(/\D/g,''))} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
+                            <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curMin} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, curHour, toHankaku(e.target.value).replace(/\D/g,''))} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
                             <span className="text-xs font-bold text-slate-500">分</span>
                             <label className="ml-auto flex items-center gap-1 text-[11px] font-bold text-slate-600 whitespace-nowrap"><input type="checkbox" checked={_undec} onChange={e => setLocalOverrides(prev => ({ ...prev, [r.id]: { ...(prev[r.id] || {}), nextTimeOverride: e.target.checked ? '未定' : '' } }))}/>未定（空欄で渡す）</label>
                           </div>
@@ -40116,9 +40127,9 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                           <div className={`flex items-center gap-2 p-1.5 border rounded-lg ${_undec ? 'border-slate-300 bg-slate-100' : _tp ? 'border-emerald-300 bg-emerald-50' : 'border-amber-400 bg-amber-50'}`}>
                             {/* ★ 2026-10-26(ユーザー要望「連絡帳で時間を入れる人もいるので復活。入れた時間は次回の送迎表にも反映」) */}
                             {_tp === '徒歩' && !_undec ? <span className="font-bold text-sm text-slate-800 whitespace-nowrap">徒歩</span> : (<span className="flex items-center gap-1" data-testid={`cb-next-time-${r.patientId}`}>
-                              <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curHour} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, e.target.value.replace(/\D/g,''), curMin)} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-white border border-slate-200 rounded outline-none font-bold text-sm"/>
+                              <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curHour} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, toHankaku(e.target.value).replace(/\D/g,''), curMin)} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-white border border-slate-200 rounded outline-none font-bold text-sm"/>
                               <span className="text-xs font-bold text-slate-500">時</span>
-                              <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curMin} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, curHour, e.target.value.replace(/\D/g,''))} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-white border border-slate-200 rounded outline-none font-bold text-sm"/>
+                              <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curMin} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, curHour, toHankaku(e.target.value).replace(/\D/g,''))} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-white border border-slate-200 rounded outline-none font-bold text-sm"/>
                               <span className="text-xs font-bold text-slate-500">分</span>
                             </span>)}
                             {void _old}
@@ -43130,7 +43141,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     // ★ 2026-09-28: 'walk'(徒歩)は文字列のまま保存。数値計算側は Number()||1 で従来どおり1分扱い
     const isWalk = String(minutes||'') === 'walk';
     const _callPatch = call ? { pickupCallTo: call.callTo || '', pickupCallName: call.name || '', pickupCallPhone: call.phone || '' } : {};
-    const pats = (appData.patients||[]).map(pt => pt.id === pid ? { ...pt, pickupPlace: place, pickupMinutes: isWalk ? 'walk' : String(minutes||'').replace(/[^0-9]/g,''), ..._callPatch, ...(dropMinutes === undefined ? {} : { dropMinutes: String(dropMinutes||'').replace(/[^0-9]/g,'') }) } : pt);
+    const pats = (appData.patients||[]).map(pt => pt.id === pid ? { ...pt, pickupPlace: place, pickupMinutes: isWalk ? 'walk' : toHankaku(minutes||'').replace(/[^0-9]/g,''), ..._callPatch, ...(dropMinutes === undefined ? {} : { dropMinutes: toHankaku(dropMinutes||'').replace(/[^0-9]/g,'') }) } : pt);
     let tp = plans;
     if (isWalk) {
       // 今日以降の保存済みプランで車・未割当にいる場合は徒歩欄へ(過去の実績は触らない)
@@ -45125,7 +45136,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                   <span className="text-sm font-bold text-slate-700 shrink-0 min-w-[5em] break-words leading-tight">{c.name}</span>
                   <input type="text" inputMode="numeric" defaultValue={c.cap||''} id={`tp-set-cap-${c.id}`} onChange={e=>{ const v = e.target.value; setTpSetCap(o=>({ ...o, [c.id]: v })); }} placeholder="定員" className="w-16 px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none text-center"/>
                   <span className="text-xs text-slate-500">名</span>
-                {(() => { const capNow = Number(String(tpSetCap[c.id] != null ? tpSetCap[c.id] : (c.cap || '')).replace(/[^0-9]/g, '')) || 0; const opts = tpSeatRowOptions(capNow); if (opts.length < 2) return null; const def = tpSeatRows(capNow).join('-'); const cur = opts.includes(String(c.seatRows || '')) ? String(c.seatRows) : ''; return (
+                {(() => { const capNow = Number(toHankaku(tpSetCap[c.id] != null ? tpSetCap[c.id] : (c.cap || '')).replace(/[^0-9]/g, '')) || 0; const opts = tpSeatRowOptions(capNow); if (opts.length < 2) return null; const def = tpSeatRows(capNow).join('-'); const cur = opts.includes(String(c.seatRows || '')) ? String(c.seatRows) : ''; return (
                   <span className="flex items-center gap-2 flex-1 min-w-[12em]">
                     <span className="text-xs text-slate-500 shrink-0 ml-2">座席</span>
                     <select key={`${c.id}_${capNow}`} id={`tp-set-rows-${c.id}`} data-testid={`tp-set-rows-${c.id}`} defaultValue={cur} className="flex-1 min-w-0 px-2 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none">
@@ -45140,7 +45151,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             <div className="flex justify-end gap-2">
               <button onClick={()=>setTpSettings(false)} className="whitespace-nowrap px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm">閉じる</button>
               <button onClick={()=>{
-                const newCars = cars.map(c => { const _rw = document.getElementById(`tp-set-rows-${c.id}`); return { ...c, cap: (document.getElementById(`tp-set-cap-${c.id}`)?.value||'').replace(/[^0-9]/g,''), seatRows: _rw ? _rw.value : (c.seatRows || '') }; });
+                const newCars = cars.map(c => { const _rw = document.getElementById(`tp-set-rows-${c.id}`); return { ...c, cap: toHankaku(document.getElementById(`tp-set-cap-${c.id}`)?.value||'').replace(/[^0-9]/g,''), seatRows: _rw ? _rw.value : (c.seatRows || '') }; });
                 onSave({ ...appData, diarySettings: { ...(appData.diarySettings||{}), cars: newCars } }, { manual: true, message: '✓ 送迎表の設定を保存しました' });
                 setTpSettings(false);
               }} className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm">保存</button>
@@ -54687,7 +54698,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
               {/* ★ 2026-09-12f(店舗要望): 車名は1枠に統一(「シエンタ」「1号車」など自由記載)。旧・車種欄は廃止 */}
               <input defaultValue={tsuCarName(c)} onBlur={e=>onBlurCar(i,'name',e.target.value)} placeholder="車両名（例: シエンタ / 1号車）" className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
               {/* ★ 定員(2026-09-12 試験版・送迎表): 送迎表で定員オーバーを警告するために使用 */}
-              <input defaultValue={c.cap || ''} onBlur={e=>onBlurCar(i,'cap',e.target.value.replace(/[^0-9]/g,''))} placeholder="定員" inputMode="numeric" className="w-[64px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none text-center focus:border-blue-400" title="送迎表で超過時に警告します"/>
+              <input defaultValue={c.cap || ''} onBlur={e=>onBlurCar(i,'cap',toHankaku(e.target.value).replace(/[^0-9]/g,''))} placeholder="定員" inputMode="numeric" className="w-[64px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none text-center focus:border-blue-400" title="送迎表で超過時に警告します"/>
               <span className="text-xs text-slate-500 whitespace-nowrap">名<span className="text-slate-400 hidden sm:inline">（運転者を除く）</span></span>
               {dsRef.current.cars.length > 2 && <button onClick={()=>mutate({...dsRef.current,cars:dsRef.current.cars.filter((_,j)=>j!==i)})} className="text-red-400 hover:text-red-600"><X size={16}/></button>}
             </div>
@@ -58033,7 +58044,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-bold text-slate-600 w-40">傷病名（原則入力）</span>
                       <LifeDiseaseSearch onPick={(c,n)=>setLife({diseaseCode:c, diseaseName:n})}/>
-                      <ImeSafeInput value={L.diseaseCode||''} onChange={e=>setLife({diseaseCode:e.target.value.replace(/[^0-9]/g,'').slice(0,7), diseaseName:''})} placeholder="コード直接入力" title="傷病名コード（7桁・未コード化は999）" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
+                      <ImeSafeInput value={L.diseaseCode||''} onChange={e=>setLife({diseaseCode:toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,7), diseaseName:''})} placeholder="コード直接入力" title="傷病名コード（7桁・未コード化は999）" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
                     </div>
                     {L.diseaseCode ? (
                       <div className="text-[11px] text-purple-800 mt-1 ml-[10.5rem] flex items-center gap-2">
@@ -68004,7 +68015,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   const staffList = tsuCoverStaffList(appData); // ★ trial604
   const [fs, setFs] = useState({
     // ① 受付・作成情報
-    receptionDate: initial?.receptionDate || today,
+    receptionDate: initial?.receptionDate || ((initial && (initial.updatedDate || initial.createdDate || initial.firstCreatedDate)) ? '' : today), // ★ 2026-12-11 1211a(総点検): 一度保存したフェイスシートは、空なら空のまま(開くたびに今日が入り、保存すると今日が見学日になっていた)。初めて作るときだけ今日
     receptionMethod: initial?.receptionMethod || '',
     receptionMethodOther: initial?.receptionMethodOther || '',
     receptionStaff: initial?.receptionStaff || '',
