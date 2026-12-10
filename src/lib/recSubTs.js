@@ -29,12 +29,17 @@ export const SUBPEND_LS = 'tsumugiSubPend_v1';
 export const SUBPEND_IDB = 'subpend';
 export const SUBPEND_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000; // 8 日たっても確かめられない控えはあきらめる
 export const SUBPEND_MAX = 2000;
+export const SUBPEND_MAX_BUMPS = 30; // ★ 2026-12-10: 同じ鍵の送り直し(鍵の時刻を進める)はここまで。超えたらあきらめてクラウドの行に従う(何かの食い違いで止まらなくなるのを防ぐ)
 export const SUBPEND_GRACE_MS = 20000; // 送った行が届く前の(古い)行を読んだだけ、と見なす時間。これを過ぎても鍵の時刻が記録されていなければ送り直す
 export const subTsKey = (k, kk) => k + SUB_SEP + kk;
 const _isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const _emp = (v) => v == null || v === '';
 const _num = (v) => Number(v) || 0;
-const _same = (a, b) => { if (_emp(a) && _emp(b)) return true; try { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); } catch { return false; } };
+// ★ 2026-12-10: 値が「組」(個別運動の欄 = { itemId, value })のとき、クラウド(jsonb)は鍵を並べかえて返す({ value, itemId })。
+//   並び順のまま比べると「鍵の時刻は同じなのに値が違う = 入らなかった」と見なし、鍵の時刻を 1 つ進めて送り直す → 返ってきた行でまた同じ、が止まらなかった
+//   (テスト店舗の診断の記録で、同じ 10 行を毎秒送り直していた)。鍵の並び順は見ないで比べる
+const _canon = (v) => { if (Array.isArray(v)) return v.map(_canon); if (v && typeof v === 'object') { const o = {}; Object.keys(v).sort().forEach(k => { if (v[k] !== undefined) o[k] = _canon(v[k]); }); return o; } return v; };
+const _same = (a, b) => { if (_emp(a) && _emp(b)) return true; try { return JSON.stringify(_canon(a ?? null)) === JSON.stringify(_canon(b ?? null)); } catch { return false; } };
 const _fts = (r) => (r && r._fieldTs && typeof r._fieldTs === 'object') ? r._fieldTs : {};
 
 /** その項目の鍵の時刻のうち、いちばん新しいもの(無ければ 0) */
@@ -188,7 +193,9 @@ export function receiveRow(local, server, pend, opt) {
     if (sS === t && (_same(sv, e.v))) { pendChanged = true; return; }   // 届いた
     let t2 = t, bumped = false;
     if (sS === t) { t2 = t + 1; bumped = true; pendChanged = true; }    // 鍵の時刻だけ記録されて、値は入らなかった → 1 つ進めて送り直す
-    left[sk] = bumped ? { ...e, t: t2 } : e;
+    const tries = _num(e.n) + (bumped ? 1 : 0);
+    if (bumped && tries > SUBPEND_MAX_BUMPS) return;                    // 何度送り直しても入らない → あきらめてクラウドの行に従う(控えから外す)
+    left[sk] = bumped ? { ...e, t: t2, n: tries } : e;
     const cur = _isObj(L[k]) ? L[k] : {};
     if (!(kk in cur) || !_same(cur[kk], e.v)) L[k] = { ...cur, [kk]: e.v }; // 手元は、この端末が入れた値
     if (_num(L._fieldTs[sk]) < t2) L._fieldTs[sk] = t2;
@@ -239,7 +246,7 @@ export function createSubPend(env) {
       if (!Array.isArray(ent)) return;
       const [k, o] = ent; if (!k || !o || typeof o !== 'object') return;
       const cur = { ...(map.get(k) || {}) };
-      Object.keys(o).forEach(sk => { const x = o[sk]; if (!x || !_num(x.t)) return; if (!cur[sk] || _num(cur[sk].t) < _num(x.t)) { cur[sk] = { t: _num(x.t), v: x.v, at: _num(x.at) }; n++; } });
+      Object.keys(o).forEach(sk => { const x = o[sk]; if (!x || !_num(x.t)) return; if (!cur[sk] || _num(cur[sk].t) < _num(x.t)) { cur[sk] = { t: _num(x.t), v: x.v, at: _num(x.at), ...(_num(x.n) ? { n: _num(x.n) } : {}) }; n++; } });
       if (Object.keys(cur).length) map.set(k, cur);
     });
     return n;

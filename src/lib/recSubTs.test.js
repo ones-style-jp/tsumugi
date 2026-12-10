@@ -8,7 +8,7 @@ vi.mock('./supabase.js', () => ({
 
 import {
   mergeRecTs, receiveRow, noteSeen, stampSubKeys, subStampsFor, pendFromRow, createSubPend, maxSubTs, subTsKey,
-  SUBPEND_LS, SUBPEND_IDB, SUBPEND_GRACE_MS, SUBPEND_MAX_AGE_MS,
+  SUBPEND_LS, SUBPEND_IDB, SUBPEND_GRACE_MS, SUBPEND_MAX_AGE_MS, SUBPEND_MAX_BUMPS,
 } from './recSubTs.js';
 import { mergePendingRow } from './pendRowMerge.js';
 import { diffRecordRows } from './syncOps.js';
@@ -646,5 +646,37 @@ describe('何台かの端末を乱数で動かす', () => {
     w.edit(O, 'tr_1', 'exercises', 'u1', ''); w.flush(O);
     w.settle([A, O]);
     [w.server.rec('tr_1'), A.recs.get('tr_1'), O.recs.get('tr_1')].forEach(x => expect(norm(x).exercises).toBeUndefined());
+  });
+});
+
+// ★ 2026-12-10: 個別運動の欄は値が「組」({ itemId, value })。クラウド(jsonb)は鍵を並べかえて返す
+describe('値が組のとき: 鍵の並び順が違うだけなら同じ値', () => {
+  const sk = 'exercises#ind1';
+  it('クラウドが { value, itemId } の順で返しても「届いた」→ 控えを外し、送り直さない(送り直しが止まらなかった)', () => {
+    const local = { id: 'tr_1', patientId: 1, exercises: { ind1: { itemId: 'x', value: '○' } }, _fieldTs: { exercises: 100, [sk]: 100 } };
+    const server = { id: 'tr_1', patientId: 1, exercises: { ind1: { value: '○', itemId: 'x' } }, _fieldTs: { exercises: 100, [sk]: 100 } };
+    const r = receiveRow(local, server, { [sk]: { t: 100, v: { itemId: 'x', value: '○' }, at: 1000 } }, { now: 999999, seen: {} });
+    expect(r.reassert).toBe(null); expect(r.pend).toBe(null); expect(r.pendChanged).toBe(true);
+    expect(r.merged.exercises.ind1).toEqual({ itemId: 'x', value: '○' });
+  });
+  it('値が本当に違うときは、今までどおり送り直す', () => {
+    const local = { id: 'tr_1', patientId: 1, exercises: { ind1: { itemId: 'x', value: '○' } }, _fieldTs: { exercises: 100, [sk]: 100 } };
+    const server = { id: 'tr_1', patientId: 1, exercises: { ind1: { value: '', itemId: 'x' } }, _fieldTs: { exercises: 100, [sk]: 100 } };
+    const r = receiveRow(local, server, { [sk]: { t: 100, v: { itemId: 'x', value: '○' }, at: 1000 } }, { now: 999999, seen: {} });
+    expect(r.reassert.data.exercises.ind1).toEqual({ itemId: 'x', value: '○' }); expect(r.pend[sk].t).toBe(101); expect(r.pend[sk].n).toBe(1);
+  });
+  it('保存のとき: 並び順が違うだけの組には、鍵の時刻を刻まない', () => {
+    const fts = {}; const n = stampSubKeys(fts, 'exercises', { ind1: { itemId: 'x', value: '○' } }, { ind1: { value: '○', itemId: 'x' } }, 500);
+    expect(n).toBe(0); expect(fts).toEqual({});
+  });
+  it('何度送り直しても入らない鍵は、上限であきらめてクラウドの行に従う(止まらなくなるのを防ぐ)', () => {
+    let t = 100; let local = { id: 'tr_1', patientId: 1, exercises: { u1: '○' }, _fieldTs: { exercises: t, 'exercises#u1': t } };
+    let pend = { 'exercises#u1': { t, v: '○', at: 1000 } }; let sent = 0, last = null;
+    for (let i = 0; i < SUBPEND_MAX_BUMPS + 5; i++) {
+      const server = { id: 'tr_1', patientId: 1, exercises: { u1: '' }, _fieldTs: { exercises: t, 'exercises#u1': t } }; // 鍵の時刻だけ記録され、値は入らない、が続く
+      last = receiveRow(local, server, pend, { now: 999999 + i, seen: {} });
+      if (!last.reassert) break; sent++; t = last.reassert.data._fieldTs['exercises#u1']; local = last.merged; pend = last.pend;
+    }
+    expect(sent).toBe(SUBPEND_MAX_BUMPS); expect(last.pend).toBe(null); expect(last.merged.exercises.u1).toBe('');
   });
 });
