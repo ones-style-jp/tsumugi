@@ -29743,6 +29743,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   };
 
   const [statusModal, setStatusModal] = useState({ isOpen: false, id: null, status: '', reason: '', reasonCat: '', furikaeDate: '', substituteReason: '', furikaeAmpm: 'AM', pauseFromDate: '', pauseToDate: '' });
+  const [tokkiAsk, setTokkiAsk] = useState(null); // ★ 2026-12-10: 出席に戻すとき「特記を残すか空にするか」を聞いているあいだ { id, text, name }
   // 振替の取り消し（保留）: 保存ボタン押下時にまとめて反映するために情報を貯めておく
   const [pendingCancellations, setPendingCancellations] = useState([]);
   // 振替の新規設定（保留）: monthlyShifts への反映を保存ボタン押下まで遅延
@@ -29950,6 +29951,13 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       setStatusModal({ isOpen: true, id, status: '休止', reason: '', reasonCat: '', furikaeDate: '', substituteReason: '', furikaeAmpm: 'AM', pauseFromDate: selectedDate, pauseToDate: '' });
       return;
     }
+    // ★ 2026-12-10(本部「欠席にして特記に入力したあと、やはり来ることになって出席にしたら、特記が空白に戻る。空にするか残すか選べるように」):
+    //   欠席・休業・休止から出席に戻すとき、特記に何か入っていれば聞く(入っていなければ今までどおり すぐ戻す)。「へ振替」の特記は取り消しの流れで扱うので聞かない
+    if (newStatus === '出席') {
+      const _row = (filterMode === 'single' ? localPatients : localTicketRecords).find(x => x.id === id);
+      const _tk = String(_row?.tokki || '').trim();
+      if (_row && (_row.status === '欠席' || _row.status === '休業' || _row.status === '休止') && _tk && !/へ振替/.test(_tk)) { setTokkiAsk({ id, text: _tk, name: String(_row.name || '').trim() }); return; }
+    }
     applyStatusChange(id, newStatus, '', '', '', 'AM');
   };
 
@@ -30025,7 +30033,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     const m = String((row && row.date) || '').match(/(\d+)月\s*(\d+)日/); if (!row || !m || row.patientId == null) return null;
     return { iso: `${row.year || new Date().getFullYear()}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`, pid: row.patientId };
   } catch { return null; } };
-  const applyStatusChange = (id, newStatus, reason, furikaeDate, substituteReason, furikaeAmpm='AM', pauseFromDate='', pauseToDate='') => {
+  const applyStatusChange = (id, newStatus, reason, furikaeDate, substituteReason, furikaeAmpm='AM', pauseFromDate='', pauseToDate='', opt=null) => {
     { const _mkPid = (localPatients.find(p=>p.id===id)?.patientId) || id; ['status','tokki','furikaeAmpm'].forEach(f=>obsMarkRecEdit(_mkPid, selectedDate, f)); }   // ★ 案A: 状態モーダル経由の変更も実編集として記録
     // 休止: 利用者マスタの pauseHistory に新エントリ追加 + status='休止'
     if (newStatus === '休止') {
@@ -30213,7 +30221,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         let newP = { ...p, status: newStatus === '振替' ? '欠席' : newStatus };
         if (tokkiText) newP.tokki = tokkiText;
         // ★ 2026-09-11(店舗要望): 出席へ戻したら欠席/休業/休止の理由は特記から消す(「へ振替」リンクは取り消しフローで扱うため温存)
-        if (newStatus === '出席' && (p.status==='欠席'||p.status==='休業'||p.status==='休止') && !/へ振替/.test(p.tokki||'')) newP.tokki = '';
+        if (newStatus === '出席' && (p.status==='欠席'||p.status==='休業'||p.status==='休止') && !/へ振替/.test(p.tokki||'') && !(opt && opt.keepTokki)) newP.tokki = ''; // ★ 2026-12-10: 「特記を残す」を選んだときは消さない
         if (isNowAbsent || newStatus === '振替') {
           newP.temp=""; newP.bpUpSt=""; newP.bpDnSt=""; newP.plSt=""; newP.bpUpEn=""; newP.bpDnEn=""; newP.plEn=""; newP.massage="";
           if (newP.exercises) { const e2={}; for(const k in newP.exercises) e2[k]=""; newP.exercises=e2; }
@@ -32347,6 +32355,19 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         );
       })(), document.body)}
       {/* === 状態変更モーダル — ★ Portal + 上部固定 (欠席/振替/休業/休止) === */}
+      {tokkiAsk && ReactDOM.createPortal(
+        <div data-testid="tokki-ask" className="fixed inset-0 flex items-start justify-center bg-black/40 pt-10" style={{zIndex:10000}}>
+          <div className="bg-white rounded-2xl shadow-2xl p-5 w-full max-w-md mx-4">
+            <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b' }}>{tokkiAsk.name ? `${tokkiAsk.name}様を` : ''}出席に戻します</div>
+            <div style={{ fontSize: 15, color: '#475569', marginTop: 6, lineHeight: 1.6 }}>特記に入っている内容は、どうしますか？</div>
+            <div data-testid="tokki-ask-text" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid #fdba74', background: '#fff7ed', color: '#1e293b', fontSize: 15, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 160, overflowY: 'auto' }}>{tokkiAsk.text}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
+              <button type="button" data-testid="tokki-ask-keep" onClick={() => { const a = tokkiAsk; setTokkiAsk(null); applyStatusChange(a.id, '出席', '', '', '', 'AM', '', '', { keepTokki: true }); }} style={{ minHeight: 48, borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>特記を残す</button>
+              <button type="button" data-testid="tokki-ask-clear" onClick={() => { const a = tokkiAsk; setTokkiAsk(null); applyStatusChange(a.id, '出席', '', '', '', 'AM'); }} style={{ minHeight: 48, borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>特記を空にする</button>
+              <button type="button" data-testid="tokki-ask-cancel" onClick={() => setTokkiAsk(null)} style={{ minHeight: 44, borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる（欠席のまま）</button>
+            </div>
+          </div>
+        </div>, document.body)}
       {statusModal.isOpen && ReactDOM.createPortal(
         <div className="fixed inset-0 flex items-start justify-center bg-black/40 pt-10" style={{zIndex:10000}}>
           <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md mx-4">
