@@ -36,6 +36,7 @@ import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackDat
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDrafts, tsuPendingAdds, tsuGuardShort } from './lib/unsavedGuard.js'; // ★ 2026-12-11 trial727: 保存せずに閉じる前の確かめ(変えたところの一覧)
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -12741,6 +12742,16 @@ function useTsuSwipe(enabled, getHandlers) {
   }, [enabled]);
 }
 // 下のバーの自由枠を選ぶ小窓(下から・メニューの札と同じ項目)
+// ★ 2026-12-11 trial727: 小窓の「さわる前の中身」を、最初にさわった時点で覚える(開いたあと自動で入る値を変更と数えないため)。
+//   枠に {...g.props} を付ける。g.dirty() = 今の中身がそれと違うか。入力欄でない札(押して選ぶもの)の変更を拾うために使う
+const useTsuGuardSnap = (value) => {
+  const snap = React.useRef(null); const cur = React.useRef(value); cur.current = value;
+  const j = (v) => { try { return JSON.stringify(v); } catch { return ''; } };
+  const arm = React.useCallback(() => { if (snap.current == null) snap.current = j(cur.current); }, []);
+  const dirty = React.useCallback(() => snap.current != null && j(cur.current) !== snap.current, []);
+  const reset = React.useCallback(() => { snap.current = null; }, []);
+  return React.useMemo(() => ({ props: { onPointerDownCapture: arm, onKeyDownCapture: arm }, dirty, reset }), [arm, dirty, reset]);
+};
 function TsuPhoneTabPicker({ open, onClose, groups, current, onPick }) {
   React.useEffect(() => { if (!open) return; const h = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [open, onClose]);
   if (!open) return null;
@@ -15120,7 +15131,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   }, [viewMode]);
   const [dragEvId, setDragEvId] = useState(null); // ドラッグ移動中の予定ID
   const [ckNew, setCkNew] = useState(''); // ★ trial682: タスクのチェック項目を足す欄
-  const _ckModalKey = modal ? String(modal.id || 'new') : ''; React.useEffect(() => { setCkNew(''); }, [_ckModalKey]); // ★ 1211a: 入力画面を開いた / 閉じたら、足す欄を空に(前の画面で打ちかけた文字を、次の予定に足さない)
+  const _schGuard = useTsuGuardSnap(modal); // ★ trial727: × で閉じる前に、変えたところを聞く
+  const _ckModalKey = modal ? String(modal.id || 'new') : ''; React.useEffect(() => { setCkNew(''); _schGuard.reset(); }, [_ckModalKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // // ★ 1211a: 入力画面を開いた / 閉じたら、足す欄を空に(前の画面で打ちかけた文字を、次の予定に足さない)
   const [taskOther, setTaskOther] = useState(false); // ★ trial693: 担当の「その他の方を足す・消す」の小窓
   const [evDetail, setEvDetail] = useState(null); // ★ 予定クリック時の確認ポップアップ(Googleカレンダー方式・2026-08-21)
   const [copySrc, setCopySrc] = useState(null); // ★ 2026-10-30: 複製中の予定・タスク {id}(日を押す・札をドラッグして写しを作る)
@@ -15680,11 +15693,11 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         return (
         <div style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.55)',zIndex:100,display:'flex',alignItems:_schPhone?'flex-end':'flex-start',justifyContent:'center',padding:_schPhone?0:16,...(_schPhone?{}:{paddingTop:TSU_SCH_TOP})}}>{/* ★ 外側タップでは閉じない(入力が消えるため・×のみ) 2026-09-27 */}
           {/* ★ 2026-12-04 trial693(ユーザー「予定→タスク→申し送りと切り替えると、真ん中寄せなので上の位置がずれる。上の高さは変えずに」): iPad/PC は上の位置を決めて下へ伸ばす。スマホは 3 つとも同じ高さの紙(上の段が動かない) */}
-          <div className={_schPhone?'tsu-cap-dvh':'tsu-cap-dvh-top'} data-testid="sch-modal" onClick={e=>e.stopPropagation()} style={{background:'#f3f4f6',borderRadius:_schPhone?'20px 20px 0 0':20,width:_schPhone?'100%':470,maxWidth:'100%',maxHeight:_schPhone?'94vh':'86vh',...(_schPhone?{minHeight:TSU_SCH_PHONE_MINH}:{}),overflow:'auto',padding:_schPhone?'10px 14px calc(18px + env(safe-area-inset-bottom))':'14px 18px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+          <div className={_schPhone?'tsu-cap-dvh':'tsu-cap-dvh-top'} data-testid="sch-modal" data-tsu-guard="sch" {..._schGuard.props} onClick={e=>e.stopPropagation()} style={{background:'#f3f4f6',borderRadius:_schPhone?'20px 20px 0 0':20,width:_schPhone?'100%':470,maxWidth:'100%',maxHeight:_schPhone?'94vh':'86vh',...(_schPhone?{minHeight:TSU_SCH_PHONE_MINH}:{}),overflow:'auto',padding:_schPhone?'10px 14px calc(18px + env(safe-area-inset-bottom))':'14px 18px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
             {_schPhone && <div style={{width:40,height:5,borderRadius:3,background:'#cbd5e1',margin:'0 auto 8px'}}/>}
             {/* 上の段: × ・ 予定／タスク ・ 保存 */}
             <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
-              <button type="button" aria-label="閉じる" data-testid="sch-modal-close" onClick={()=>setModal(null)} style={{width:42,height:42,borderRadius:21,border:'1px solid #e2e8f0',background:'white',fontSize:22,lineHeight:1,color:'#334155',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
+              <button type="button" aria-label="閉じる" data-testid="sch-modal-close" onClick={()=>tsuGuardClose('sch', ()=>setModal(null), { dirty: _schGuard.dirty, save: () => upsert() })} style={{width:42,height:42,borderRadius:21,border:'1px solid #e2e8f0',background:'white',fontSize:22,lineHeight:1,color:'#334155',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
               <div style={{flex:1,display:'flex',background:'#e2e5ea',borderRadius:21,padding:3,minWidth:0}}>
                 {/* ★ 1130c: 予定・タスクを直しているとき(番号あり)は「申し送り」を出さない。押すと元の予定を残したまま、空の新しい申し送りの入力画面が開いていた(= 編集のつもりで新しい申し送りができる) */}
                 {[['', '予定'], ['task', 'タスク'], ['memo', '申し送り']].filter(([k]) => !(k === 'memo' && modal.id)).map(([k, l]) => { const on = (modal.kind || '') === k; return <button key={l} type="button" data-testid={`sch-kind-${k || 'event'}`} onClick={()=>{ if (k === 'memo') { setMemoEd({ date: modal.date || selDay, endDate: modal.endDate || '', title: modal.title || '' }); setModal(null); return; } /* ★ trial574: 申し送りは申し送りの入力画面へ(同じ日・終わりの日を引き継ぐ) */ setModal(m=>({ ...m, kind: k || undefined, ...(k === 'task' ? { end: '', notify: false, endDate: '', _allDay: undefined } : {}) })); }} style={{flex:1,minWidth:0,padding:'8px 6px',borderRadius:18,border:on?`2px solid ${k==='task'?TSU_TASK_COLOR:k==='memo'?TSU_MEMO_COLOR:'#6366f1'}`:'2px solid transparent',background:on?'white':'transparent',color:on?'#1e293b':'#64748b',fontWeight:'bold',fontSize:15,cursor:'pointer',boxShadow:on?'0 1px 3px rgba(0,0,0,0.12)':'none',whiteSpace:'nowrap'}}>{l}</button>; })}
@@ -15692,7 +15705,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               <button data-testid="sch-modal-save" onClick={upsert} style={{whiteSpace:'nowrap',background:'#6366f1',border:'none',color:'white',borderRadius:21,padding:'10px 20px',fontWeight:'bold',fontSize:15,cursor:'pointer',flexShrink:0,minHeight:42}}>保存</button>
             </div>
             <div style={{fontSize:11,fontWeight:'bold',color:'#94a3b8',margin:'0 2px 6px'}}>{isTask ? (modal.id?'タスクを編集':'タスクを追加（済むまでホームの「本日の業務」に残ります）') : (modal.id?'予定を編集':'予定を追加')}</div>
-            <input value={modal.title} onChange={e=>setModal(m=>({...m,title:e.target.value}))} placeholder={isTask ? 'やること（例: 月末の請求の確認）' : 'タイトルまたは予定を説明'}
+            <input aria-label={isTask ? 'やること' : 'タイトル'} value={modal.title} onChange={e=>setModal(m=>({...m,title:e.target.value}))} placeholder={isTask ? 'やること（例: 月末の請求の確認）' : 'タイトルまたは予定を説明'}
               style={{width:'100%',boxSizing:'border-box',padding:'12px 14px',border:'none',borderRadius:14,fontSize:17,fontWeight:'bold',color:'#1e293b',outline:'none',marginBottom:10,background:'white',boxShadow:'0 1px 2px rgba(0,0,0,0.05)'}}/>
             {/* 日時のカード: 開始・終了・終日・繰り返し */}
             <div style={card} data-testid="sch-when-card">
@@ -16054,7 +16067,7 @@ function DisasterView({ appData, onSave, staffSession }) {
     const html = pagesHtml;
     window.dispatchEvent(new CustomEvent('setPrintHtml', { detail: { title: '災害時_連絡先一覧', pageSize: 'A4 landscape', html, elementId: null } }));
   };
-  const TabBtn = ({ id, label, short }) => <button type="button" onClick={() => setTab(id)} className={`px-3 py-2 rounded-xl text-sm font-bold border whitespace-nowrap ${tab === id ? 'bg-red-600 text-white border-red-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}`}>{short ? <><span className="hidden sm:inline">{label}</span><span className="sm:hidden">{short}</span></> : label}</button>;
+  const TabBtn = ({ id, label, short }) => <button type="button" onClick={() => { if (id === tab) return; const _ls = tsuGuardDrafts('view'); if (!_ls.length) { setTab(id); return; } tsuGuardAsk({ lines: _ls, what: 'ほかのタブへ移る' }).then(r => { if (r === 'discard') setTab(id); }); }} className={`px-3 py-2 rounded-xl text-sm font-bold border whitespace-nowrap ${tab === id ? 'bg-red-600 text-white border-red-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}`}>{short ? <><span className="hidden sm:inline">{label}</span><span className="sm:hidden">{short}</span></> : label}</button>;
   const chip = (k) => k === 'ok' ? 'bg-emerald-600 border-emerald-600 text-white' : k === 'evac' ? 'bg-sky-600 border-sky-600 text-white' : k === 'hurt' ? 'bg-red-600 border-red-600 text-white' : 'bg-slate-600 border-slate-600 text-white';
   const inp = 'w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none';
   const listEditor = (key, label, hint) => (
@@ -16375,9 +16388,9 @@ function EmergencyNoticeView({ appData, onSave, staffSession, safety: safetyProp
                 <input value={place} onChange={e => setPlace(e.target.value)} placeholder={evacOptions.length ? 'その他の場合はここに入力' : '例: ○○公園（登録は「避難場所・ハザードマップ」タブから）'} className={inp + ' flex-1'} />
               </div>
               <label className="block text-xs font-bold text-slate-600 mb-1">件名</label>
-              <input value={subject} onChange={e => setSubject(e.target.value)} placeholder="例: 【重要】避難完了と皆さまの無事のご連絡" className={inp + ' mb-3'} maxLength={100} />
+              <input data-tsu-draft="件名" value={subject} onChange={e => setSubject(e.target.value)} placeholder="例: 【重要】避難完了と皆さまの無事のご連絡" className={inp + ' mb-3'} maxLength={100} />
               <label className="block text-xs font-bold text-slate-600 mb-1">本文</label>
-              <textarea value={text} onChange={e => setText(e.target.value)} rows={10} placeholder="定型文を選ぶか、ここに本文を入力してください" className={inp + ' leading-relaxed'} maxLength={4000} />
+              <textarea data-tsu-draft="本文" value={text} onChange={e => setText(e.target.value)} rows={10} placeholder="定型文を選ぶか、ここに本文を入力してください" className={inp + ' leading-relaxed'} maxLength={4000} />
               <div className="tsu-hint-row mt-1"><TsuHint>メールの冒頭に「{facility} からの緊急連絡」、末尾に事業所への連絡案内が自動で付きます。</TsuHint></div>
             </div>
             {result && (
@@ -16787,7 +16800,7 @@ function FamilyAdminView({ appData, onSave }) {
         <div data-testid="fa-tabs" className={`flex items-center gap-2 bg-white shadow-sm border border-slate-200 ${_faPhone?'sticky top-0 z-50 border-b p-1.5':'rounded-2xl p-1.5'}`}>
           {/* ★ 2026-10-08: スマホは短い名前で1行に(投稿/プレビュー/履歴) */}
           {[['post','投稿 (お知らせ・写真)','投稿'],['preview','家族・ケアマネ画面プレビュー','プレビュー'],['history','過去履歴','履歴']].map(([k,l,sh])=>(
-            <button key={k} onClick={()=>setTab(k)} className={`flex-1 h-10 rounded-xl text-sm font-bold transition-colors whitespace-nowrap ${tab===k?'bg-emerald-500 text-white shadow':'text-slate-500 hover:bg-slate-100'}`}><span className="hidden sm:inline">{l}</span><span className="sm:hidden">{sh}</span></button>
+            <button key={k} onClick={()=>{ if (k === tab) return; const _ls = tab === 'post' ? tsuGuardDrafts('view') : []; if (!_ls.length) { setTab(k); return; } tsuGuardAsk({ lines: _ls, what: 'ほかのタブへ移る' }).then(r => { if (r === 'discard') setTab(k); }); }} className={`flex-1 h-10 rounded-xl text-sm font-bold transition-colors whitespace-nowrap ${tab===k?'bg-emerald-500 text-white shadow':'text-slate-500 hover:bg-slate-100'}`}><span className="hidden sm:inline">{l}</span><span className="sm:hidden">{sh}</span></button>
           ))}
         </div>
         </div>
@@ -16898,7 +16911,7 @@ function FamilyAdminView({ appData, onSave }) {
               {/* ★ 2026-10-28 夜(ユーザー指示「タイトルと表示日、本文だけでいい」): イベント/クラスの欄はなくした(前に入れた分はそのまま残る) */}
               <div className="col-span-12 md:col-span-9">
                 <label className="block text-xs font-bold text-slate-500 mb-1">タイトル (写真のみの場合は省略可)</label>
-                <input value={postForm.title} onChange={e=>setPostForm(f=>({...f,title:e.target.value}))} placeholder="例: 8月の誕生会を開催しました" className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                <input data-tsu-draft="お知らせの題名" value={postForm.title} onChange={e=>setPostForm(f=>({...f,title:e.target.value}))} placeholder="例: 8月の誕生会を開催しました" className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
               </div>
               <div className="col-span-12 md:col-span-3 min-w-0">
                 <label className="block text-xs font-bold text-slate-500 mb-1">表示日</label>
@@ -16907,7 +16920,7 @@ function FamilyAdminView({ appData, onSave }) {
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">本文 (任意)</label>
-              <textarea value={postForm.body} onChange={e=>setPostForm(f=>({...f,body:e.target.value}))} placeholder="お知らせの本文やイベントの内容..." rows={3} className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm outline-none resize-none"/>
+              <textarea data-tsu-draft="お知らせの本文" value={postForm.body} onChange={e=>setPostForm(f=>({...f,body:e.target.value}))} placeholder="お知らせの本文やイベントの内容..." rows={3} className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm outline-none resize-none"/>
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-1">写真添付 (任意・複数可)</label>
@@ -26339,6 +26352,7 @@ export default function App() {
     handleSaveToCloud({ ...appData, ticketRecords: next }, { manual: true, message: `✓ 再測定の記録を${n}件そろえました（測り直さなかった方に前の回の値）` });
   } catch (e) { try { console.warn('[提供記録の修復] 失敗', e); } catch {} } }, [appData && appData.ticketRecords, staffSession, appData && appData._bootCache]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSaveToCloud = (newData, options = {}) => {
+    try { tsuGuardReset('view'); } catch {} // ★ trial727: 保存したら「さわる前の値」の覚えを捨てる(次の確かめには、そのあと変えた所だけを出す)
     // ★ 古い端末のpushで新しいデータが巻き戻る問題への対策:
     //   「変更された利用者マスタ」「編集された月間シフト」にだけ更新時刻を刻む。
     //   マージ側(mergePatientBackfill / monthlyShifts)は _savedAt/_msSavedAt の新しい方を採用するため、
@@ -27173,6 +27187,8 @@ export default function App() {
   // ★ 2026-10-09(ユーザー要望・スマホ限定): サイドバーの項目(連絡帳・日誌など)を押したら、自動でサイドバーを閉じる
   const _sideNav = (...a) => { try { tsuUseCount('side', a[0]); if (tsuViewW() < 1024) setIsSidebarOpen(false); } catch {} navigateTo(...a); }; // ★ 2026-10-22: 重ねて出す幅(1024px 未満)では画面を移ったら閉じる
   const navigateTo = (view, patientId = null, focus = null) => {
+    // ★ 2026-12-11: スマホ幅で別の画面へ移るときは、先に入力欄から離れる(キーボードを閉じてから画面を替える)
+    try { if (view !== currentView && window.innerWidth < 768) { const _ae = document.activeElement; if (_ae && /^(INPUT|TEXTAREA|SELECT)$/.test(_ae.tagName || '')) _ae.blur(); } } catch {}
     if (view !== 'master' && view !== 'ticket') { try { sessionStorage.removeItem('tsumugiPFOrigin'); } catch {} }
     try { if (view === 'settings' && currentView !== 'settings') sessionStorage.setItem('tsumugiSettingsOrigin', currentView); } catch {} // ★ 2026-10-26: 各種設定の「○○に戻る」
     const isDirty = (currentView === 'record' && recordDirtyRef.current) ||
@@ -27209,6 +27225,8 @@ export default function App() {
       setNavConfirm({ view, patientId, focus });
       return;
     }
+    // ★ 2026-12-11 trial727: 送っていない下書き(緊急のお知らせ・お知らせの投稿)が残ったまま別の画面へ移るときは、先に聞く
+    if (view !== currentView) { let _dr = []; try { _dr = tsuGuardDrafts('view'); } catch {} if (_dr.length) { tsuGuardAsk({ lines: _dr, what: '移る' }).then(r => { if (r !== 'discard') return; if (patientId) setTargetPatientId(patientId); setNavFocus(focus || null); setCurrentView(view); }); return; } }
     if (patientId) setTargetPatientId(patientId);
     setNavFocus(focus || null);
     setCurrentView(view);
@@ -27229,6 +27247,7 @@ export default function App() {
     }
     if (_backNavRef.current) _backNavRef.current = false; else { const st = _viewStackRef.current; if (st[st.length - 1] !== lastViewRef.current) st.push(lastViewRef.current); if (st.length > 20) st.splice(0, st.length - 20); } // ★ trial560: 戻る用の履歴
     prevViewRef.current = lastViewRef.current; lastViewRef.current = currentView; } }, [currentView]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { try { tsuGuardReset('view'); } catch {} }, [currentView]); // ★ trial727: 画面が替わったら覚えを捨てる
   const navigateBack = (fallback = 'master') => navigateTo(prevViewRef.current && prevViewRef.current !== currentView ? prevViewRef.current : fallback);
 
   const formatDateDisplay = (dateString) => {
@@ -28353,7 +28372,7 @@ export default function App() {
           </div>
       </div>
 
-      <div id="appMainArea" className="flex-1 flex flex-col overflow-hidden bg-slate-50 relative min-w-0">
+      <div id="appMainArea" data-tsu-guard="view" className="flex-1 flex flex-col overflow-hidden bg-slate-50 relative min-w-0">
           <header key={`hdr${_hdrKey}`} className="tsu-app-header h-12 bg-white border-b border-slate-200 flex items-center justify-between px-3 md:px-6 z-10 shadow-sm flex-shrink-0" data-tsu-noswipe={_gestOn ? '1' : undefined}>{/* ★ trial560: スマホは上の帯を下へ引くと今日の予定(trial563: 判定は画面の上端 56px で document が受ける=見出しの無い画面でも効く) */}
             <div className="flex items-center min-w-0 flex-1">
               {/* ★ 2026-11-10 trial536: スマホで下のバーを使っている間は左上の3本線を出さない(メニューは下の「メニュー」から) */}
@@ -28813,6 +28832,11 @@ export default function App() {
               <CloudUpload size={28} />
             </div>
             <h3 className="text-lg font-bold text-slate-800 text-center mb-2">未保存のデータがあります</h3>
+            {(() => { let _ls = []; try { _ls = tsuGuardChanges('view'); } catch {} return _ls.length ? (
+              <div data-testid="nav-confirm-list" className="mb-3 text-left"><div className="text-xs text-slate-500 mb-1">変えたところ</div>
+                <ul className="m-0 pl-6 pr-3 py-2 rounded-lg text-sm text-slate-800 list-disc" style={{ background: '#fff7ed', border: '1px solid #fed7aa', maxHeight: '32vh', overflowY: 'auto' }}>
+                  {_ls.slice(0, 8).map((t, i) => <li key={i} style={{ wordBreak: 'break-all' }}>{t}</li>)}{_ls.length > 8 && <li style={{ listStyle: 'none', color: '#9a3412' }}>ほか {_ls.length - 8} 件</li>}
+                </ul></div>) : null; })()}
             <p className="text-sm text-slate-500 text-center mb-6">保存しますか？</p>
             <div className="flex flex-col gap-2">
               <button onClick={() => {
@@ -36005,7 +36029,10 @@ function SalesCalendarModal({ initialMonth, appData, setAppData, onClose }) {
                       type="text"
                       inputMode="numeric"
                       value={inputValue}
-                      onChange={e=>setInputValue(toHankaku(e.target.value).replace(/[^0-9]/g,''))}
+                      onChange={e=>{ // ★ 2026-12-11(総点検): 「234万」と打つと 234 円になっていた → 「万」は 1 万倍にして数字に直す(234万 = 2340000・12万5000 = 125000)
+                        const _h = toHankaku(e.target.value); const _m = _h.match(/^\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*万\s*([0-9,]*)/);
+                        setInputValue(_m ? String(Math.round(parseFloat(_m[1].replace(/,/g,'')) * 10000) + (parseInt((_m[2]||'').replace(/,/g,''), 10) || 0)) : _h.replace(/[^0-9]/g,'')); }}
+                      data-testid="sales-input"
                       style={{width:'100%',padding:'5px 6px',borderRadius:6,border:'2px solid #3b82f6',fontSize:14,textAlign:'right',outline:'none',boxSizing:'border-box'}}
                       onKeyDown={e=>{if(e.key==='Enter')handleSave();if(e.key==='Escape')setSelectedMonth(null);}}
                     />
@@ -41253,16 +41280,25 @@ const tsuInstallVvResync = () => {
   if (_tsuVvFixOn || typeof window === 'undefined' || typeof document === 'undefined') return; _tsuVvFixOn = true;
   const vv = window.visualViewport; if (!vv) return;
   const root = document.documentElement; let last = 0, logged = 0, tries = 0, tm = [];
+  // ★ 2026-12-11: 下のタブは、ずれている間だけページの中の位置で置く(固定の枠の外に出た固定の部品を iPhone が描かないため・index.css)。
+  //   見えている画面の下端 = 固定の枠の上端から(ずれ + 枠の高さ)。タブの親(#appMainArea)の上端から測り直して top に入れる
+  const placeTab = () => { try { if (!last) return; const bar = document.querySelector('.tsu-tabbar'); const par = bar && (bar.offsetParent || bar.parentElement); if (!bar || !par) return; const top = Math.round(last + root.clientHeight - bar.offsetHeight - par.getBoundingClientRect().top); root.style.setProperty('--tsu-vv-tabtop', `${top}px`); } catch {} };
+  // 直前にさわった入力欄の種類と、離れてからの秒(診断用・名前や中身は入らない)
+  let lf = '', lfAt = 0;
+  document.addEventListener('focusin', (e) => { try { const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) { lf = `${t.tagName[0]}/${String(t.type || '').slice(0, 6)}/${String(t.inputMode || '').slice(0, 3)}${t.readOnly ? '/ro' : ''}`; lfAt = 0; } } catch {} }, true);
+  document.addEventListener('focusout', () => { lfAt = Date.now(); }, true);
   const typing = () => { const el = document.activeElement; if (!el) return false; const tag = (el.tagName || '').toUpperCase(); if (tag === 'TEXTAREA' || tag === 'SELECT') return true; if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['checkbox', 'radio', 'button', 'submit', 'range', 'file', 'color'].includes(t); } return !!el.isContentEditable; };
   const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); return v >= 2 ? v : 0; } catch { return 0; } };
-  const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); } catch {} } return sh; };
+  const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); if (!sh) root.style.removeProperty('--tsu-vv-tabtop'); } catch {} } if (sh) placeTab(); return sh; };
   const resync = () => {
     const sh = apply(); if (!sh) { tries = 0; return; }
-    if (!logged || Date.now() - logged > 60000) { logged = Date.now(); try { syncLog('vv-stuck', { off: sh, vh: Math.round(vv.height || 0), ih: window.innerHeight, sy: Math.round(window.scrollY || 0), dh: document.documentElement.scrollHeight, sa: tsuIsStandaloneApp() ? 1 : 0 }); } catch {} }
+    if (!logged || Date.now() - logged > 60000) { logged = Date.now(); try { syncLog('vv-stuck', { off: sh, vh: Math.round(vv.height || 0), ih: window.innerHeight, sy: Math.round(window.scrollY || 0), dh: document.documentElement.scrollHeight, sa: tsuIsStandaloneApp() ? 1 : 0, ch: root.clientHeight, pt: Math.round(vv.pageTop || 0), lf, ls: lfAt ? Math.round((Date.now() - lfAt) / 1000) : -1 }); } catch {} }
     if (tries < 3) { tries++; try { const y = window.scrollY; if (tries === 1) window.scrollTo(window.scrollX, y); else { window.scrollTo(window.scrollX, y + 1); requestAnimationFrame(() => { try { window.scrollTo(window.scrollX, y); } catch {} apply(); }); } } catch {} }
   };
   const later = () => { tm.forEach(clearTimeout); tm = [150, 450, 1000, 2000].map(ms => setTimeout(resync, ms)); };
   try { vv.addEventListener('resize', later); vv.addEventListener('scroll', apply); } catch {}
+  // ずれている間は、ページが動くたびにタブを置き直す(1 こまに 1 回まで)
+  let _raf = 0; window.addEventListener('scroll', () => { if (!last || _raf) return; _raf = requestAnimationFrame(() => { _raf = 0; apply(); }); }, { passive: true });
   document.addEventListener('focusout', later); document.addEventListener('focusin', () => setTimeout(apply, 60));
   window.addEventListener('orientationchange', later); window.addEventListener('pageshow', later);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); });
@@ -51662,6 +51698,7 @@ function tsuBuildDemoStore(appData, opts = {}) {
 }
 
 function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSuperAdmin, isAdmin, navFocus, onFocusHandled, deviceName, updateDeviceName, lastSync, cmOnly, loginLogLoader, staffCtx, navigateTo, staffMembers, roleChoices, onSetAdminAuth, hoStoreName, hoStoreId }) {
+  const _pendSkipRef = React.useRef(false); const _saveAllRef = React.useRef(null); // ★ trial727: 「追加」を押していない入力の確かめ(saveAll)
   // ★ 2026-10-29(ユーザー「未保存の印入れてみて」): 保存していない入力がある項目の横に印(●)。保存は今までどおり1つのボタンで全部。
   //   「保存していない」の判定(dirtyRef)はそのまま使い、true になったときに開いていた項目を控える(_dirtyTabs)。false(保存・元に戻した)になったら全部消す。
   //   App 側で直接 false にした(移るときの確認で保存した)ときは1秒ごとに見て消す
@@ -52193,6 +52230,13 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   };
 
   const saveAll = () => {
+    // ★ 2026-12-11 trial727(総点検): 「追加」の欄に書いたまま保存を押すと、その入力は黙って捨てられていた → 保存の前に聞く
+    if (!_pendSkipRef.current) { let _pend = []; try { _pend = tsuPendingAdds(); } catch {} if (_pend.length) {
+      tsuGuardAsk({ title: '「追加」を押していない入力があります', lead: 'このまま保存すると、次の入力は入りません。', lines: _pend.map(x => `${x.label}：${tsuGuardShort(x.value)}`), canSave: _pend.every(x => x.btn), saveLabel: '追加してから保存', discardLabel: '追加せずに保存' }).then(r => {
+        if (r === 'back') return; if (r === 'save') _pend.forEach(x => { try { x.btn.click(); } catch {} });
+        setTimeout(() => { _pendSkipRef.current = true; try { if (_saveAllRef.current) _saveAllRef.current(); } finally { _pendSkipRef.current = false; } }, 150);
+      });
+      return 'modal'; } }
     const newMassage = massageInput.split(/[、,]+/).map(s => s.trim()).filter(s => s);
     const newOnyoku = onyokuInput.split(/[、,]+/).map(s => s.trim()).filter(s => s);
     const newMassageStaff = massageStaffInput.split(/[、,]+/).map(s => s.trim()).filter(s => s);
@@ -52239,7 +52283,13 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     const _diaryAdmin = _staff.find(s=>tsuStaffRoleOn(s).role==='管理者' && s.name && s.name.trim()); // ★ trial663: 今日の役職
     // ★ 管理者名の真実はスタッフ切替/日誌の「管理者」。 事業所情報の管理者名は表示専用(自動連動)。
     const _smAdmin = (appData.storeMembers||[]).find(m => m && m.isAdmin && m.name && m.name.trim());
-    const _adminName = ((_smAdmin?.name) || (_diaryAdmin?.name) || _fiMgr || '').trim();
+    // ★ 2026-12-11(総点検): 担当職員で管理者の名前を直した(同じ行・役職は管理者のまま)ときは、スタッフ切替の管理者の行も同じ名前にする(行の番号・PIN はそのまま)。
+    //   前は スタッフ切替と事業所情報が前の名前のまま残り、保存のたびに管理者の行が消えて新しい番号で作り直されていた
+    let _smRename = null;
+    try { if (_smAdmin) { const _prevStaff = (appData.diarySettings && appData.diarySettings.staff) || []; const _pr = _prevStaff.find(x => x && x.id != null && _nm(x.name) === _nm(_smAdmin.name) && (x.role === '管理者' || tsuStaffRoleOn(x).role === '管理者')); const _nw = _pr && _staff.find(x => x && String(x.id) === String(_pr.id));
+      if (_nw && String(_nw.name || '').trim() && _nm(_nw.name) !== _nm(_smAdmin.name) && tsuStaffRoleOn(_nw).role === '管理者' && !_staff.some(x => x && _nm(x.name) === _nm(_smAdmin.name))) _smRename = { from: _smAdmin.name, to: String(_nw.name).trim() }; } } catch {}
+    const _smBase = _smRename ? (appData.storeMembers||[]).map(m => (m && m.isAdmin && _nm(m.name) === _nm(_smRename.from)) ? { ...m, name: _smRename.to, _savedAt: Date.now() } : m) : (appData.storeMembers||[]);
+    const _adminName = ((_smRename ? _smRename.to : _smAdmin?.name) || (_diaryAdmin?.name) || _fiMgr || '').trim();
     if (_adminName) {
       const _srWasMgr = !!_fiMgr && _fiMgr !== _adminName && tsuPersonKey(_facilityInfo.serviceResponsible) === tsuPersonKey(_fiMgr); // ★ trial697: 提供責任者が前の管理者の名前のまま
       if (_fiMgr !== _adminName) { const _pp=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, manager: _adminName, managerLast: _pp[0]||_adminName, managerFirst: _pp.slice(1).join(' ') }; }
@@ -52260,8 +52310,8 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     //   役職の変わる日が来たあとは、行を消さずに札だけ書き替える(行の番号を残す)
     const _tdS = tsuTodayIso();
     const _staffKeys = new Set((diarySettings.staff||[]).filter(s=>s&&s.name&&s.name.trim()&&tsuStaffActiveOn(s)).map(s => `${normalizeName(s.name||'').trim()}|${tsuStaffRoleOn(s, _tdS).role||''}`)); // ★ trial519: 在籍中だけ
-    const _smKeyHave = new Set((appData.storeMembers||[]).filter(m => m && m.name).map(m => `${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`));
-    let _syncedStoreMembers = (appData.storeMembers||[]).map(m => { if (!m || !m.name) return m; const rl = tsuMemberRoleNow(m, diarySettings.staff, _tdS); if (rl === (m.roleLabel||'')) return m; const k2 = `${normalizeName(m.name||'').trim()}|${rl}`; if (_smKeyHave.has(k2)) return m; _smKeyHave.add(k2); return { ...m, roleLabel: rl, _savedAt: Date.now() }; })
+    const _smKeyHave = new Set(_smBase.filter(m => m && m.name).map(m => `${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`));
+    let _syncedStoreMembers = _smBase.map(m => { if (!m || !m.name) return m; const rl = tsuMemberRoleNow(m, diarySettings.staff, _tdS); if (rl === (m.roleLabel||'')) return m; const k2 = `${normalizeName(m.name||'').trim()}|${rl}`; if (_smKeyHave.has(k2)) return m; _smKeyHave.add(k2); return { ...m, roleLabel: rl, _savedAt: Date.now() }; })
       .filter(m => m && m.name && _staffKeys.has(`${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`))
       .map(m => { const ds = (diarySettings.staff||[]).find(x => x && normalizeName(x.name||'').trim()===normalizeName(m.name||'').trim() && (tsuStaffRoleOn(x, _tdS).role||'')===(m.roleLabel||'')); const _r = ds && tsuStaffRoleOn(ds, _tdS); return ds ? { ...m, role2: _r.role2||'', quals: (ds.quals||[]).filter(Boolean) } : m; }); // ★ 副役職・資格をスタッフ切替にも反映(2026-09-27)
     // ★ 管理者はスタッフ切替(storeMembers)にも「管理者」として確実に反映
@@ -52310,6 +52360,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   };
   // ★ saveFnRef を navConfirm から呼べるように登録 (「保存する」ポップアップで実際に保存される)
   if (saveFnRef) saveFnRef.current = saveAll;
+  _saveAllRef.current = saveAll;
   React.useEffect(() => () => { if (saveFnRef) saveFnRef.current = null; }, []);
   const addHolidayRange = () => {
     if (!holidayStart || !holidayEnd) { alert("開始日と終了日を選択してください"); return; }
@@ -52396,7 +52447,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       {/* ★ ケアマネ事業所/担当者の編集モーダル (確定で各利用者マスタの担当ケアマネも自動更新) */}
       {cmEditModal && (
         <div className="fixed inset-0 bg-black/50 z-[70] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6" onClick={e=>e.stopPropagation()}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6" data-tsu-guard="cmedit" onClick={e=>e.stopPropagation()}>
             <div className="text-base font-bold text-slate-800 mb-1">{cmEditModal.kind==='office'?'ケアマネ事業所を編集':'担当ケアマネを編集'}</div>
             <div className="tsu-hint-row mb-4"><TsuHint>変更すると、この事業所/担当者を設定している<b>全利用者の担当ケアマネ情報も自動で更新</b>されます。</TsuHint></div>
             {cmEditModal.kind==='office' ? (
@@ -52438,7 +52489,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               </div>
             )}
             <div className="flex gap-3 mt-5">
-              <button onClick={()=>setCmEditModal(null)} className="whitespace-nowrap flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm">キャンセル</button>
+              <button data-testid="cmedit-cancel" onClick={()=>tsuGuardClose('cmedit', ()=>setCmEditModal(null), { save: () => saveCmEdit() })} className="whitespace-nowrap flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm">キャンセル</button>
               <button onClick={saveCmEdit} className="whitespace-nowrap flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm shadow">更新</button>
             </div>
           </div>
@@ -52599,7 +52650,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                           ))}
                         </div>
                         <div className="flex items-center gap-2">
-                          <input value={kibunReasonInputs[ikey]||''} onChange={e=>setKibunReasonInputs(p=>({...p,[ikey]:e.target.value}))}
+                          <input data-tsu-add-in="体調の理由" value={kibunReasonInputs[ikey]||''} onChange={e=>setKibunReasonInputs(p=>({...p,[ikey]:e.target.value}))}
                             placeholder="理由を入力して「＋ 追加」を押す..." className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-400"/>
                           <button type="button" onClick={()=>_addKibunReason(timing,m.key)} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold whitespace-nowrap">＋ 追加</button>
                         </div>
@@ -52999,7 +53050,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 })()}
               </datalist>
               <div className="flex gap-2 mb-2 items-end flex-wrap">
-                <input type="text" value={newExItem.name} onChange={e=>setNewExItem({...newExItem,name:e.target.value})} placeholder="例: ⑦ラットプル" className="flex-1 min-w-[140px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                <input type="text" data-tsu-add-in="運動メニュー" value={newExItem.name} onChange={e=>setNewExItem({...newExItem,name:e.target.value})} placeholder="例: ⑦ラットプル" className="flex-1 min-w-[140px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
                 <div className="flex flex-col"><span className="text-[9px] text-slate-400 mb-0.5">1単位目</span><input type="text" value={newExItem.defaultUnit||''} onChange={e=>setNewExItem({...newExItem,defaultUnit:e.target.value})} placeholder="例: kg" list="unit-suggestions" className="w-24 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/></div>
                 <div className="flex flex-col"><span className="text-[9px] text-slate-400 mb-0.5">2単位目</span><input type="text" value={newExItem.defaultUnit2||''} onChange={e=>setNewExItem({...newExItem,defaultUnit2:e.target.value})} placeholder="例: 回" list="unit-suggestions" className="w-24 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/></div>
                 <button type="button" onClick={()=>{
@@ -53077,7 +53128,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 ))}
               </div>
               <div className="flex gap-2 items-end flex-wrap">
-                <input type="text" value={newIndExItem.name} onChange={e=>setNewIndExItem({...newIndExItem,name:e.target.value})} placeholder="例: ⑦エアロバイク" className="flex-1 min-w-[140px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
+                <input type="text" data-tsu-add-in="個別運動" value={newIndExItem.name} onChange={e=>setNewIndExItem({...newIndExItem,name:e.target.value})} placeholder="例: ⑦エアロバイク" className="flex-1 min-w-[140px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
                 <div className="flex flex-col"><span className="text-[9px] text-emerald-500 mb-0.5">1単位目</span><input type="text" value={newIndExItem.defaultUnit} onChange={e=>setNewIndExItem({...newIndExItem,defaultUnit:e.target.value})} placeholder="例: 回" list="unit-suggestions" className="w-24 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/></div>
                 <div className="flex flex-col"><span className="text-[9px] text-emerald-500 mb-0.5">2単位目</span><input type="text" value={newIndExItem.defaultUnit2||''} onChange={e=>setNewIndExItem({...newIndExItem,defaultUnit2:e.target.value})} placeholder="例: 分" list="unit-suggestions" className="w-24 px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/></div>
                 <button type="button" onClick={()=>{
@@ -53134,7 +53185,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 ))}
               </div>
               <div className="flex gap-2">
-                <input type="text" value={newQuickBtn} onChange={e=>setNewQuickBtn(e.target.value)} placeholder="例: ×3set、秒×3回、kg×3set" className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"
+                <input type="text" data-tsu-add-in="補完ボタン" value={newQuickBtn} onChange={e=>setNewQuickBtn(e.target.value)} placeholder="例: ×3set、秒×3回、kg×3set" className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"
                   onCompositionStart={()=>{isComposingRef.current=true;}}
                   onCompositionEnd={()=>{isComposingRef.current=false;}}
                   onKeyDown={e=>{if(e.key==='Enter'&&!isComposingRef.current&&newQuickBtn.trim()){setExerciseQuickButtons(prev=>[...prev,newQuickBtn.trim()]);setNewQuickBtn('');}}}/>
@@ -53190,7 +53241,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               </div>
               <div className="flex gap-2 items-end bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <div className="flex-1"><label className="block text-[10px] font-bold text-slate-400 mb-1">項目名</label>
-                  <input value={newServiceItem.label} onChange={e=>setNewServiceItem({...newServiceItem,label:e.target.value})} placeholder="例: 温浴時電療" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none"/></div>
+                  <input data-tsu-add-in="項目管理" value={newServiceItem.label} onChange={e=>setNewServiceItem({...newServiceItem,label:e.target.value})} placeholder="例: 温浴時電療" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none"/></div>
                 <div className="flex-1"><label className="block text-[10px] font-bold text-slate-400 mb-1">選択肢（「、」区切り）</label>
                   <input value={newServiceItem.options} onChange={e=>setNewServiceItem({...newServiceItem,options:e.target.value})} placeholder="例: 腰、肩、無し" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none"/></div>
                 <button type="button" disabled={!newServiceItem.label.trim()} onClick={()=>{
@@ -53761,7 +53812,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                           <label className="text-xs font-bold text-slate-500 block mb-1">項目名</label>
                           <input
                             autoFocus
-                            value={newFitnessItem.name}
+                            data-tsu-add-in="体力測定の項目" value={newFitnessItem.name}
                             onChange={e => setNewFitnessItem({...newFitnessItem, name: e.target.value})}
                             placeholder="例：TUGテスト"
                             className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold outline-none focus:border-blue-400"
@@ -54681,13 +54732,13 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 min-w-0">
               <div className="text-[11px] font-bold text-slate-500 mb-1">追加した役職</div>
               <div className="flex flex-wrap gap-1 mb-2">{(ds.customRoles||[]).map(r=>(<span key={r} className="inline-flex items-center gap-1 text-[11px] font-bold bg-white border border-slate-300 rounded-full px-2 py-0.5">{r}<button onClick={()=>{ const nd={...dsRef.current, customRoles:(dsRef.current.customRoles||[]).filter(x=>x!==r)}; dsRef.current=nd; _markEd('customRoles'); setRenderKey(k=>k+1); _md(); }} className="text-red-400 hover:text-red-600" title="削除">×</button></span>))}{!(ds.customRoles||[]).length && <span className="text-[11px] text-slate-400">なし</span>}</div>
-              <div className="flex gap-1"><input id="ds-new-role" placeholder="例: 送迎ドライバー、事務" className="flex-1 min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-400"/><button onClick={()=>{ const el=document.getElementById('ds-new-role'); const v=(el?.value||'').trim(); if(!v) return; if (STAFF_BASE_ROLES.includes(v) || (dsRef.current.customRoles||[]).includes(v)) { alert('その役職は既にあります'); return; } const nd={...dsRef.current, customRoles:[...(dsRef.current.customRoles||[]), v]}; dsRef.current=nd; _markEd('customRoles'); if(el) el.value=''; setRenderKey(k=>k+1); _md(); }} className="whitespace-nowrap px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold">追加</button></div>
+              <div className="flex gap-1"><input id="ds-new-role" data-tsu-add-in="役職" placeholder="例: 送迎ドライバー、事務" className="flex-1 min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-400"/><button onClick={()=>{ const el=document.getElementById('ds-new-role'); const v=(el?.value||'').trim(); if(!v) return; if (STAFF_BASE_ROLES.includes(v) || (dsRef.current.customRoles||[]).includes(v)) { alert('その役職は既にあります'); return; } const nd={...dsRef.current, customRoles:[...(dsRef.current.customRoles||[]), v]}; dsRef.current=nd; _markEd('customRoles'); if(el) el.value=''; setRenderKey(k=>k+1); _md(); }} className="whitespace-nowrap px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold">追加</button></div>
               <div className="tsu-hint-row mt-1"><TsuHint>追加した役職はログイン・スタッフ切替では「その他」の枠に表示されます。</TsuHint></div>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 min-w-0">
               <div className="text-[11px] font-bold text-slate-500 mb-1">追加した資格</div>
               <div className="flex flex-wrap gap-1 mb-2">{(ds.customQuals||[]).map((q,qi)=>(<span key={qi} className="inline-flex items-center gap-1 text-[11px] font-bold bg-white border border-slate-300 rounded-full px-2 py-0.5">{q.name}<span className="text-[9px] font-normal text-slate-400">（{q.role||'全役職'}）</span><button onClick={()=>{ const nd={...dsRef.current, customQuals:(dsRef.current.customQuals||[]).filter((_,j)=>j!==qi)}; dsRef.current=nd; _markEd('customQuals'); setRenderKey(k=>k+1); _md(); }} className="text-red-400 hover:text-red-600" title="削除">×</button></span>))}{!(ds.customQuals||[]).length && <span className="text-[11px] text-slate-400">なし</span>}</div>
-              <div className="flex gap-1 flex-wrap sm:flex-nowrap"><input id="ds-new-qual" placeholder="例: 介護福祉士（登録番号あり）" className="flex-1 basis-full sm:basis-auto min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-400"/><select id="ds-new-qual-role" className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none"><option value="">全役職</option>{[...STAFF_BASE_ROLES, ...((ds.customRoles||[]))].map(r=><option key={r} value={r}>{r}</option>)}</select><button onClick={()=>{ const el=document.getElementById('ds-new-qual'); const rl=document.getElementById('ds-new-qual-role'); const v=(el?.value||'').trim(); const role=(rl?.value||''); if(!v) return; const nd={...dsRef.current, customQuals:[...(dsRef.current.customQuals||[]), {name:v, role}]}; dsRef.current=nd; _markEd('customQuals'); if(el) el.value=''; setRenderKey(k=>k+1); _md(); }} className="whitespace-nowrap px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold">追加</button></div>
+              <div className="flex gap-1 flex-wrap sm:flex-nowrap"><input id="ds-new-qual" data-tsu-add-in="資格" placeholder="例: 介護福祉士（登録番号あり）" className="flex-1 basis-full sm:basis-auto min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-400"/><select id="ds-new-qual-role" className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none"><option value="">全役職</option>{[...STAFF_BASE_ROLES, ...((ds.customRoles||[]))].map(r=><option key={r} value={r}>{r}</option>)}</select><button onClick={()=>{ const el=document.getElementById('ds-new-qual'); const rl=document.getElementById('ds-new-qual-role'); const v=(el?.value||'').trim(); const role=(rl?.value||''); if(!v) return; const nd={...dsRef.current, customQuals:[...(dsRef.current.customQuals||[]), {name:v, role}]}; dsRef.current=nd; _markEd('customQuals'); if(el) el.value=''; setRenderKey(k=>k+1); _md(); }} className="whitespace-nowrap px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold">追加</button></div>
               <div className="tsu-hint-row mt-1"><TsuHint>役職を選ぶとその役職の候補に、「全役職」にするとすべての職員の候補に出ます。</TsuHint></div>
             </div>
           </div>
@@ -68409,6 +68460,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
     if (removedKeys.length) patch._deletedEC = [...new Set([...(patient._deletedEC||[]), ...removedKeys])];
     return patch;
   };
+  const _fsGuard = useTsuGuardSnap(fs); // trial727
   const handleSubmit = () => { onSave({ ...fs, updatedDate: today, createdDate: today, firstCreatedDate: fs.firstCreatedDate || today }, removedAtts, canEditContacts ? buildContactPatch() : null); };
   // ★ 添付ファイルの追加 (画像/PDF を base64 で保持)
   const addAttach = async (key, e) => {
@@ -68494,15 +68546,17 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   );
 
   const Field = _FSField; // ★ 安定参照(モジュール直下定義)を使う = 再描画で入力欄が再マウントされずフォーカスが外れない
+  // ★ trial727: × ・キャンセルで閉じる前に、変えたところを聞く(保存する / 保存せずに閉じる / 編集に戻る)
+  const _fsAskClose = () => tsuGuardClose('facesheet', onClose, { dirty: _fsGuard.dirty, save: () => handleSubmit() });
   const inputCls = 'w-full px-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-amber-500';
   const textareaCls = inputCls + ' resize-y';
 
   return (
     <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-[60] flex items-center justify-center p-0 sm:p-4">
-      <div className="bg-white rounded-none sm:rounded-2xl shadow-2xl w-full max-w-3xl h-full sm:h-[92vh] flex flex-col" onClick={e=>e.stopPropagation()}>
+      <div className="bg-white rounded-none sm:rounded-2xl shadow-2xl w-full max-w-3xl h-full sm:h-[92vh] flex flex-col" data-tsu-guard="facesheet" {..._fsGuard.props} onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 shrink-0">
           <div className="text-base font-bold text-slate-800">フェイスシート ({patient.name} 様)</div>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:bg-slate-200 rounded-full"><X size={20}/></button>
+          <button data-testid="fs-x" onClick={_fsAskClose} className="p-2 text-slate-400 hover:bg-slate-200 rounded-full"><X size={20}/></button>
         </div>
         <div className="flex-1 overflow-auto p-5 space-y-5 text-sm">
           {/* ① 受付・作成情報 */}
@@ -68895,8 +68949,8 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
           </div>
         </div>
         <div className="flex gap-2 px-5 py-3 border-t border-slate-200 shrink-0">
-          <button onClick={onClose} className="whitespace-nowrap flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-bold">キャンセル</button>
-          <button onClick={handleSubmit} className="whitespace-nowrap flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-sm font-bold">保存</button>
+          <button data-testid="fs-cancel" onClick={_fsAskClose} className="whitespace-nowrap flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-bold">キャンセル</button>
+          <button data-testid="fs-save" onClick={handleSubmit} className="whitespace-nowrap flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-sm font-bold">保存</button>
         </div>
       </div>
     </div>
