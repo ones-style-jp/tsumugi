@@ -108,3 +108,24 @@ describe('tsuBpRecheckRow(連絡帳の再測定の行)', () => {
     expect(tsuBpRecheckRow([], { up: '', dn: '', pl: '' })).toEqual({ up: '', dn: '', pl: '' });
   });
 });
+
+import { tsuBpShown } from './bpCarry.js';
+describe('tsuBpShown(提供記録入力の欄に出す値・1211b)', () => {
+  const b = () => ({ id: 'r', bpUpSt_PM: '', bpDnSt_PM: '', plSt_PM: '', bpRe: [{ at: 1, phase: 'St', ampm: 'PM', n: 1, up: '150', dn: '90', pl: '88' }] });
+  it('脈だけ測り直したら、血圧の欄は空・脈は入れた値(保存の値は前の回のまま)', () => {
+    const r = tsuBpCarry({ ...b(), plSt_PM: '72' });
+    expect(r.bpUpSt_PM).toBe('150'); expect(tsuBpShown(r, 'bpUpSt_PM')).toBe(''); expect(tsuBpShown(r, 'bpDnSt_PM')).toBe(''); expect(tsuBpShown(r, 'plSt_PM')).toBe('72');
+  });
+  it('血圧だけ測り直したら、脈の欄は空', () => {
+    const r = tsuBpCarry({ ...b(), bpUpSt_PM: '128', bpDnSt_PM: '76' });
+    expect(r.plSt_PM).toBe('88'); expect(tsuBpShown(r, 'plSt_PM')).toBe(''); expect(tsuBpShown(r, 'bpUpSt_PM')).toBe('128');
+  });
+  it('空だった方を自分で入れたら、その値が出る', () => {
+    const r = tsuBpCarry({ ...b(), plSt_PM: '72' }); const r2 = tsuBpCarryClear({ ...r, bpUpSt_PM: '128', bpDnSt_PM: '76' }, 'bpUpSt_PM');
+    expect(tsuBpShown(r2, 'bpUpSt_PM')).toBe('128'); expect(tsuBpShown(r2, 'plSt_PM')).toBe('72');
+  });
+  it('再測定の無い記録・別の時間帯はそのまま', () => {
+    expect(tsuBpShown({ bpUpSt_AM: '120' }, 'bpUpSt_AM')).toBe('120'); expect(tsuBpShown(null, 'plSt_AM')).toBe('');
+    const r = tsuBpCarry({ ...b(), plSt_PM: '72', bpUpEn_PM: '118' }); expect(tsuBpShown(r, 'bpUpEn_PM')).toBe('118');
+  });
+});

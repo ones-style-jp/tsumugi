@@ -35,7 +35,8 @@ import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, 
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuPageMarginWrap, tsuDocClean } from './lib/pageMargin.js'; // ★ 2026-12-11 trial729
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDrafts, tsuPendingAdds, tsuGuardShort } from './lib/unsavedGuard.js'; // ★ 2026-12-11 trial727: 保存せずに閉じる前の確かめ(変えたところの一覧)
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
@@ -2955,6 +2956,22 @@ const tsumugiDocWindow = (opts = {}) => {
     document: { write: (t) => { buf += String(t); if (!timer) timer = setTimeout(show, 60); }, close: () => show(), open: () => {} },
     focus: () => show(), print: () => show(), close: () => { try { const h = document.getElementById('tsumugi-ios-print'); if (h) h.remove(); } catch {} },
   };
+};
+// ★ 2026-12-11 trial729(本部「初回報告の『印刷・PDF保存』を押すと、パソコンでは共有の画面に行ってしまう。日誌などと同じダウンロードにして、そこから印刷や保存ができるように。ほかの同じ所も全部」):
+//   別画面(アプリとして入れたパソコン・iPad では重ねた表示 → 共有メニュー)で印刷していた書類を、ほかの画面と同じ「ダウンロード」(PDF のファイル)にする。
+//   tsumugiDocWindow と同じ使い方(document.write → close)。書き終わったら PDF を作って渡す(パソコン = ファイルを保存・iPad / iPhone = 画面の中の小窓)。
+//   margin(mm): 何ページにもなる書類で、どのページにも上下の余白を付ける(tsuPageMarginWrap)
+const tsumugiDlWindow = ({ title, pageSize = 'A4 portrait', margin = 0 } = {}) => {
+  let buf = ''; let done = false;
+  const go = () => { if (done || !buf) return; done = true;
+    let html = tsuDocClean(buf); if (margin > 0) html = tsuPageMarginWrap(html, margin);
+    const ttl = title || (html.match(/<title>([^<]*)<\/title>/i) || [])[1] || 'document';
+    const win = tsumugiOpenPdfWindow();
+    try { window.__tsuLastDlDoc = { title: ttl, pageSize, margin, html }; } catch {}
+    try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: 'PDF を作成しています…' } })); } catch {}
+    tsumugiServerPdf({ html, pageSize, title: ttl, win }).catch(e => alert('PDF を作成できませんでした: ' + (e && e.message || e) + '\n通信状態を確認して、もう一度お試しください。'));
+  };
+  return { document: { write: (t) => { buf += String(t); }, close: () => go(), open: () => {} }, focus: () => go(), print: () => go(), close: () => {} };
 };
 // 画像を大きく表示(ホーム画面アプリでは重ねて表示・通常は別タブ)
 // ★ 2026-10-07(ユーザー要望「写真をタップすると画面いっぱいに表示されて見づらい。写真の形に合わせて全体がスクロールせず見えるように。
@@ -31434,8 +31451,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             const tf = (timeFilter==='AM'||timeFilter==='PM') ? timeFilter : 'AM';
             const dis = isAbsent||isReadOnly||isPause;
             const vT = p[`temp_${tf}`]||'';
-            const vBuSt=p[`bpUpSt_${tf}`]||'', vBdSt=p[`bpDnSt_${tf}`]||'';
-            const vBuEn=p[`bpUpEn_${tf}`]||'', vBdEn=p[`bpDnEn_${tf}`]||'';
+            // ★ 2026-12-11 1211b(本部): 再測定で測り直していない方(前の回の値を自動で入れた方)は、欄には出さない(tsuBpShown・保存の値はそのまま)
+            const vBuSt=tsuBpShown(p,`bpUpSt_${tf}`), vBdSt=tsuBpShown(p,`bpDnSt_${tf}`);
+            const vBuEn=tsuBpShown(p,`bpUpEn_${tf}`), vBdEn=tsuBpShown(p,`bpDnEn_${tf}`);
             // ★ trial538: 運動の入力状況(個別運動以外)。「いつも通り」= 基準値がある項目に○(一括○と同じ決め方)
             const _exMain = exItems.filter(it => it.type !== 'individual');
             const _exVal = (it) => { const v = p.exercises?.[it.id]; return String((typeof v === 'object' ? (v && v.value) : v) ?? '').trim(); };
@@ -31488,7 +31506,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   );})}
                 </div>}
                 <div className="grid grid-cols-3 gap-2 mb-2 tsu-rv-vit">{/* ★ trial539: スマホは1行に(CSS) */}
-                  {(() => { const vPlSt=p[`plSt_${tf}`]||'', vPlEn=p[`plEn_${tf}`]||''; return [
+                  {(() => { const vPlSt=tsuBpShown(p,`plSt_${tf}`), vPlEn=tsuBpShown(p,`plEn_${tf}`); return [
                     ['体温',`temp_${tf}`,vT,getTempColorClass(vT),vT?`${vT}℃`:'＋'],
                     // ★ 血圧の自動スラッシュ表示をやめる(2026-08-10): 上だけ入力の段階では「126」とだけ表示し、
                     //   スラッシュは自分で「/」を打った(=下の値がある)時だけ表示する。 従来は「126/」と自動表示され、
@@ -31812,7 +31830,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     );})()}
                   </td>
                   <td className={`px-1 py-1 border border-slate-300 ${(isAbsent || isPause) ? 'bg-slate-100' : 'bg-white'}`}>
-                    {(() => { const fBu=`bpUpSt_${timeFilter}`, fBd=`bpDnSt_${timeFilter}`, fPl=`plSt_${timeFilter}`; const vBu=p[fBu]||"", vBd=p[fBd]||"", vPl=p[fPl]||"";
+                    {(() => { const fBu=`bpUpSt_${timeFilter}`, fBd=`bpDnSt_${timeFilter}`, fPl=`plSt_${timeFilter}`; const vBu=tsuBpShown(p,fBu), vBd=tsuBpShown(p,fBd), vPl=tsuBpShown(p,fPl); /* ★ 1211b: 測り直していない方は空で出す */
                     const fBpCombo = `bpSt_combo_${timeFilter}`;
                     // ★ 表示: keypad で編集中はその値、そうでなければ vBu と vBd を / で結合 (両方あるときのみ)
                     const isEditingThis = keypad.isOpen && keypad.recordId === p.id && keypad.field === fBpCombo;
@@ -31848,7 +31866,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   </td>
                   {_showEn && (
                   <td className={`px-1 py-1 border border-slate-300 ${(isAbsent || isPause) ? 'bg-slate-100' : 'bg-white'}`}>
-                    {(() => { const fBu=`bpUpEn_${timeFilter}`, fBd=`bpDnEn_${timeFilter}`, fPl=`plEn_${timeFilter}`; const vBu=p[fBu]||"", vBd=p[fBd]||"", vPl=p[fPl]||"";
+                    {(() => { const fBu=`bpUpEn_${timeFilter}`, fBd=`bpDnEn_${timeFilter}`, fPl=`plEn_${timeFilter}`; const vBu=tsuBpShown(p,fBu), vBd=tsuBpShown(p,fBd), vPl=tsuBpShown(p,fPl); /* ★ 1211b */
                     const fBpCombo = `bpEn_combo_${timeFilter}`;
                     const isEditingThis = keypad.isOpen && keypad.recordId === p.id && keypad.field === fBpCombo;
                     const display = isEditingThis ? (keypad.value||'') : (vBu && vBd ? `${vBu}/${vBd}` : (vBu || vBd || ''));
@@ -32248,8 +32266,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         const dis = isAbsent || isReadOnly || isPause;
         const tf = (timeFilter==='AM'||timeFilter==='PM') ? timeFilter : 'AM';
         const _vals = {
-          temp: p[`temp_${tf}`]||'', buSt: p[`bpUpSt_${tf}`]||'', bdSt: p[`bpDnSt_${tf}`]||'', plSt: p[`plSt_${tf}`]||'',
-          buEn: p[`bpUpEn_${tf}`]||'', bdEn: p[`bpDnEn_${tf}`]||'', plEn: p[`plEn_${tf}`]||'',
+          temp: p[`temp_${tf}`]||'', buSt: tsuBpShown(p,`bpUpSt_${tf}`), bdSt: tsuBpShown(p,`bpDnSt_${tf}`), plSt: tsuBpShown(p,`plSt_${tf}`), // ★ 1211b: 測り直していない方は空で出す
+          buEn: tsuBpShown(p,`bpUpEn_${tf}`), bdEn: tsuBpShown(p,`bpDnEn_${tf}`), plEn: tsuBpShown(p,`plEn_${tf}`),
         };
         // ★ 2026-09-11(店舗要望): バイタルは厚労省基準の色分け(既存のgetTempColorClass等)をそのまま適用。
         //   血圧は通常一覧と同じく上下で別々に色分け(bp={up,dn}指定時)。
@@ -32567,10 +32585,10 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             {kibunStep === 'mood' ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-6 p-6">
                 <div className="text-center mb-2">
-                  {currentRec?.name && <div className="text-blue-700 text-4xl font-bold">{currentRec.name} さん</div>}
-                  <div className="text-slate-700 text-3xl font-bold mt-2">{timing==='arrival'?'通所時の体調を選んでください':'帰宅時の体調を選んでください'}</div>
+                  {currentRec?.name && <div className="text-blue-700 text-2xl md:text-4xl font-bold">{currentRec.name} さん</div>}
+                  <div className="text-slate-700 text-xl md:text-3xl font-bold mt-2">{timing==='arrival'?'通所時の体調を選んでください':'帰宅時の体調を選んでください'}</div>
                 </div>
-                <div className="grid grid-cols-5 gap-5 w-full max-w-5xl">
+                <div data-testid="kibun-grid" className="grid grid-cols-5 gap-5 w-full max-w-5xl tsu-kibun-grid">{/* ★ 2026-12-11(総点検): スマホは縦に 1 つずつ・iPad の縦は文字を 1 行に(index.css) */}
                   {KIBUN_MOODS.map(mood => (
                     <button key={mood.key} {...longPressTapProps(() => { setKibunTempMood(mood.key); setKibunNote(String(currentRec?.[reasonKey] || '')); setKibunStep('reason'); })}
                       className={`flex flex-col items-center gap-3 px-3 py-7 rounded-3xl border-4 border-transparent hover:border-slate-500 transition-all active:scale-95 shadow-lg ${mood.color}`}>
@@ -38426,15 +38444,15 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
           </div>
           <input type="month" value={curMonth} onChange={e=>setCurMonth(e.target.value)} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 ml-auto">
+        <div data-testid="tk-tools" className="flex flex-wrap items-center justify-end gap-2 md:shrink-0 min-w-0 max-w-full ml-auto">{/* ★ 2026-12-11(総点検・スマホの幅): 縮まない指定のせいで、期間出力を押すと段が 768px になり左へはみ出していた(期間の月の欄が画面の外) */}
           <button onClick={()=>{ setPeriodMode(p=>{ const np=!p; if(np && (!periodFrom||!periodTo)){ // 既定: 最古の記録月〜当月
             const set=new Set(); (appData.ticketRecords||[]).forEach(r=>{ if(r.patientId!==sp.id) return; const m=(r.date||'').match(/(\d+)月/); if(!m) return; let y=r.year; if(!y){ y=(typeof r.id==='number'&&r.id>1e12)?new Date(r.id).getFullYear():new Date().getFullYear(); } set.add(`${y}-${String(+m[1]).padStart(2,'0')}`); });
             const arr=[...set].sort(); setPeriodFrom(arr[0]||curMonth); setPeriodTo(curMonth); } return np; }); }} className={`px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap active:scale-95 ${periodMode?'bg-violet-700 text-white':'bg-violet-100 text-violet-700 border border-violet-300 hover:bg-violet-200'}`} title="選んだ期間の提供記録を並べて表示し、まとめてPDFにできます">{periodMode?'期間出力 中':'期間出力'}</button>
           {periodMode && (
-            <div className="flex items-center gap-1 bg-white border border-violet-300 rounded-xl px-2 py-1 shrink-0">
-              <input type="month" value={periodFrom} max={periodTo||undefined} onChange={e=>setPeriodFrom(e.target.value)} className="text-xs font-bold text-slate-700 outline-none"/>
+            <div data-testid="tk-period" className="flex items-center gap-1 bg-white border border-violet-300 rounded-xl px-2 py-1 md:shrink-0 min-w-0 max-w-full">
+              <input type="month" value={periodFrom} max={periodTo||undefined} onChange={e=>setPeriodFrom(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
               <span className="text-xs text-slate-400">〜</span>
-              <input type="month" value={periodTo} min={periodFrom||undefined} onChange={e=>setPeriodTo(e.target.value)} className="text-xs font-bold text-slate-700 outline-none"/>
+              <input type="month" value={periodTo} min={periodFrom||undefined} onChange={e=>setPeriodTo(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
             </div>
           )}
           <button onClick={()=>{ const mk=`${tY}-${String(tM).padStart(2,'0')}`; const cur = (sp.bikouOverrides && sp.bikouOverrides[mk] != null) ? sp.bikouOverrides[mk] : computeServiceChangeBikou(sp, tY, tM, appData); setBikouEdit({ text: cur }); }} className="bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap" title="この月の備考欄を手動で編集します">備考編集</button>
@@ -49583,7 +49601,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 <button onClick={()=>setCsvModal({isOpen:false,mode:null,importText:'',error:''})} className="p-2 text-slate-400 hover:bg-slate-200 rounded-full"><X size={20}/></button>
               </div>
               <div className="p-6 space-y-4 overflow-y-auto">
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="csv-cards">{/* ★ 2026-12-11(総点検・スマホの幅): 3 つ横並びで文字が 3〜5 文字ずつ折れていた */}
                   <button onClick={downloadCsv} className="p-4 rounded-xl border-2 border-blue-200 bg-blue-50 hover:bg-blue-100 text-left">
                     <div className="text-sm font-bold text-blue-700 mb-1">エクスポート</div>
                     <div className="text-xs text-slate-600">現在の利用者名簿を CSV で保存（Excel で開けます）</div>
@@ -49784,7 +49802,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
         };
         const copyUrl = () => { navigator.clipboard?.writeText(loginUrl).then(()=>_copyToast()); };
         const printSheet = (acc) => {
-          const w = tsumugiDocWindow();
+          const w = tsumugiDlWindow({ title: `家族用ログイン情報_${pat.name}` }); // ★ trial729: ダウンロードに
           if (!w) return;
           w.document.write(`<html><head><title>家族用ログイン情報 ${pat.name}</title><style>body{font-family:'Hiragino Sans','Yu Gothic',sans-serif;padding:40px 30px;max-width:600px;margin:0 auto;color:#1e293b;}h1{font-size:20px;margin:0 0 4px;text-align:center;}h2{font-size:13px;color:#64748b;margin:0 0 28px;text-align:center;font-weight:normal;}.box{border:2px solid #e2e8f0;border-radius:16px;padding:24px;margin:20px 0;}.label{font-size:11px;color:#64748b;font-weight:bold;margin-bottom:4px;}.value{font-size:18px;font-weight:bold;font-family:Menlo,monospace;background:#f8fafc;padding:10px 14px;border-radius:8px;margin-bottom:14px;letter-spacing:1px;}.qr-area{text-align:center;margin:20px 0;}img{border:1px solid #e2e8f0;border-radius:12px;padding:8px;background:white;}.note{font-size:11px;color:#64748b;line-height:1.7;background:#fef3c7;border:1px solid #fbbf24;border-radius:10px;padding:14px;margin-top:20px;}@media print{button{display:none;}}</style></head><body><h1>${pat.name} 様 家族用閲覧 ログイン情報</h1><h2>下記のQRコードを読み取り、IDとパスワードでログインしてください</h2><div class="qr-area"><img src="${qrSrc}" width="200" height="200"/><div style="font-size:10px;color:#94a3b8;margin-top:8px;word-break:break-all;">${loginUrl}</div></div><div class="box"><div class="label">ログインID</div><div class="value">${acc.username}</div><div class="label">パスワード</div><div class="value">${acc.password}</div></div><div class="note"><b>取り扱いについて</b><br/>・この情報は他の方に絶対に共有しないでください<br/>・パスワードを忘れた場合は事業所までご連絡ください<br/>・万一漏れた可能性がある場合も事業所までお知らせください</div><button onclick="window.print()" style="margin-top:24px;padding:10px 28px;font-size:14px;font-weight:bold;background:#6366f1;color:white;border:none;border-radius:10px;cursor:pointer;display:block;margin-left:auto;margin-right:auto;">印刷する</button></body></html>`);
           w.document.close();
@@ -49944,10 +49962,10 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     <div className="bg-amber-50 border border-amber-300 rounded-xl p-3">
                       <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
                         <div className="text-xs font-bold text-amber-800">家族登録用 招待 (使い捨て・1招待=1人)</div>
-                        <div className="flex gap-1">
-                          <button onClick={sendMailInvite} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95">メール招待</button>
-                          <button onClick={issuePaperInvite} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95">紙で招待（ダウンロード）</button>
-                          <button onClick={()=>issueNewInvite()} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95"><Plus size={12}/>コード発行</button>
+                        <div className="flex flex-wrap gap-1" data-testid="acc-invite-btns">{/* ★ 2026-12-11(総点検・スマホの幅): ボタンの文字が途中で折れていた → 文字は折らず、入らないボタンは次の行へ */}
+                          <button onClick={sendMailInvite} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95 whitespace-nowrap">メール招待</button>
+                          <button onClick={issuePaperInvite} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95 whitespace-nowrap">紙で招待（ダウンロード）</button>
+                          <button onClick={()=>issueNewInvite()} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95 whitespace-nowrap"><Plus size={12}/>コード発行</button>
                         </div>
                       </div>
                       <div className="text-[10px] text-amber-700 mb-2 leading-relaxed">
@@ -50024,13 +50042,13 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     <QRImg url={loginUrl} size={100} alt="共通QR" className="border border-violet-300 rounded-lg p-1 bg-white shrink-0"/>
                     <div className="flex-1 min-w-0 space-y-2">
                       <div className="flex gap-2 flex-wrap">
-                        <input readOnly value={loginUrl} className="flex-1 min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-mono outline-none"/>
+                        <input readOnly value={loginUrl} data-testid="acc-login-url" className="flex-[1_1_100%] sm:flex-1 min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-mono outline-none"/>{/* ★ 2026-12-11: スマホは 1 行ぶん取る(78px しか無く URL が読めなかった) */}
                         <button onClick={copyUrl} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap">コピー</button>
-                        <button onClick={()=>{
-                          const w = tsumugiDocWindow();
+                        <button data-testid="acc-common-dl" onClick={()=>{
+                          const w = tsumugiDlWindow({ title: `家族共通ログインURL_${pat.name}` }); // ★ trial729: ダウンロードに
                           w.document.write(`<html><head><title>家族共通ログインURL ${pat.name}</title><style>body{font-family:'Hiragino Sans','Yu Gothic',sans-serif;padding:40px 30px;max-width:600px;margin:0 auto;color:#1e293b;text-align:center;}h1{font-size:22px;margin:0 0 8px;}h2{font-size:14px;color:#5e8030;margin:0 0 28px;font-weight:normal;}.qr-area{margin:30px 0;}img{border:1px solid #e2e8f0;border-radius:12px;padding:8px;background:white;}.url{font-family:Menlo,monospace;font-size:12px;color:#475569;background:#f8fafc;padding:12px;border-radius:8px;word-break:break-all;margin:16px 0;}.note{font-size:11px;color:#64748b;line-height:1.7;background:#fef3c7;border:1px solid #fbbf24;border-radius:10px;padding:14px;margin-top:20px;text-align:left;}@media print{button{display:none;}}</style></head><body><h1>${pat.name} 様 家族共通ログイン</h1><h2>下記QRコードを読み取って、家族専用ページへアクセスしてください</h2><div class="qr-area"><img src="${qrSrc.replace('size=240x240','size=320x320')}" width="280" height="280"/></div><div class="url">${loginUrl}</div><div class="note"><b>ご利用方法</b><br/>1. QRコードを読み取るか、URL を入力してログイン画面を開いてください<br/>2. 別途お渡しした ID とパスワードでログインしてください<br/>3. パスワードを忘れた場合は事業所までご連絡ください</div><button onclick="window.print()" style="margin-top:24px;padding:10px 28px;font-size:14px;font-weight:bold;background:#7daa3d;color:white;border:none;border-radius:10px;cursor:pointer;">印刷する</button></body></html>`);
-                          setTimeout(()=>w.focus(),100);
-                        }} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap">印刷</button>
+                          w.document.close();
+                        }} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap">ダウンロード</button>
                         <button onClick={()=>{ const facility = tsumugiFacilityInfo(appData); openInviteSheet({ kind: 'common', title: '登録のご案内（共通）', facilityName: facility.name||'', facilityPhone: facility.phone||'', url: `${baseUrl}/?family&join=1`, loginUrl }); }} className="px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap" title="全利用者共通の登録用紙。招待コードは渡すときに職員が手書き">共通の登録用紙</button>
                       </div>
                       <div className="tsu-hint-row"><TsuHint>
@@ -50145,7 +50163,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                                       <button onClick={()=>{setAccountEditId(acc.id); setAccountEditOrig({username: acc.username});}} className="px-2.5 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold whitespace-nowrap" title="ログインID を編集">ID編集</button>
                                     )}
                                     <button onClick={()=>resetAccountPassword(acc)} className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded text-[11px] font-bold whitespace-nowrap" title="パスワードを忘れた時に新しいパスワードを発行">PW再設定</button>
-                                    <button onClick={()=>printSheet(acc)} className={`px-2.5 py-1 ${printBg} rounded text-[11px] font-bold whitespace-nowrap`} title="ログイン情報シート印刷">印刷</button>
+                                    <button onClick={()=>printSheet(acc)} className={`px-2.5 py-1 ${printBg} rounded text-[11px] font-bold whitespace-nowrap`} title="ログイン情報の用紙(PDF)をダウンロード">ダウンロード</button>
                                     <button onClick={()=>removeAccount(acc.id)} className="px-2.5 py-1 bg-red-100 hover:bg-red-200 text-red-600 rounded text-[11px] font-bold whitespace-nowrap" title="削除">削除</button>
                                   </div>
                                 </div>
@@ -56900,7 +56918,7 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
     <div>
       {/* ★ 2026-10-14(ユーザー指摘「計画書の文字がおかしい」): 3列の狭い欄で見出しが1文字ずつ縦に折れていた。見出しは折り返さず、定型文の選択は幅が足りなければ次の行へ */}
       <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',columnGap:6,rowGap:3,marginBottom:4}}>
-        {label ? <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
+        {label ? <label className="tsu-kk-lbl" style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
         <span style={{display:'flex',alignItems:'center',gap:6,marginLeft:'auto',minWidth:0,flex:'0 1 auto'}}>
           {presets && presets.length && presetMode !== 'check' ? <select value="" onChange={e=>_pick(e.target.value)} className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
           {_full ? <span className="text-[11px] font-bold text-red-600 whitespace-nowrap">印刷に入りきらないので入れられません</span> : box ? <TsuBoxCount value={value} box={box}/> : <CharCount value={value} max={lim}/>}
@@ -58023,7 +58041,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 <KKDateField label="直近の入院日" value={editing.nyuinDate} onChange={v=>upd({nyuinDate:v})}/>
                 <KKDateField label="直近の退院日" value={editing.taiinDate} onChange={v=>upd({taiinDate:v})}/>
               </div>
-              <div className="grid md:grid-cols-1 gap-3">
+              <div className="grid grid-cols-1 gap-3">{/* ★ 2026-12-11(総点検・スマホの幅): 列の幅の指定が無く、中身の幅(432px)に広がって右が欠けていた */}
                 <KKField label="治療経過（手術がある場合は手術日・術式等）" box={TSU_BOXCAP.kk.chiryoKeika} value={editing.chiryoKeika} onChange={v=>upd({chiryoKeika:v})} rows={2}/>
                 <KKField label="合併疾患・コントロール状態（高血圧・心疾患・呼吸器疾患・糖尿病等）" box={TSU_BOXCAP.kk.gappei} value={editing.gappei} onChange={v=>upd({gappei:v})} rows={2}/>
                 <KKField label="機能訓練実施上の留意事項（開始前・訓練中の留意事項、運動強度・負荷量等）" box={TSU_BOXCAP.kk.ryuiPoint} value={editing.ryuiPoint} onChange={v=>upd({ryuiPoint:v})} rows={2} presets={_kkP.ryui} presetMode="check"/>
@@ -65886,10 +65904,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       body{font-family:'Hiragino Sans','Yu Gothic','Noto Sans JP',sans-serif;color:#1e293b;margin:0;padding:12mm 12mm 14mm;box-sizing:border-box}
       h1{font-size:20px;margin:0;text-align:center;letter-spacing:2px}.sub{font-size:13px;color:#334155;margin:6px 0 10px;text-align:left}.sub .nm{font-size:18px;font-weight:bold;color:#1e293b}tr{page-break-inside:avoid}thead{display:table-header-group}</style></head>
       <body><h1>支援経過表</h1><div class="sub">利用者名：<span class="nm">${esc(patient.name)} 様</span>　　${esc(patient.careLevel||'')}${onlyYear?`　　（${esc(onlyYear)}年${onlyMonth?`${esc(onlyMonth)}月`:''}）`:''}</div>${sections}</body></html>`;
-    const w = tsumugiDocWindow();
-    if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください。'); return; }
+    const w = tsumugiDlWindow({ title: `支援経過表_${patient.name}${onlyYear ? `_${onlyYear}年${onlyMonth ? `${onlyMonth}月` : ''}` : ''}`, pageSize: 'A4 portrait', margin: 12 }); // ★ trial729: ダウンロードに(どのページにも余白 12mm)
     w.document.write(html); w.document.close();
-    setTimeout(()=>{ try{ w.focus(); w.print(); }catch{} }, 350);
   };
 
   // ★ アップロード本体(2026-08-30分離): ファイル選択・フォルダ選択・ドラッグ&ドロップの全経路で共用
@@ -66151,10 +66167,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       <div class="box"><b>■ ご利用の様子</b><br>${esc(f.content)||'－'}</div>
       <div class="sign">${esc(fac.name)||''}<br>${fac.phone?('TEL '+esc(fac.phone)):''}　${fac.fax?('FAX '+esc(fac.fax)):''}<br>報告者：${esc(f.reporter)||'　　　　'}</div>
     </body></html>`;
-    const w = tsumugiDocWindow();
-    if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください。'); return; }
+    const w = tsumugiDlWindow({ title: `初回ご利用報告_${patient.name}`, pageSize: 'A4 portrait', margin: 18 }); // ★ trial729: ダウンロードに(どのページにも余白 18mm)
     w.document.write(html); w.document.close();
-    setTimeout(()=>{ try{ w.focus(); w.print(); }catch{} }, 350);
   };
   const [pdfPreviewMonthly, setPdfPreviewMonthly] = useState(null);
   const [showFaceSheetForm, setShowFaceSheetForm] = useState(false);
@@ -66721,11 +66735,9 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                 </tr></table>
                 <table style="width:100%;border-collapse:collapse;">${head}${rows}</table>
               </div>`;
-              const w = tsumugiDocWindow();
-              if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください。'); return; }
-              w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>体力測定の記録_${patient.name}</title><style>@page{size:A4 landscape;margin:10mm}body{margin:0;padding:8mm;box-sizing:border-box}</style></head><body>${html}</body></html>`);
+              const w = tsumugiDlWindow({ title: `体力測定の記録_${patient.name}`, pageSize: 'A4 landscape', margin: 12 }); // ★ trial729: ダウンロードに
+              w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>体力測定の記録_${patient.name}</title><style>@page{size:A4 landscape;margin:0}body{margin:0;padding:0;box-sizing:border-box}</style></head><body>${html}</body></html>`);
               w.document.close();
-              setTimeout(()=>{ try{ w.focus(); w.print(); }catch{} }, 350);
             };
             return (
               <div className="space-y-4">
@@ -66734,7 +66746,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                   <div className="flex items-center justify-between mb-2">
                     <div className="font-bold text-sm text-slate-700">体力測定（{fitRecs.length}件）</div>
                     <div className="flex items-center gap-1.5">
-                      {fitRecs.length>0 && <button onClick={_printFitness} className="text-[11px] font-bold text-slate-700 bg-white border border-slate-300 px-2 py-1 rounded hover:bg-slate-50 flex items-center gap-1"><Printer size={12}/>印刷 / PDF保存</button>}
+                      {fitRecs.length>0 && <button data-testid="pf-fit-dl" onClick={_printFitness} className="text-[11px] font-bold text-slate-700 bg-white border border-slate-300 px-2 py-1 rounded hover:bg-slate-50 flex items-center gap-1">ダウンロード</button>}
                       {navigateTo && <button onClick={()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo('fitness'); }} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded hover:bg-blue-100">測定・入力へ →</button>}
                     </div>
                   </div>
@@ -66820,7 +66832,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                       <div className="bg-slate-50 rounded-lg p-2.5 whitespace-pre-wrap"><span className="font-bold text-slate-600">■ ご利用の様子</span><br/>{_savedIR.content||'－'}</div>
                       <div className="text-right text-xs text-slate-500">報告者：{_savedIR.reporter||'－'}</div>
                       <div className="flex justify-end gap-2 pt-1">
-                        <button onClick={()=>printInitialReport(_savedIR)} className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-xs flex items-center gap-1 active:scale-95"><Printer size={14}/>印刷 / PDF保存</button>
+                        <button data-testid="ir-dl" onClick={()=>printInitialReport(_savedIR)} className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-xs flex items-center gap-1 active:scale-95">ダウンロード</button>{/* ★ 2026-12-11 trial729(本部): 「印刷 / PDF保存」(別画面 → 共有)をやめて、日誌などと同じダウンロードに */}
                         <button onClick={()=>setIrMode('form')} className="whitespace-nowrap px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-xs active:scale-95">編集</button>
                       </div>
                     </div>
@@ -66965,11 +66977,9 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
             const _fac = appData.systemSettings?.facilityInfo || {};
             const _printMon = (r) => {
               const html = buildMonitoringTableHtml(patient, r.sheet||{}, _fac, r.period);
-              const w = tsumugiDocWindow();
-              if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください。'); return; }
-              w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>通所介護モニタリング表_${patient.name}_${r.period}</title><style>@page{size:A4 landscape;margin:10mm}body{margin:0;padding:10mm;box-sizing:border-box}</style></head><body>${html}</body></html>`);
+              const w = tsumugiDlWindow({ title: `通所介護モニタリング表_${patient.name}_${r.period}`, pageSize: 'A4 landscape', margin: 12 }); // ★ trial729: ダウンロードに
+              w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>通所介護モニタリング表_${patient.name}_${r.period}</title><style>@page{size:A4 landscape;margin:0}body{margin:0;padding:0;box-sizing:border-box}</style></head><body>${html}</body></html>`);
               w.document.close();
-              setTimeout(()=>{ try{ w.focus(); w.print(); }catch{} }, 350);
             };
             return (
               <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 mb-4">
@@ -66989,7 +66999,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                           {open && (
                             <div className="px-3 pb-3 border-t border-slate-100 pt-2">
                               <div className="flex justify-end mb-2">
-                                <button onClick={()=>_printMon(r)} className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1"><Printer size={13}/>印刷 / PDF保存</button>
+                                <button data-testid="pf-mon-dl" onClick={()=>_printMon(r)} className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1">ダウンロード</button>
                               </div>
                               {r.sheet ? (
                                 <div className="overflow-x-auto" dangerouslySetInnerHTML={{__html: buildMonitoringTableHtml(patient, r.sheet, _fac, r.period)}} />
@@ -67169,7 +67179,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
               <div className="flex gap-2 flex-wrap">
                 {/* ★ 2026-10-29(ユーザー要望「行が増えると下までいちいちスクロールする」): いちばん下(行を追加)へ飛ぶ。行を追加は表の下へ移した */}
                 <button type="button" data-testid="sp-jump-bottom" onClick={()=>{ try { const el = document.querySelector('[data-testid="sp-add-bottom"]'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {} }} className="px-3 py-1.5 bg-white border border-emerald-400 hover:bg-emerald-50 text-emerald-700 rounded-lg text-[11px] font-bold flex items-center gap-1"><ChevronDown size={13}/>いちばん下へ</button>
-                <button onClick={()=>printSupportProgress(spSelectedYear(), spMonth)} className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1"><Printer size={13}/>{spMonth ? 'この月を印刷 / PDF' : 'この年を印刷 / PDF'}</button>
+                <button data-testid="sp-dl" onClick={()=>printSupportProgress(spSelectedYear(), spMonth)} className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1">{spMonth ? 'この月をダウンロード' : 'この年をダウンロード'}</button>
               </div>
             </div>
             <div className="tsu-hint-row mb-2"><TsuHint>休み/各種連絡・体力測定・モニタリング・担当者会議・ケアマネ/介護度変更・サービス内容変更・基本情報変更・休止・初回報告などが<b>自動で表に反映</b>されます。内容は編集でき、表の下の「＋ 行を追加」で追記できます。<b>下の年と月のボタンで絞り込める</b>ほか、印刷も選んだ年（月）だけになります（A4縦・複数ページ）。</TsuHint></div>

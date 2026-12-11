@@ -837,3 +837,19 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
 .tsu-cb-sheet > .foot > button.rn { background: #3c8d47; border-color: #3c8d47; color: #fff; }
 .tsu-cb-sheet > .foot > button:disabled { opacity: .4; }
 @media (prefers-reduced-motion: reduce) { .tsu-cb-sheet { animation: none; } }
+
+/* ★ 2026-12-11(総点検): 体調を選ぶ小窓。スマホは縦に 1 つずつ(顔を左・文字を右)。iPad の縦は文字を 1 行に */
+@media (max-width: 767px) {
+  .tsu-kibun-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 10px !important; }
+  .tsu-kibun-grid > button { flex-direction: row !important; justify-content: flex-start; padding: 10px 18px !important; gap: 16px !important; border-radius: 18px !important; min-height: 64px; }
+  .tsu-kibun-grid > button > span:first-child { font-size: 2.6rem !important; }
+  .tsu-kibun-grid > button > span:last-child { font-size: 22px !important; white-space: nowrap; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .tsu-kibun-grid { gap: 10px !important; }
+  .tsu-kibun-grid > button { padding-left: 4px !important; padding-right: 4px !important; }
+  .tsu-kibun-grid > button > span:last-child { font-size: 22px !important; white-space: nowrap; }
+}
+
+/* ★ 2026-12-11(総点検・スマホの幅): 計画書の欄の見出しは、スマホでは折り返す(長い見出しが右へはみ出して、画面ごと横に動いていた) */
+@media (max-width: 767px) { .tsu-kk-lbl { white-space: normal !important; } }

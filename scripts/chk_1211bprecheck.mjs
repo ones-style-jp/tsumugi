@@ -32,26 +32,27 @@ const press = async (keys) => { for (const k of keys) { const p = pad(); const b
 const bp = (pid) => page.locator(`[data-testid="bp-cell-${pid}-bpSt_combo_AM"]`);
 const pl = (pid) => page.locator(`#record-table tr[data-rv-pid="${pid}"] input[inputmode="numeric"]`).first();
 const read = (pid) => page.evaluate((pid) => { const tr = document.querySelector(`#record-table tr[data-rv-pid="${pid}"]`); const c = tr.querySelector('[data-testid$="bpSt_combo_AM"]'); const i = tr.querySelector('input[inputmode="numeric"]'); const m = tr.querySelector('[data-testid="bp-re-carry"]'); return { bp: (c.innerText || '').replace(/\s+/g, ''), pl: i ? i.value : '', mark: m ? m.innerText : '' }; }, pid);
+const saved = (pid) => page.evaluate((pid) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rs = (d.ticketRecords || []).filter(x => String(x.patientId) === String(pid)); const r = rs.filter(x => Array.isArray(x.bpRe) && x.bpRe.length).pop() || {}; return { up: String(r.bpUpSt_AM || ''), dn: String(r.bpDnSt_AM || ''), pl: String(r.plSt_AM || ''), n: rs.length, withRe: rs.filter(x => Array.isArray(x.bpRe) && x.bpRe.length).length, keys: Object.keys(rs[rs.length - 1] || {}).filter(k => /bp|pl/i.test(k)).join(',') }; }, pid); // ★ 1211b: 欄は空でも、保存の値は前の回のまま
 const first = async (pid) => { await bp(pid).click(); await page.waitForTimeout(250); await press(['1', '5', '0', '/', '9', '0', 'OK']); await pl(pid).click(); await page.waitForTimeout(250); await press(['8', '8', 'OK']); await page.waitForTimeout(400); await page.locator(`[data-testid="bp-re-St-${pid}"]`).click(); await page.waitForTimeout(800); };
 if (pids.length === 3) {
   const [A, B, C] = pids;
   // ① 血圧 → 脈
   await first(A);
   await bp(A).click(); await page.waitForTimeout(250); await press(['1', '2', '8', '/', '7', '6', 'OK']); await page.waitForTimeout(400);
-  let v = await read(A); ok(v.pl === '88' && v.mark === '血圧だけ再検', `① 血圧を入れると脈は前の回の値・「血圧だけ再検」 (脈${v.pl} / ${v.mark})`);
+  let v = await read(A); ok(v.pl === '' && v.mark === '血圧だけ再検', `① 血圧だけ入れると、脈の欄は空のまま・「血圧だけ再検」(1211b) (脈${v.pl} / ${v.mark})`);
   await pl(A).click(); await page.waitForTimeout(250); await press(['7', '2', 'OK']); await page.waitForTimeout(400);
   v = await read(A); ok(v.pl === '72', `① つづけて脈を打つと 72(後ろに続かない) (脈${v.pl})`); ok(/^128\/76/.test(v.bp) && v.mark === '', `① 血圧は 128/76・印は消える (${v.bp.slice(0, 12)} / ${v.mark || 'なし'})`);
   // ② 脈 → 血圧
   await first(B);
   await pl(B).click(); await page.waitForTimeout(250); await press(['7', '2', 'OK']); await page.waitForTimeout(400);
-  v = await read(B); ok(/^150\/90/.test(v.bp) && v.mark === '脈だけ再検', `② 脈を入れると血圧は前の回の値・「脈だけ再検」 (${v.bp.slice(0, 12)} / ${v.mark})`);
+  v = await read(B); ok(!/\d/.test(v.bp) && v.mark === '脈だけ再検', `② 脈だけ入れると、血圧の欄は空のまま・「脈だけ再検」(1211b) (${v.bp.slice(0, 12)} / ${v.mark})`);
   await bp(B).click(); await page.waitForTimeout(250); await press(['1', '2', '8', '/', '7', '6', 'OK']); await page.waitForTimeout(400);
   v = await read(B); ok(/^128\/76(?!\d)/.test(v.bp), `② つづけて血圧を打つと 128/76(後ろに続かない) (${v.bp.slice(0, 14)})`); ok(v.pl === '72' && v.mark === '', `② 脈は 72・印は消える (脈${v.pl} / ${v.mark || 'なし'})`);
   // ③ 自動で入った欄を開いて、何も打たずに確定
   await first(C);
   await bp(C).click(); await page.waitForTimeout(250); await press(['1', '3', '0', '/', '8', '0', 'OK']); await page.waitForTimeout(400);
   await pl(C).click(); await page.waitForTimeout(250); await press(['OK']); await page.waitForTimeout(400);
-  v = await read(C); ok(v.pl === '88' && v.mark === '血圧だけ再検', `③ 何も打たずに確定 → 脈は前の回のまま・印も残る (脈${v.pl} / ${v.mark})`);
+  v = await read(C); ok(v.pl === '' && v.mark === '血圧だけ再検', `③ 空の欄を開いて何も打たずに確定 → 空のまま・印も残る (脈${v.pl} / ${v.mark})`);
   // ④ ふつうの欄は今までどおり(A の脈 72 を開いて 1 字消して 5 → 75)
   await pl(A).click(); await page.waitForTimeout(250); await press(['BS', '5', 'OK']); await page.waitForTimeout(400);
   v = await read(A); ok(v.pl === '75', `④ 自分で入れた値の欄は今までどおり続きから直せる (脈${v.pl})`);
@@ -60,6 +61,7 @@ if (pids.length === 3) {
   const a = await read(A), b2 = await read(B), c = await read(C);
   ok(a.pl === '75' && /^128\/76/.test(a.bp), `⑤ 再読み込み後 ① の方 (${a.bp.slice(0, 8)} 脈${a.pl})`);
   ok(b2.pl === '72' && /^128\/76(?!\d)/.test(b2.bp), `⑤ 再読み込み後 ② の方 (${b2.bp.slice(0, 8)} 脈${b2.pl})`);
-  ok(c.pl === '88' && /^130\/80/.test(c.bp) && c.mark === '血圧だけ再検', `⑤ 再読み込み後 ③ の方 (${c.bp.slice(0, 8)} 脈${c.pl} / ${c.mark})`);
+  ok(c.pl === '' && /^130\/80/.test(c.bp) && c.mark === '血圧だけ再検', `⑤ 再読み込み後 ③ の方: 脈の欄は空・印 (${c.bp.slice(0, 8)} 脈${c.pl} / ${c.mark})`);
+  const sc = await saved(C); ok(sc.pl === '88' && sc.up === '130', `⑤ ③ の方の保存の値は、脈が前の回の 88 のまま(分析・提供票などは今までどおり読める) (${sc.up}/${sc.dn} 脈${sc.pl} n=${sc.n} re=${sc.withRe} ${sc.keys})`);
 }
 await b.close(); console.log(fails ? `FAIL ${fails}` : 'ALL PASS'); process.exit(fails ? 1 : 0);
