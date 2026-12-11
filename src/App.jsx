@@ -59626,6 +59626,8 @@ const LIFE_BI_CODE = {
 // BARTHEL_ITEMS と同じ並び = CSVの barthel_* 列の並び(§6.2 No.38-47)
 const LIFE_BI_ORDER = ['eat','transfer','groom','toilet','bath','walk','stairs','dress','stool','urine'];
 const lifeBiCode = (key, points) => { const m=LIFE_BI_CODE[key]; if(!m) return ''; const v=m[Number(points)]; return v==null?'':v; };
+// ★ 2026-12-11 1211a: 「あり / なし」の値を '1' / '0' / '' にそろえて読む(数字 1/0・真偽・文字 '1'/'0' のどれで保存されていても)
+const tsuYn01 = (v) => (v === 1 || v === true || v === '1') ? '1' : ((v === 0 || v === false || v === '0') ? '0' : '');
 const lifeYmd = (iso) => String(iso||'').slice(0,10).replace(/-/g,''); // YYYY-MM-DD → YYYYMMDD
 const lifeZero10 = (v) => { const s=String(v||'').normalize('NFKC').replace(/[^0-9A-Za-z]/g,'').toUpperCase(); return s ? s.padStart(10,'0').slice(-10) : ''; }; // ★ 英字混じり(H900000001)も可・全角は半角化
 // 管理番号 = 被保険者番号(10桁)+評価年月(YYYYMM)+様式ID
@@ -59674,8 +59676,9 @@ const buildTifi2024Row = (patient, adlRec, sci, settings, targetYm) => {
   LIFE_BI_ORDER.forEach((key,idx)=>{ const pt=items[key]; row[biCols[idx]] = (pt==null||pt==='')?'':(((key==='groom'||key==='bath') && Number(pt)===0 && (_bc[key]==='1'||_bc[key]==='0')) ? _bc[key] : lifeBiCode(key, pt)); });
   row.departure_date = lifeYmd(s.departureDate); row.departure = s.departure || '';
   row.height = s.height!=null?String(s.height):''; row.weight = s.weight!=null?String(s.weight):'';
-  row.bedsore = s.bedsore?'1':(s.bedsore===0||s.bedsore===false?'0':'');
-  ['denture','choke','stains_on_teeth','condition_of_gums'].forEach(k=>{ const v=s[k]; row[k]= v===1||v===true?'1':(v===0||v===false?'0':''); });
+  // ★ 2026-12-11 1211a(総点検): 個別の編集画面は「あり / なし」を文字の '1' / '0' で保存する。数字 / 真偽だけを見ていたので、口腔 4 項目が未入力あつかいになり、褥瘡「なし」('0')が「あり」で出ていた → tsuYn01 で読む
+  row.bedsore = tsuYn01(s.bedsore);
+  ['denture','choke','stains_on_teeth','condition_of_gums'].forEach(k=>{ row[k]= tsuYn01(s[k]); });
   row.diagnosis_of_dementia_01 = s.dem_alzheimer?'1':'0'; row.diagnosis_of_dementia_02 = s.dem_vascular?'1':'0'; row.diagnosis_of_dementia_03 = s.dem_lewy?'1':'0'; row.diagnosis_of_dementia_other = s.dem_other?'1':'0'; // ★ 2026-10-14: 未チェックは 0(まるっとLIFEと同じ) row.diagnosis_of_dementia_other_name = s.dem_other_name||'';
   const dem=['diagnosis_of_dementia_evaluate_1_1','diagnosis_of_dementia_evaluate_1_2','diagnosis_of_dementia_evaluate_2','diagnosis_of_dementia_evaluate_3','diagnosis_of_dementia_evaluate_4','diagnosis_of_dementia_evaluate_5','diagnosis_of_dementia_evaluate_6'];
   dem.forEach((k,i)=>{ const v=(s.demScale||[])[i]; row[k]= v!=null&&v!==''?String(v):''; });
@@ -60532,7 +60535,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
     BARTHEL_ITEMS.forEach(it=>{ if(batch.items[it.key]==null||batch.items[it.key]==='') m.push(`ADL:${it.label}`); });
     const s2=batch.science||{};
     if(s2.height==null||s2.height==='') m.push('身長'); if(s2.weight==null||s2.weight==='') m.push('体重');
-    ['denture','choke','stains_on_teeth','condition_of_gums'].forEach(k=>{ const v=s2[k]; if(!(v===1||v===0||v===true||v===false)) m.push('口腔:'+({denture:'義歯',choke:'むせ',stains_on_teeth:'歯の汚れ',condition_of_gums:'歯肉'}[k])); });
+    ['denture','choke','stains_on_teeth','condition_of_gums'].forEach(k=>{ const v=s2[k]; if(tsuYn01(v)==='') m.push('口腔:'+({denture:'義歯',choke:'むせ',stains_on_teeth:'歯の汚れ',condition_of_gums:'歯肉'}[k])); });
     return m;
   }, [batch]);
   const batchSave = (asDraft=false) => {
@@ -60776,7 +60779,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                   <div><label className="block text-xs font-bold text-slate-500 mb-1">体重(kg)</label><input type="number" value={batch.science?.weight??''} onChange={e=>bsetSci('weight', e.target.value)} className={`w-28 px-3 py-2 border rounded-lg text-sm outline-none ${batch.science?.weight?'border-slate-300 bg-white':'border-rose-300 bg-rose-50'}`}/></div>
                 </div>
                 <div className="grid md:grid-cols-2 gap-2 mb-3">
-                  {[['denture','義歯の使用'],['choke','食事中のむせ'],['stains_on_teeth','歯の汚れ'],['condition_of_gums','歯肉の腫れ・出血']].map(([k,lb])=>{ const v=batch.science?.[k]; const has=(v===1||v===0||v===true||v===false); const on=(v===1||v===true); return (
+                  {[['denture','義歯の使用'],['choke','食事中のむせ'],['stains_on_teeth','歯の汚れ'],['condition_of_gums','歯肉の腫れ・出血']].map(([k,lb])=>{ const v=batch.science?.[k]; const has=tsuYn01(v)!==''; const on=tsuYn01(v)==='1'; return (
                     <div key={k} className={`flex items-center gap-2 rounded-lg border p-2 ${has?'border-slate-200 bg-white':'border-rose-200 bg-rose-50'}`}>
                       <span className="text-xs font-bold text-slate-600 flex-1">{lb}</span>
                       {[['あり',1],['なし',0]].map(([l2,val])=>(
@@ -61148,7 +61151,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                   const sci = editing.science || {};
                   const setSci = (k,v)=>{ setEditing(x=>({...x, science:{...(x.science||{}), [k]:v}})); markDirty(); };
                   const YN = [['1','あり'],['0','なし']];
-                  const seg = (k, opts, cur) => (<div className="flex gap-1.5 flex-wrap">{opts.map(([val,lb])=>{ const on=String(cur)===String(val); return (<button key={val} type="button" onClick={()=>setSci(k,val)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border ${on?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{lb}</button>); })}</div>);
+                  const seg = (k, opts, cur) => (<div className="flex gap-1.5 flex-wrap">{opts.map(([val,lb])=>{ const on=String(cur)===String(val); return (<button key={val} type="button" onClick={()=>setSci(k, opts === YN ? Number(val) : val)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border ${on?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{lb}</button>); })}</div>);
                   return (
                   <div className="border-t border-slate-200 pt-3 mt-1 space-y-3">
                     <div className="text-sm font-bold text-purple-700">科学的介護推進体制加算（LIFE提出）固有項目</div>
