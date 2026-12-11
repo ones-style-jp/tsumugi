@@ -12219,6 +12219,14 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
     return () => { vv.removeEventListener('resize', adjust); vv.removeEventListener('scroll', adjust); };
   }, [vv, padW, padH]);
 
+  // ★ 2026-12-11(iPad 幅の点検): 運動の欄を押すとテンキーが 2 段ぶん高くなるのに、位置は開いたときの高さのままで、下の段(+分 / +回 / +kg)が画面の外に出ていた。
+  //   高さ・幅が変わったら、画面の中に収まるように置き直す(スマホの下固定は対象外)
+  React.useEffect(() => {
+    if (!isOpen || dock) return;
+    setPos(prev => { const ol = vv?.offsetLeft || 0, ot = vv?.offsetTop || 0, vw = vv?.width || window.innerWidth, vh = vv?.height || window.innerHeight;
+      const x = Math.max(ol + 8, Math.min(prev.x, ol + vw - padW - 8)), y = Math.max(ot + 8, Math.min(prev.y, ot + vh - padH - 8));
+      return (x === prev.x && y === prev.y) ? prev : { x, y }; });
+  }, [isOpen, dock, padW, padH, anchorKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ タップ/移動したセル(アクティブセル=.ring-blue-300)にキーパッドが「かぶる」ときだけ、
   //   反対側の隅へ自動で逃がす。 かぶっていなければ動かさない(無用な移動を避ける)。
   // ★ スマホ(下に固定): 入力中の項目がテンキーの上に見えるよう、項目のある一覧をスクロールする。
@@ -12230,7 +12238,7 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
       try {
         // 画面に見えている項目だけ(スマホでは隠れているPC用の表にも同じ印が付くため)。
         // 入力中の印は ring-2(出席などの状態欄の ring-1 の色と同じ ring-blue-300 を拾わないように)
-        const cells = [...document.querySelectorAll('.ring-2.ring-blue-300')].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+        const cells = [...document.querySelectorAll('.ring-2.ring-blue-300, .ring-2.ring-amber-300')].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
         const cell = cells[cells.length - 1];
         const kp = keypadRef.current;
         if (!cell || !kp) return;
@@ -12255,7 +12263,7 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
   React.useEffect(() => {
     if (!isOpen || dock) return;
     const t = setTimeout(() => {
-      const cells = [...document.querySelectorAll('.ring-2.ring-blue-300')].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }); // ★ 2026-10-07: 隠れている表のセルは除く
+      const cells = [...document.querySelectorAll('.ring-2.ring-blue-300, .ring-2.ring-amber-300')].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }); // ★ 2026-10-07: 隠れている表のセルは除く
       const cell = cells[cells.length - 1]; // 最後=最新のアクティブセル
       if (!cell) return;
       const r0 = cell.getBoundingClientRect();
@@ -36204,7 +36212,7 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
         </div>
         <div style={{background:'#f8fafc',borderRadius:12,padding:'12px'}}>
           <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8}}>■ 介護度内訳</div>
-          <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',rowGap:52}}>{/* ★ 2026-12-11(総点検・iPad の縦): 凡例が 1 文字ずつ折り返していた → 入らない幅では円の下に出す */}
             <svg width={PIE+90} height={PIE+90} style={{flexShrink:0,overflow:'visible',margin:'-45px -45px -45px 0',marginLeft:3}} viewBox={`-45 -45 ${PIE+90} ${PIE+90}`}>
               {makeArc(supportSlices,pr+10,'#818cf8')}
               {makeArc(careSlices,pr+10,'#ef4444')}
@@ -36213,12 +36221,12 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
               {piePaths}
               {(()=>{let ca=0;return clCountsAll.map((c,i)=>{const pct=c.count/total;const midA=(ca+pct/2)*2*Math.PI-Math.PI/2;ca+=pct;if(pct<0.05)return null;const tr=pr*0.65;const tx=pcx+tr*Math.cos(midA),ty=pcy+tr*Math.sin(midA)+3;return <text key={i} x={tx} y={ty} textAnchor="middle" fontSize={9} fontWeight="bold" fill="white" style={{pointerEvents:'none'}}>{clPct[c.label]}%</text>;});})()}
             </svg>
-            <div style={{minWidth:0,marginLeft:28}}>
+            <div data-testid="cl-legend" style={{minWidth:0,marginLeft:28,flex:'1 1 170px'}}>
               {clCounts.some(c=>c.label==='事業対象者'||c.label.includes('要支援'))&&<div style={{fontSize:11,fontWeight:'bold',color:'#818cf8',marginBottom:3,display:'flex',alignItems:'center',gap:4}}><span style={{width:20,borderTop:'2px dashed #818cf8',display:'inline-block'}}/> 事業対象者・要支援</div>}
-              {clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',flex:1}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct[c.label]}%</span></div>))}
+              {clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',flex:1,whiteSpace:'nowrap'}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct[c.label]}%</span></div>))}
               {(()=>{const sC=clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).reduce((s,c)=>s+c.count,0);return sC>0&&<div style={{display:'flex',justifyContent:'flex-end',gap:8,paddingRight:4,marginBottom:3,borderTop:'1px solid #e0d9f7',paddingTop:2}}><span style={{fontSize:11,fontWeight:'bold',color:'#6d28d9'}}>計 {sC}名 {_pctSum(clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).map(c=>c.label))}%</span></div>;})()}
               {clCounts.some(c=>c.label.includes('要介護'))&&<div style={{fontSize:11,fontWeight:'bold',color:'#ef4444',marginBottom:3,marginTop:5,display:'flex',alignItems:'center',gap:4}}><span style={{width:20,borderTop:'2px dashed #ef4444',display:'inline-block'}}/> 要介護</div>}
-              {clCounts.filter(c=>c.label.includes('要介護')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',flex:1}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct[c.label]}%</span></div>))}
+              {clCounts.filter(c=>c.label.includes('要介護')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',flex:1,whiteSpace:'nowrap'}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct[c.label]}%</span></div>))}
               {(()=>{const cC=clCounts.filter(c=>c.label.includes('要介護')).reduce((s,c)=>s+c.count,0);return cC>0&&<div style={{display:'flex',justifyContent:'flex-end',gap:8,paddingRight:4,marginTop:2,borderTop:'1px solid #fecaca',paddingTop:2}}><span style={{fontSize:11,fontWeight:'bold',color:'#dc2626'}}>計 {cC}名 {_pctSum(clCounts.filter(c=>c.label.includes('要介護')).map(c=>c.label))}%</span></div>;})()}
               {_clOther>0 && (<div style={{display:'flex',alignItems:'center',gap:3,marginTop:6,paddingLeft:4,borderTop:'1px dashed #cbd5e1',paddingTop:4}}><span style={{width:9,height:9,borderRadius:'50%',background:'#94a3b8',flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#64748b',flex:1}}>未設定（介護度が未入力）</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{_clOther}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct['未設定']}%</span></div>)}
             </div>
@@ -42923,8 +42931,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     };
     const up = (e) => {
       const t = _dropTarget(e);
+      // ★ 2026-12-11(iPad 幅の点検): 未割当の名前を長押しすると、上に「徒歩」「その他」の枠が出て一覧が下へずれ、指を動かさずに離すだけで徒歩に入っていた。
+      //   つかんだ所から指がほとんど動いていない(12px 未満)ときは、どこにも入れない
+      const _still = (d) => !!d && typeof d.x === 'number' && typeof e.clientX === 'number' && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 12;
       setDragMv(d => {
-        if (d && t) {
+        if (d && t && !_still(d)) {
           const ziso = t.iso;
           const zsl = t.slot;
           const dest = t.zone;
@@ -44688,7 +44699,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                         {(!!(pl.un||[]).length || (dragMv && dragMv.kind!=='drop')) && (
                           <div data-tpdrop="un" data-tpiso={iso} data-tpslot={sl} className={`border-2 border-dashed rounded-lg px-2 py-1 ${dragMv&&dragMv.over&&dragMv.over.zone==='un'&&dragMv.over.iso===iso&&dragMv.over.slot===sl?'border-rose-600 ring-2 ring-rose-300 bg-rose-50':'border-rose-300 bg-rose-50'}`}>
                             {/* ★ 2026-10-15(ユーザー要望): 未割当は徒歩(オレンジ)と見分けやすいよう赤みの点線に */}
-                            <div className="text-[10px] font-bold text-rose-700 flex items-center leading-tight">未割当 {(pl.un||[]).length}名<span className="ml-auto font-normal text-rose-600 text-[9px]">名前を長押しして車・徒歩・その他へ移動</span></div>
+                            <div className="text-[10px] font-bold text-rose-700 flex items-center leading-tight gap-1"><span className="whitespace-nowrap shrink-0" data-testid="tp-un-count">未割当 {(pl.un||[]).length}名</span>{/* ★ 2026-12-11(総点検・iPad の幅): 人数と「名」が 2 行に分かれていた */}<span className="ml-auto font-normal text-rose-600 text-[9px] text-right">名前を長押しして車・徒歩・その他へ移動</span></div>
                             {(pl.un||[]).map(m => (
                               <div key={m.pid} className={`flex items-center gap-1 text-[15px] font-bold text-slate-700 py-0 ${dragMv&&dragMv.iso===iso&&dragMv.slot===sl&&String(dragMv.pid)===String(m.pid)?'opacity-40':''} ${_isFurikae(iso, sl, m.pid)?'bg-emerald-100 rounded':(_isFirstVisit(m.pid, iso)?'bg-sky-100 rounded':'')}`}>
                                 <span className="flex-1 min-w-0 leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2 px-1 select-none" style={{touchAction:'pan-y', WebkitTouchCallout:'none', WebkitUserSelect:'none'}} onContextMenu={e=>e.preventDefault()} {..._dragHandlers(m.pid, iso, sl)}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></span>
@@ -45350,7 +45361,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
   const _lastBmi = lastRecord ? _bmiOfRec(lastRecord, 0) : null;
   const _avgBmi = (() => { const v = patRecords.map((r, i) => _bmiOfRec(r, i)).filter(x => x != null); return v.length ? (Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10) : null; })();
   const BmiBadge = ({ bmi, small }) => { const j = bmiJudge(bmi, _patAge); if (!j) return <span className="text-slate-300">—</span>;
-    return <span className="inline-flex flex-col items-center leading-tight" data-testid="bmi-badge"><span className={`font-extrabold ${small ? 'text-xs' : 'text-sm'}`} style={{ color: j.color }}>{bmi.toFixed(1)}</span><span className="text-[10px] font-bold rounded px-1.5 mt-0.5 whitespace-nowrap" style={{ color: j.color, background: j.bg, border: `1px solid ${j.border}` }} title={j.label}><span className="sm:hidden">{j.short || j.label}</span><span className="hidden sm:inline">{j.label}</span></span></span>; };
+    return <span className="inline-flex flex-col items-center leading-tight" data-testid="bmi-badge"><span className={`font-extrabold ${small ? 'text-xs' : 'text-sm'}`} style={{ color: j.color }}>{bmi.toFixed(1)}</span><span className="text-[10px] font-bold rounded px-1.5 mt-0.5 whitespace-nowrap" style={{ color: j.color, background: j.bg, border: `1px solid ${j.border}` }} title={j.label}><span className="xl:hidden">{j.short || j.label}</span><span className="hidden xl:inline">{j.label}</span></span></span>; }; /* ★ 2026-12-11(総点検・iPad): 長い印がとなりと重なり右にはみ出していた → 1280px 未満は短い言い方 */
 
   // ★ 2026-10-13(店舗要望「別の人を誤って編集すると前のデータが消えて戻せない」): 記録を上書きするとき、直前の値を記録の中(_hist・最大10件)に控える。
   //   「元に戻す」で1つ前の値に戻せる(新しく作った記録は削除で取り消し)。控えは記録と一緒に同期されるので別の端末でも戻せる
@@ -61254,7 +61265,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
             ); })()}
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
               <table className="w-full text-xs">
-                <thead><tr className="bg-slate-50 text-slate-500"><th className="px-2 py-1.5 text-left">利用者</th><th className="px-2 py-1.5 w-20">保険者</th><th className="px-2 py-1.5 w-24">被保険者</th><th className="px-2 py-1.5 w-10">性別</th><th className="px-2 py-1.5 w-20">生年月日</th><th className="px-2 py-1.5 w-16">介護度</th><th className="px-2 py-1.5 w-20">状態</th><th className="px-2 py-1.5 text-left">確認事項</th></tr></thead>
+                <thead><tr className="bg-slate-50 text-slate-500"><th className="px-2 py-1.5 text-left">利用者</th><th className="px-2 py-1.5 w-20">保険者</th><th className="px-2 py-1.5 w-24">被保険者</th><th className="px-2 py-1.5 w-10">性別</th><th className="px-2 py-1.5 w-20">生年月日</th><th className="px-2 py-1.5 w-16">介護度</th><th className="px-2 py-1.5 w-20 whitespace-nowrap">状態</th><th className="px-2 py-1.5 text-left" style={{ minWidth: 200 }}>確認事項</th>{/* ★ 2026-12-11(総点検・iPad の縦): 確認事項の列が 38px につぶれて 1 文字ずつ折り返していた → 幅を取り、入らない分は横へ送る */}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {userRows.length===0 ? <tr><td colSpan={8} className="px-2 py-4 text-center text-slate-400">対象の利用者がいません</td></tr> : userRows.map(d=>(
                     <tr key={d.p.id} className={`hover:bg-slate-50 cursor-pointer ${d.p.id===pid?'bg-indigo-50':''}`} onClick={()=>{ if (_isSubmit) { if (navigateTo) navigateTo('life_hub', d.p.id); return; } setEditing(null); setPid(d.p.id); }}>
@@ -61264,7 +61275,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                       <td className="px-2 py-1.5 text-center">{d.row.gender==='1'?'男':d.row.gender==='2'?'女':<span className="text-red-500">—</span>}</td>
                       <td className="px-2 py-1.5 text-center font-mono whitespace-nowrap">{d.row.birthday ? String(d.row.birthday).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1/$2/$3') : <span className="text-red-500">—</span>}</td>
                       <td className="px-2 py-1.5 text-center whitespace-nowrap">{d.p.careLevel||<span className="text-red-500">—</span>}<span className="text-slate-400 ml-1">{d.row.care_level ? `(${d.row.care_level})` : ''}</span></td>
-                      <td className="px-2 py-1.5 text-center">{d.status==='ok'?<span className="text-emerald-600 font-bold">✓ 出力可</span>:<span className="text-red-600 font-bold">エラー{d.vr.errors.length}件</span>}</td>
+                      <td className="px-2 py-1.5 text-center whitespace-nowrap">{d.status==='ok'?<span className="text-emerald-600 font-bold">✓ 出力可</span>:<span className="text-red-600 font-bold">エラー{d.vr.errors.length}件</span>}</td>
                       <td className="px-2 py-1.5 text-[11px] text-slate-500">{d.status==='error'?d.vr.errors.slice(0,3).join(' / ')+(d.vr.errors.length>3?' …':''):d.vr.warns.length?<span className="text-amber-600">要確認: {d.vr.warns.join(' / ')}</span>:''}</td>
                     </tr>
                   ))}
