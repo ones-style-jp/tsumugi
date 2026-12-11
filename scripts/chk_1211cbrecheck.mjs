@@ -45,7 +45,7 @@ if (pids.length === 3) {
     await first(B); await bp(B).click(); await page.waitForTimeout(250); await press(['1', '2', '8', '/', '7', '6', 'OK']); await page.waitForTimeout(400);                // B: 血圧だけ
     await first(C); await bp(C).click(); await page.waitForTimeout(250); await press(['1', '3', '0', '/', '8', '0', 'OK']); await pl(C).click(); await page.waitForTimeout(250); await press(['6', '6', 'OK']); await page.waitForTimeout(400); // C: 両方
     const va = await read(A);
-    ok(/^150\/90/.test(va.bp) && va.pl === '72' && va.mark === '脈だけ再検', `③ 提供記録入力の欄は今までどおり(脈だけ測り直した方: 血圧は前の回の値・印) (${va.bp.slice(0, 8)} 脈${va.pl} / ${va.mark})`);
+    ok(!/\d/.test(va.bp) && va.pl === '72' && va.mark === '脈だけ再検', `③ 提供記録入力の欄(1211b): 脈だけ測り直した方の血圧は空のまま・印 (${va.bp.slice(0, 8)} 脈${va.pl} / ${va.mark})`);
     await page.waitForTimeout(3500); // 自動保存
     // ① 開始時のみ
     await go('print'); await page.waitForTimeout(800);

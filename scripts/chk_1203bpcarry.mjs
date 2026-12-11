@@ -28,7 +28,7 @@ ok(past && past.bpUpSt_PM === '108' && past.bpDnSt_PM === '68' && past.plSt_PM =
 ok(past && past.bpUpSt === '108' && past.plSt === '82', `① まとめの値もそろう (${past && past.bpUpSt} 脈${past && past.plSt})`);
 ok(past && past.bpRe && past.bpRe[0].carry === 'bp', '① 控えに「脈だけ再検」の印');
 const cell = await page.getByTestId(`bp-cell-${P.id}-bpSt_combo_PM`).innerText().catch(() => '');
-ok(/101\s*\/\s*62/.test(cell), `② 今日の開始の血圧に 1 回目の値 (${cell.replace(/\n/g, ' ')})`);
+ok(!/\d/.test(cell), `② 今日の開始の血圧の欄は空のまま(1211b: 測り直していない方は欄に出さない) (${cell.replace(/\n/g, ' ')})`);
 const lbl = await page.locator('[data-testid="bp-re-carry"]').first().innerText().catch(() => '');
 ok(lbl === '脈だけ再検', `② 「脈だけ再検」と出る (${lbl})`);
 // ④ 入力の流れ: 今日の記録を 120/70 脈80 にして「再検」→ 脈だけ 79 を打つ → 血圧は 120/70 のまま・「脈だけ再検」
@@ -39,7 +39,7 @@ const plIn = page.locator(`tr[data-rv-pid="${P.id}"] input[inputmode="numeric"]`
 await plIn.fill('79'); await page.waitForTimeout(600);
 const cell2 = await page.locator(`tr[data-rv-pid="${P.id}"]`).first().evaluate(tr => { const c = tr.querySelector('[data-testid$="bpSt_combo_PM"]'); return c ? (c.innerText + ' ' + [...c.querySelectorAll('input')].map(i => i.value).join('/')) : [...tr.querySelectorAll('input')].map(i => i.value).join(' '); }).catch(() => '');
 const lbl2 = await page.locator(`tr[data-rv-pid="${P.id}"] [data-testid="bp-re-carry"]`).first().innerText().catch(() => '');
-ok(/120\s*\/\s*70/.test(cell2) && lbl2 === '脈だけ再検', `④ 再検のあと脈だけ打つと、血圧は前の値・「脈だけ再検」 (${cell2.replace(/\n/g, ' ')} / ${lbl2})`);
+ok(!/120/.test(cell2) && /79/.test(cell2) && lbl2 === '脈だけ再検', `④ 再検のあと脈だけ打つと、血圧の欄は空のまま・「脈だけ再検」(1211b) (${cell2.replace(/\n/g, ' ')} / ${lbl2})`);
 // ③ 提供票
 await page.evaluate((pid) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'ticket', pid, t: Date.now() })), P.id);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});

@@ -35,7 +35,7 @@ import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, 
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -31411,8 +31411,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             const tf = (timeFilter==='AM'||timeFilter==='PM') ? timeFilter : 'AM';
             const dis = isAbsent||isReadOnly||isPause;
             const vT = p[`temp_${tf}`]||'';
-            const vBuSt=p[`bpUpSt_${tf}`]||'', vBdSt=p[`bpDnSt_${tf}`]||'';
-            const vBuEn=p[`bpUpEn_${tf}`]||'', vBdEn=p[`bpDnEn_${tf}`]||'';
+            // ★ 2026-12-11 1211b(本部): 再測定で測り直していない方(前の回の値を自動で入れた方)は、欄には出さない(tsuBpShown・保存の値はそのまま)
+            const vBuSt=tsuBpShown(p,`bpUpSt_${tf}`), vBdSt=tsuBpShown(p,`bpDnSt_${tf}`);
+            const vBuEn=tsuBpShown(p,`bpUpEn_${tf}`), vBdEn=tsuBpShown(p,`bpDnEn_${tf}`);
             // ★ trial538: 運動の入力状況(個別運動以外)。「いつも通り」= 基準値がある項目に○(一括○と同じ決め方)
             const _exMain = exItems.filter(it => it.type !== 'individual');
             const _exVal = (it) => { const v = p.exercises?.[it.id]; return String((typeof v === 'object' ? (v && v.value) : v) ?? '').trim(); };
@@ -31465,7 +31466,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   );})}
                 </div>}
                 <div className="grid grid-cols-3 gap-2 mb-2 tsu-rv-vit">{/* ★ trial539: スマホは1行に(CSS) */}
-                  {(() => { const vPlSt=p[`plSt_${tf}`]||'', vPlEn=p[`plEn_${tf}`]||''; return [
+                  {(() => { const vPlSt=tsuBpShown(p,`plSt_${tf}`), vPlEn=tsuBpShown(p,`plEn_${tf}`); return [
                     ['体温',`temp_${tf}`,vT,getTempColorClass(vT),vT?`${vT}℃`:'＋'],
                     // ★ 血圧の自動スラッシュ表示をやめる(2026-08-10): 上だけ入力の段階では「126」とだけ表示し、
                     //   スラッシュは自分で「/」を打った(=下の値がある)時だけ表示する。 従来は「126/」と自動表示され、
@@ -31789,7 +31790,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     );})()}
                   </td>
                   <td className={`px-1 py-1 border border-slate-300 ${(isAbsent || isPause) ? 'bg-slate-100' : 'bg-white'}`}>
-                    {(() => { const fBu=`bpUpSt_${timeFilter}`, fBd=`bpDnSt_${timeFilter}`, fPl=`plSt_${timeFilter}`; const vBu=p[fBu]||"", vBd=p[fBd]||"", vPl=p[fPl]||"";
+                    {(() => { const fBu=`bpUpSt_${timeFilter}`, fBd=`bpDnSt_${timeFilter}`, fPl=`plSt_${timeFilter}`; const vBu=tsuBpShown(p,fBu), vBd=tsuBpShown(p,fBd), vPl=tsuBpShown(p,fPl); /* ★ 1211b: 測り直していない方は空で出す */
                     const fBpCombo = `bpSt_combo_${timeFilter}`;
                     // ★ 表示: keypad で編集中はその値、そうでなければ vBu と vBd を / で結合 (両方あるときのみ)
                     const isEditingThis = keypad.isOpen && keypad.recordId === p.id && keypad.field === fBpCombo;
@@ -31825,7 +31826,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   </td>
                   {_showEn && (
                   <td className={`px-1 py-1 border border-slate-300 ${(isAbsent || isPause) ? 'bg-slate-100' : 'bg-white'}`}>
-                    {(() => { const fBu=`bpUpEn_${timeFilter}`, fBd=`bpDnEn_${timeFilter}`, fPl=`plEn_${timeFilter}`; const vBu=p[fBu]||"", vBd=p[fBd]||"", vPl=p[fPl]||"";
+                    {(() => { const fBu=`bpUpEn_${timeFilter}`, fBd=`bpDnEn_${timeFilter}`, fPl=`plEn_${timeFilter}`; const vBu=tsuBpShown(p,fBu), vBd=tsuBpShown(p,fBd), vPl=tsuBpShown(p,fPl); /* ★ 1211b */
                     const fBpCombo = `bpEn_combo_${timeFilter}`;
                     const isEditingThis = keypad.isOpen && keypad.recordId === p.id && keypad.field === fBpCombo;
                     const display = isEditingThis ? (keypad.value||'') : (vBu && vBd ? `${vBu}/${vBd}` : (vBu || vBd || ''));
@@ -32225,8 +32226,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         const dis = isAbsent || isReadOnly || isPause;
         const tf = (timeFilter==='AM'||timeFilter==='PM') ? timeFilter : 'AM';
         const _vals = {
-          temp: p[`temp_${tf}`]||'', buSt: p[`bpUpSt_${tf}`]||'', bdSt: p[`bpDnSt_${tf}`]||'', plSt: p[`plSt_${tf}`]||'',
-          buEn: p[`bpUpEn_${tf}`]||'', bdEn: p[`bpDnEn_${tf}`]||'', plEn: p[`plEn_${tf}`]||'',
+          temp: p[`temp_${tf}`]||'', buSt: tsuBpShown(p,`bpUpSt_${tf}`), bdSt: tsuBpShown(p,`bpDnSt_${tf}`), plSt: tsuBpShown(p,`plSt_${tf}`), // ★ 1211b: 測り直していない方は空で出す
+          buEn: tsuBpShown(p,`bpUpEn_${tf}`), bdEn: tsuBpShown(p,`bpDnEn_${tf}`), plEn: tsuBpShown(p,`plEn_${tf}`),
         };
         // ★ 2026-09-11(店舗要望): バイタルは厚労省基準の色分け(既存のgetTempColorClass等)をそのまま適用。
         //   血圧は通常一覧と同じく上下で別々に色分け(bp={up,dn}指定時)。

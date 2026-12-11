@@ -32,6 +32,10 @@ export const tsuBpCarried = (rec, field) => {
   const kind = m[1] === 'pl' ? 'pl' : 'bp'; const last = _bpCarryLast(rec.bpRe, m[2] || m[4], m[3] || m[5]);
   return !!(last && last.carry === kind);
 };
+// ★ 2026-12-11 1211b(本部「再測定で脈だけ入れると、提供記録入力の血圧に 1 回目の値が入ってしまう。空欄のままにしてほしい」):
+//   提供記録入力の欄に出す値。測り直していない方(前の回の値を自動で入れた方)は空で出す。
+//   保存している値は変えない(分析・モニタリング・提供票・連絡帳は今までどおり読める)。空の欄を押して自分で入れれば、その値に替わる(tsuBpCarryClear)
+export const tsuBpShown = (rec, field) => (tsuBpCarried(rec, field) ? '' : String((rec && rec[field]) || ''));
 // ★ 2026-12-11 1211a(本部「脈だけ再検したのに、連絡帳の再測定の行に 1 回目の血圧も出る。測り直した方だけにしてほしい」):
 //   連絡帳の「再測定」の行。logSorted = その列(開始)の控えを回数の順に・cur = 今の欄の値。
 //   2 回目からで測り直した方だけを、それぞれいちばん新しい値で返す。測り直していない方(前の回の値を自動で入れた方 = 前の回の印 carry)は空。
