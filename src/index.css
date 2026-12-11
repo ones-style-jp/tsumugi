@@ -267,6 +267,11 @@ button, a, input, select, textarea, label, [role="button"] { touch-action: manip
   .tsu-mstrip { overflow-x: auto; }
   .tsu-mstrip > * { flex: 0 0 28px !important; min-width: 28px; }
 }
+/* ★ 2026-12-11(総点検・iPad): 帯の幅が足りないと日付の 2 けた目が欠けていた → 1 日 22px は取り、入らない分は横へ送る */
+@media (min-width: 768px) {
+  .tsu-mstrip { overflow-x: auto; }
+  .tsu-mstrip > * { min-width: 22px !important; }
+}
 
 /* ★ 2026-10-08(ユーザー要望: スマホのモニタリング上部 4段→3段): 1段目=絞り込み・並び替え・月 / 2段目=選択(全員・通所なし・選択解除) / 3段目=マスキング・ダウンロード・自動FAX */
 .tsu-mo-break2, .tsu-mo-break3 { display: none; }
