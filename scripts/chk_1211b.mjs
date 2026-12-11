@@ -8,7 +8,7 @@ const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] 
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const b = await chromium.launch();
 const mk = async (vp, phone) => { const ctx = await b.newContext({ viewport: vp, isMobile: !!phone, hasTouch: !!phone, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
-  if (phone) await ctx.addInitScript(() => { try { const vv = window.visualViewport; Object.defineProperty(vv, 'offsetTop', { get: () => window.__off || 0, configurable: true }); } catch {} });
+  if (phone) await ctx.addInitScript(() => { try { const vv = window.visualViewport; Object.defineProperty(vv, 'offsetTop', { get: () => (window.__offSy ? Math.round(window.scrollY) : (window.__off || 0)), configurable: true }); Object.defineProperty(vv, 'height', { get: () => (window.__vh != null ? window.__vh : Math.max(60, window.innerHeight - (window.__off || 0))), configurable: true }); } catch {} });
   const page = await ctx.newPage(); page.on('dialog', d => d.accept().catch(() => {})); page.on('pageerror', e => { console.log('PAGEERROR', e.message.slice(0, 200)); fails++; });
   await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(800);
   const pickStaff = async () => { if (await page.getByText('担当者を選択', { exact: false }).count()) { await page.locator('button', { hasText: /見本|例示|架空/ }).first().click().catch(() => {}); await page.waitForTimeout(800); } };
@@ -30,6 +30,17 @@ try { const { ctx, page, go } = await mk({ width: 390, height: 844 }, true); awa
   ok(a2.sy > 50 && a2.bottom === a2.ih + 150, `A ずれたままスクロール: 置き直して同じ位置 (${JSON.stringify(a2)})`);
   const tap = await page.evaluate(() => { const bt = document.querySelector('.tsu-tabbar > button'); return !!bt && getComputedStyle(bt).pointerEvents !== 'none' && bt.getBoundingClientRect().height >= 44; }); ok(tap, 'A ずれている間もタブのボタンは押せる大きさ');
   const a3 = await m(0); ok(a3.pos === 'fixed' && a3.bottom === a3.ih, `A ずれが無くなれば固定に戻る (${JSON.stringify(a3)})`);
+  // ★ 2026-12-11(本部の SQL の結果): 壊れた数字(高さ −62・ずれ = スクロールした量)を返す iPhone では、何も動かさない(ふつうの固定のまま)
+  await page.evaluate(() => { try { localStorage.removeItem('tsumugiSyncLog'); } catch {} const sp = document.createElement('div'); sp.id = '__chk_tall'; sp.style.cssText = 'height:1600px'; (document.querySelector('#appMainArea') || document.body).appendChild(sp); window.scrollTo(0, 0); window.__vh = -62; window.__offSy = true; }); await page.waitForTimeout(200);
+  for (const y of [62, 117, 208, 400]) { await page.evaluate((y) => window.scrollTo(0, y), y); await page.waitForTimeout(350);
+    const v = await page.evaluate(() => { const sh = window.__tsuVvApply ? window.__tsuVvApply() : -1; const bar = document.querySelector('.tsu-tabbar'); const r = bar.getBoundingClientRect(); return { sh, pos: getComputedStyle(bar).position, bottom: Math.round(r.bottom), ih: window.innerHeight, sy: Math.round(window.scrollY), off: window.visualViewport.offsetTop, vh: window.visualViewport.height, cls: document.documentElement.classList.contains('tsu-vv-shifted') }; });
+    ok(v.sy > 30 && v.off === v.sy && v.vh === -62 && v.sh === 0 && v.pos === 'fixed' && v.bottom === v.ih && v.cls === false, `A 壊れた数字(高さ −62・ずれ ${y}): タブは固定のまま画面の下端 (${JSON.stringify(v)})`); }
+  { const lg = await page.evaluate(() => { try { const a = JSON.parse(localStorage.getItem('tsumugiSyncLog') || '[]'); return { bad: a.filter(x => x.ev === 'vv-bad').length, stuck: a.filter(x => x.ev === 'vv-stuck').length, d: (a.find(x => x.ev === 'vv-bad') || {}).d || null }; } catch { return null; } });
+    ok(lg && lg.bad === 1 && lg.stuck === 0 && lg.d && lg.d.vh === -62, `A 壊れた数字は診断に 1 回だけ残す(vv-bad) (${JSON.stringify(lg)})`); }
+  { const imp = await page.evaluate(() => { try { return JSON.parse(localStorage.getItem('tsumugiSyncImp_v1') || '[]').filter(x => x.ev === 'vv-bad').map(x => x.d); } catch { return null; } }); ok(imp && imp.length === 1 && /"vh":-62/.test(imp[0]), `A 本部の SQL で読める控え(imp)にも vv-bad が 1 件 (${JSON.stringify(imp)})`); }
+  // 壊れた数字が直れば、ほんとうのずれ(キーボードを閉じたあとの残り)には今までどおり付け直す
+  await page.evaluate(() => { window.__vh = null; window.__offSy = false; const sp = document.getElementById('__chk_tall'); if (sp) sp.remove(); window.scrollTo(0, 0); }); await page.waitForTimeout(300);
+  { const b1 = await m(404); ok(b1.sh === 404 && b1.pos === 'absolute' && b1.bottom === b1.ih + 404, `A ほんとうのずれ 404(高さ ${b1.ih - 404}): 見えている画面の下端に置く (${JSON.stringify(b1)})`); const b2 = await m(0); ok(b2.pos === 'fixed' && b2.bottom === b2.ih, 'A 戻る'); }
   await ctx.close(); } catch (e) { ok(false, 'A 例外 ' + String(e).slice(0, 200)); }
 
 const { ctx, page, go, data } = await mk({ width: 1366, height: 900 }, false);

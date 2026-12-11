@@ -83,7 +83,7 @@ if (!process.argv.includes('--stable')) { const ctx = await b.newContext({ viewp
 
 // ---------- C スマホ幅: 見えている範囲のずれ
 { const mk = async (w) => { const ctx = await b.newContext({ viewport: { width: w, height: 844 }, isMobile: w < 768, hasTouch: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
-    await ctx.addInitScript(() => { try { const vv = window.visualViewport; Object.defineProperty(vv, 'offsetTop', { get: () => window.__off || 0, configurable: true }); Object.defineProperty(vv, 'scale', { get: () => window.__sc || 1, configurable: true }); } catch {} });
+    await ctx.addInitScript(() => { try { const vv = window.visualViewport; Object.defineProperty(vv, 'offsetTop', { get: () => (window.__offSy ? Math.round(window.scrollY) : (window.__off || 0)), configurable: true }); Object.defineProperty(vv, 'height', { get: () => (window.__vh != null ? window.__vh : Math.max(60, window.innerHeight - (window.__off || 0))), configurable: true }); Object.defineProperty(vv, 'scale', { get: () => window.__sc || 1, configurable: true }); } catch {} });
     const page = await boot(ctx); await go(page, 'record'); return { ctx, page }; };
   const { ctx, page } = await mk(390);
   const m = (off, sc) => page.evaluate(([off, sc]) => { window.__off = off; window.__sc = sc || 1; const sh = window.__tsuVvApply ? window.__tsuVvApply() : -1; const bar = document.querySelector('.tsu-tabbar'), hd0 = document.querySelector('#appMainArea > header.tsu-app-header'), pt0 = document.querySelector('.tsu-pairtabs'); const vis = (e) => (e && e.getBoundingClientRect().height > 0 && getComputedStyle(e).position === 'fixed') ? e : null; const hd = vis(hd0), pt = vis(pt0);

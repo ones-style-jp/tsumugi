@@ -35,6 +35,7 @@ import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, 
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
+import { tsuVvOk, tsuVvLim, tsuVv } from './lib/vvSane.js'; // ★ 2026-12-11: 壊れた visualViewport(高さ −62 など)を使わない
 import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
@@ -12169,7 +12170,7 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
   const [scale, setScale] = React.useState(1);
 
   // 画面サイズに応じたキーサイズ (visualViewport を使うとピンチズーム中も追従)
-  const vv = typeof window !== 'undefined' && window.visualViewport ? window.visualViewport : null;
+  const vv = typeof window !== 'undefined' ? tsuVv() : null; // ★ 2026-12-11: 壊れた数字(高さ −62 など)を返す iPhone では使わない(窓の大きさで決める)
   const screenW = vv?.width || (typeof window !== 'undefined' ? window.innerWidth : 1024);
   const screenH = vv?.height || (typeof window !== 'undefined' ? window.innerHeight : 768);
   const isSmall = screenW < 768; // iPhone等
@@ -12202,6 +12203,7 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
     if (!vv) return;
     const adjust = () => {
       setPos(prev => {
+        if (!tsuVvOk(vv, tsuVvLim())) return prev; // ★ 2026-12-11: 途中で数字が壊れたら動かさない
         const vw = vv.width, vh = vv.height, ol = vv.offsetLeft, ot = vv.offsetTop;
         // 現在位置が表示領域内になければ角に寄せる
         const maxX = ol + vw - padW - 8;
@@ -23256,7 +23258,7 @@ function StaffLoginGate({ onLogin }) {
       //   → アプリを起動し直したときと同じ状態でアプリの画面を出す(ログイン状態は端末に保存済みなので、読み込み直してもログインしたまま)
       if (tsumugiIsIOS()) {
         try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch {}
-        const vv = window.visualViewport; const t0 = Date.now();
+        const vv = tsuVv(); const t0 = Date.now();
         await new Promise(res => { const tick = () => { const ok = !vv || vv.height >= window.innerHeight - 40; if (ok || Date.now() - t0 > 1200) return res(); setTimeout(tick, 80); }; setTimeout(tick, 120); });
         try { window.scrollTo(0, 0); } catch {}
         try { sessionStorage.setItem('tsumugiLoginSplash', '1'); } catch {} // ★ 2026-11-01 trial497: 読み込み直しの間も「ログインしています…」(index.html が描く)
@@ -39084,7 +39086,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     // ★ 2026-10-28(ユーザー「連絡帳で1画面で名前と次回お迎え時間を見れる大きさにしてほしい」): 横幅だけでなく、1枚の縦(名前〜次回お迎え時間)も
     //   画面に入るよう縮める。見える高さ = スクロールする枠の高さ − 上に貼り付く帯(tsu-cb-bar) − 上下の余白。読みやすさのため 0.5倍まで
     const viewAvail = () => { try { let sp = el.parentElement; while (sp && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
-      const vh = sp ? sp.clientHeight : ((window.visualViewport && window.visualViewport.height) || window.innerHeight); const bar = document.querySelector('.tsu-cb-bar'); const bh = bar ? bar.getBoundingClientRect().height : 0;
+      const vh = sp ? sp.clientHeight : ((tsuVv() || {}).height || window.innerHeight); const bar = document.querySelector('.tsu-cb-bar'); const bh = bar ? bar.getBoundingClientRect().height : 0;
       return vh - bh - 40; } catch { return 0; } };
     const calc = () => { const w = el.clientWidth; let sc = 1; if (w < PW * 2 + GAP) { const t = (w - GAP) / (PW * 2); sc = t >= 0.6 ? Math.floor(t * 100) / 100 : 1; }
       const av = viewAvail(); if (av > 300 && PH * sc > av) sc = Math.max(0.5, Math.floor(av / PH * 100) / 100);
@@ -41237,7 +41239,7 @@ const tsuInstallKbClose = () => {
     return el.getAttribute('contenteditable') === 'true';
   };
   const hide = () => { cur = null; if (btn) btn.style.display = 'none'; };
-  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = window.visualViewport; const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; const nt = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; if (btn.style.top !== nt) btn.style.top = nt; }; // ★ 1207b: 同じ位置なら書き換えない
+  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = tsuVv(); const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; const nt = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; if (btn.style.top !== nt) btn.style.top = nt; }; // ★ 1207b: 同じ位置なら書き換えない
   const ensure = () => {
     if (btn) return btn;
     btn = document.createElement('button'); btn.type = 'button'; btn.setAttribute('data-testid', 'tsu-kb-close'); btn.setAttribute('data-tsu-nolock', '1'); btn.setAttribute('aria-label', 'キーボードを閉じる'); btn.textContent = 'キーボードを閉じる';
@@ -41274,7 +41276,12 @@ const tsuInstallVvResync = () => {
   document.addEventListener('focusin', (e) => { try { const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) { lf = `${t.tagName[0]}/${String(t.type || '').slice(0, 6)}/${String(t.inputMode || '').slice(0, 3)}${t.readOnly ? '/ro' : ''}`; lfAt = 0; } } catch {} }, true);
   document.addEventListener('focusout', () => { lfAt = Date.now(); }, true);
   const typing = () => { const el = document.activeElement; if (!el) return false; const tag = (el.tagName || '').toUpperCase(); if (tag === 'TEXTAREA' || tag === 'SELECT') return true; if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['checkbox', 'radio', 'button', 'submit', 'range', 'file', 'color'].includes(t); } return !!el.isContentEditable; };
-  const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); return v >= 2 ? v : 0; } catch { return 0; } };
+  // ★ 2026-12-11(本部の SQL の結果): 一部の iPhone は「見えている範囲」を壊れた数字で返す(高さ −62・ずれ = スクロールした量。4 店舗 10 件のうち 7 件)。
+  //   それを ずれ として信じて、スクロールした分だけ下のタブを下へ動かしていた(「下にスワイプするとどんどん消える」)。
+  //   数字が壊れているときは ずれ 0(何も動かさない = 12/9 より前と同じ、ふつうの固定)。どの端末で起きているかは診断に残す(vv-bad・30 分に 1 回まで)
+  let badAt = 0;
+  const noteBad = () => { try { if (badAt && Date.now() - badAt < 30 * 60000) return; badAt = Date.now(); syncLog('vv-bad', { off: Math.round(Number(vv.offsetTop) || 0), vh: Math.round(Number(vv.height) || 0), vw: Math.round(Number(vv.width) || 0), ih: window.innerHeight, ch: root.clientHeight, shh: Number(window.screen && window.screen.height) || 0, sy: Math.round(window.scrollY || 0), pt: Math.round(Number(vv.pageTop) || 0), sa: tsuIsStandaloneApp() ? 1 : 0 }); } catch {} };
+  const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); if (v < 2) return 0; if (!tsuVvOk(vv, tsuVvLim())) { noteBad(); return 0; } return v; } catch { return 0; } };
   const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); if (!sh) root.style.removeProperty('--tsu-vv-tabtop'); } catch {} } if (sh) placeTab(); return sh; };
   const resync = () => {
     const sh = apply(); if (!sh) { tries = 0; return; }
