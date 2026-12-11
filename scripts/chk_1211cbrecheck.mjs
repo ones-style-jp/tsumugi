@@ -36,8 +36,8 @@ const pad = () => page.locator('[data-testid="digital-keypad"]');
 const press = async (keys) => { for (const k of keys) { const p = pad(); const bt = k === 'OK' ? p.locator('button', { hasText: /^確定$/ }) : p.locator('button').filter({ hasText: new RegExp('^' + k.replace(/[.+/]/g, '\\$&') + '$') }).first(); await bt.click({ timeout: 3000 }); await page.waitForTimeout(130); } };
 const bp = (pid) => page.locator(`[data-testid="bp-cell-${pid}-bpSt_combo_AM"]`);
 const pl = (pid) => page.locator(`#record-table tr[data-rv-pid="${pid}"] input[inputmode="numeric"]`).first();
-const read = (pid) => page.evaluate((pid) => { const tr = document.querySelector(`#record-table tr[data-rv-pid="${pid}"]`); const c = tr.querySelector('[data-testid$="bpSt_combo_AM"]'); const i = tr.querySelector('input[inputmode="numeric"]'); const m = tr.querySelector('[data-testid="bp-re-carry"]'); return { bp: (c.innerText || '').replace(/\s+/g, ''), pl: i ? i.value : '', mark: m ? m.innerText : '' }; }, pid);
-const first = async (pid) => { await bp(pid).click(); await page.waitForTimeout(250); await press(['1', '5', '0', '/', '9', '0', 'OK']); await pl(pid).click(); await page.waitForTimeout(250); await press(['8', '8', 'OK']); await page.waitForTimeout(400); await page.locator(`[data-testid="bp-re-St-${pid}"]`).click(); await page.waitForTimeout(800); };
+const read = (pid) => page.evaluate((pid) => { const tr = document.querySelector(`#record-table tr[data-rv-pid="${pid}"]`); const c = tr.querySelector('[data-testid$="bpSt_combo_AM"]'); const i = tr.querySelector('input[inputmode="numeric"]'); const m = tr.querySelector('[data-testid="bp-re-carry"]'); const k = ((tr.querySelector('[data-testid^="bp-re-St-"]') || {}).dataset || {}).reKind || ''; return { bp: (c.innerText || '').replace(/\s+/g, ''), pl: i ? i.value : '', mark: m ? m.innerText : (k === 'pl' ? '脈だけ再検' : k === 'bp' ? '血圧だけ再検' : '') }; }, pid); // trial730: 欄の下の行は無くなり、印は「再」のボタンの data-re-kind
+const first = async (pid) => { await bp(pid).click(); await page.waitForTimeout(250); await press(['1', '5', '0', '/', '9', '0', 'OK']); await pl(pid).click(); await page.waitForTimeout(250); await press(['8', '8', 'OK']); await page.waitForTimeout(400); await page.locator(`[data-testid="bp-re-St-${pid}"]`).click(); await page.waitForTimeout(800); { const g = page.locator('[data-testid="bp-re-go"]'); if (await g.count()) { await g.click(); await page.waitForTimeout(500); } } /* trial730: 「再」は小窓 → 「再検する」 */ };
 if (pids.length === 3) {
   const [A, B, C] = pids;
   try {
@@ -65,11 +65,12 @@ if (pids.length === 3) {
     v = await cb();
     ok(v[A] && v[A].up === '150' && v[A].pl === '72', `② 脈だけの方: 行は最新の値(血圧は 1 回目・脈は測り直した値) (${s(v[A])})`);
     const nPl = await page.locator('[data-testid="cb-re-pl"]').count(), nBp = await page.locator('[data-testid="cb-re-bp"]').count();
-    ok(nPl === 1, `② 脈だけの方: 「脈拍」の横に「再」(1 枚だけ) (${nPl})`);
-    ok(nBp === 2, `② 血圧だけ / 両方の方: 血圧の横に「(再測定)」(2 枚)・脈だけの方の血圧には付けない (${nBp})`);
+    ok(nPl === 2, `② 脈だけ / 両方の方: 「脈拍」の下に「(再)」(2 枚)・血圧だけの方の脈には付けない (${nPl})`); // trial730: 印は同じ「(再)」・測り直した方に
+    ok(nBp === 2, `② 血圧だけ / 両方の方: 「血圧」の下に「(再)」(2 枚)・脈だけの方の血圧には付けない (${nBp})`);
+    { const mk = await page.evaluate(() => [...document.querySelectorAll('[data-testid="cb-re-pl"], [data-testid="cb-re-bp"]')].map(e => ({ t: e.innerText.trim(), fs: parseFloat(getComputedStyle(e).fontSize) }))); ok(mk.length === 4 && mk.every(x => x.t === '(再)' && x.fs >= 14), `② 印は どれも「(再)」・14px 以上 (${JSON.stringify(mk)})`); }
     const rows1 = await page.locator('[data-testid="cb-vitals-row1"]').evaluateAll(els => els.map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()));
     const ra = rows1.find(t => /150 \/ 90/.test(t) && /72/.test(t)) || '';
-    ok(!!ra && !/（再測定）/.test(ra) && /脈拍再/.test(ra.replace(/\s+/g, '')), `② 画面: 脈だけの方の行 (${ra.slice(-34)})`);
+    ok(!!ra && !/再測定/.test(ra) && /脈拍\(再\)/.test(ra.replace(/\s+/g, '')) && !/血圧\(再\)/.test(ra.replace(/\s+/g, '')), `② 画面: 脈だけの方の行(血圧には印なし・脈拍に (再)) (${ra.slice(-40)})`);
   } catch (e) { ok(false, `台本が止まった: ${String(e.message).split('\n')[0].slice(0, 160)}`); }
 }
 await b.close(); console.log(fails ? `FAIL ${fails}` : 'ALL PASS'); process.exit(fails ? 1 : 0);

@@ -245,7 +245,7 @@ button, a, input, select, textarea, label, [role="button"] { touch-action: manip
   .tsu-dash-hdr .tsu-ph-contents { display: contents !important; }
   .tsu-dash-hdr .tsu-o-back { order: 1; padding-left: 10px !important; padding-right: 10px !important; }
   .tsu-dash-hdr .tsu-back-short { display: inline; } /* ★ 2026-10-30: 「←」をなくしたので、スマホは「一覧」の2文字 */
-  .tsu-dash-hdr .tsu-o-pt { order: 2; flex: 1 1 0; min-width: 0; }
+  .tsu-dash-hdr .tsu-o-pt { order: 2; flex: 1 1 124px; min-width: 124px; } /* ★ 2026-12-11 trial730(スマホの点検): 利用者を選ぶ欄が「架…」までしか読めなかった → 名前が読める幅(124px)は取り、入らない分は次の行へ */
   .tsu-dash-hdr .tsu-o-period { order: 3; }
   .tsu-dash-hdr .tsu-o-ops { display: inline-flex; align-items: center; order: 4; padding: 0 8px !important; }
   .tsu-dash-hdr .tsu-o-dl { order: 11; }

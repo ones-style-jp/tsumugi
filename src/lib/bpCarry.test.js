@@ -129,3 +129,35 @@ describe('tsuBpShown(提供記録入力の欄に出す値・1211b)', () => {
     const r = tsuBpCarry({ ...b(), plSt_PM: '72', bpUpEn_PM: '118' }); expect(tsuBpShown(r, 'bpUpEn_PM')).toBe('118');
   });
 });
+
+import { tsuBpReRows } from './bpCarry.js';
+describe('tsuBpReRows(再検の小窓の行)', () => {
+  it('控えが無いとき: 今の欄の 1 行だけ', () => {
+    const r = tsuBpReRows([], { up: '150', dn: '90', pl: '88', time: '10:15' });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ n: 1, up: '150', dn: '90', pl: '88', time: '10:15', kind: 'both', cur: true, empty: false });
+  });
+  it('脈だけ測り直した: 今の行は脈だけ(血圧は出さない)', () => {
+    const r = tsuBpReRows([{ n: 1, up: '150', dn: '90', pl: '88', time: '10:15', carry: 'bp', at: 'a1' }], { up: '150', dn: '90', pl: '72', time: '10:30' });
+    expect(r).toHaveLength(2);
+    expect(r[0]).toMatchObject({ n: 1, up: '150', dn: '90', pl: '88', kind: 'both', at: 'a1', cur: false });
+    expect(r[1]).toMatchObject({ n: 2, up: '', dn: '', pl: '72', kind: 'pl', cur: true, empty: false });
+  });
+  it('血圧だけ測り直した: 今の行は血圧だけ', () => {
+    const r = tsuBpReRows([{ n: 1, up: '150', dn: '90', pl: '88', time: '10:15', carry: 'pl', at: 'a1' }], { up: '128', dn: '76', pl: '88' });
+    expect(r[1]).toMatchObject({ up: '128', dn: '76', pl: '', kind: 'bp', cur: true });
+  });
+  it('2 回測り直した: 途中の行も測り直した方だけ', () => {
+    const r = tsuBpReRows([
+      { n: 1, up: '150', dn: '90', pl: '88', time: '10:15', carry: 'bp', at: 'a1' },
+      { n: 2, up: '150', dn: '90', pl: '72', time: '10:30', at: 'a2' },
+    ], { up: '130', dn: '80', pl: '66', time: '10:45' });
+    expect(r.map(x => x.kind)).toEqual(['both', 'pl', 'both']);
+    expect(r[1]).toMatchObject({ n: 2, up: '', dn: '', pl: '72', at: 'a2' });
+    expect(r[2]).toMatchObject({ n: 3, up: '130', dn: '80', pl: '66', cur: true });
+  });
+  it('再検を押したあと まだ入れていない: 今の行は empty', () => {
+    const r = tsuBpReRows([{ n: 1, up: '150', dn: '90', pl: '88', at: 'a1' }], { up: '', dn: '', pl: '' });
+    expect(r[1]).toMatchObject({ n: 2, cur: true, empty: true });
+  });
+});

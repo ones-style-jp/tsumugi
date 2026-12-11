@@ -36,7 +36,8 @@ import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackDat
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuPageMarginWrap, tsuDocClean } from './lib/pageMargin.js'; // ★ 2026-12-11 trial729
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuVvOk, tsuVvLim, tsuVv } from './lib/vvSane.js'; // ★ 2026-12-11: 壊れた visualViewport(高さ −62 など)を使わない
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown, tsuBpReRows } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDrafts, tsuPendingAdds, tsuGuardShort } from './lib/unsavedGuard.js'; // ★ 2026-12-11 trial727: 保存せずに閉じる前の確かめ(変えたところの一覧)
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
@@ -878,6 +879,12 @@ const toHankaku = (s) => String(s == null ? '' : s)
 //   共通の説明マーク。PC はマウスを合わせると開き、iPad/スマホは押すと開く(もう一度押す・外を押すと閉じる)。説明の中身(children)は今までの文のまま。
 //   置き換えは scratchpad/hint_codemod.py(薄い灰色の説明文 <div className="text-[11px] text-slate-500">…</div> → <div className="tsu-hint-row"><TsuHint>…</TsuHint></div>)。
 //   状態や件数の文(まだ記録がありません・選択中 n名 など)は説明ではないので対象外
+// ★ 2026-12-11 trial730(iPad 縦の点検「個人ファイルの支援経過表は横に送れるが、そのことが分からない」): 横に送れる表の箱。中身がはみ出しているときだけ、上に「← 横に送れます →」を出す
+function TsuXScroll({ children, className = 'overflow-x-auto', style, testid }) {
+  const ref = React.useRef(null); const [over, setOver] = React.useState(false);
+  React.useEffect(() => { const el = ref.current; if (!el) return undefined; const m = () => { try { setOver(el.scrollWidth > el.clientWidth + 2); } catch {} }; m(); let ro = null; try { ro = new ResizeObserver(m); ro.observe(el); if (el.firstElementChild) ro.observe(el.firstElementChild); } catch {} window.addEventListener('resize', m); return () => { try { if (ro) ro.disconnect(); } catch {} window.removeEventListener('resize', m); }; }, []);
+  return (<>{over && <div data-testid="tsu-xhint" className="text-[12px] font-bold text-slate-500 mb-1 text-right">← 横に送れます →</div>}<div ref={ref} data-testid={testid} className={className} style={style}>{children}</div></>);
+}
 function TsuHint({ children, className }) {
   const [open, setOpen] = useState(false); const btnRef = useRef(null); const tRef = useRef(null); const [pos, setPos] = useState(null);
   const hover = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(hover: hover)').matches;
@@ -1405,6 +1412,8 @@ const secondBpVisible = (appData, recs) => (appData?.systemSettings?.secondBpMod
 //   特記(tokki)には書かない: 特記はご家族画面の「今回の様子」に出るため。スタッフ向けの画面・印刷でこのログを表示する。
 const bpReList = (r, ampm) => (Array.isArray(r?.bpRe) ? r.bpRe : []).filter(e => e && (!ampm || !e.ampm || e.ampm === ampm));
 const bpReHas = (r, phase, ampm) => bpReList(r, ampm).some(e => e.phase === phase);
+// ★ 2026-12-11 trial730: いまの値がどちらだけの測り直しか('pl' = 脈だけ / 'bp' = 血圧だけ / '' = 両方・再検なし)。「再」のボタンに data-re-kind で付ける(検査用・欄の下の行を外したため)
+const bpReKind = (r, phase, ampm) => { const L = bpReList(r, ampm).filter(e => e.phase === phase); if (!L.length) return ''; const last = L.reduce((x, y) => ((Number(y.n) || 0) >= (Number(x.n) || 0) ? y : x)); return last.carry === 'bp' ? 'pl' : last.carry === 'pl' ? 'bp' : ''; };
 // ★ 2026-12-03 1203e(ユーザー「店舗によって再検査は血圧だけ・脈だけのことがある。脈だけ入れると提供記録の血圧が空・提供票も1回目が出たり空だったり」):
 //   再測定で片方だけ測り直したら、測り直さなかった方は前の回(最後の控え)の値を使う(自動・選ぶ設定はなし)。
 //   欄の片方だけに値がある(もう片方が空)ときに、空の方へ控えの値を入れ、控えに carry = 'bp'(血圧は前の値=脈だけ再検) / 'pl'(脈は前の値=血圧だけ再検) を付ける。
@@ -1420,23 +1429,7 @@ function TsuHailIcon({ size = 18, className = '' }) {
     </svg>
   );
 }
-// ★ 血圧セルの下に出す再測定ログ(2026-09-29 ユーザー決定): 「n回目 時刻 上/下 脈 [削除]」を詰めて縦に。既定は最新1件だけ、残りは折りたたみ
-function BpReMini({ entries, canEdit, onDelete, big = false }) {
-  const [open, setOpen] = React.useState(false);
-  if (!entries || !entries.length) return null;
-  const list = open ? entries : entries.slice(-1);
-  return (
-    <div className="mt-0.5 flex flex-col items-start" style={{lineHeight:1.1}} data-testid="bp-re-mini">
-      {list.map(e => (
-        <div key={e.at || e.n} className={`${big ? 'text-[15px] gap-2 mt-1' : 'text-[9px] gap-1'} font-bold text-amber-800 whitespace-nowrap flex items-center`} data-testid="bp-re-row">
-          <span>{e.n || 1}回目</span><span>{e.time || ''}</span><span>{e.up || '－'}/{e.dn || '－'}</span><span>脈{e.pl || '－'}</span>{tsuBpCarryLabel(e) ? <span data-testid="bp-re-carry" className="text-emerald-800">{tsuBpCarryLabel(e)}</span> : null}
-          {canEdit && <button type="button" data-testid="bp-re-del" onClick={() => onDelete(e.at)} className={`whitespace-nowrap ${big ? 'text-[13px] px-2 py-0.5' : 'text-[9px] px-1'} font-bold text-blue-700 border border-blue-300 bg-white rounded leading-tight`} title="この回の値に戻します（今の値は消えます）">戻す</button>}
-        </div>
-      ))}
-      {entries.length > 1 && <button type="button" data-testid="bp-re-toggle" onClick={() => setOpen(o => !o)} className={`${big ? 'text-[13px]' : 'text-[9px]'} font-bold text-blue-700 underline leading-tight`}>{open ? '閉じる' : `他${entries.length - 1}件`}</button>}
-    </div>
-  );
-}
+// ★ 2026-12-11 trial730: 血圧セルの下の小さい行(BpReMini)は外した。再検の回は「再」を押すと出る小窓(bpRePop・tsuBpReRows)で大きく出す
 const bpReLines = (r, ampm) => bpReList(r, ampm).map(e => `${e.phase === 'En' ? '終了' : '開始'} ${e.n || 1}回目 ${e.time || ''} ${e.up || '－'}/${e.dn || '－'} 脈${e.pl || '－'}${tsuBpCarryLabel(e) ? `（${tsuBpCarryLabel(e)}）` : ''}`);
 
 
@@ -12188,7 +12181,7 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
   const [scale, setScale] = React.useState(1);
 
   // 画面サイズに応じたキーサイズ (visualViewport を使うとピンチズーム中も追従)
-  const vv = typeof window !== 'undefined' && window.visualViewport ? window.visualViewport : null;
+  const vv = typeof window !== 'undefined' ? tsuVv() : null; // ★ 2026-12-11: 壊れた数字(高さ −62 など)を返す iPhone では使わない(窓の大きさで決める)
   const screenW = vv?.width || (typeof window !== 'undefined' ? window.innerWidth : 1024);
   const screenH = vv?.height || (typeof window !== 'undefined' ? window.innerHeight : 768);
   const isSmall = screenW < 768; // iPhone等
@@ -12221,6 +12214,7 @@ function DigitalKeypad({ isOpen, anchorKey, value, isFirstInput, onInput, onEnte
     if (!vv) return;
     const adjust = () => {
       setPos(prev => {
+        if (!tsuVvOk(vv, tsuVvLim())) return prev; // ★ 2026-12-11: 途中で数字が壊れたら動かさない
         const vw = vv.width, vh = vv.height, ol = vv.offsetLeft, ot = vv.offsetTop;
         // 現在位置が表示領域内になければ角に寄せる
         const maxX = ol + vw - padW - 8;
@@ -14278,9 +14272,9 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           );
           const _htCfgBody = (<>
                       <div style={{fontSize:11,fontWeight:'bold',color:'#64748b',marginBottom:6}}>ホームに出す業務（店舗の設定）</div>
-                      {[['tpNotice','送迎時間の変更'],['absence','休み未連絡（連絡がまだ・作成中の方）'],['memos','今日の申し送り'],['diary','日誌（未入力・未確認）'],['events','カレンダーの予定（契約・担会など。本日は一覧、今週・今月はまとめ）'],['tasks','カレンダーのタスク（済むまで残る）'],['fitness','体力測定'],['keikaku','計画書（通所介護・個別機能訓練・加算）'],['monitoring','モニタリング'],['devNotes','つむぎ運営からのお知らせ'],['family','家族・ケアマネからの更新'],['news','お知らせ（店舗の投稿）'],['shortcuts','近道（記録・入力・計画書・管理）をホームの下に出す（左のメニュー／スマホのメニューと同じ項目）']].map(([k, l]) => { const c = ht[k] || {}; const set = (patch) => { try { onSave({ ...appData, systemSettings: { ...ss, homeTasks: { ...ht, [k]: { ...c, ...patch } }, _updatedAt: syncNow() } }, { manual: true, message: '✓ ホームの表示設定を保存しました' }); } catch {} }; return (
-                        <div key={k} data-testid={`home-tasks-cfg-${k}`} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 0',borderBottom:'1px solid #f1f5f9',fontSize:12}}>
-                          <label style={{display:'flex',alignItems:'center',gap:4,flex:1,minWidth:0,cursor:'pointer'}}><input type="checkbox" checked={k === 'shortcuts' ? !!c.on : c.on !== false} onChange={e => set({ on: e.target.checked })}/>{l}</label>
+                      {[['tpNotice','送迎時間の変更'],['absence','休み未連絡（連絡がまだ・作成中の方）'],['memos','今日の申し送り'],['diary','日誌（未入力・未確認）'],['events','カレンダーの予定（契約・担当者会議など。本日は一覧、今週・今月はまとめ）'],['tasks','カレンダーのタスク（済むまで残る）'],['fitness','体力測定'],['keikaku','計画書（通所介護・個別機能訓練・加算）'],['monitoring','モニタリング'],['devNotes','つむぎ運営からのお知らせ'],['family','家族・ケアマネからの更新'],['news','お知らせ（店舗の投稿）'],['shortcuts','近道（記録・入力・計画書・管理）をホームの下に出す（左のメニュー／スマホのメニューと同じ項目）']].map(([k, l]) => { const c = ht[k] || {}; const set = (patch) => { try { onSave({ ...appData, systemSettings: { ...ss, homeTasks: { ...ht, [k]: { ...c, ...patch } }, _updatedAt: syncNow() } }, { manual: true, message: '✓ ホームの表示設定を保存しました' }); } catch {} }; return (
+                        <div key={k} data-testid={`home-tasks-cfg-${k}`} style={{display:'flex',alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end',columnGap:8,rowGap:2,padding:'5px 0',borderBottom:'1px solid #f1f5f9',fontSize:12}}>{/* ★ 2026-12-11 trial730(スマホの点検): 右の選ぶ欄に押されて名前が 3 文字ずつに折れていた → 名前に 190px は取り、選ぶ欄は入らなければ下の行へ */}
+                          <label style={{display:'flex',alignItems:'center',gap:4,flex:'1 1 190px',minWidth:0,cursor:'pointer'}}><input type="checkbox" checked={k === 'shortcuts' ? !!c.on : c.on !== false} onChange={e => set({ on: e.target.checked })}/>{l}</label>
                           {['tasks','fitness','keikaku','monitoring'].includes(k) && <label style={{display:'flex',alignItems:'center',gap:4,whiteSpace:'nowrap',cursor:'pointer',color:'#64748b'}}><input type="checkbox" checked={!!c.todayOnly} disabled={c.on === false} onChange={e => set({ todayOnly: e.target.checked })}/>本日だけ</label>}
                           {k === 'tpNotice' && <select data-testid="home-tasks-cfg-tpNotice-range" value={c.range || (c.todayOnly ? 'today' : 'two')} disabled={c.on === false} onChange={e => set({ range: e.target.value, todayOnly: e.target.value === 'today' })} style={{fontSize:12,padding:'2px 4px',border:'1px solid #cbd5e1',borderRadius:6,background:'#fff',color:'#334155'}}><option value="today">本日だけ</option><option value="two">本日と明日</option><option value="all">すべて（控えのある日）</option></select>}{/* ★ trial583(ユーザー): 当日だけ／すべて を選べる */}
                           {k === 'absence' && <select data-testid="home-tasks-cfg-absence-range" value={c.range === 'all' ? 'all' : 'today'} disabled={c.on === false} onChange={e => set({ range: e.target.value })} style={{fontSize:12,padding:'2px 4px',border:'1px solid #cbd5e1',borderRadius:6,background:'#fff',color:'#334155'}}><option value="today">本日だけ</option><option value="all">すべて（今日から先）</option></select>}
@@ -21228,6 +21222,19 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
     if (quickBusy) return; const n = (quickPin + d).slice(0, 4); setQuickPin(n); setQuickErr('');
     if (n.length === 4 && onPinLogin) { setQuickBusy(true); try { const m = await onPinLogin(n); if (m) { setQuickPin(''); setQuickBusy(false); afterPin(m); return; } setQuickErr('PIN が違います'); } catch (e) { setQuickErr(e?.message || 'PIN が違います'); } setQuickPin(''); setQuickBusy(false); }
   };
+  // ★ 2026-12-11 trial730: PC はキーボードの数字でも PIN を入れられる(入力欄にいるとき・小窓が出ているときは何もしない)
+  const _quickRef = React.useRef(null); _quickRef.current = quickPress;
+  React.useEffect(() => {
+    if (isSuperAdmin || !onPinLogin || !pinMembers || !(pinMembers.size > 0)) return undefined;
+    const onKey = (e) => { try {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+      if (!document.querySelector('[data-testid="quick-pin"]') || document.querySelector('[role="dialog"]')) return;
+      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); if (_quickRef.current) _quickRef.current(e.key); }
+      else if (e.key === 'Backspace') { e.preventDefault(); setQuickPin(p => p.slice(0, -1)); setQuickErr(''); }
+    } catch {} };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, [isSuperAdmin, onPinLogin, pinMembers]);
   const [pendingAdmin, setPendingAdmin] = React.useState(null); // 管理者選択 → 認証待ち
   // ★ 2026-11-22 trial608 案B(ユーザー決定「管理者が急に代わったとき、店舗だけで進められて本部は承認1回」):
   //   店舗はここから「管理者の交代」を申請(新しい管理者・前の管理者の新しい役職・申請者)。申請は adminAuth.handover に控え、本部へメール。
@@ -21278,14 +21285,20 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
         </div>
         {!isSuperAdmin && onPinLogin && pinMembers && pinMembers.size > 0 && (
           <div data-testid="quick-pin" style={{background:'white',borderRadius:20,padding:'16px 20px',boxShadow:'0 8px 28px rgba(0,0,0,0.08)',marginBottom:14}}>
-            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
-              <div><div style={{fontSize:15,fontWeight:'bold',color:'#1e293b'}}>PIN で入る</div><div style={{fontSize:12,color:'#64748b'}}>4桁を入れるだけで、あなたとして記録を始めます{_pinReq ? '' : '（PIN が無い方は下の名前から）'}</div></div>
-              <div style={{display:'flex',gap:10}}>{[0,1,2,3].map(i => <div key={i} style={{width:14,height:14,borderRadius:7,background: quickPin.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
-            </div>
-            {quickErr && <div style={{color:'#b91c1c',fontSize:13,fontWeight:'bold',marginTop:6}}>{quickErr}</div>}
-            <div style={{display:'grid',gridTemplateColumns:'repeat(6,1fr)',gap:8,marginTop:10,maxWidth:520}}>
-              {['1','2','3','4','5','6','7','8','9','0'].map(d => <button key={d} type="button" onClick={() => quickPress(d)} style={{minHeight:48,fontSize:20,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b'}}>{d}</button>)}
-              <button type="button" onClick={() => { setQuickPin(p => p.slice(0, -1)); setQuickErr(''); }} style={{minHeight:48,fontSize:18,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#475569',gridColumn:'span 2'}}>⌫</button>
+            {/* ★ 2026-12-11 trial730(本部「名前を押したあとの PIN は電卓の並びなのに、ここは横に 1〜6 で折り返して 7・8・9・0 で押しづらい」):
+                名前を押したあとと同じ電卓の並び(3 列)に。説明と入力の丸は左、数字は右(幅が足りない画面では下に回る)。PC はキーボードの数字でも入る */}
+            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:16,flexWrap:'wrap'}}>
+              <div style={{flex:'1 1 220px',minWidth:0}}>
+                <div style={{fontSize:15,fontWeight:'bold',color:'#1e293b'}}>PIN で入る</div><div style={{fontSize:12,color:'#64748b'}}>4桁を入れるだけで、あなたとして記録を始めます{_pinReq ? '' : '（PIN が無い方は下の名前から）'}</div>
+                <div data-testid="quick-pin-dots" style={{display:'flex',gap:12,marginTop:12}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: quickPin.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
+                {quickErr && <div style={{color:'#b91c1c',fontSize:13,fontWeight:'bold',marginTop:8}}>{quickErr}</div>}
+              </div>
+              <div data-testid="quick-pin-keys" style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,flex:'0 1 300px',width:300,maxWidth:'100%'}}>
+                {['1','2','3','4','5','6','7','8','9'].map(d => <button key={d} type="button" data-testid={`quick-pin-${d}`} onClick={() => quickPress(d)} style={{minHeight:52,fontSize:22,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b',touchAction:'manipulation'}}>{d}</button>)}
+                <button type="button" data-testid="quick-pin-del" aria-label="1 文字消す" onClick={() => { setQuickPin(p => p.slice(0, -1)); setQuickErr(''); }} style={{minHeight:52,fontSize:18,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#475569',touchAction:'manipulation'}}>⌫</button>
+                <button type="button" data-testid="quick-pin-0" onClick={() => quickPress('0')} style={{minHeight:52,fontSize:22,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b',touchAction:'manipulation'}}>0</button>
+                <div />
+              </div>
             </div>
           </div>
         )}
@@ -23287,7 +23300,7 @@ function StaffLoginGate({ onLogin }) {
       //   → アプリを起動し直したときと同じ状態でアプリの画面を出す(ログイン状態は端末に保存済みなので、読み込み直してもログインしたまま)
       if (tsumugiIsIOS()) {
         try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch {}
-        const vv = window.visualViewport; const t0 = Date.now();
+        const vv = tsuVv(); const t0 = Date.now();
         await new Promise(res => { const tick = () => { const ok = !vv || vv.height >= window.innerHeight - 40; if (ok || Date.now() - t0 > 1200) return res(); setTimeout(tick, 80); }; setTimeout(tick, 120); });
         try { window.scrollTo(0, 0); } catch {}
         try { sessionStorage.setItem('tsumugiLoginSplash', '1'); } catch {} // ★ 2026-11-01 trial497: 読み込み直しの間も「ログインしています…」(index.html が描く)
@@ -29748,23 +29761,31 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   // ★ 2026-10-02(試験版・ユーザー決定): 再検は「今の欄の値(と1回目の計測時刻 bpT*)を n回目 として下に控え、欄を空にして通常どおり入力」。
   //   欄に残るのは最後に落ち着いた値(＝分析・印刷の血圧欄もこの値)。控えた値は小さく表示し、印刷の「再検」欄に「開始 1回目 10:15 160/95 脈72」と出る。
   //   ポップアップ方式(trial177〜179)は撤去。間違えて押した場合は控えを「削除」すると欄に戻る。
-  const applyBpRemeasure = (id, phase) => {
+  // ★ 2026-12-11 trial730(本部「欄の下の『1回目 時刻 … 脈だけ再検 戻す』で列が広がる・字が小さい。『再1』を押したら小窓で大きく出して、そこからさらに再検するか選べるように」):
+  //   「再」を押すと小窓(bpRePop)。今までの回と今の値を大きく出し、「再検する」「この値に戻す」はその中で選ぶ(確かめの知らせも小窓の中に)。欄の下の小さい行は出さない
+  const [bpRePop, setBpRePop] = useState(null); // { id, phase, ro, undoAt }
+  const applyBpRemeasure = (id, phase, ro = false) => {
+    const tf0 = timeFilter || 'AM';
+    const rec0 = (filterMode === 'single' ? localPatients : localTicketRecords).find(x => x.id === id); if (!rec0) return;
+    const has0 = !!(rec0[`bpUp${phase}_${tf0}`] || rec0[`pl${phase}_${tf0}`]);
+    if (!has0 && !bpReList(rec0, tf0).some(e => e.phase === phase)) return; // 欄が空で控えも無ければ、出すものがない(通常どおり入力してもらう)
+    setBpRePop({ id, phase, ro: !!ro, undoAt: null });
+  };
+  const doBpRemeasure = (id, phase) => {
     const tf = timeFilter || 'AM';
     const rec = (filterMode === 'single' ? localPatients : localTicketRecords).find(x => x.id === id); if (!rec) return;
     const fBu = `bpUp${phase}_${tf}`, fBd = `bpDn${phase}_${tf}`, fPl = `pl${phase}_${tf}`, fT = `bpT${phase}_${tf}`;
     if (!rec[fBu] && !rec[fPl]) return; // 欄が空なら控えるものがない(通常どおり入力してもらう)
     const log = [...(Array.isArray(rec.bpRe) ? rec.bpRe : [])];
     const n = log.filter(e => e && e.phase === phase && e.ampm === tf).length + 1;
-    // ★ 2026-10-28(ユーザー提案「再検を押したら『再測定しますか？』が出ると誤タップが減る」): 押すとすぐ欄が空になるため、確認を1回はさむ(確認はここだけ・ボタン側には付けない)
-    { const _lb = phase === 'En' ? '終了時' : '開始時'; const _nm = String(rec.name || '').trim();
-      if (!window.confirm(`${_nm ? `${_nm}様　` : ''}${_lb}の血圧を再測定しますか？\n今の値（${rec[fBu] || '－'}/${rec[fBd] || '－'} 脈${rec[fPl] || '－'}）は「${n}回目」として下に残り、欄が空になります。`)) return; }
+    // ★ 2026-10-28(ユーザー提案「再検を押したら『再測定しますか？』が出ると誤タップが減る」)→ 2026-12-11 trial730: 確かめは小窓の「再検する」が兼ねる
     const now = new Date();
     const time = String(rec[fT] || `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`);
     log.push({ phase, ampm: tf, n, up: String(rec[fBu] || ''), dn: String(rec[fBd] || ''), pl: String(rec[fPl] || ''), time, at: `${now.toISOString()}#${Math.random().toString(36).slice(2, 6)}` }); // at は識別子(同じ秒に2回押しても重ならないよう乱数を付ける)
     updateRecord(id, 'bpRe', log);
     updateRecord(id, fBu, ''); updateRecord(id, fBd, ''); updateRecord(id, fPl, ''); // bpUp を空に戻すと updateRecord が bpT* も消す → 次に入れた時刻が新しい計測時刻になる
   };
-  const removeBpRemeasureAt = (id, at) => {
+  const removeBpRemeasureAt = (id, at, noAsk = false) => {
     const rec = (filterMode === 'single' ? localPatients : localTicketRecords).find(x => x.id === id); if (!rec) return;
     const log = (Array.isArray(rec.bpRe) ? rec.bpRe : []).map(e => ({ ...e }));
     const idx = log.findIndex(e => e && e.at === at); if (idx < 0) return;
@@ -29772,7 +29793,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     const fBu = `bpUp${e.phase}_${e.ampm || 'AM'}`, fBd = `bpDn${e.phase}_${e.ampm || 'AM'}`, fPl = `pl${e.phase}_${e.ampm || 'AM'}`, fT = `bpT${e.phase}_${e.ampm || 'AM'}`;
     // ★ 2026-10-14(ユーザー指示「削除ではなく戻す。再検後に値を入れてから1回目を消すと再検の値が残る」): 「戻す」=その回の値を欄に戻し(今の値は捨てる)、その回以降の控えは消す(1つ前に戻す)
     const curTxt = (rec[fBu] || rec[fPl]) ? `（今の値 ${rec[fBu] || '－'}/${rec[fBd] || '－'} 脈${rec[fPl] || '－'} は消えます）` : '';
-    if (!window.confirm(`${lbl} ${e.n || 1}回目（${e.time || ''} ${e.up || '－'}/${e.dn || '－'} 脈${e.pl || '－'}）の値に戻しますか？${curTxt}`)) return;
+    if (!noAsk && !window.confirm(`${lbl} ${e.n || 1}回目（${e.time || ''} ${e.up || '－'}/${e.dn || '－'} 脈${e.pl || '－'}）の値に戻しますか？${curTxt}`)) return;
     const eN = Number(e.n || 1);
     const kept = log.filter(x => !(x.phase === e.phase && (x.ampm || 'AM') === (e.ampm || 'AM') && Number(x.n || 1) >= eN));
     const cnt = {}; kept.forEach(x => { const k = `${x.phase}_${x.ampm}`; cnt[k] = (cnt[k] || 0) + 1; x.n = cnt[k]; });
@@ -31548,12 +31569,11 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   })}
                 </div>
                 {/* ★ 再測定(2026-09-29): 開始時・終了時それぞれ。今の値は n回目 として残り、入力欄は再測定の値に */}
-                {_reOn && !dis && (
+                {((_reOn && !dis) || bpReList(p, tf).length > 0) && (
                   <div className="flex gap-1.5 mb-2 tsu-rv-re">
-                    {['St', ...(_showEn ? ['En'] : [])].map(ph => { const cnt = bpReList(p, tf).filter(e => e.phase === ph).length; return (
+                    {['St', ...(_showEn ? ['En'] : [])].map(ph => { const cnt = bpReList(p, tf).filter(e => e.phase === ph).length; if (!cnt && !(_reOn && !dis)) return null; return (
                       <div key={ph} className="flex flex-col items-start">
-                        <button type="button" data-testid={`bp-re-${ph}-${p.id}`} onClick={()=>applyBpRemeasure(p.id, ph)} className={`text-[11px] font-bold rounded-lg px-2 py-1 border ${cnt ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-white border-slate-300 text-slate-600'}`}>{ph === 'St' ? '開始時' : '終了時'}を再測定{cnt ? `（${cnt}回）` : ''}</button>
-                        <BpReMini entries={bpReList(p, tf).filter(e => e.phase === ph)} canEdit={!dis} onDelete={(at) => removeBpRemeasureAt(p.id, at)} />
+                        <button type="button" data-testid={`bp-re-${ph}-${p.id}`} data-re-kind={bpReKind(p, ph, tf)} onClick={()=>applyBpRemeasure(p.id, ph, dis || !_reOn)} className={`text-[13px] font-bold rounded-lg px-3 border ${cnt ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-white border-slate-300 text-slate-600'}`} style={{minHeight:40}}>{ph === 'St' ? '開始時' : '終了時'}を再測定{cnt ? `（${cnt}回）` : ''}</button>
                       </div>
                     ); })}
                   </div>
@@ -31859,9 +31879,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                         </div>
                       )}
                       <input type="text" inputMode="numeric" readOnly={_keypadOn} disabled={isAbsent || isReadOnly || isPause} value={vPl} onClick={() => { if(_keypadOn){ openKeypad(p.id, fPl, vPl, isAbsent); setActiveCell(`${p.id}-${fPl}`); } }} onChange={_keypadOn ? undefined : (e)=>updateRecord(p.id, fPl, e.target.value)} style={{fontSize:tsuFz(14),padding:'0 1px',width:55,height:42,boxSizing:'border-box'}} className={`border rounded-lg text-center ${_keypadOn?'cursor-pointer':''} ml-1 disabled:bg-transparent disabled:opacity-50 outline-none ${getPulseColorClass(vPl, true)} ${isReadOnly ? 'border-transparent bg-transparent cursor-default shadow-none' : activeCell===`${p.id}-${fPl}` ? 'border-amber-500 ring-2 ring-amber-300 bg-yellow-50' : 'border-slate-300 bg-white shadow-inner'}`} />
-                      {_reOn && !(isAbsent || isReadOnly || isPause) && <button type="button" data-testid={`bp-re-St-${p.id}`} title="再検: 今の値を下に控えて欄を空にします（新しい値が最終になります）" onClick={()=>applyBpRemeasure(p.id, 'St')} className={`shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'St',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'St',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='St').length : ''}</button>}
+                      {((_reOn && !(isAbsent || isReadOnly || isPause)) || bpReHas(p,'St',timeFilter)) && <button type="button" data-testid={`bp-re-St-${p.id}`} data-re-kind={bpReKind(p,'St',timeFilter)} title="再検: 押すと、今までの回と今の値が大きく出ます。そこから「再検する」を選べます" onClick={()=>applyBpRemeasure(p.id, 'St', isAbsent || isReadOnly || isPause || !_reOn)} className={`shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'St',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'St',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='St').length : ''}</button>}
                     </div>
-                    <BpReMini entries={bpReList(p, timeFilter).filter(e => e.phase === 'St')} canEdit={!(isAbsent || isReadOnly || isPause)} onDelete={(at) => removeBpRemeasureAt(p.id, at)} />
                     </>);})()}
                   </td>
                   {_showEn && (
@@ -31893,9 +31912,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                         </div>
                       )}
                       <input type="text" inputMode="numeric" readOnly={_keypadOn} disabled={isAbsent || isReadOnly || isPause} value={vPl} onClick={() => { if(_keypadOn){ openKeypad(p.id, fPl, vPl, isAbsent); setActiveCell(`${p.id}-${fPl}`); } }} onChange={_keypadOn ? undefined : (e)=>updateRecord(p.id, fPl, e.target.value)} style={{fontSize:tsuFz(14),padding:'0 1px',width:55,height:42,boxSizing:'border-box'}} className={`border rounded-lg text-center ${_keypadOn?'cursor-pointer':''} ml-1 disabled:bg-transparent disabled:opacity-50 outline-none ${getPulseColorClass(vPl, true)} ${isReadOnly ? 'border-transparent bg-transparent cursor-default shadow-none' : activeCell===`${p.id}-${fPl}` ? 'border-amber-500 ring-2 ring-amber-300 bg-yellow-50' : 'border-slate-300 bg-white shadow-inner'}`} />
-                      {_reOn && !(isAbsent || isReadOnly || isPause) && <button type="button" data-testid={`bp-re-En-${p.id}`} title="再検: 今の値を下に控えて欄を空にします（新しい値が最終になります）" onClick={()=>applyBpRemeasure(p.id, 'En')} className={`shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'En',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'En',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='En').length : ''}</button>}
+                      {((_reOn && !(isAbsent || isReadOnly || isPause)) || bpReHas(p,'En',timeFilter)) && <button type="button" data-testid={`bp-re-En-${p.id}`} data-re-kind={bpReKind(p,'En',timeFilter)} title="再検: 押すと、今までの回と今の値が大きく出ます。そこから「再検する」を選べます" onClick={()=>applyBpRemeasure(p.id, 'En', isAbsent || isReadOnly || isPause || !_reOn)} className={`shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'En',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'En',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='En').length : ''}</button>}
                     </div>
-                    <BpReMini entries={bpReList(p, timeFilter).filter(e => e.phase === 'En')} canEdit={!(isAbsent || isReadOnly || isPause)} onDelete={(at) => removeBpRemeasureAt(p.id, at)} />
                     </>);})()}
                   </td>
                   )}
@@ -32317,7 +32335,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   <div style={{fontSize:16,fontWeight:'bold',color:'#0f172a',marginBottom:8}}>バイタル（開始）</div>
                   <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:10}}>
                     {_cell('体温', `temp_${tf}`, _vals.temp, '℃', getTempColorClass(_vals.temp))}
-                    <div className="flex flex-col">{_cell('血圧', `bpSt_combo_${tf}`, (_vals.buSt&&_vals.bdSt)?`${_vals.buSt}/${_vals.bdSt}`:(_vals.buSt||''), '', null, {up:_vals.buSt, dn:_vals.bdSt})}{_reOn && !dis && <button type="button" data-testid={`zoom-bp-re-St-${p.id}`} onClick={()=>applyBpRemeasure(p.id, 'St')} className="mt-1 self-start text-[13px] font-bold rounded px-2 py-1 border bg-slate-50 border-slate-300 text-slate-700 hover:bg-blue-50">再検</button>}<BpReMini big entries={bpReList(p, tf).filter(e => e.phase === 'St')} canEdit={!dis} onDelete={(at) => removeBpRemeasureAt(p.id, at)} /></div>
+                    <div className="flex flex-col">{_cell('血圧', `bpSt_combo_${tf}`, (_vals.buSt&&_vals.bdSt)?`${_vals.buSt}/${_vals.bdSt}`:(_vals.buSt||''), '', null, {up:_vals.buSt, dn:_vals.bdSt})}{((_reOn && !dis) || bpReHas(p, 'St', tf)) && <button type="button" data-testid={`zoom-bp-re-St-${p.id}`} data-re-kind={bpReKind(p,'St',tf)} onClick={()=>applyBpRemeasure(p.id, 'St', dis || !_reOn)} className={`mt-1 self-start text-[13px] font-bold rounded px-2 py-1 border ${bpReHas(p, 'St', tf) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-blue-50'}`}>再検{bpReHas(p, 'St', tf) ? bpReList(p, tf).filter(e => e.phase === 'St').length : ''}</button>}</div>
                     {_cell('脈拍', `plSt_${tf}`, _vals.plSt, '', getPulseColorClass(_vals.plSt))}
                   </div>
                 </div>
@@ -32326,7 +32344,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   <div style={{fontSize:16,fontWeight:'bold',color:'#0f172a',marginBottom:8}}>バイタル（終了）</div>
                   <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:10}}>
                     <div/>
-                    <div className="flex flex-col">{_cell('血圧', `bpEn_combo_${tf}`, (_vals.buEn&&_vals.bdEn)?`${_vals.buEn}/${_vals.bdEn}`:(_vals.buEn||''), '', null, {up:_vals.buEn, dn:_vals.bdEn})}{_reOn && !dis && <button type="button" data-testid={`zoom-bp-re-En-${p.id}`} onClick={()=>applyBpRemeasure(p.id, 'En')} className="mt-1 self-start text-[13px] font-bold rounded px-2 py-1 border bg-slate-50 border-slate-300 text-slate-700 hover:bg-blue-50">再検</button>}<BpReMini big entries={bpReList(p, tf).filter(e => e.phase === 'En')} canEdit={!dis} onDelete={(at) => removeBpRemeasureAt(p.id, at)} /></div>
+                    <div className="flex flex-col">{_cell('血圧', `bpEn_combo_${tf}`, (_vals.buEn&&_vals.bdEn)?`${_vals.buEn}/${_vals.bdEn}`:(_vals.buEn||''), '', null, {up:_vals.buEn, dn:_vals.bdEn})}{((_reOn && !dis) || bpReHas(p, 'En', tf)) && <button type="button" data-testid={`zoom-bp-re-En-${p.id}`} data-re-kind={bpReKind(p,'En',tf)} onClick={()=>applyBpRemeasure(p.id, 'En', dis || !_reOn)} className={`mt-1 self-start text-[13px] font-bold rounded px-2 py-1 border ${bpReHas(p, 'En', tf) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-blue-50'}`}>再検{bpReHas(p, 'En', tf) ? bpReList(p, tf).filter(e => e.phase === 'En').length : ''}</button>}</div>
                     {_cell('脈拍', `plEn_${tf}`, _vals.plEn, '', getPulseColorClass(_vals.plEn))}
                   </div>
                 </div>}
@@ -32420,6 +32438,63 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         );
       })(), document.body)}
       {/* === 状態変更モーダル — ★ Portal + 上部固定 (欠席/振替/休業/休止) === */}
+      {bpRePop && ReactDOM.createPortal((() => {
+        const _rec = (filterMode === 'single' ? localPatients : localTicketRecords).find(x => x.id === bpRePop.id); if (!_rec) return null;
+        const _ph = bpRePop.phase, _tf = timeFilter || 'AM', _ro = !!bpRePop.ro;
+        const _L = bpReList(_rec, _tf).filter(e => e.phase === _ph).sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
+        const _fBu = `bpUp${_ph}_${_tf}`, _fBd = `bpDn${_ph}_${_tf}`, _fPl = `pl${_ph}_${_tf}`, _fT = `bpT${_ph}_${_tf}`;
+        const _rows = tsuBpReRows(_L, { up: _rec[_fBu], dn: _rec[_fBd], pl: _rec[_fPl], time: _rec[_fT] });
+        const _canGo = !_ro && !!(_rec[_fBu] || _rec[_fPl]);
+        const _nm = String(_rec.name || '').trim();
+        const _close = () => setBpRePop(null);
+        const _kindLb = (k) => (k === 'pl' ? '脈だけ' : k === 'bp' ? '血圧だけ' : '');
+        const _undo = bpRePop.undoAt ? _L.find(e => e.at === bpRePop.undoAt) : null;
+        const _num = { fontSize: 24, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums', color: '#0f172a', whiteSpace: 'nowrap' };
+        const _dim = { fontSize: 20, color: '#94a3b8', fontWeight: 'bold' };
+        return (
+        <div data-testid="bp-re-pop" data-tsu-nolock="1" className="fixed inset-0 flex items-start justify-center bg-black/40" style={{ zIndex: 10060, paddingTop: 'max(16px, env(safe-area-inset-top))', paddingBottom: 16, overflowY: 'auto' }} onClick={(e) => { if (e.target === e.currentTarget) _close(); }}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-3" style={{ padding: 18 }}>
+            <div style={{ fontSize: 19, fontWeight: 'bold', color: '#1e293b', lineHeight: 1.4 }}>{_nm ? `${_nm}様　` : ''}{_ph === 'En' ? '終了時' : '開始時'}の血圧・脈</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+              {_rows.map(r => (
+                <div key={r.cur ? 'cur' : (r.at || r.n)} data-testid={r.cur ? 'bp-re-cur' : 'bp-re-row'} style={{ border: r.cur ? '2px solid #16a34a' : '1px solid #cbd5e1', background: r.cur ? '#f0fdf4' : '#fff', borderRadius: 12, padding: '10px 12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 12, rowGap: 2 }}>
+                    <span style={{ fontSize: 17, fontWeight: 'bold', color: r.cur ? '#166534' : '#475569', whiteSpace: 'nowrap' }}>{r.cur ? `いま（${r.n}回目）` : `${r.n}回目`}</span>
+                    {r.time ? <span style={{ fontSize: 17, color: '#475569', fontVariantNumeric: 'tabular-nums' }}>{r.time}</span> : null}
+                    {r.kind !== 'both' && !r.empty ? <span data-testid="bp-re-carry" style={{ fontSize: 15, fontWeight: 'bold', color: '#9a3412', background: '#ffedd5', border: '1px solid #fdba74', borderRadius: 8, padding: '1px 8px', whiteSpace: 'nowrap' }}>{_kindLb(r.kind)}</span> : null}
+                  </div>
+                  {r.empty ? (
+                    <div data-testid="bp-re-empty" style={{ fontSize: 16, color: '#475569', marginTop: 4, lineHeight: 1.5 }}>まだ入っていません（欄を押して入れてください）</div>
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 18, rowGap: 2, marginTop: 2 }}>
+                      <span style={{ whiteSpace: 'nowrap' }}><span style={{ fontSize: 15, color: '#475569', marginRight: 6 }}>血圧</span>{(r.up || r.dn) ? <span style={_num}>{r.up || '－'} / {r.dn || '－'}</span> : <span style={_dim}>－</span>}</span>
+                      <span style={{ whiteSpace: 'nowrap' }}><span style={{ fontSize: 15, color: '#475569', marginRight: 6 }}>脈</span>{r.pl ? <span style={_num}>{r.pl}</span> : <span style={_dim}>－</span>}</span>
+                    </div>
+                  )}
+                  {!r.cur && !_ro && (_undo && _undo.at === r.at ? (
+                    <div data-testid="bp-re-undo-ask" style={{ marginTop: 8, padding: '8px 10px', borderRadius: 10, background: '#fff7ed', border: '1px solid #fdba74' }}>
+                      <div style={{ fontSize: 15, color: '#7c2d12', lineHeight: 1.5 }}>この回の値に戻します。{(_rec[_fBu] || _rec[_fPl]) ? 'いまの値' : ''}{_L.some(x => (Number(x.n) || 0) > (Number(r.n) || 0)) ? `${(_rec[_fBu] || _rec[_fPl]) ? 'と、' : ''}このあとの回` : ''}{((_rec[_fBu] || _rec[_fPl]) || _L.some(x => (Number(x.n) || 0) > (Number(r.n) || 0))) ? 'は消えます。' : ''}</div>
+                      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                        <button type="button" data-testid="bp-re-del-ok" onClick={() => { const at = r.at; setBpRePop(null); removeBpRemeasureAt(_rec.id, at, true); }} style={{ flex: 1, minHeight: 44, borderRadius: 10, border: 'none', background: '#ea580c', color: '#fff', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>戻す</button>
+                        <button type="button" data-testid="bp-re-del-no" onClick={() => setBpRePop(v => (v ? { ...v, undoAt: null } : v))} style={{ flex: 1, minHeight: 44, borderRadius: 10, border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>やめる</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+                      <button type="button" data-testid="bp-re-del" onClick={() => setBpRePop(v => (v ? { ...v, undoAt: r.at } : v))} style={{ minHeight: 44, padding: '0 14px', borderRadius: 10, border: '1px solid #fdba74', background: '#fff', color: '#9a3412', fontWeight: 'bold', fontSize: 15, cursor: 'pointer', whiteSpace: 'nowrap' }}>この値に戻す</button>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {!_ro && <div data-testid="bp-re-note" style={{ fontSize: 15, color: '#475569', marginTop: 12, lineHeight: 1.6 }}>{_canGo ? `「再検する」を押すと、いまの値を「${_rows[_rows.length - 1].n}回目」として残して、欄を空にします。` : 'いまの欄が空です。値を入れたあと、もう一度測り直すときに「再検する」を押してください。'}</div>}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+              {!_ro && <button type="button" data-testid="bp-re-go" disabled={!_canGo} onClick={() => { const a = bpRePop; setBpRePop(null); doBpRemeasure(a.id, a.phase); }} style={{ minHeight: 52, borderRadius: 12, border: 'none', background: _canGo ? '#16a34a' : '#e2e8f0', color: _canGo ? '#fff' : '#94a3b8', fontWeight: 'bold', fontSize: 18, cursor: _canGo ? 'pointer' : 'default' }}>再検する</button>}
+              <button type="button" data-testid="bp-re-close" onClick={_close} style={{ minHeight: 48, borderRadius: 12, border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>閉じる</button>
+            </div>
+          </div>
+        </div>);
+      })(), document.body)}
       {tokkiAsk && ReactDOM.createPortal(
         <div data-testid="tokki-ask" className="fixed inset-0 flex items-start justify-center bg-black/40 pt-10" style={{zIndex:10000}}>
           <div className="bg-white rounded-2xl shadow-2xl p-5 w-full max-w-md mx-4">
@@ -35613,13 +35688,13 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                     <div style={{marginTop:12,overflowX:'auto'}}>
                       <table style={{width:'100%',borderCollapse:'collapse',fontSize:14}}>
                         <thead><tr style={{borderBottom:'1px solid #94a3b8',background:'#f8fafc'}}>
-                          <th style={{padding:'4px 8px',textAlign:'left',color:'#475569',fontWeight:'bold'}}>日付</th>
-                          {fitnessItems.map(it=><th key={it.id} style={{padding:'4px 8px',textAlign:'center',color:'#475569',fontWeight:'bold'}}>{it.name}</th>)}
+                          <th style={{padding:'4px 8px',textAlign:'left',color:'#475569',fontWeight:'bold',whiteSpace:'nowrap',position:'sticky',left:0,background:'#f8fafc',zIndex:1}}>日付</th>{/* ★ 2026-12-11 trial730(スマホの点検): 見出しが 1 文字ずつ縦に折れていた → 折らない。日付の列は横へ送っても残す */}
+                          {fitnessItems.map(it=><th key={it.id} data-testid="pd-fit-th" style={{padding:'4px 8px',textAlign:'center',color:'#475569',fontWeight:'bold',whiteSpace:'nowrap'}}>{it.name}</th>)}
                         </tr></thead>
                         <tbody>
                           {[...fitnessRecs].reverse().slice(0,8).map((r,ri)=>(
                             <tr key={r.id} style={{borderBottom:'1px solid #f8fafc',background:ri%2===0?'white':'#fafbfc'}}>
-                              <td style={{padding:'4px 8px',fontWeight:'bold',whiteSpace:'nowrap',color:'#475569'}}>{r.date}</td>
+                              <td style={{padding:'4px 8px',fontWeight:'bold',whiteSpace:'nowrap',color:'#475569',position:'sticky',left:0,background:ri%2===0?'white':'#fafbfc',zIndex:1}}>{r.date}</td>
                               {fitnessItems.map(it=>(
                                 <td key={it.id} style={{padding:'4px 8px',textAlign:'center',fontWeight:'bold',color:'#1e293b'}}>
                                   {r.values?.[it.id]!==undefined&&r.values[it.id]!==''?<>{r.values[it.id]}<span style={{fontSize:8,color:'#64748b',marginLeft:1}}>{it.unit}</span></>:<span style={{color:'#cbd5e1'}}>—</span>}
@@ -37900,7 +37975,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                           <colgroup><col style={{width:_AXL}}/>{chartDataWithDiff.map(d => <col key={d.month}/>)}<col style={{width:_AXR}}/></colgroup>
                           <thead>
                             <tr style={{background:'#f8fafc'}}>
-                              <th style={{padding:'3px 4px',borderBottom:'1px solid #94a3b8',textAlign:'left',color:'#64748b'}}>項目</th>
+                              <th style={{padding:'3px 4px',borderBottom:'1px solid #94a3b8',textAlign:'left',color:'#64748b',position:'sticky',left:0,background:'#f8fafc',zIndex:1}}>項目</th>{/* ★ 2026-12-11 trial730(スマホの点検): 横へ送ると、どの行か分からなかった */}
                               {chartDataWithDiff.map(d => <th key={d.month} style={{padding:'3px 2px',borderBottom:'1px solid #94a3b8',textAlign:'center',color:'#64748b'}}>{d.label}</th>)}
                               <th style={{borderBottom:'1px solid #94a3b8'}}/>
                             </tr>
@@ -37908,7 +37983,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                           <tbody>
                             {rows.map(r => (
                               <tr key={r.label} style={{background: r.bg || 'transparent'}}>
-                                <td style={{padding:'3px 4px',fontWeight:'bold',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',color:r.lc}}>{r.label}</td>
+                                <td data-testid="ops-detail-label" style={{padding:'3px 4px',fontWeight:'bold',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',color:r.lc,position:'sticky',left:0,background:r.bg || '#fff',zIndex:1}}>{r.label}</td>
                                 {chartDataWithDiff.map(d => <td key={d.month} title={r.title ? r.title(d) : undefined} onClick={r.click ? () => r.click(d) : undefined} style={{padding:'3px 2px',textAlign:'center',whiteSpace:'nowrap',overflow:'hidden'}}>{r.v(d)}</td>)}
                                 <td/>
                               </tr>
@@ -39124,7 +39199,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     // ★ 2026-10-28(ユーザー「連絡帳で1画面で名前と次回お迎え時間を見れる大きさにしてほしい」): 横幅だけでなく、1枚の縦(名前〜次回お迎え時間)も
     //   画面に入るよう縮める。見える高さ = スクロールする枠の高さ − 上に貼り付く帯(tsu-cb-bar) − 上下の余白。読みやすさのため 0.5倍まで
     const viewAvail = () => { try { let sp = el.parentElement; while (sp && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
-      const vh = sp ? sp.clientHeight : ((window.visualViewport && window.visualViewport.height) || window.innerHeight); const bar = document.querySelector('.tsu-cb-bar'); const bh = bar ? bar.getBoundingClientRect().height : 0;
+      const vh = sp ? sp.clientHeight : ((tsuVv() || {}).height || window.innerHeight); const bar = document.querySelector('.tsu-cb-bar'); const bh = bar ? bar.getBoundingClientRect().height : 0;
       return vh - bh - 40; } catch { return 0; } };
     const calc = () => { const w = el.clientWidth; let sc = 1; if (w < PW * 2 + GAP) { const t = (w - GAP) / (PW * 2); sc = t >= 0.6 ? Math.floor(t * 100) / 100 : 1; }
       const av = viewAvail(); if (av > 300 && PH * sc > av) sc = Math.max(0.5, Math.floor(av / PH * 100) / 100);
@@ -40724,7 +40799,7 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
               {/* ★ 2026-09-11(iOS印刷調査): 行高はrem指定だと環境で解釈差が出るためpx固定 */}
               {/* ★ 2026-09-30(不具合修正・印刷のずれ): 1行目と2行目を同じ列幅のグリッドにそろえる(従来は文字の空白で位置を合わせており、
                   1行目が約20px右へずれ、脈拍が枠からはみ出していた)。列=体温｜余白｜開始時/終了時｜血圧｜脈拍｜値 */}
-              {[1, 2].map(rowNo => { const _r = rowNo === 1 ? _cbBp.row1 : _cbBp.row2; const _re = rowNo === 1 ? _cbBp.row1Re : _cbBp.row2Re; const _rePlOnly = _re && (rowNo === 1 ? _cbBp.row1ReKind : _cbBp.row2ReKind) === 'pl'; if (rowNo === 1 && typeof window !== 'undefined') { try { window.__tsuCbBp = window.__tsuCbBp || {}; window.__tsuCbBp[String(patient?.id)] = { up: _r.up, dn: _r.dn, pl: _r.pl, r2: _cbBp.row2 }; } catch {} } return (
+              {[1, 2].map(rowNo => { const _r = rowNo === 1 ? _cbBp.row1 : _cbBp.row2; const _re = rowNo === 1 ? _cbBp.row1Re : _cbBp.row2Re; const _reK = _re ? (rowNo === 1 ? _cbBp.row1ReKind : _cbBp.row2ReKind) : ''; const _reBp = _re && _reK !== 'pl', _rePl = _re && _reK !== 'bp'; /* ★ 2026-12-11 trial730(本部「脈拍の横の『再』が小さすぎる・血圧の『(再測定)』は測定まで入っている」): 印は同じ「(再)」・同じ大きさ(15px)で、測り直した方の「血圧」「脈拍」の文字のすぐ下に。両方測り直したら両方に付く */ if (rowNo === 1 && typeof window !== 'undefined') { try { window.__tsuCbBp = window.__tsuCbBp || {}; window.__tsuCbBp[String(patient?.id)] = { up: _r.up, dn: _r.dn, pl: _r.pl, r2: _cbBp.row2 }; } catch {} } return (
               <tr key={rowNo} className={rowNo === 1 ? 'border-b border-black' : ''} style={{height:58}}>
                 <td className="p-0" colSpan={2}>
                   <div data-testid={`cb-vitals-row${rowNo}`} className="h-full px-3" style={{display:'grid', gridTemplateColumns:'136px minmax(4px,1fr) 106px 165px 54px 50px', alignItems:'center', columnGap:0}}>
@@ -40736,9 +40811,9 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
                       </>}
                     </div>
                     <div />
-                    <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'left'}}>{rowNo === 1 ? '開始時' : _cbBp.label2}　血圧</div>
-                    <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'center'}}>{_r.up ? `${_r.up} / ${_r.dn}` : '　'}{_re && !_rePlOnly && <span data-testid="cb-re-bp" style={{fontSize:11,fontWeight:'normal',marginLeft:2}}>（再測定）</span>}</div>
-                    <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'center'}}>脈拍{_rePlOnly && <span data-testid="cb-re-pl" style={{fontSize:10,fontWeight:'normal'}}>再</span>}</div>
+                    <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'left', lineHeight:1.15}}>{rowNo === 1 ? '開始時' : _cbBp.label2}　血圧{_reBp && <div data-testid="cb-re-bp" style={{fontSize:15,fontWeight:'normal',lineHeight:1.05,textAlign:'right',paddingRight:2}}>(再)</div>}</div>
+                    <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'center'}}>{_r.up ? `${_r.up} / ${_r.dn}` : '　'}</div>
+                    <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'center', lineHeight:1.15}}>脈拍{_rePl && <div data-testid="cb-re-pl" style={{fontSize:15,fontWeight:'normal',lineHeight:1.05}}>(再)</div>}</div>
                     <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'right', fontVariantNumeric:'tabular-nums'}}>{_r.pl || '　'}</div>
                   </div>
                 </td>
@@ -41277,7 +41352,7 @@ const tsuInstallKbClose = () => {
     return el.getAttribute('contenteditable') === 'true';
   };
   const hide = () => { cur = null; if (btn) btn.style.display = 'none'; };
-  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = window.visualViewport; const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; const nt = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; if (btn.style.top !== nt) btn.style.top = nt; }; // ★ 1207b: 同じ位置なら書き換えない
+  const place = () => { if (!btn || btn.style.display === 'none') return; const vv = tsuVv(); const bottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight; const nt = Math.max(0, Math.round(bottom - 36 - 8)) + 'px'; if (btn.style.top !== nt) btn.style.top = nt; }; // ★ 1207b: 同じ位置なら書き換えない
   const ensure = () => {
     if (btn) return btn;
     btn = document.createElement('button'); btn.type = 'button'; btn.setAttribute('data-testid', 'tsu-kb-close'); btn.setAttribute('data-tsu-nolock', '1'); btn.setAttribute('aria-label', 'キーボードを閉じる'); btn.textContent = 'キーボードを閉じる';
@@ -41314,7 +41389,12 @@ const tsuInstallVvResync = () => {
   document.addEventListener('focusin', (e) => { try { const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) { lf = `${t.tagName[0]}/${String(t.type || '').slice(0, 6)}/${String(t.inputMode || '').slice(0, 3)}${t.readOnly ? '/ro' : ''}`; lfAt = 0; } } catch {} }, true);
   document.addEventListener('focusout', () => { lfAt = Date.now(); }, true);
   const typing = () => { const el = document.activeElement; if (!el) return false; const tag = (el.tagName || '').toUpperCase(); if (tag === 'TEXTAREA' || tag === 'SELECT') return true; if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['checkbox', 'radio', 'button', 'submit', 'range', 'file', 'color'].includes(t); } return !!el.isContentEditable; };
-  const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); return v >= 2 ? v : 0; } catch { return 0; } };
+  // ★ 2026-12-11(本部の SQL の結果): 一部の iPhone は「見えている範囲」を壊れた数字で返す(高さ −62・ずれ = スクロールした量。4 店舗 10 件のうち 7 件)。
+  //   それを ずれ として信じて、スクロールした分だけ下のタブを下へ動かしていた(「下にスワイプするとどんどん消える」)。
+  //   数字が壊れているときは ずれ 0(何も動かさない = 12/9 より前と同じ、ふつうの固定)。どの端末で起きているかは診断に残す(vv-bad・30 分に 1 回まで)
+  let badAt = 0;
+  const noteBad = () => { try { if (badAt && Date.now() - badAt < 30 * 60000) return; badAt = Date.now(); syncLog('vv-bad', { off: Math.round(Number(vv.offsetTop) || 0), vh: Math.round(Number(vv.height) || 0), vw: Math.round(Number(vv.width) || 0), ih: window.innerHeight, ch: root.clientHeight, shh: Number(window.screen && window.screen.height) || 0, sy: Math.round(window.scrollY || 0), pt: Math.round(Number(vv.pageTop) || 0), sa: tsuIsStandaloneApp() ? 1 : 0 }); } catch {} };
+  const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); if (v < 2) return 0; if (!tsuVvOk(vv, tsuVvLim())) { noteBad(); return 0; } return v; } catch { return 0; } };
   const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); if (!sh) root.style.removeProperty('--tsu-vv-tabtop'); } catch {} } if (sh) placeTab(); return sh; };
   const resync = () => {
     const sh = apply(); if (!sh) { tries = 0; return; }
@@ -41881,7 +41961,7 @@ function TsuDriverSelect({ value, names, onChange, placeholder, className, testi
   // ★ 2026-10-20(ユーザー要望「名前は全体的に表示されるように」): 欄が狭くても名前が切れないよう、見た目は折り返す札・その上に透明の選ぶ欄を重ねる
   return (<>
     <span className={`${className || ''} relative flex items-center gap-0.5 focus-within:ring-2 focus-within:ring-indigo-300`} data-testid={testid ? `${testid}-label` : undefined}>
-      <span aria-hidden="true" className={`flex-1 min-w-0 text-left leading-tight ${v ? 'break-all text-slate-800' : 'truncate whitespace-nowrap text-slate-500'}`}>{v || placeholder || '運転者: 未選択'}{isOther && <span className="ml-1 text-[10px] font-bold text-indigo-600 whitespace-nowrap">その他</span>}</span>
+      <span aria-hidden="true" className={`flex-1 min-w-0 text-left leading-tight ${v ? 'break-all text-slate-800' : 'break-all text-slate-500'}`}>{v || placeholder || '運転者: 未選択'}{isOther && <span className="ml-1 text-[10px] font-bold text-indigo-600 whitespace-nowrap">その他</span>}</span>
       <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-slate-400"/>
       <select data-testid={testid} value={v} title={v ? `運転者: ${v}` : '運転者'} aria-label="運転者" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         onChange={e => { const x = e.target.value; if (x === '__other__') { setEditing(true); return; } onChange(x); }}>
@@ -45453,8 +45533,8 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
       {mobileRosterOpen && <div onClick={() => setMobileRosterOpen(false)} className="md:hidden fixed inset-0 bg-black/50 z-40" aria-hidden="true" />}
       {/* サイドバー */}
       <div className={`bg-white shadow-md border border-slate-300 flex flex-col overflow-hidden
-        fixed inset-y-0 left-0 z-50 w-[88%] max-w-[320px] rounded-none transition-transform duration-300 ${mobileRosterOpen ? 'translate-x-0' : '-translate-x-full'}
-        md:static md:z-auto md:translate-x-0 md:rounded-2xl md:flex-shrink-0 md:w-auto md:transition-all ${sidebarCollapsed ? 'md:w-[44px]' : 'md:w-[240px]'}`}>
+        tsu-roster-drawer fixed inset-y-0 left-0 z-[44] w-[88%] max-w-[320px] rounded-none transition-transform duration-300 ${mobileRosterOpen ? 'translate-x-0' : '-translate-x-full'}
+        md:static md:z-auto md:translate-x-0 md:rounded-2xl md:flex-shrink-0 md:w-auto md:transition-all ${sidebarCollapsed ? 'md:w-[44px]' : 'md:w-[240px]'}`} data-testid="fit-roster">{/* ★ 2026-12-11 trial730(スマホの点検): 一覧が下のタブを覆っていた(z-50・画面の下まで)→ 利用者名簿と同じく下のタブの上で止める */}
         {(sidebarCollapsed && !isMobileView) ? (
           <button onClick={() => setSidebarCollapsed(false)} className="h-full flex flex-col items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-blue-50">
             <ChevronRight size={18} />
@@ -48103,7 +48183,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     絞り込み{_filterOn?`: ${masterDowFilter.map(t=>{const [d,s]=t.split('_');return _dw[+d]+s;}).join('・')}`:' ▾'}
                   </button>
                   {masterFilterPop && (
-                    <div style={{position:'absolute',top:'calc(100% + 4px)',left:0,zIndex:60,background:'white',border:'1px solid #e2e8f0',borderRadius:12,boxShadow:'0 12px 32px rgba(0,0,0,0.2)',padding:10,width:230}}>
+                    <div data-testid="master-filter-pop" ref={(el) => { try { if (!el) return; el.style.transform = ''; const r = el.getBoundingClientRect(); const par = el.closest('.tsu-roster-drawer'); const lim = (par ? Math.min(par.getBoundingClientRect().right, window.innerWidth) : window.innerWidth) - 8; const over = r.right - lim; if (over > 0) el.style.transform = `translateX(${-Math.min(over, Math.max(0, r.left - 8))}px)`; } catch {} }} style={{position:'absolute',top:'calc(100% + 4px)',left:0,zIndex:60,background:'white',border:'1px solid #e2e8f0',borderRadius:12,boxShadow:'0 12px 32px rgba(0,0,0,0.2)',padding:10,width:230}}>{/* ★ 2026-12-11 trial730(スマホ 360px): 小窓の右が一覧の枠で切れて「閉じ」までしか見えなかった → はみ出す分だけ左へ寄せる */}
                       <div style={{fontSize:10,fontWeight:'bold',color:'#64748b',marginBottom:6}}>基本利用日で絞り込み（複数選択可）</div>
                       {_mon.map(di=>(
                         <div key={di} style={{display:'flex',alignItems:'center',gap:5,marginBottom:4}}>
@@ -54815,7 +54895,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
             )}
             {(ds[`schedule${ap}`]||[]).map((item,i)=>(
               <div key={item.id} className="flex items-center gap-2">
-                <input defaultValue={item.time} onChange={e=>onBlurSched(ap,i,'time',e.target.value)} onBlur={e=>onBlurSched(ap,i,'time',e.target.value)} placeholder="時間" className="w-[104px] sm:w-[130px] shrink-0 px-2 sm:px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
+                <input defaultValue={item.time} onChange={e=>onBlurSched(ap,i,'time',e.target.value)} onBlur={e=>onBlurSched(ap,i,'time',e.target.value)} placeholder="時間" data-testid="ds-sched-time" className="w-[138px] sm:w-[130px] shrink-0 px-1 sm:px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
                 <input defaultValue={item.content} onChange={e=>onBlurSched(ap,i,'content',e.target.value)} onBlur={e=>onBlurSched(ap,i,'content',e.target.value)} placeholder="内容" className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-400"/>
                 <button onClick={()=>mutate({...dsRef.current,[`schedule${ap}`]:dsRef.current[`schedule${ap}`].filter((_,j)=>j!==i)})} className="text-red-400 hover:text-red-600"><X size={16}/></button>
               </div>
@@ -59442,15 +59522,15 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-12 gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1">
-                <div className="col-span-3">予定時間</div><div className="col-span-8">サービス内容</div><div className="col-span-1"></div>
+              <div className="grid gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>{/* ★ 2026-12-11 trial730(スマホの点検): 予定時間の欄が 84px で「8:25〜8:5」までしか見えなかった → 122px は取る */}
+                <div>予定時間</div><div>サービス内容</div><div></div>
               </div>
               <div className="space-y-1.5">
                 {(editing.flow||[]).map((f,i)=>(
-                  <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                    <input value={f.time||''} onChange={e=>updFlow(i,{time:e.target.value})} placeholder="9:00" className="col-span-3 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <input value={f.content||''} onChange={e=>updFlow(i,{content:e.target.value})} placeholder="内容" className="col-span-8 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <button onClick={()=>delFlow(i)} className="whitespace-nowrap col-span-1 text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
+                  <div key={i} data-testid="tk-flow-row" className="grid gap-2 items-center" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>
+                    <input value={f.time||''} onChange={e=>updFlow(i,{time:e.target.value})} placeholder="9:00" className="min-w-0 px-1 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
+                    <input value={f.content||''} onChange={e=>updFlow(i,{content:e.target.value})} placeholder="内容" className="min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
+                    <button onClick={()=>delFlow(i)} className="whitespace-nowrap text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
                   </div>
                 ))}
               </div>
@@ -67239,7 +67319,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                       </div>); })}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <TsuXScroll testid="sp-xscroll">
                     <table className="w-full border-collapse text-xs tsu-sp-table" style={{minWidth: (typeof window !== 'undefined' && tsuViewW() < 768) ? 520 : 640}}>
                       <thead><tr className="bg-slate-50">
                         <th className="border border-slate-300 px-1 py-1 font-bold" style={{width:120}}>日付</th>
@@ -67260,7 +67340,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TsuXScroll>
                 )}
                 {rows.length > 0 && _addBtn}
               </>);
