@@ -80,3 +80,31 @@ describe('tsuBpCarried(1211b: 自動で入った値の欄はテンキーを空�
     expect(tsuBpCarried({ id: 'x', plSt_PM: '80' }, 'plSt_PM')).toBe(false); expect(tsuBpCarried(r, 'temp_PM')).toBe(false); expect(tsuBpCarried(null, 'plSt_PM')).toBe(false);
   });
 });
+
+// ★ 2026-12-11 1211a: 連絡帳の「再測定」の行は、測り直した方だけ
+import { tsuBpRecheckRow } from './bpCarry.js';
+describe('tsuBpRecheckRow(連絡帳の再測定の行)', () => {
+  const first = { phase: 'St', ampm: 'AM', n: 1, up: '150', dn: '90', pl: '88', at: 1 };
+  it('脈だけ測り直した → 脈だけ(1 回目の血圧は出さない)', () => {
+    expect(tsuBpRecheckRow([{ ...first, carry: 'bp' }], { up: '150', dn: '90', pl: '72' })).toEqual({ up: '', dn: '', pl: '72' });
+  });
+  it('血圧だけ測り直した → 血圧だけ(1 回目の脈は出さない)', () => {
+    expect(tsuBpRecheckRow([{ ...first, carry: 'pl' }], { up: '128', dn: '76', pl: '88' })).toEqual({ up: '128', dn: '76', pl: '' });
+  });
+  it('両方測り直した → 両方(値が 1 回目と同じでも出す)', () => {
+    expect(tsuBpRecheckRow([first], { up: '128', dn: '76', pl: '72' })).toEqual({ up: '128', dn: '76', pl: '72' });
+    expect(tsuBpRecheckRow([first], { up: '150', dn: '90', pl: '72' })).toEqual({ up: '150', dn: '90', pl: '72' });
+  });
+  it('2 回目は脈だけ・3 回目は血圧だけ → それぞれいちばん新しい測り直しの値', () => {
+    const log = [{ ...first, carry: 'bp' }, { phase: 'St', ampm: 'AM', n: 2, up: '150', dn: '90', pl: '72', at: 2, carry: 'pl' }];
+    expect(tsuBpRecheckRow(log, { up: '128', dn: '76', pl: '72' })).toEqual({ up: '128', dn: '76', pl: '72' });
+  });
+  it('2 回目も 3 回目も脈だけ → 血圧は空のまま・脈は 3 回目', () => {
+    const log = [{ ...first, carry: 'bp' }, { phase: 'St', ampm: 'AM', n: 2, up: '150', dn: '90', pl: '72', at: 2, carry: 'bp' }];
+    expect(tsuBpRecheckRow(log, { up: '150', dn: '90', pl: '66' })).toEqual({ up: '', dn: '', pl: '66' });
+  });
+  it('再検を押して、まだ何も入れていない → 空(1 回目だけのとき)', () => {
+    expect(tsuBpRecheckRow([first], { up: '', dn: '', pl: '' })).toEqual({ up: '', dn: '', pl: '' });
+    expect(tsuBpRecheckRow([], { up: '', dn: '', pl: '' })).toEqual({ up: '', dn: '', pl: '' });
+  });
+});

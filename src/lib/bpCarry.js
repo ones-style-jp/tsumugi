@@ -32,6 +32,24 @@ export const tsuBpCarried = (rec, field) => {
   const kind = m[1] === 'pl' ? 'pl' : 'bp'; const last = _bpCarryLast(rec.bpRe, m[2] || m[4], m[3] || m[5]);
   return !!(last && last.carry === kind);
 };
+// ★ 2026-12-11 1211a(本部「脈だけ再検したのに、連絡帳の再測定の行に 1 回目の血圧も出る。測り直した方だけにしてほしい」):
+//   連絡帳の「再測定」の行。logSorted = その列(開始)の控えを回数の順に・cur = 今の欄の値。
+//   2 回目からで測り直した方だけを、それぞれいちばん新しい値で返す。測り直していない方(前の回の値を自動で入れた方 = 前の回の印 carry)は空。
+//   印が無い回は両方測り直したとみる(同じ値をもう一度測ったのか見分けられないので、比べて決めることはしない)
+export const tsuBpRecheckRow = (logSorted, cur) => {
+  const s = (x) => (x == null ? '' : String(x));
+  const meas = (Array.isArray(logSorted) ? logSorted : []).filter(Boolean).map(e => ({ up: s(e.up), dn: s(e.dn), pl: s(e.pl), carry: s(e.carry) }));
+  const c = { up: s(cur && cur.up), dn: s(cur && cur.dn), pl: s(cur && cur.pl), carry: '' };
+  if (c.up || c.dn || c.pl) meas.push(c);
+  const out = { up: '', dn: '', pl: '' };
+  for (let k = 1; k < meas.length; k++) {
+    const m = meas[k], p = meas[k - 1];
+    const kind = p.carry === 'bp' ? 'pl' : p.carry === 'pl' ? 'bp' : 'both';
+    if (kind !== 'pl' && (m.up || m.dn)) { out.up = m.up; out.dn = m.dn; }
+    if (kind !== 'bp' && m.pl) out.pl = m.pl;
+  }
+  return out;
+};
 export const tsuBpCarryLabel = (e) => (e && e.carry === 'bp' ? '脈だけ再検' : e && e.carry === 'pl' ? '血圧だけ再検' : '');
 // ★ 2026-12-04 trial690(本部「提供票は、開始時の血圧に 1 回目を書き、2 回目からは右の再検の欄に。脈だけなら『2回目 脈』、血圧だけなら『2回目 血圧』」):
 //   提供票(サービス提供記録)の表示用。開始・終了の欄 = 1 回目の値、lines = 2 回目以降(測り直した方だけ)。再測定の無い記録は今までどおり今の値。

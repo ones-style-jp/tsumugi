@@ -35,7 +35,7 @@ import { REL_KINDS, relKindOf, relKey, relHasName, relCleanCards, relAggregate, 
 import { MEET_PACK_MIN_PIN, MEET_PACK_KEEPS, meetPackExpiresAt, buildMeetPackData, meetPackEncrypt, meetPackDecrypt, meetPackPinOk, meetPackPut, meetPackList, meetPackClear, meetPackPurge, meetPackFailState, meetPackFailNote, meetPackStorePin, meetPackPinClean } from './lib/meetPack.js'; // ★ trial699 会議の控え
 import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -40486,11 +40486,14 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
     const _amSt = _cbReAm('St'), _amEn = _cbReAm('En');
     const cur = { up: _cbVr('bpUpSt', _amSt), dn: _cbVr('bpDnSt', _amSt), pl: _cbVr('plSt', _amSt) };
     const en = { up: _cbVr('bpUpEn', _amEn), dn: _cbVr('bpDnEn', _amEn), pl: _cbVr('plEn', _amEn) };
-    if (_bpMode !== 'startOnly') return { row1: cur, row1Re: bpReHas(record, 'St'), label2: _bpMode === 'recheckStart' ? '再測定' : '終了時', row2: en, row2Re: _bpMode !== 'recheckStart' && bpReHas(record, 'En') };
+    // ★ 2026-12-11 1211a: どちらを測り直したか(最後の控えの印 carry: 'bp' = 血圧は前の回のまま = 脈だけ / 'pl' = 血圧だけ / 印なし = 両方)。「(再測定)」の印を測り直した方に付けるのに使う
+    const _reKind = (ph, am) => { const l = (Array.isArray(record?.bpRe) ? record.bpRe : []).filter(e => e && e.phase === ph && (!am || (e.ampm || 'AM') === am)); if (!l.length) return ''; const last = l.reduce((a, b) => ((Number(b.n) || 0) >= (Number(a.n) || 0) ? b : a)); return last.carry === 'bp' ? 'pl' : last.carry === 'pl' ? 'bp' : 'both'; };
+    if (_bpMode !== 'startOnly') return { row1: cur, row1Re: bpReHas(record, 'St'), row1ReKind: _reKind('St', _amSt), label2: _bpMode === 'recheckStart' ? '再測定' : '終了時', row2: en, row2Re: _bpMode !== 'recheckStart' && bpReHas(record, 'En'), row2ReKind: _reKind('En', _amEn) };
     let st = (Array.isArray(record.bpRe) ? record.bpRe : []).filter(e => e && e.phase === 'St');
     const ams = [...new Set(st.map(e => e.ampm).filter(Boolean))];
     if (ams.length > 1) { const hit = ams.find(a => String(record[`bpUpSt_${a}`] || '') === String(record.bpUpSt || '')); if (hit) st = st.filter(e => e.ampm === hit); }
-    if (st.length) { const first = [...st].sort((a, b) => (a.n || 0) - (b.n || 0))[0]; return { row1: { up: first.up || '', dn: first.dn || '', pl: first.pl || '' }, row1Re: false, label2: '再測定', row2: cur, row2Re: false }; }
+    // ★ 2026-12-11 1211a(本部「脈だけ再検したのに、再測定の行に 1 回目の血圧も出る」): 再測定の行は、測り直した方だけ(tsuBpRecheckRow)。測り直さなかった方(前の回の値を自動で入れた方)は出さない
+    if (st.length) { const _stS = [...st].sort((a, b) => (a.n || 0) - (b.n || 0)); const first = _stS[0]; return { row1: { up: first.up || '', dn: first.dn || '', pl: first.pl || '' }, row1Re: false, label2: '再測定', row2: tsuBpRecheckRow(_stS, cur), row2Re: false }; }
     return { row1: cur, row1Re: false, label2: '再測定', row2: en, row2Re: false }; // 旧方式から切り替えた過去記録は2列目の値を再測定として表示
   })();
   // ★ defensive: config が undefined / items が undefined の場合のフォールバック
@@ -40668,7 +40671,7 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
               {/* ★ 2026-09-11(iOS印刷調査): 行高はrem指定だと環境で解釈差が出るためpx固定 */}
               {/* ★ 2026-09-30(不具合修正・印刷のずれ): 1行目と2行目を同じ列幅のグリッドにそろえる(従来は文字の空白で位置を合わせており、
                   1行目が約20px右へずれ、脈拍が枠からはみ出していた)。列=体温｜余白｜開始時/終了時｜血圧｜脈拍｜値 */}
-              {[1, 2].map(rowNo => { const _r = rowNo === 1 ? _cbBp.row1 : _cbBp.row2; const _re = rowNo === 1 ? _cbBp.row1Re : _cbBp.row2Re; if (rowNo === 1 && typeof window !== 'undefined') { try { window.__tsuCbBp = window.__tsuCbBp || {}; window.__tsuCbBp[String(patient?.id)] = { up: _r.up, dn: _r.dn, pl: _r.pl, r2: _cbBp.row2 }; } catch {} } return (
+              {[1, 2].map(rowNo => { const _r = rowNo === 1 ? _cbBp.row1 : _cbBp.row2; const _re = rowNo === 1 ? _cbBp.row1Re : _cbBp.row2Re; const _rePlOnly = _re && (rowNo === 1 ? _cbBp.row1ReKind : _cbBp.row2ReKind) === 'pl'; if (rowNo === 1 && typeof window !== 'undefined') { try { window.__tsuCbBp = window.__tsuCbBp || {}; window.__tsuCbBp[String(patient?.id)] = { up: _r.up, dn: _r.dn, pl: _r.pl, r2: _cbBp.row2 }; } catch {} } return (
               <tr key={rowNo} className={rowNo === 1 ? 'border-b border-black' : ''} style={{height:58}}>
                 <td className="p-0" colSpan={2}>
                   <div data-testid={`cb-vitals-row${rowNo}`} className="h-full px-3" style={{display:'grid', gridTemplateColumns:'136px minmax(4px,1fr) 106px 165px 54px 50px', alignItems:'center', columnGap:0}}>
@@ -40681,8 +40684,8 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
                     </div>
                     <div />
                     <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'left'}}>{rowNo === 1 ? '開始時' : _cbBp.label2}　血圧</div>
-                    <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'center'}}>{_r.up ? `${_r.up} / ${_r.dn}` : '　'}{_re && <span style={{fontSize:11,fontWeight:'normal',marginLeft:2}}>（再測定）</span>}</div>
-                    <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'center'}}>脈拍</div>
+                    <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'center'}}>{_r.up ? `${_r.up} / ${_r.dn}` : '　'}{_re && !_rePlOnly && <span data-testid="cb-re-bp" style={{fontSize:11,fontWeight:'normal',marginLeft:2}}>（再測定）</span>}</div>
+                    <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'center'}}>脈拍{_rePlOnly && <span data-testid="cb-re-pl" style={{fontSize:10,fontWeight:'normal'}}>再</span>}</div>
                     <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'right', fontVariantNumeric:'tabular-nums'}}>{_r.pl || '　'}</div>
                   </div>
                 </td>
