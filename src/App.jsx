@@ -15120,6 +15120,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   }, [viewMode]);
   const [dragEvId, setDragEvId] = useState(null); // ドラッグ移動中の予定ID
   const [ckNew, setCkNew] = useState(''); // ★ trial682: タスクのチェック項目を足す欄
+  const _ckModalKey = modal ? String(modal.id || 'new') : ''; React.useEffect(() => { setCkNew(''); }, [_ckModalKey]); // ★ 1211a: 入力画面を開いた / 閉じたら、足す欄を空に(前の画面で打ちかけた文字を、次の予定に足さない)
   const [taskOther, setTaskOther] = useState(false); // ★ trial693: 担当の「その他の方を足す・消す」の小窓
   const [evDetail, setEvDetail] = useState(null); // ★ 予定クリック時の確認ポップアップ(Googleカレンダー方式・2026-08-21)
   const [copySrc, setCopySrc] = useState(null); // ★ 2026-10-30: 複製中の予定・タスク {id}(日を押す・札をドラッグして写しを作る)
@@ -15172,6 +15173,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     if (modal.kind !== 'task' && (!modal.repeat || modal.repeat === 'none') && modal.endDate && String(modal.endDate) < String(modal.date)) { alert('終わりの日は、開始の日より後の日を選んでください'); return; } // ★ 2026-11-07 trial529
     const evId = modal.id || `ev_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
+    if (ev.kind === 'task' && String(ckNew || '').trim()) ev.checklist = [...(ev.checklist || []), { id: `c${Date.now().toString(36)}`, text: String(ckNew).trim() }]; // ★ 2026-12-11 1211a(総点検): チェック項目の欄に打って「足す」を押さずに保存すると、その項目が入らなかった → 保存のときに足す
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
     // ★ trial702: 担当者会議の予定でなければ、記録に入れる内容は持たない。★ trial704: 利用者がまだでも内容は持つ(予定に出す)・場所を押していなければ画面に出ていた「事業所」
@@ -58504,7 +58506,7 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const toggleCustom = (i,key) => { setEditing(e=>({...e, custom:e.custom.map((c,idx)=>idx===i?{...c,[key]:!c[key]}:c)})); markDirty(); };
   const addCustom = () => { if(!newItem.trim()) return; setEditing(e=>({...e, custom:[...(e.custom||[]), {name:newItem.trim()}]})); setNewItem(''); markDirty(); };
   const delCustom = (i) => { setEditing(e=>({...e, custom:e.custom.filter((_,idx)=>idx!==i)})); markDirty(); };
-  const saveRecord = (close=true) => { if(!editing) return; const list=[...(appData.kyomiKanshinRecords||[])]; const i=list.findIndex(r=>r.id===editing.id); const rec={...editing, draft: !close, _savedAt:syncNow()}; if(i>=0)list[i]=rec; else list.push(rec); onSave({...appData,kyomiKanshinRecords:list},{manual:true,message: close?'✓ 興味・関心チェックシートを保存しました':'✓ 一時保存しました'}); if(dirtyRef)dirtyRef.current=false; if(close) setEditing(null); else setEditing(rec); };
+  const saveRecord = (close=true) => { if(!editing) return; const list=[...(appData.kyomiKanshinRecords||[])]; const i=list.findIndex(r=>r.id===editing.id); const _pend=String(newItem||'').trim(); /* ★ 2026-12-11 1211a(総点検): 「項目を追加」の欄に打って「＋ 追加」を押さずに保存すると、打った項目が保存に入らなかった → 保存のときに足す */ const rec={...editing, ...(_pend ? { custom:[...(editing.custom||[]), {name:_pend}] } : {}), draft: !close, _savedAt:syncNow()}; if(_pend) setNewItem(''); if(i>=0)list[i]=rec; else list.push(rec); onSave({...appData,kyomiKanshinRecords:list},{manual:true,message: close?'✓ 興味・関心チェックシートを保存しました':'✓ 一時保存しました'}); if(dirtyRef)dirtyRef.current=false; if(close) setEditing(null); else setEditing(rec); };
   React.useEffect(()=>{ if(!saveFnRef) return; saveFnRef.current=()=>{ if(editing) saveRecord(); }; });
   const delRecord = (id) => { if(!window.confirm('削除しますか？')) return; onSave({...appData,kyomiKanshinRecords:(appData.kyomiKanshinRecords||[]).filter(r=>r.id!==id), deletedIds: addTombstone(appData,'kyomiKanshinRecords',id)},{manual:true,message:'削除しました'}); if(editing?.id===id)setEditing(null); };
   const dupRecord = (r) => setEditing({...r, id:`ki_${pid}_${Date.now()}`, createdAt:Date.now(), recordDate:toReiwa(tsuTodayIso())});
