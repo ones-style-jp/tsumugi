@@ -27172,6 +27172,8 @@ export default function App() {
   // ★ 2026-10-09(ユーザー要望・スマホ限定): サイドバーの項目(連絡帳・日誌など)を押したら、自動でサイドバーを閉じる
   const _sideNav = (...a) => { try { tsuUseCount('side', a[0]); if (tsuViewW() < 1024) setIsSidebarOpen(false); } catch {} navigateTo(...a); }; // ★ 2026-10-22: 重ねて出す幅(1024px 未満)では画面を移ったら閉じる
   const navigateTo = (view, patientId = null, focus = null) => {
+    // ★ 2026-12-11: スマホ幅で別の画面へ移るときは、先に入力欄から離れる(キーボードを閉じてから画面を替える)
+    try { if (view !== currentView && window.innerWidth < 768) { const _ae = document.activeElement; if (_ae && /^(INPUT|TEXTAREA|SELECT)$/.test(_ae.tagName || '')) _ae.blur(); } } catch {}
     if (view !== 'master' && view !== 'ticket') { try { sessionStorage.removeItem('tsumugiPFOrigin'); } catch {} }
     try { if (view === 'settings' && currentView !== 'settings') sessionStorage.setItem('tsumugiSettingsOrigin', currentView); } catch {} // ★ 2026-10-26: 各種設定の「○○に戻る」
     const isDirty = (currentView === 'record' && recordDirtyRef.current) ||
@@ -36004,7 +36006,10 @@ function SalesCalendarModal({ initialMonth, appData, setAppData, onClose }) {
                       type="text"
                       inputMode="numeric"
                       value={inputValue}
-                      onChange={e=>setInputValue(toHankaku(e.target.value).replace(/[^0-9]/g,''))}
+                      onChange={e=>{ // ★ 2026-12-11(総点検): 「234万」と打つと 234 円になっていた → 「万」は 1 万倍にして数字に直す(234万 = 2340000・12万5000 = 125000)
+                        const _h = toHankaku(e.target.value); const _m = _h.match(/^\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*万\s*([0-9,]*)/);
+                        setInputValue(_m ? String(Math.round(parseFloat(_m[1].replace(/,/g,'')) * 10000) + (parseInt((_m[2]||'').replace(/,/g,''), 10) || 0)) : _h.replace(/[^0-9]/g,'')); }}
+                      data-testid="sales-input"
                       style={{width:'100%',padding:'5px 6px',borderRadius:6,border:'2px solid #3b82f6',fontSize:14,textAlign:'right',outline:'none',boxSizing:'border-box'}}
                       onKeyDown={e=>{if(e.key==='Enter')handleSave();if(e.key==='Escape')setSelectedMonth(null);}}
                     />
@@ -41252,16 +41257,25 @@ const tsuInstallVvResync = () => {
   if (_tsuVvFixOn || typeof window === 'undefined' || typeof document === 'undefined') return; _tsuVvFixOn = true;
   const vv = window.visualViewport; if (!vv) return;
   const root = document.documentElement; let last = 0, logged = 0, tries = 0, tm = [];
+  // ★ 2026-12-11: 下のタブは、ずれている間だけページの中の位置で置く(固定の枠の外に出た固定の部品を iPhone が描かないため・index.css)。
+  //   見えている画面の下端 = 固定の枠の上端から(ずれ + 枠の高さ)。タブの親(#appMainArea)の上端から測り直して top に入れる
+  const placeTab = () => { try { if (!last) return; const bar = document.querySelector('.tsu-tabbar'); const par = bar && (bar.offsetParent || bar.parentElement); if (!bar || !par) return; const top = Math.round(last + root.clientHeight - bar.offsetHeight - par.getBoundingClientRect().top); root.style.setProperty('--tsu-vv-tabtop', `${top}px`); } catch {} };
+  // 直前にさわった入力欄の種類と、離れてからの秒(診断用・名前や中身は入らない)
+  let lf = '', lfAt = 0;
+  document.addEventListener('focusin', (e) => { try { const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) { lf = `${t.tagName[0]}/${String(t.type || '').slice(0, 6)}/${String(t.inputMode || '').slice(0, 3)}${t.readOnly ? '/ro' : ''}`; lfAt = 0; } } catch {} }, true);
+  document.addEventListener('focusout', () => { lfAt = Date.now(); }, true);
   const typing = () => { const el = document.activeElement; if (!el) return false; const tag = (el.tagName || '').toUpperCase(); if (tag === 'TEXTAREA' || tag === 'SELECT') return true; if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['checkbox', 'radio', 'button', 'submit', 'range', 'file', 'color'].includes(t); } return !!el.isContentEditable; };
   const shiftNow = () => { try { if (window.innerWidth >= 768 || Math.abs((vv.scale || 1) - 1) > 0.01 || typing()) return 0; const v = Math.round(Number(vv.offsetTop) || 0); return v >= 2 ? v : 0; } catch { return 0; } };
-  const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); } catch {} } return sh; };
+  const apply = () => { const sh = shiftNow(); if (sh !== last) { last = sh; try { if (sh) root.style.setProperty('--tsu-vv-shift', `${sh}px`); else root.style.removeProperty('--tsu-vv-shift'); root.classList.toggle('tsu-vv-shifted', !!sh); if (!sh) root.style.removeProperty('--tsu-vv-tabtop'); } catch {} } if (sh) placeTab(); return sh; };
   const resync = () => {
     const sh = apply(); if (!sh) { tries = 0; return; }
-    if (!logged || Date.now() - logged > 60000) { logged = Date.now(); try { syncLog('vv-stuck', { off: sh, vh: Math.round(vv.height || 0), ih: window.innerHeight, sy: Math.round(window.scrollY || 0), dh: document.documentElement.scrollHeight, sa: tsuIsStandaloneApp() ? 1 : 0 }); } catch {} }
+    if (!logged || Date.now() - logged > 60000) { logged = Date.now(); try { syncLog('vv-stuck', { off: sh, vh: Math.round(vv.height || 0), ih: window.innerHeight, sy: Math.round(window.scrollY || 0), dh: document.documentElement.scrollHeight, sa: tsuIsStandaloneApp() ? 1 : 0, ch: root.clientHeight, pt: Math.round(vv.pageTop || 0), lf, ls: lfAt ? Math.round((Date.now() - lfAt) / 1000) : -1 }); } catch {} }
     if (tries < 3) { tries++; try { const y = window.scrollY; if (tries === 1) window.scrollTo(window.scrollX, y); else { window.scrollTo(window.scrollX, y + 1); requestAnimationFrame(() => { try { window.scrollTo(window.scrollX, y); } catch {} apply(); }); } } catch {} }
   };
   const later = () => { tm.forEach(clearTimeout); tm = [150, 450, 1000, 2000].map(ms => setTimeout(resync, ms)); };
   try { vv.addEventListener('resize', later); vv.addEventListener('scroll', apply); } catch {}
+  // ずれている間は、ページが動くたびにタブを置き直す(1 こまに 1 回まで)
+  let _raf = 0; window.addEventListener('scroll', () => { if (!last || _raf) return; _raf = requestAnimationFrame(() => { _raf = 0; apply(); }); }, { passive: true });
   document.addEventListener('focusout', later); document.addEventListener('focusin', () => setTimeout(apply, 60));
   window.addEventListener('orientationchange', later); window.addEventListener('pageshow', later);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); });
@@ -52238,7 +52252,13 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     const _diaryAdmin = _staff.find(s=>tsuStaffRoleOn(s).role==='管理者' && s.name && s.name.trim()); // ★ trial663: 今日の役職
     // ★ 管理者名の真実はスタッフ切替/日誌の「管理者」。 事業所情報の管理者名は表示専用(自動連動)。
     const _smAdmin = (appData.storeMembers||[]).find(m => m && m.isAdmin && m.name && m.name.trim());
-    const _adminName = ((_smAdmin?.name) || (_diaryAdmin?.name) || _fiMgr || '').trim();
+    // ★ 2026-12-11(総点検): 担当職員で管理者の名前を直した(同じ行・役職は管理者のまま)ときは、スタッフ切替の管理者の行も同じ名前にする(行の番号・PIN はそのまま)。
+    //   前は スタッフ切替と事業所情報が前の名前のまま残り、保存のたびに管理者の行が消えて新しい番号で作り直されていた
+    let _smRename = null;
+    try { if (_smAdmin) { const _prevStaff = (appData.diarySettings && appData.diarySettings.staff) || []; const _pr = _prevStaff.find(x => x && x.id != null && _nm(x.name) === _nm(_smAdmin.name) && (x.role === '管理者' || tsuStaffRoleOn(x).role === '管理者')); const _nw = _pr && _staff.find(x => x && String(x.id) === String(_pr.id));
+      if (_nw && String(_nw.name || '').trim() && _nm(_nw.name) !== _nm(_smAdmin.name) && tsuStaffRoleOn(_nw).role === '管理者' && !_staff.some(x => x && _nm(x.name) === _nm(_smAdmin.name))) _smRename = { from: _smAdmin.name, to: String(_nw.name).trim() }; } } catch {}
+    const _smBase = _smRename ? (appData.storeMembers||[]).map(m => (m && m.isAdmin && _nm(m.name) === _nm(_smRename.from)) ? { ...m, name: _smRename.to, _savedAt: Date.now() } : m) : (appData.storeMembers||[]);
+    const _adminName = ((_smRename ? _smRename.to : _smAdmin?.name) || (_diaryAdmin?.name) || _fiMgr || '').trim();
     if (_adminName) {
       const _srWasMgr = !!_fiMgr && _fiMgr !== _adminName && tsuPersonKey(_facilityInfo.serviceResponsible) === tsuPersonKey(_fiMgr); // ★ trial697: 提供責任者が前の管理者の名前のまま
       if (_fiMgr !== _adminName) { const _pp=_adminName.split(/[\s\u3000]+/); _facilityInfo = { ..._facilityInfo, manager: _adminName, managerLast: _pp[0]||_adminName, managerFirst: _pp.slice(1).join(' ') }; }
@@ -52259,8 +52279,8 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     //   役職の変わる日が来たあとは、行を消さずに札だけ書き替える(行の番号を残す)
     const _tdS = tsuTodayIso();
     const _staffKeys = new Set((diarySettings.staff||[]).filter(s=>s&&s.name&&s.name.trim()&&tsuStaffActiveOn(s)).map(s => `${normalizeName(s.name||'').trim()}|${tsuStaffRoleOn(s, _tdS).role||''}`)); // ★ trial519: 在籍中だけ
-    const _smKeyHave = new Set((appData.storeMembers||[]).filter(m => m && m.name).map(m => `${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`));
-    let _syncedStoreMembers = (appData.storeMembers||[]).map(m => { if (!m || !m.name) return m; const rl = tsuMemberRoleNow(m, diarySettings.staff, _tdS); if (rl === (m.roleLabel||'')) return m; const k2 = `${normalizeName(m.name||'').trim()}|${rl}`; if (_smKeyHave.has(k2)) return m; _smKeyHave.add(k2); return { ...m, roleLabel: rl, _savedAt: Date.now() }; })
+    const _smKeyHave = new Set(_smBase.filter(m => m && m.name).map(m => `${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`));
+    let _syncedStoreMembers = _smBase.map(m => { if (!m || !m.name) return m; const rl = tsuMemberRoleNow(m, diarySettings.staff, _tdS); if (rl === (m.roleLabel||'')) return m; const k2 = `${normalizeName(m.name||'').trim()}|${rl}`; if (_smKeyHave.has(k2)) return m; _smKeyHave.add(k2); return { ...m, roleLabel: rl, _savedAt: Date.now() }; })
       .filter(m => m && m.name && _staffKeys.has(`${normalizeName(m.name||'').trim()}|${m.roleLabel||''}`))
       .map(m => { const ds = (diarySettings.staff||[]).find(x => x && normalizeName(x.name||'').trim()===normalizeName(m.name||'').trim() && (tsuStaffRoleOn(x, _tdS).role||'')===(m.roleLabel||'')); const _r = ds && tsuStaffRoleOn(ds, _tdS); return ds ? { ...m, role2: _r.role2||'', quals: (ds.quals||[]).filter(Boolean) } : m; }); // ★ 副役職・資格をスタッフ切替にも反映(2026-09-27)
     // ★ 管理者はスタッフ切替(storeMembers)にも「管理者」として確実に反映

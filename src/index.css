@@ -607,7 +607,10 @@ html.tsu-ios #record-table { -webkit-text-size-adjust: none; text-size-adjust: n
   .tsu-tabbar.tsu-tabbar-hide { transform: translateY(120%); pointer-events: none; }
   /* ★ 2026-12-09(本部「スマホで下にスクロールすると下のタブが一緒に動く」): iPhone が見えている範囲を下へずらしたまま戻さないとき(キーボードを閉じたあと)、
      ずれの分(--tsu-vv-shift・App.jsx tsuInstallVvResync が測る)だけ動かして、下のタブ・上の見出し・提供記録/連絡帳の札を見えている画面の端に付け直す */
-  html.tsu-vv-shifted .tsu-tabbar { bottom: calc(0px - var(--tsu-vv-shift, 0px)); }
+  /* ★ 2026-12-11(本部「下へスワイプすると下のタブがどんどん消える」・画面の写し 3 枚: タブの下の方から欠けていき、最後は全部消える):
+     12/9 の付け直しは、タブを「固定のまま、ずれの分だけ下へ」動かしていた。iPhone は固定の枠の外に出た固定の部品を描かないので、ずれが大きいほど下から欠けた。
+     → ずれている間だけ、固定をやめてページの中の位置で置く(--tsu-vv-tabtop・App.jsx が見えている画面の下端に合わせて置き直す)。ぼかしも外す */
+  html.tsu-vv-shifted .tsu-tabbar { position: absolute; bottom: auto; top: var(--tsu-vv-tabtop, 0px); transition: none; background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
   html.tsu-vv-shifted #appMainArea > header.tsu-app-header, html.tsu-vv-shifted .tsu-pairtabs { top: var(--tsu-vv-shift, 0px); }
   .tsu-tabbar > button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
     padding: 6px 2px 6px; background: none; border: 0; color: #64748b; font-size: 11px; font-weight: 700; line-height: 1; position: relative;
