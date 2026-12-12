@@ -876,6 +876,12 @@ const toHankaku = (s) => String(s == null ? '' : s)
 //   共通の説明マーク。PC はマウスを合わせると開き、iPad/スマホは押すと開く(もう一度押す・外を押すと閉じる)。説明の中身(children)は今までの文のまま。
 //   置き換えは scratchpad/hint_codemod.py(薄い灰色の説明文 <div className="text-[11px] text-slate-500">…</div> → <div className="tsu-hint-row"><TsuHint>…</TsuHint></div>)。
 //   状態や件数の文(まだ記録がありません・選択中 n名 など)は説明ではないので対象外
+// ★ 2026-12-11 trial730(iPad 縦の点検「個人ファイルの支援経過表は横に送れるが、そのことが分からない」): 横に送れる表の箱。中身がはみ出しているときだけ、上に「← 横に送れます →」を出す
+function TsuXScroll({ children, className = 'overflow-x-auto', style, testid }) {
+  const ref = React.useRef(null); const [over, setOver] = React.useState(false);
+  React.useEffect(() => { const el = ref.current; if (!el) return undefined; const m = () => { try { setOver(el.scrollWidth > el.clientWidth + 2); } catch {} }; m(); let ro = null; try { ro = new ResizeObserver(m); ro.observe(el); if (el.firstElementChild) ro.observe(el.firstElementChild); } catch {} window.addEventListener('resize', m); return () => { try { if (ro) ro.disconnect(); } catch {} window.removeEventListener('resize', m); }; }, []);
+  return (<>{over && <div data-testid="tsu-xhint" className="text-[12px] font-bold text-slate-500 mb-1 text-right">← 横に送れます →</div>}<div ref={ref} data-testid={testid} className={className} style={style}>{children}</div></>);
+}
 function TsuHint({ children, className }) {
   const [open, setOpen] = useState(false); const btnRef = useRef(null); const tRef = useRef(null); const [pos, setPos] = useState(null);
   const hover = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(hover: hover)').matches;
@@ -2096,7 +2102,11 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
   // 「8:」のあとに 845 / 0930 と全部打った → 打った数字だけで時刻にする
   const fixDash = (v, on) => { if (!(on || dashRef.current)) return v; const mm = z2h(v).match(/^(\d{1,2}):(\d{3,4})$/); return mm ? mm[2] : v; };
   const commit = (v) => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (v === lastSent.current) return; lastSent.current = v; if (v !== String(value ?? '')) onCommit(v); };
-  const schedule = (v) => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { timer.current = null; const f = norm(fixDash(v), true); if (f === '' || /^\d{1,2}:\d{2}$/.test(f)) commit(f); }, 1200); };
+  // ★ 2026-12-12(総点検「お迎えの時間に 85 や 2500 がそのまま入る」): 数字だけで打ったのに時刻にならないもの(85・2500・85:99)は入れない(欄は前の値に戻る)。
+  //   時だけ(0〜23)を打って離れたら「8:--」(時だけ決まっている形)にする。数字以外の文字が入った値(呼び出し側の決まった言葉)はさわらない
+  const okTime = (f) => f === '' || /^([01]?\d|2[0-3]):([0-5]\d|--)$/.test(f);
+  const finTime = (raw) => { const f = norm(raw, true); const z = z2h(f); if (!/^[\d:]+$/.test(z) || okTime(z)) return f; const h = z.match(/^(\d{1,2})$/); return (h && +h[1] <= 23) ? `${+h[1]}:--` : null; };
+  const schedule = (v) => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { timer.current = null; const f = norm(fixDash(v), true); if (f === '' || (/^\d{1,2}:\d{2}$/.test(f) && okTime(f))) commit(f); }, 1200); };
   React.useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const place = (el) => requestAnimationFrame(() => { try { const d = dashRef.current; if (!d || document.activeElement !== el) return;
     if (d.mode === 'hour') { const m = el.value.match(/^(\d{0,2}):/); el.setSelectionRange(0, m ? m[1].length : 0); }
@@ -2135,8 +2145,8 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
         if (v === '' || /^:?-*$/.test(v)) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (!d.pristine && String(e.target.value).trim() === '') commit(''); return; } // 何も入れていない → 元のまま ★ 1202b: 文字を消して離れた → 空(1.2秒待たなくても)
         const hm = v.match(/^(\d{1,2}):(--)?$/);
         if (hm) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (+hm[1] === +d.hour) return; commit(`${+hm[1]}:--`); return; } // 時だけ直した → 9:--
-        commit(norm(v, true)); return; }
-      commit(norm(e.target.value, true)); }} />;
+        { const f = finTime(v); if (f === null) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } return; } commit(f); } return; }
+      { const f = finTime(e.target.value); if (f === null) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } return; } commit(f); } }} />;
 };
 // ★ 2026-10-01(試験版・ユーザー要望「再読み込み中や何かの動作で画面が固まっている時は分かりやすくアニメーションを」):
 //   処理中・読み込み中の共通の回る輪。文字の大きさ・色に合わせて回る(見た目は src/index.css の .tsumugi-busy-spin)。
@@ -14251,9 +14261,9 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           );
           const _htCfgBody = (<>
                       <div style={{fontSize:11,fontWeight:'bold',color:'#64748b',marginBottom:6}}>ホームに出す業務（店舗の設定）</div>
-                      {[['tpNotice','送迎時間の変更'],['absence','休み未連絡（連絡がまだ・作成中の方）'],['memos','今日の申し送り'],['diary','日誌（未入力・未確認）'],['events','カレンダーの予定（契約・担会など。本日は一覧、今週・今月はまとめ）'],['tasks','カレンダーのタスク（済むまで残る）'],['fitness','体力測定'],['keikaku','計画書（通所介護・個別機能訓練・加算）'],['monitoring','モニタリング'],['devNotes','つむぎ運営からのお知らせ'],['family','家族・ケアマネからの更新'],['news','お知らせ（店舗の投稿）'],['shortcuts','近道（記録・入力・計画書・管理）をホームの下に出す（左のメニュー／スマホのメニューと同じ項目）']].map(([k, l]) => { const c = ht[k] || {}; const set = (patch) => { try { onSave({ ...appData, systemSettings: { ...ss, homeTasks: { ...ht, [k]: { ...c, ...patch } }, _updatedAt: syncNow() } }, { manual: true, message: '✓ ホームの表示設定を保存しました' }); } catch {} }; return (
-                        <div key={k} data-testid={`home-tasks-cfg-${k}`} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 0',borderBottom:'1px solid #f1f5f9',fontSize:12}}>
-                          <label style={{display:'flex',alignItems:'center',gap:4,flex:1,minWidth:0,cursor:'pointer'}}><input type="checkbox" checked={k === 'shortcuts' ? !!c.on : c.on !== false} onChange={e => set({ on: e.target.checked })}/>{l}</label>
+                      {[['tpNotice','送迎時間の変更'],['absence','休み未連絡（連絡がまだ・作成中の方）'],['memos','今日の申し送り'],['diary','日誌（未入力・未確認）'],['events','カレンダーの予定（契約・担当者会議など。本日は一覧、今週・今月はまとめ）'],['tasks','カレンダーのタスク（済むまで残る）'],['fitness','体力測定'],['keikaku','計画書（通所介護・個別機能訓練・加算）'],['monitoring','モニタリング'],['devNotes','つむぎ運営からのお知らせ'],['family','家族・ケアマネからの更新'],['news','お知らせ（店舗の投稿）'],['shortcuts','近道（記録・入力・計画書・管理）をホームの下に出す（左のメニュー／スマホのメニューと同じ項目）']].map(([k, l]) => { const c = ht[k] || {}; const set = (patch) => { try { onSave({ ...appData, systemSettings: { ...ss, homeTasks: { ...ht, [k]: { ...c, ...patch } }, _updatedAt: syncNow() } }, { manual: true, message: '✓ ホームの表示設定を保存しました' }); } catch {} }; return (
+                        <div key={k} data-testid={`home-tasks-cfg-${k}`} style={{display:'flex',alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end',columnGap:8,rowGap:2,padding:'5px 0',borderBottom:'1px solid #f1f5f9',fontSize:12}}>{/* ★ 2026-12-11 trial730(スマホの点検): 右の選ぶ欄に押されて名前が 3 文字ずつに折れていた → 名前に 190px は取り、選ぶ欄は入らなければ下の行へ */}
+                          <label style={{display:'flex',alignItems:'center',gap:4,flex:'1 1 190px',minWidth:0,cursor:'pointer'}}><input type="checkbox" checked={k === 'shortcuts' ? !!c.on : c.on !== false} onChange={e => set({ on: e.target.checked })}/>{l}</label>
                           {['tasks','fitness','keikaku','monitoring'].includes(k) && <label style={{display:'flex',alignItems:'center',gap:4,whiteSpace:'nowrap',cursor:'pointer',color:'#64748b'}}><input type="checkbox" checked={!!c.todayOnly} disabled={c.on === false} onChange={e => set({ todayOnly: e.target.checked })}/>本日だけ</label>}
                           {k === 'tpNotice' && <select data-testid="home-tasks-cfg-tpNotice-range" value={c.range || (c.todayOnly ? 'today' : 'two')} disabled={c.on === false} onChange={e => set({ range: e.target.value, todayOnly: e.target.value === 'today' })} style={{fontSize:12,padding:'2px 4px',border:'1px solid #cbd5e1',borderRadius:6,background:'#fff',color:'#334155'}}><option value="today">本日だけ</option><option value="two">本日と明日</option><option value="all">すべて（控えのある日）</option></select>}{/* ★ trial583(ユーザー): 当日だけ／すべて を選べる */}
                           {k === 'absence' && <select data-testid="home-tasks-cfg-absence-range" value={c.range === 'all' ? 'all' : 'today'} disabled={c.on === false} onChange={e => set({ range: e.target.value })} style={{fontSize:12,padding:'2px 4px',border:'1px solid #cbd5e1',borderRadius:6,background:'#fff',color:'#334155'}}><option value="today">本日だけ</option><option value="all">すべて（今日から先）</option></select>}
@@ -28399,7 +28409,7 @@ export default function App() {
                  currentView === 'family_admin' ? '家族関係者閲覧 管理' :
                  currentView === 'emergency' ? '災害時' :
                  currentView === 'cmmaster' ? 'ケアマネ事業所・担当者' :
-                 currentView === 'settings' ? '各種設定' : 'システム画面'}
+                 currentView === 'settings' ? '各種設定' : (TSU_VIEW_LABELS[currentView] || 'システム画面')}
               </h1>
             </div>
             {(!appData._sbStoreId && appData._bootCache) ? (
@@ -31514,7 +31524,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   <div className="flex gap-1.5 mb-2 tsu-rv-re">
                     {['St', ...(_showEn ? ['En'] : [])].map(ph => { const cnt = bpReList(p, tf).filter(e => e.phase === ph).length; return (
                       <div key={ph} className="flex flex-col items-start">
-                        <button type="button" data-testid={`bp-re-${ph}-${p.id}`} onClick={()=>applyBpRemeasure(p.id, ph)} className={`text-[11px] font-bold rounded-lg px-2 py-1 border ${cnt ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-white border-slate-300 text-slate-600'}`}>{ph === 'St' ? '開始時' : '終了時'}を再測定{cnt ? `（${cnt}回）` : ''}</button>
+                        <button type="button" data-testid={`bp-re-${ph}-${p.id}`} onClick={()=>applyBpRemeasure(p.id, ph)} className={`text-[11px] font-bold rounded-lg px-2 py-1 border ${cnt ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-white border-slate-300 text-slate-600'}`} style={{minHeight:40}}>{ph === 'St' ? '開始時' : '終了時'}を再測定{cnt ? `（${cnt}回）` : ''}</button>
                         <BpReMini entries={bpReList(p, tf).filter(e => e.phase === ph)} canEdit={!dis} onDelete={(at) => removeBpRemeasureAt(p.id, at)} />
                       </div>
                     ); })}
@@ -32547,10 +32557,10 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             {kibunStep === 'mood' ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-6 p-6">
                 <div className="text-center mb-2">
-                  {currentRec?.name && <div className="text-blue-700 text-4xl font-bold">{currentRec.name} さん</div>}
-                  <div className="text-slate-700 text-3xl font-bold mt-2">{timing==='arrival'?'通所時の体調を選んでください':'帰宅時の体調を選んでください'}</div>
+                  {currentRec?.name && <div className="text-blue-700 text-2xl md:text-4xl font-bold">{currentRec.name} さん</div>}
+                  <div className="text-slate-700 text-xl md:text-3xl font-bold mt-2">{timing==='arrival'?'通所時の体調を選んでください':'帰宅時の体調を選んでください'}</div>
                 </div>
-                <div className="grid grid-cols-5 gap-5 w-full max-w-5xl">
+                <div data-testid="kibun-grid" className="grid grid-cols-5 gap-5 w-full max-w-5xl tsu-kibun-grid">{/* ★ 2026-12-11(総点検): スマホは縦に 1 つずつ・iPad の縦は文字を 1 行に(index.css) */}
                   {KIBUN_MOODS.map(mood => (
                     <button key={mood.key} {...longPressTapProps(() => { setKibunTempMood(mood.key); setKibunNote(String(currentRec?.[reasonKey] || '')); setKibunStep('reason'); })}
                       className={`flex flex-col items-center gap-3 px-3 py-7 rounded-3xl border-4 border-transparent hover:border-slate-500 transition-all active:scale-95 shadow-lg ${mood.color}`}>
@@ -35575,13 +35585,13 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                     <div style={{marginTop:12,overflowX:'auto'}}>
                       <table style={{width:'100%',borderCollapse:'collapse',fontSize:14}}>
                         <thead><tr style={{borderBottom:'1px solid #94a3b8',background:'#f8fafc'}}>
-                          <th style={{padding:'4px 8px',textAlign:'left',color:'#475569',fontWeight:'bold'}}>日付</th>
-                          {fitnessItems.map(it=><th key={it.id} style={{padding:'4px 8px',textAlign:'center',color:'#475569',fontWeight:'bold'}}>{it.name}</th>)}
+                          <th style={{padding:'4px 8px',textAlign:'left',color:'#475569',fontWeight:'bold',whiteSpace:'nowrap',position:'sticky',left:0,background:'#f8fafc',zIndex:1}}>日付</th>{/* ★ 2026-12-11 trial730(スマホの点検): 見出しが 1 文字ずつ縦に折れていた → 折らない。日付の列は横へ送っても残す */}
+                          {fitnessItems.map(it=><th key={it.id} data-testid="pd-fit-th" style={{padding:'4px 8px',textAlign:'center',color:'#475569',fontWeight:'bold',whiteSpace:'nowrap'}}>{it.name}</th>)}
                         </tr></thead>
                         <tbody>
                           {[...fitnessRecs].reverse().slice(0,8).map((r,ri)=>(
                             <tr key={r.id} style={{borderBottom:'1px solid #f8fafc',background:ri%2===0?'white':'#fafbfc'}}>
-                              <td style={{padding:'4px 8px',fontWeight:'bold',whiteSpace:'nowrap',color:'#475569'}}>{r.date}</td>
+                              <td style={{padding:'4px 8px',fontWeight:'bold',whiteSpace:'nowrap',color:'#475569',position:'sticky',left:0,background:ri%2===0?'white':'#fafbfc',zIndex:1}}>{r.date}</td>
                               {fitnessItems.map(it=>(
                                 <td key={it.id} style={{padding:'4px 8px',textAlign:'center',fontWeight:'bold',color:'#1e293b'}}>
                                   {r.values?.[it.id]!==undefined&&r.values[it.id]!==''?<>{r.values[it.id]}<span style={{fontSize:8,color:'#64748b',marginLeft:1}}>{it.unit}</span></>:<span style={{color:'#cbd5e1'}}>—</span>}
@@ -37862,7 +37872,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                           <colgroup><col style={{width:_AXL}}/>{chartDataWithDiff.map(d => <col key={d.month}/>)}<col style={{width:_AXR}}/></colgroup>
                           <thead>
                             <tr style={{background:'#f8fafc'}}>
-                              <th style={{padding:'3px 4px',borderBottom:'1px solid #94a3b8',textAlign:'left',color:'#64748b'}}>項目</th>
+                              <th style={{padding:'3px 4px',borderBottom:'1px solid #94a3b8',textAlign:'left',color:'#64748b',position:'sticky',left:0,background:'#f8fafc',zIndex:1}}>項目</th>{/* ★ 2026-12-11 trial730(スマホの点検): 横へ送ると、どの行か分からなかった */}
                               {chartDataWithDiff.map(d => <th key={d.month} style={{padding:'3px 2px',borderBottom:'1px solid #94a3b8',textAlign:'center',color:'#64748b'}}>{d.label}</th>)}
                               <th style={{borderBottom:'1px solid #94a3b8'}}/>
                             </tr>
@@ -37870,7 +37880,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                           <tbody>
                             {rows.map(r => (
                               <tr key={r.label} style={{background: r.bg || 'transparent'}}>
-                                <td style={{padding:'3px 4px',fontWeight:'bold',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',color:r.lc}}>{r.label}</td>
+                                <td data-testid="ops-detail-label" style={{padding:'3px 4px',fontWeight:'bold',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',color:r.lc,position:'sticky',left:0,background:r.bg || '#fff',zIndex:1}}>{r.label}</td>
                                 {chartDataWithDiff.map(d => <td key={d.month} title={r.title ? r.title(d) : undefined} onClick={r.click ? () => r.click(d) : undefined} style={{padding:'3px 2px',textAlign:'center',whiteSpace:'nowrap',overflow:'hidden'}}>{r.v(d)}</td>)}
                                 <td/>
                               </tr>
@@ -38406,15 +38416,15 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
           </div>
           <input type="month" value={curMonth} onChange={e=>setCurMonth(e.target.value)} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 ml-auto">
+        <div data-testid="tk-tools" className="flex flex-wrap items-center justify-end gap-2 md:shrink-0 min-w-0 max-w-full ml-auto">{/* ★ 2026-12-11(総点検・スマホの幅): 縮まない指定のせいで、期間出力を押すと段が 768px になり左へはみ出していた(期間の月の欄が画面の外) */}
           <button onClick={()=>{ setPeriodMode(p=>{ const np=!p; if(np && (!periodFrom||!periodTo)){ // 既定: 最古の記録月〜当月
             const set=new Set(); (appData.ticketRecords||[]).forEach(r=>{ if(r.patientId!==sp.id) return; const m=(r.date||'').match(/(\d+)月/); if(!m) return; let y=r.year; if(!y){ y=(typeof r.id==='number'&&r.id>1e12)?new Date(r.id).getFullYear():new Date().getFullYear(); } set.add(`${y}-${String(+m[1]).padStart(2,'0')}`); });
             const arr=[...set].sort(); setPeriodFrom(arr[0]||curMonth); setPeriodTo(curMonth); } return np; }); }} className={`px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap active:scale-95 ${periodMode?'bg-violet-700 text-white':'bg-violet-100 text-violet-700 border border-violet-300 hover:bg-violet-200'}`} title="選んだ期間の提供記録を並べて表示し、まとめてPDFにできます">{periodMode?'期間出力 中':'期間出力'}</button>
           {periodMode && (
-            <div className="flex items-center gap-1 bg-white border border-violet-300 rounded-xl px-2 py-1 shrink-0">
-              <input type="month" value={periodFrom} max={periodTo||undefined} onChange={e=>setPeriodFrom(e.target.value)} className="text-xs font-bold text-slate-700 outline-none"/>
+            <div data-testid="tk-period" className="flex items-center gap-1 bg-white border border-violet-300 rounded-xl px-2 py-1 md:shrink-0 min-w-0 max-w-full">
+              <input type="month" value={periodFrom} max={periodTo||undefined} onChange={e=>setPeriodFrom(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
               <span className="text-xs text-slate-400">〜</span>
-              <input type="month" value={periodTo} min={periodFrom||undefined} onChange={e=>setPeriodTo(e.target.value)} className="text-xs font-bold text-slate-700 outline-none"/>
+              <input type="month" value={periodTo} min={periodFrom||undefined} onChange={e=>setPeriodTo(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
             </div>
           )}
           <button onClick={()=>{ const mk=`${tY}-${String(tM).padStart(2,'0')}`; const cur = (sp.bikouOverrides && sp.bikouOverrides[mk] != null) ? sp.bikouOverrides[mk] : computeServiceChangeBikou(sp, tY, tM, appData); setBikouEdit({ text: cur }); }} className="bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap" title="この月の備考欄を手動で編集します">備考編集</button>
@@ -41848,7 +41858,7 @@ function TsuDriverSelect({ value, names, onChange, placeholder, className, testi
   // ★ 2026-10-20(ユーザー要望「名前は全体的に表示されるように」): 欄が狭くても名前が切れないよう、見た目は折り返す札・その上に透明の選ぶ欄を重ねる
   return (<>
     <span className={`${className || ''} relative flex items-center gap-0.5 focus-within:ring-2 focus-within:ring-indigo-300`} data-testid={testid ? `${testid}-label` : undefined}>
-      <span aria-hidden="true" className={`flex-1 min-w-0 text-left leading-tight ${v ? 'break-all text-slate-800' : 'truncate whitespace-nowrap text-slate-500'}`}>{v || placeholder || '運転者: 未選択'}{isOther && <span className="ml-1 text-[10px] font-bold text-indigo-600 whitespace-nowrap">その他</span>}</span>
+      <span aria-hidden="true" className={`flex-1 min-w-0 text-left leading-tight ${v ? 'break-all text-slate-800' : 'break-all text-slate-500'}`}>{v || placeholder || '運転者: 未選択'}{isOther && <span className="ml-1 text-[10px] font-bold text-indigo-600 whitespace-nowrap">その他</span>}</span>
       <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-slate-400"/>
       <select data-testid={testid} value={v} title={v ? `運転者: ${v}` : '運転者'} aria-label="運転者" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         onChange={e => { const x = e.target.value; if (x === '__other__') { setEditing(true); return; } onChange(x); }}>
@@ -45420,8 +45430,8 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
       {mobileRosterOpen && <div onClick={() => setMobileRosterOpen(false)} className="md:hidden fixed inset-0 bg-black/50 z-40" aria-hidden="true" />}
       {/* サイドバー */}
       <div className={`bg-white shadow-md border border-slate-300 flex flex-col overflow-hidden
-        fixed inset-y-0 left-0 z-50 w-[88%] max-w-[320px] rounded-none transition-transform duration-300 ${mobileRosterOpen ? 'translate-x-0' : '-translate-x-full'}
-        md:static md:z-auto md:translate-x-0 md:rounded-2xl md:flex-shrink-0 md:w-auto md:transition-all ${sidebarCollapsed ? 'md:w-[44px]' : 'md:w-[240px]'}`}>
+        tsu-roster-drawer fixed inset-y-0 left-0 z-[44] w-[88%] max-w-[320px] rounded-none transition-transform duration-300 ${mobileRosterOpen ? 'translate-x-0' : '-translate-x-full'}
+        md:static md:z-auto md:translate-x-0 md:rounded-2xl md:flex-shrink-0 md:w-auto md:transition-all ${sidebarCollapsed ? 'md:w-[44px]' : 'md:w-[240px]'}`} data-testid="fit-roster">{/* ★ 2026-12-11 trial730(スマホの点検): 一覧が下のタブを覆っていた(z-50・画面の下まで)→ 利用者名簿と同じく下のタブの上で止める */}
         {(sidebarCollapsed && !isMobileView) ? (
           <button onClick={() => setSidebarCollapsed(false)} className="h-full flex flex-col items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-blue-50">
             <ChevronRight size={18} />
@@ -48070,7 +48080,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     絞り込み{_filterOn?`: ${masterDowFilter.map(t=>{const [d,s]=t.split('_');return _dw[+d]+s;}).join('・')}`:' ▾'}
                   </button>
                   {masterFilterPop && (
-                    <div style={{position:'absolute',top:'calc(100% + 4px)',left:0,zIndex:60,background:'white',border:'1px solid #e2e8f0',borderRadius:12,boxShadow:'0 12px 32px rgba(0,0,0,0.2)',padding:10,width:230}}>
+                    <div data-testid="master-filter-pop" ref={(el) => { try { if (!el) return; el.style.transform = ''; const r = el.getBoundingClientRect(); const par = el.closest('.tsu-roster-drawer'); const lim = (par ? Math.min(par.getBoundingClientRect().right, window.innerWidth) : window.innerWidth) - 8; const over = r.right - lim; if (over > 0) el.style.transform = `translateX(${-Math.min(over, Math.max(0, r.left - 8))}px)`; } catch {} }} style={{position:'absolute',top:'calc(100% + 4px)',left:0,zIndex:60,background:'white',border:'1px solid #e2e8f0',borderRadius:12,boxShadow:'0 12px 32px rgba(0,0,0,0.2)',padding:10,width:230}}>{/* ★ 2026-12-11 trial730(スマホ 360px): 小窓の右が一覧の枠で切れて「閉じ」までしか見えなかった → はみ出す分だけ左へ寄せる */}
                       <div style={{fontSize:10,fontWeight:'bold',color:'#64748b',marginBottom:6}}>基本利用日で絞り込み（複数選択可）</div>
                       {_mon.map(di=>(
                         <div key={di} style={{display:'flex',alignItems:'center',gap:5,marginBottom:4}}>
@@ -49568,7 +49578,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 <button onClick={()=>setCsvModal({isOpen:false,mode:null,importText:'',error:''})} className="p-2 text-slate-400 hover:bg-slate-200 rounded-full"><X size={20}/></button>
               </div>
               <div className="p-6 space-y-4 overflow-y-auto">
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="csv-cards">{/* ★ 2026-12-11(総点検・スマホの幅): 3 つ横並びで文字が 3〜5 文字ずつ折れていた */}
                   <button onClick={downloadCsv} className="p-4 rounded-xl border-2 border-blue-200 bg-blue-50 hover:bg-blue-100 text-left">
                     <div className="text-sm font-bold text-blue-700 mb-1">エクスポート</div>
                     <div className="text-xs text-slate-600">現在の利用者名簿を CSV で保存（Excel で開けます）</div>
@@ -49929,10 +49939,10 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     <div className="bg-amber-50 border border-amber-300 rounded-xl p-3">
                       <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
                         <div className="text-xs font-bold text-amber-800">家族登録用 招待 (使い捨て・1招待=1人)</div>
-                        <div className="flex gap-1">
-                          <button onClick={sendMailInvite} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95">メール招待</button>
-                          <button onClick={issuePaperInvite} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95">紙で招待（ダウンロード）</button>
-                          <button onClick={()=>issueNewInvite()} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95"><Plus size={12}/>コード発行</button>
+                        <div className="flex flex-wrap gap-1" data-testid="acc-invite-btns">{/* ★ 2026-12-11(総点検・スマホの幅): ボタンの文字が途中で折れていた → 文字は折らず、入らないボタンは次の行へ */}
+                          <button onClick={sendMailInvite} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95 whitespace-nowrap">メール招待</button>
+                          <button onClick={issuePaperInvite} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95 whitespace-nowrap">紙で招待（ダウンロード）</button>
+                          <button onClick={()=>issueNewInvite()} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow active:scale-95 whitespace-nowrap"><Plus size={12}/>コード発行</button>
                         </div>
                       </div>
                       <div className="text-[10px] text-amber-700 mb-2 leading-relaxed">
@@ -50009,7 +50019,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     <QRImg url={loginUrl} size={100} alt="共通QR" className="border border-violet-300 rounded-lg p-1 bg-white shrink-0"/>
                     <div className="flex-1 min-w-0 space-y-2">
                       <div className="flex gap-2 flex-wrap">
-                        <input readOnly value={loginUrl} className="flex-1 min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-mono outline-none"/>
+                        <input readOnly value={loginUrl} data-testid="acc-login-url" className="flex-[1_1_100%] sm:flex-1 min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-mono outline-none"/>{/* ★ 2026-12-11: スマホは 1 行ぶん取る(78px しか無く URL が読めなかった) */}
                         <button onClick={copyUrl} className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap">コピー</button>
                         <button onClick={()=>{
                           const w = tsumugiDocWindow();
@@ -53012,7 +53022,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     {/* ★ グラフタイプ: 運動トレンドでの描画方式を選択 (auto=自動推測) */}
                     <select value={item.graphType || 'auto'} onChange={e=>{
                       const arr=[...exerciseItems]; arr[i]={...arr[i],graphType:e.target.value}; setExerciseItems(arr);
-                    }} className="w-24 px-1 py-1 bg-white border border-slate-200 rounded text-[10px] font-bold outline-none focus:border-blue-400 cursor-pointer" title="運動トレンドのグラフ種別">
+                    }} data-testid="ex-graphtype" className="w-[116px] sm:w-24 px-1 py-1 bg-white border border-slate-200 rounded text-[10px] font-bold outline-none focus:border-blue-400 cursor-pointer" title="運動トレンドのグラフ種別">
                       <option value="auto">自動判定</option>
                       <option value="single">折れ線のみ</option>
                       <option value="weight_reps">棒+折れ線</option>
@@ -53364,7 +53374,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             <div key={o.origIdx} onClick={()=>setSelectedOfficeIdx(sel ? null : o.origIdx)} className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition-colors ${sel?'bg-blue-50 border-blue-300':'bg-white border-slate-200 hover:bg-slate-50'}`}>
                               <div className="flex-1 min-w-0">
                                 <div className="font-bold text-sm text-slate-800 truncate">{o.name}</div>
-                                <div className="text-[11px] text-slate-500 truncate">{o.phone||'-'} / FAX {o.fax||'-'}</div>
+                                <div data-testid="cm-office-tel" className="text-[11px] text-slate-500 flex flex-wrap gap-x-1">{/* ★ 2026-12-12: iPad 縦で FAX の番号が「…」で欠けた → 切らずに折り返す */}<span className="whitespace-nowrap">{o.phone||'-'}</span><span className="whitespace-nowrap">/ FAX {o.fax||'-'}</span></div>
                               </div>
                               <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', kana:o.kana||'', phone:o.phone||'', fax:o.fax||''}});}} className="text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
                               <button type="button" onClick={(e)=>{e.stopPropagation(); if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==o.origIdx), null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(o.name)) }); if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
@@ -54603,7 +54613,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
                     placeholder="名"
                     className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
                   </div>
-                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" className="w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
+                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className="w-[158px] sm:w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
                     <option value="">副の役職: なし</option>
                     {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
                   </select>
@@ -54773,7 +54783,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
             )}
             {(ds[`schedule${ap}`]||[]).map((item,i)=>(
               <div key={item.id} className="flex items-center gap-2">
-                <input defaultValue={item.time} onChange={e=>onBlurSched(ap,i,'time',e.target.value)} onBlur={e=>onBlurSched(ap,i,'time',e.target.value)} placeholder="時間" className="w-[104px] sm:w-[130px] shrink-0 px-2 sm:px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
+                <input defaultValue={item.time} onChange={e=>onBlurSched(ap,i,'time',e.target.value)} onBlur={e=>onBlurSched(ap,i,'time',e.target.value)} placeholder="時間" data-testid="ds-sched-time" className="w-[138px] sm:w-[130px] shrink-0 px-1 sm:px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
                 <input defaultValue={item.content} onChange={e=>onBlurSched(ap,i,'content',e.target.value)} onBlur={e=>onBlurSched(ap,i,'content',e.target.value)} placeholder="内容" className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-400"/>
                 <button onClick={()=>mutate({...dsRef.current,[`schedule${ap}`]:dsRef.current[`schedule${ap}`].filter((_,j)=>j!==i)})} className="text-red-400 hover:text-red-600"><X size={16}/></button>
               </div>
@@ -56876,7 +56886,7 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
     <div>
       {/* ★ 2026-10-14(ユーザー指摘「計画書の文字がおかしい」): 3列の狭い欄で見出しが1文字ずつ縦に折れていた。見出しは折り返さず、定型文の選択は幅が足りなければ次の行へ */}
       <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',columnGap:6,rowGap:3,marginBottom:4}}>
-        {label ? <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
+        {label ? <label className="tsu-kk-lbl" style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
         <span style={{display:'flex',alignItems:'center',gap:6,marginLeft:'auto',minWidth:0,flex:'0 1 auto'}}>
           {presets && presets.length && presetMode !== 'check' ? <select value="" onChange={e=>_pick(e.target.value)} className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
           {_full ? <span className="text-[11px] font-bold text-red-600 whitespace-nowrap">印刷に入りきらないので入れられません</span> : box ? <TsuBoxCount value={value} box={box}/> : <CharCount value={value} max={lim}/>}
@@ -57999,7 +58009,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 <KKDateField label="直近の入院日" value={editing.nyuinDate} onChange={v=>upd({nyuinDate:v})}/>
                 <KKDateField label="直近の退院日" value={editing.taiinDate} onChange={v=>upd({taiinDate:v})}/>
               </div>
-              <div className="grid md:grid-cols-1 gap-3">
+              <div className="grid grid-cols-1 gap-3">{/* ★ 2026-12-11(総点検・スマホの幅): 列の幅の指定が無く、中身の幅(432px)に広がって右が欠けていた */}
                 <KKField label="治療経過（手術がある場合は手術日・術式等）" box={TSU_BOXCAP.kk.chiryoKeika} value={editing.chiryoKeika} onChange={v=>upd({chiryoKeika:v})} rows={2}/>
                 <KKField label="合併疾患・コントロール状態（高血圧・心疾患・呼吸器疾患・糖尿病等）" box={TSU_BOXCAP.kk.gappei} value={editing.gappei} onChange={v=>upd({gappei:v})} rows={2}/>
                 <KKField label="機能訓練実施上の留意事項（開始前・訓練中の留意事項、運動強度・負荷量等）" box={TSU_BOXCAP.kk.ryuiPoint} value={editing.ryuiPoint} onChange={v=>upd({ryuiPoint:v})} rows={2} presets={_kkP.ryui} presetMode="check"/>
@@ -59234,15 +59244,15 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-12 gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1">
-                <div className="col-span-3">予定時間</div><div className="col-span-8">サービス内容</div><div className="col-span-1"></div>
+              <div className="grid gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>{/* ★ 2026-12-11 trial730(スマホの点検): 予定時間の欄が 84px で「8:25〜8:5」までしか見えなかった → 112px は取る */}
+                <div>予定時間</div><div>サービス内容</div><div></div>
               </div>
               <div className="space-y-1.5">
                 {(editing.flow||[]).map((f,i)=>(
-                  <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                    <input value={f.time||''} onChange={e=>updFlow(i,{time:e.target.value})} placeholder="9:00" className="col-span-3 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <input value={f.content||''} onChange={e=>updFlow(i,{content:e.target.value})} placeholder="内容" className="col-span-8 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <button onClick={()=>delFlow(i)} className="whitespace-nowrap col-span-1 text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
+                  <div key={i} data-testid="tk-flow-row" className="grid gap-2 items-center" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>
+                    <input value={f.time||''} onChange={e=>updFlow(i,{time:e.target.value})} placeholder="9:00" className="min-w-0 px-1 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
+                    <input value={f.content||''} onChange={e=>updFlow(i,{content:e.target.value})} placeholder="内容" className="min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
+                    <button onClick={()=>delFlow(i)} className="whitespace-nowrap text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
                   </div>
                 ))}
               </div>
@@ -62796,7 +62806,7 @@ ${optionsDesc}
                           <div key={it.key} style={_exp ? {marginBottom:6,paddingBottom:6,borderBottom: ii<MON_ITEMS.length-1?'1px dashed #d7e3ec':'none'} : {marginBottom:3}}>
                             <div className="tsu-mon-line" style={{display:'flex',alignItems:'center',gap:6,flexWrap:_exp?'wrap':'nowrap',marginBottom:_exp?2:0,minWidth:0}}>
                               {/* ★ ラベルを固定幅にして、選択・本文の開始位置を①〜⑤で揃える(2026-09-07 店舗要望: 凹凸解消) */}
-                              <span className="tsu-mon-label" title={`${it.no}${it.title}`} style={{fontWeight:'bold',color:'#0c4a6e',background:'#e0f2fe',borderRadius:5,padding:'1px 7px',fontSize:11,flexShrink:0,whiteSpace:'nowrap',width:212,boxSizing:'border-box',overflow:'hidden',textOverflow:'ellipsis'}}>{it.no}{it.title}</span>
+                              <span className="tsu-mon-label" title={`${it.no}${it.title}`} style={{fontWeight:'bold',color:'#0c4a6e',background:'#e0f2fe',borderRadius:5,padding:'1px 7px',fontSize:11,flexShrink:0,whiteSpace:'nowrap',width:228,boxSizing:'border-box',overflow:'hidden',textOverflow:'ellipsis'}}>{it.no}{it.title}</span>
                               <select className="tsu-mon-sel" value={c.sel} disabled={confirmed} onChange={e=>updateSheetInline(patient, it.key, 'sel', e.target.value)}
                                 style={{fontSize:11,fontWeight:'bold',border:'1px solid #7dd3fc',borderRadius:6,padding:'2px 4px',background:confirmed?'#f1f5f9':'white',color:'#0369a1',flexShrink:0,width:150,boxSizing:'border-box'}}>
                                 <option value="">— 選択 —</option>
@@ -62855,7 +62865,7 @@ ${optionsDesc}
                   </thead>
                   <tbody>
                     {attendedPats.length === 0
-                      ? <tr><td colSpan={4} style={{padding:'24px',textAlign:'center',color:'#64748b',fontSize:12}}>対象者なし</td></tr>
+                      ? <tr><td colSpan={3} style={{padding:'24px',textAlign:'center',color:'#64748b',fontSize:12}}>対象者なし</td></tr> /* ★ 2026-12-12: 列は 3 つ(colSpan)。4 と書いていたため見えない 4 列目ができ、見出しの帯が途中で切れていた */
                       : attendedPats.map((p,i) => renderRow(p,i,false))
                     }
                   </tbody>
@@ -66929,7 +66939,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                       </div>); })}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <TsuXScroll testid="sp-xscroll">
                     <table className="w-full border-collapse text-xs tsu-sp-table" style={{minWidth: (typeof window !== 'undefined' && tsuViewW() < 768) ? 520 : 640}}>
                       <thead><tr className="bg-slate-50">
                         <th className="border border-slate-300 px-1 py-1 font-bold" style={{width:120}}>日付</th>
@@ -66950,7 +66960,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TsuXScroll>
                 )}
                 {rows.length > 0 && _addBtn}
               </>);

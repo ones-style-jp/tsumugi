@@ -245,7 +245,7 @@ button, a, input, select, textarea, label, [role="button"] { touch-action: manip
   .tsu-dash-hdr .tsu-ph-contents { display: contents !important; }
   .tsu-dash-hdr .tsu-o-back { order: 1; padding-left: 10px !important; padding-right: 10px !important; }
   .tsu-dash-hdr .tsu-back-short { display: inline; } /* ★ 2026-10-30: 「←」をなくしたので、スマホは「一覧」の2文字 */
-  .tsu-dash-hdr .tsu-o-pt { order: 2; flex: 1 1 0; min-width: 0; }
+  .tsu-dash-hdr .tsu-o-pt { order: 2; flex: 1 1 124px; min-width: 124px; } /* ★ 2026-12-11(スマホの点検): 利用者を選ぶ欄が「架…」までしか読めなかった → 名前が読める幅(124px)は取り、入らない分は次の行へ */
   .tsu-dash-hdr .tsu-o-period { order: 3; }
   .tsu-dash-hdr .tsu-o-ops { display: inline-flex; align-items: center; order: 4; padding: 0 8px !important; }
   .tsu-dash-hdr .tsu-o-dl { order: 11; }
@@ -320,8 +320,8 @@ input.tsu-fit[type="time"], input.tsu-fit[type="date"], input.tsu-fit[type="mont
   .tsu-staffrow .tsu-st-q:nth-of-type(2) { grid-column: 3 / 5; }
 }
 @media (max-width: 767px) {
-  .tsu-exrow input[list] { width: 62px !important; }
-  .tsu-exrow > select { width: 88px !important; }
+  .tsu-exrow input[list] { width: 76px !important; } /* ★ 2026-12-12: スマホの入力欄の字は 16px。62px では「往復」「任意」が欠けた */
+  .tsu-exrow > select { width: 116px !important; } /* ★ 2026-12-12: 88px では「自動判定」が欠けた */
 }
 
 /* ★ 2026-10-08(ユーザー要望: スマホの日誌の「操作」は 担当者追加・送迎表取込・迎え・送り・ダウンロード を1行に) */
@@ -837,3 +837,19 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
 .tsu-cb-sheet > .foot > button.rn { background: #3c8d47; border-color: #3c8d47; color: #fff; }
 .tsu-cb-sheet > .foot > button:disabled { opacity: .4; }
 @media (prefers-reduced-motion: reduce) { .tsu-cb-sheet { animation: none; } }
+
+/* ★ 2026-12-11(総点検): 体調を選ぶ小窓。スマホは縦に 1 つずつ(顔を左・文字を右)。iPad の縦は文字を 1 行に */
+@media (max-width: 767px) {
+  .tsu-kibun-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 10px !important; }
+  .tsu-kibun-grid > button { flex-direction: row !important; justify-content: flex-start; padding: 10px 18px !important; gap: 16px !important; border-radius: 18px !important; min-height: 64px; }
+  .tsu-kibun-grid > button > span:first-child { font-size: 2.6rem !important; }
+  .tsu-kibun-grid > button > span:last-child { font-size: 22px !important; white-space: nowrap; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .tsu-kibun-grid { gap: 10px !important; }
+  .tsu-kibun-grid > button { padding-left: 4px !important; padding-right: 4px !important; }
+  .tsu-kibun-grid > button > span:last-child { font-size: 22px !important; white-space: nowrap; }
+}
+
+/* ★ 2026-12-11(総点検・スマホの幅): 計画書の欄の見出しは、スマホでは折り返す(長い見出しが右へはみ出して、画面ごと横に動いていた) */
+@media (max-width: 767px) { .tsu-kk-lbl { white-space: normal !important; } }

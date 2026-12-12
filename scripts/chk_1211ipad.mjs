@@ -28,7 +28,10 @@ const closePad = async (page) => { await page.keyboard.press('Escape'); await w(
 for (const sz of ['P', 'L', 'S']) {
   const { ctx, page, go } = await boot(SIZES[sz]);
   // ---------- K / C テンキー
-  try { await go('record'); await w(page, 600);
+  try {
+    // ★ 2026-12-12: 土曜・日曜・休業日は見本の出席者が少なく、テンキーを開く行が無かった(検査の側の都合)→ 見本の 20 人を毎日 午前の利用にしてから開く
+    await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.patients.filter(x => x.status === '利用中' && !x.endDate).slice(0, 20).forEach(p => { p.scheduleAmPm = ['AM', 'AM', 'AM', 'AM', 'AM', 'AM', 'AM']; p.scheduleChangeHistory = []; p.pauseHistory = []; p.startDate = '2025-01-01'; }); d.holidays = []; d.systemSettings.facilityInfo = { ...(d.systemSettings.facilityInfo || {}), closedDays: [] }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
+    await go('record'); await w(page, 600);
     const rows = page.locator('#record-table tr[data-rv-pid]'); let tapped = 0, offN = 0, ovN = 0, tall = 0; const offNames = new Set();
     for (const ri of sz === 'L' ? [0, 5, 8, 12] : [0, 9, 12, 16]) for (const col of [3, 4, 5, 6, 7, 8, 9]) {
       const cell = rows.nth(ri).locator('td').nth(col).locator('input:not([disabled])').first(); if (!(await cell.count())) continue;
