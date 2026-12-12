@@ -9,9 +9,9 @@ export const MEET_PACK_ITER = 150000;
 const _isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // 会議の日(YYYY-MM-DD)の翌日の終わり(端末の時刻)。日付が読めなければ今から 2 日
-// ★ 2026-12-12 trial733(本部「『会議の日まで』だと会議の 1 日前までのように聞こえる。当日中とか他の言い方がいい」): 言い方だけ変えた(その日の終わりまで = 当日中 / いっぱい)。日数の決まりは同じ
+// ★ 2026-12-12 trial733(本部「『会議の日まで』だと会議の 1 日前までのように聞こえる。当日中とか他の言い方がいい」): 言い方だけ変えた。同日 本部「『翌日いっぱい』などは長い。もっと短くシンプルに」→ 当日 / 翌日 / 3日後 / 1週間後(見出しは「控えをいつまで残すか」・下に「◯月◯日の終わりに自動で消えます」)。日数の決まりは同じ
 // ★ 2026-12-08 trial707: 残す期間を選べる(keepDays = 会議の日から何日後の終わりまで。0 = 会議の日・1 = 翌日(今まで)・3・7)。分からない値は 1
-export const MEET_PACK_KEEPS = [{ days: 0, label: '会議の当日中' }, { days: 1, label: '翌日いっぱい' }, { days: 3, label: '3日後いっぱい' }, { days: 7, label: '1週間後いっぱい' }];
+export const MEET_PACK_KEEPS = [{ days: 0, label: '当日' }, { days: 1, label: '翌日' }, { days: 3, label: '3日後' }, { days: 7, label: '1週間後' }];
 export function meetPackExpiresAt(meetingIso, now = Date.now(), keepDays = 1) {
   const kd = MEET_PACK_KEEPS.some(k => k.days === Number(keepDays)) ? Number(keepDays) : 1;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(meetingIso || ''));

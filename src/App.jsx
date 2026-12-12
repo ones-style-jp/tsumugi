@@ -2473,7 +2473,7 @@ const tsuNlFit = (e, c, max, prev) => { const v = e && e.target ? e.target.value
 // 日本語の変換の始まりに前の文を控え、確定したときに上限を確かめる(変えるときだけ新しい文を返す)
 const tsuNlCompStart = (e) => { try { e.currentTarget.dataset.nlPrev = e.currentTarget.value; } catch {} };
 const tsuNlCompEnd = (e, c, max) => { const el = e.currentTarget; const v = el.value; let prev; try { prev = el.dataset.nlPrev; delete el.dataset.nlPrev; } catch {} const t = tsuNlKeep(v, c, max, prev); return t === v ? null : t; };
-const CharCount = ({ value, max, style, c }) => { const n = tsuNlLen(value, c); return <span className="no-print" style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: n >= max ? '#dc2626' : n >= max * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', ...(style || {}) }} title={c ? `改行すると、その行の残り（1行${c}字）も使います` : undefined}>{n} / {max}</span>; };
+const CharCount = ({ value, max, style, c }) => { const n = tsuNlLen(value, c); return <span className="no-print" style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: n >= max ? '#dc2626' : n >= max * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', ...(style || {}) }} title={c ? `改行すると、その行の残り（1行${c}字）も使います` : undefined}>{n} / {max}{n >= max ? <b data-testid="char-full" style={{ marginLeft: 4 }}>上限です</b> : null}</span>; }; // ★ 2026-12-12 trial734(総点検の残り「上限を超えた分が知らせなしに切れる」): 上限に達したら数字の横に「上限です」
 // 日本の電話番号フォーマッタ: ハイフン無しの数字 → 自動でハイフン付与 (実装は下部 formatJpPhone)
 // ★ 稼働率/出席率の「予定(分母)」判定。 振替=出席扱い。 振替済みの欠席(tokkiに「へ振替」)は相殺で分母から除外。
 const isPlannedRec = (r) => !!r && (r.status==='出席'||r.status==='振替'||r.status==='臨時'||r.status==='休止'||(r.status==='欠席'&&!(r.tokki||'').includes('へ振替')));
@@ -50364,7 +50364,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
         // ★ 縦並びレイアウト + Portal で body 直下 + flex items-start で画面上部に固定表示
         return ReactDOM.createPortal(
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-start justify-center p-4 pt-10 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 max-h-[85vh] overflow-y-auto">
+          <div data-tsu-guard="newpt" data-testid="newpt-modal" className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 max-h-[85vh] overflow-y-auto">{/* ★ 2026-12-12 trial734(総点検の残り「新規登録で打ちかけてキャンセルすると、知らせなしに消える」): 打った所があれば、閉じる前に確かめる */}
             <h3 className="text-lg font-bold text-slate-800 mb-5 text-center">新規利用者の追加</h3>
             <div className="space-y-3 mb-5">
               <div>
@@ -50421,7 +50421,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               <button disabled={!canSubmit} onClick={()=>submit('service')} className="w-full py-3 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-lg active:scale-95">完了 → サービス提供内容を入力</button>
               {/* ★ 名前だけ登録して一覧に戻る（詳細は後で） */}
               <button disabled={!canSubmit} onClick={()=>submit('none')} className="w-full py-2.5 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95">追加のみ（詳細はあとで）</button>
-              <button onClick={()=>{ setNewPatientModal(false); _clearNew(); }} className="whitespace-nowrap w-full py-2 rounded-xl font-bold text-slate-400 hover:bg-slate-100">キャンセル</button>
+              <button data-testid="newpt-cancel" onClick={()=>tsuGuardClose('newpt', ()=>{ setNewPatientModal(false); _clearNew(); }, { dirty: () => (newPatientSched || []).some(v => v) })} className="whitespace-nowrap w-full py-2 rounded-xl font-bold text-slate-400 hover:bg-slate-100">キャンセル</button>
             </div>
           </div>
         </div>,
@@ -67891,8 +67891,8 @@ function TsuMeetPrepModal({ appData, storeId, pid, day0, recorderName, onClose }
         <div style={{fontSize:15,fontWeight:'bold',color:'#065f46',margin:'6px 0 12px'}}>{pt ? pt.name : '（利用者が見つかりません）'}</div>
         <label style={{display:'block',fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>会議の日</label>
         <input type="date" data-testid="meet-prep-day" value={day} onChange={e => setDay(e.target.value)} style={{...inp, letterSpacing:0, marginBottom:12, display:'block', width:200, maxWidth:'100%', minWidth:0, minHeight:44, WebkitAppearance:'none', appearance:'none', background:'white', textAlign:'left'}}/>{/* ★ trial700: iPad の日付欄は決まった形のままだと枠より広がって横に動いた → 決まった形を外して狭く */}
-        <label style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>控えを残す期間<TsuHint>選んだ日の終わりを過ぎると、この端末から自動で消えます（ログイン画面の「会議の控えを見る」からも外れます）。もう一度使うときは、準備し直してください。</TsuHint></label>
-        <div role="group" aria-label="控えを残す期間" data-testid="meet-prep-keep" style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start',marginBottom:4}}>
+        <label style={{display:'flex',alignItems:'center',gap:4,fontSize:13,fontWeight:'bold',color:'#475569',marginBottom:4}}>控えをいつまで残すか<TsuHint>選んだ日の終わりを過ぎると、この端末から自動で消えます（ログイン画面の「会議の控えを見る」からも外れます）。もう一度使うときは、準備し直してください。</TsuHint></label>
+        <div role="group" aria-label="控えをいつまで残すか" data-testid="meet-prep-keep" style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start',marginBottom:4}}>
           {MEET_PACK_KEEPS.map(k => <button key={k.days} type="button" data-testid={`meet-prep-keep-${k.days}`} aria-pressed={keep === k.days} onClick={() => pickKeep(k.days)} style={{minHeight:44,padding:'0 12px',borderRadius:10,border:keep === k.days ? '2px solid #16a34a' : '1px solid #cbd5e1',background:keep === k.days ? '#ecfdf5' : 'white',color:keep === k.days ? '#065f46' : '#334155',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>{k.label}</button>)}
         </div>
         <div data-testid="meet-prep-keep-until" style={{fontSize:13,color:'#475569',marginBottom:12}}>{_tsuMd(meetPackExpiresAt(day, Date.now(), keep))}の終わりに自動で消えます</div>
