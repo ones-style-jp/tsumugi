@@ -16075,7 +16075,17 @@ const getBcp = (appData) => ({ ...DEFAULT_BCP, ...((appData.systemSettings || {}
 // ★ 災害時ハブ(2026-09-19 店舗提案): 速報が来なくても、サイドバー「災害時」から 緊急連絡／安否・連絡先一覧／避難場所・ハザードマップ／備蓄 に即アクセス
 function DisasterView({ appData, onSave, staffSession }) {
   const [tab, setTab] = useState(() => { try { const t = sessionStorage.getItem('tsumugiDisasterTab'); sessionStorage.removeItem('tsumugiDisasterTab'); return t || 'safety'; } catch { return 'safety'; } });
-  const [safety, setSafety] = useState({});
+  // ★ 2026-12-12 trial738(総点検の残り「安否の印を付けて、ほかの画面を見て戻ると、全部消えている」): 印は その日のあいだ 端末に控え、戻ったら出す(クリアで消える・アプリを閉じると消える)
+  const _sfStore = () => { try { return String(_tsuPushSession().storeId || ''); } catch { return ''; } };
+  const [_sf0] = useState(() => { try { const d = JSON.parse(sessionStorage.getItem('tsumugiSafetyMarks') || 'null'); if (d && d.store === _sfStore() && d.day === tsuTodayIso() && d.marks && Object.values(d.marks).some(Boolean)) return d; } catch {} return null; });
+  const [safety, setSafety] = useState(() => (_sf0 ? _sf0.marks : {}));
+  const [sfBack, setSfBack] = useState(() => (_sf0 ? (Number(_sf0.t) || 0) : 0)); // 戻した印を付けた時刻(0 = 戻していない)
+  const _sfFirst = React.useRef(true);
+  React.useEffect(() => {
+    if (_sfFirst.current) { _sfFirst.current = false; return; }
+    setSfBack(0);
+    try { if (Object.values(safety || {}).some(Boolean)) sessionStorage.setItem('tsumugiSafetyMarks', JSON.stringify({ store: _sfStore(), day: tsuTodayIso(), t: Date.now(), marks: safety })); else sessionStorage.removeItem('tsumugiSafetyMarks'); } catch {}
+  }, [safety]);
   const [place, setPlace] = useState('');
   const [scope, setScope] = useState('now');
   const bcp = getBcp(appData);
@@ -16158,11 +16168,16 @@ function DisasterView({ appData, onSave, staffSession }) {
                 <button type="button" onClick={() => setTab('notice')} className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold">この安否でご家族へ連絡 →</button>
               </div>
             </div>
+            {sfBack > 0 && Object.values(safety || {}).some(Boolean) && (
+              <div data-testid="safety-restored" className="mb-2 text-sm font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">
+                {(() => { const d = new Date(sfBack); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; })()} に付けた安否の印を出しています。やり直すときは「クリア」を押してください。
+              </div>
+            )}
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <div className="overflow-x-auto">
                 {/* ★ 2026-10-08(ユーザー報告: スマホで安否のボタンが縦に積まれ、住所が1〜2文字ずつ折れて見づらい): スマホは1人ずつの縦並び(CSS tsu-cards) */}
                 <table className="w-full text-sm tsu-cards">
-                  <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="text-left px-3 py-2">氏名</th><th className="text-left px-3 py-2">安否</th><th className="text-left px-3 py-2">住所</th><th className="text-left px-3 py-2">電話</th><th className="text-left px-3 py-2">緊急連絡先</th><th className="text-left px-3 py-2">担当ケアマネ</th></tr></thead>
+                  <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="text-left px-3 py-2">氏名</th><th className="text-left px-3 py-2">安否</th><th className="text-left px-3 py-2">住所</th><th className="text-left px-3 py-2">電話</th><th className="text-left px-3 py-2 whitespace-nowrap">緊急連絡先</th><th className="text-left px-3 py-2 whitespace-nowrap">担当ケアマネ</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">
                     {pats.map(p => { const k = String(p.id); const st = safety[k] || ''; const cs = contactsOf(p).slice(0, 2); return (
                       <tr key={k} className="align-top">
@@ -42751,6 +42766,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     return v;
   };
   const setTime = (iso, sl, pid, val) => mutate(iso, sl, (pl) => {
+    const _ordBefore = Object.keys(pl.cars||{}).map(cid => (pl.cars[cid]||[]).map(m => m.pid).join(',')).join('|'); // ★ trial738: 並びが変わったら知らせる(下)
     Object.keys(pl.cars||{}).forEach(cid => (pl.cars[cid]||[]).forEach(m => { if (m.pid === pid) m.t = val; }));
     (pl.un||[]).forEach(m => { if (m.pid === pid) m.t = val; });
     // ★ 2026-10-14(ユーザー指示「入力画面・印刷・スマホで順番が違う。統一して」): 時間を入れたら、その車の乗る順を時間順に並べ直す
@@ -42758,6 +42774,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     Object.keys(pl.cars||{}).forEach(cid => { const arr = pl.cars[cid]; if (!Array.isArray(arr) || !arr.some(m => m.pid === pid)) return;
       const key = (m, i) => [_tMin(m.t) >= 99998 ? 1 : 0, _tMin(m.t), i];
       pl.cars[cid] = arr.map((m, i) => ({ m, k: key(m, i) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]).map(x => x.m); });
+    // ★ 2026-12-12 trial738(総点検の残り「手で並べ替えたあとに時間を打つと、知らせなしに時間の順に戻る」): 並びが変わったときは ひとこと知らせる
+    try { const _ordAfter = Object.keys(pl.cars||{}).map(cid => (pl.cars[cid]||[]).map(m => m.pid).join(',')).join('|'); if (_ordAfter !== _ordBefore) window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: '時間の順に並べ直しました（乗る順は時間の早い順です）' } })); } catch {}
   }) /* ★ trial572: 利用者マスタへの反映は帯の「反映」ボタンで(自動反映はやめた) */; // ★ trial556: 基本の送迎表なら利用者マスタの基本のお迎え時間にも
   // ★ 2026-10-01(試験版・ユーザー要望「徒歩にしたら自動で開始時間に・あとから編集も可能」): 徒歩の時間は保存値「徒歩」=クラスの開始時刻(各種設定の提供時間)を表示。
   //   1人ずつ時刻を入れて変えられる。空にして欄から離れると「徒歩」(=開始時刻)に戻る。徒歩から車へ移すと時刻は空(乗車時間は別に決める)。
@@ -51487,6 +51505,7 @@ function TsuCalFeedLinks({ url, tid, small, onMsg }) {
 function TsuCalFeedCard({ appData }) {
   const [st, setSt] = React.useState({ loading: true }); const [busy, setBusy] = React.useState(false); const [msg, setMsg] = React.useState('');
   const [split, setSplit] = React.useState(false); const [splitAdm, setSplitAdm] = React.useState(true);
+  const [ask, setAsk] = React.useState(null); // ★ 2026-12-12 trial738(本部「作り直す・やめるは、かならず確かめを出して『本当にそれでいいですか』を」): 'renew' | 'stop'。ブラウザの確かめ(止められることがある)ではなく、画面の中の小窓で聞く
   const mid = () => { const rec = tsuPushAdminRec(); return rec ? { member_id: String(rec.id) } : {}; };
   const load = React.useCallback(async () => { try { const j = await tsuCalApi({ action: 'status', ...mid() }); setSt({ loading: false, ...j }); } catch (e) { setSt({ loading: false, err: (e && e.message) || '読めませんでした' }); } }, []);
   React.useEffect(() => { load(); }, [load]);
@@ -51554,13 +51573,29 @@ function TsuCalFeedCard({ appData }) {
                 <div>つむぎが {st.maskDays || 14} 日間使われていない店舗は、題名と名前を伏せて出します。</div>
               </div>
               {canEdit && <div className="flex items-center gap-2 flex-wrap">
-                <button type="button" data-testid="calfeed-renew" disabled={busy} onClick={() => { if (window.confirm('URL を作り直します。\n\n前の URL は全部（全員用・管理者用・色を分けた分も）止まります。職員みんなのスマホのカレンダーに、新しい予定が出なくなります（みんな、入れ直しが要ります）。\n\n作り直しますか？')) act('renew', '✓ URL を作り直しました。スマホのカレンダーは、前のものを消して入れ直してください'); }} className={`${btn} bg-white border border-orange-300 text-orange-700`}>URL を作り直す</button>
-                <button type="button" data-testid="calfeed-stop" disabled={busy} onClick={() => { if (window.confirm('スマホのカレンダーに出すのをやめます。\n\n職員みんなのスマホのカレンダーに、新しい予定が出なくなります（もう一度出すときは、みんな入れ直しが要ります）。\n\nやめますか？')) act('stop', '✓ 出すのをやめました'); }} className={`${btn} ${sub}`}>出すのをやめる</button>
+                <button type="button" data-testid="calfeed-renew" disabled={busy} onClick={() => setAsk('renew')} className={`${btn} bg-white border border-orange-300 text-orange-700`}>URL を作り直す</button>
+                <button type="button" data-testid="calfeed-stop" disabled={busy} onClick={() => setAsk('stop')} className={`${btn} ${sub}`}>出すのをやめる</button>
                 <TsuHint>URL は店舗に 1 つ（管理者用・色を分けた分も、同じ元から作っています）なので、「作り直す」「やめる」は職員みんなに効きます。だれか 1 人だけを止めることはできません。作り直したあとは、みんなが前のカレンダーを消して、新しい URL で入れ直します。</TsuHint>
               </div>}
             </>
           )}
           {msg && <div data-testid="calfeed-msg" className={`text-sm font-bold ${msg.startsWith('⚠') ? 'text-amber-800' : 'text-emerald-700'}`}>{msg}</div>}
+          {ask && ReactDOM.createPortal((
+            <div data-testid="calfeed-ask" role="alertdialog" aria-modal="true" className="fixed inset-0 bg-slate-900/50 flex items-start justify-center p-4 pt-24" style={{ zIndex: 10000 }}>
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5">
+                <div className="font-bold text-slate-800 mb-2">{ask === 'renew' ? 'URL を作り直します' : 'スマホのカレンダーに出すのをやめます'}</div>
+                <div className="text-sm text-slate-700 space-y-2 mb-4">
+                  {ask === 'renew'
+                    ? <><div>前の URL は<b>全部</b>（全員用・管理者用・色を分けた分も）止まります。</div><div><b>職員みんな</b>のスマホのカレンダーに、新しい予定が出なくなります。みんな、前のカレンダーを消して、新しい URL で入れ直しが要ります。</div></>
+                    : <><div><b>職員みんな</b>のスマホのカレンダーに、新しい予定が出なくなります。</div><div>もう一度出すときは、新しい URL になるので、みんな入れ直しが要ります。</div></>}
+                  <div className="font-bold text-orange-700">{ask === 'renew' ? '本当に作り直してよいですか？' : '本当にやめてよいですか？'}</div>
+                </div>
+                <div className="space-y-2">
+                  <button type="button" data-testid="calfeed-ask-cancel" onClick={() => setAsk(null)} className="w-full py-3 rounded-xl text-sm font-bold bg-emerald-600 text-white">{ask === 'renew' ? '作り直さない（今のまま）' : 'やめない（今のまま）'}</button>
+                  <button type="button" data-testid="calfeed-ask-ok" disabled={busy} onClick={() => { const a2 = ask; setAsk(null); if (a2 === 'renew') act('renew', '✓ URL を作り直しました。スマホのカレンダーは、前のものを消して入れ直してください'); else act('stop', '✓ 出すのをやめました'); }} className="w-full py-2.5 rounded-xl text-sm font-bold bg-white border border-orange-300 text-orange-700">{ask === 'renew' ? '作り直す' : '出すのをやめる'}</button>
+                </div>
+              </div>
+            </div>), document.body)}
         </>
       )}
     </div>
@@ -52255,6 +52290,17 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   const _cmTombKeyOffice = (name) => `off|${String(name||'').trim()}`;
   const _cmTombKeyPerson = (office, name) => `cm|${String(office||'').trim()}|${String(name||'').trim()}`;
   const _cmTombsWith = (...keys) => { const t = { ...(appData.systemSettings?.cmTombstones||{}) }; keys.forEach(k => { t[k] = syncNow(); }); return t; };
+  // ★ 2026-12-12 trial738(総点検の残り「事業所を消しても、選ぶ欄に名前が残る」): 事業所を消すとき、その事業所の担当者が残っていると 名前が選ぶ欄に残った。
+  //   担当者も一緒に消す(消す前に人数を知らせる)。利用者の担当ケアマネの欄は変えない(人数を知らせる)。もう 1 つの削除ボタンには墓石が無かった(ほかの端末から戻る)ので そろえる
+  const _cmDelOffice = (o, idx) => {
+    const nm = String((o && o.name) || '').trim();
+    const mgrs = cmPersons.filter(c => String(c.office || '').trim() === nm && nm);
+    const pts = (appData.patients || []).filter(p => p && !p._deleted && nm && String(p.cmOffice || '').trim() === nm).length;
+    const msg = ['この事業所を削除しますか？', mgrs.length ? `\nこの事業所の担当者 ${mgrs.length} 名も一緒に削除します。` : '', pts ? `\nこの事業所が担当ケアマネに入っている利用者が ${pts} 名います。利用者の欄はそのまま残ります（変えるときは利用者マスタで）。` : ''].join('');
+    if (!window.confirm(msg)) return false;
+    persistCm(cmOffices.filter((_, j) => j !== idx), mgrs.length ? cmPersons.filter(c => !(String(c.office || '').trim() === nm)) : null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(nm), ...mgrs.map(c => _cmTombKeyPerson(nm, c.name))) });
+    return true;
+  };
   // ★ 追加フォームのポップアップ化(2026-08-31 店舗要望)+重複登録防止
   const [addOfficeModal, setAddOfficeModal] = useState(false);
   const [addPersonModal, setAddPersonModal] = useState(false);
@@ -53698,7 +53744,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 <div data-testid="cm-office-tel" className="text-[11px] text-slate-500 flex flex-wrap gap-x-1">{/* ★ 2026-12-12 trial731: iPad 縦で FAX の番号が「…」で欠けた → 切らずに折り返す */}<span className="whitespace-nowrap">{o.phone||'-'}</span><span className="whitespace-nowrap">/ FAX {o.fax||'-'}</span></div>
                               </div>
                               <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', kana:o.kana||'', phone:o.phone||'', fax:o.fax||''}});}} className="tsu-tap-min text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
-                              <button type="button" onClick={(e)=>{e.stopPropagation(); if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==o.origIdx), null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(o.name)) }); if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="tsu-tap-min text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
+                              <button type="button" data-testid="cm-office-del" onClick={(e)=>{e.stopPropagation(); if(!_cmDelOffice(o, o.origIdx)) return; if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="tsu-tap-min text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
                             </div>
                           );
                         })}</div>
@@ -53915,7 +53961,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 <div className="space-y-2">{cmOffices.map((o, i) => (
                   <div key={i} className="flex items-center justify-between bg-white border border-slate-200 shadow-sm p-3 rounded-xl">
                     <div className="grid grid-cols-3 gap-4 flex-1 text-sm"><span className="font-bold text-slate-800">{o.name}</span><span className="text-slate-500">{o.phone||'ー'}</span><span className="text-slate-500">{o.fax||'ー'}</span></div>
-                    <button type="button" onClick={() => { if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==i), null, '削除しました'); }} className="text-slate-300 hover:text-red-500 p-1.5 rounded ml-2"><Trash2 size={16}/></button>
+                    <button type="button" onClick={() => { _cmDelOffice(o, i); }} className="text-slate-300 hover:text-red-500 p-1.5 rounded ml-2"><Trash2 size={16}/></button>
                   </div>
                 ))}</div>
               )}
@@ -58325,7 +58371,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
             {/* 健康状態・経過 */}
             <div className="bg-white rounded-xl border border-slate-200 p-4">
               <div className="text-sm font-bold text-blue-700 mb-3">健康状態・経過</div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">{/* ★ trial738: iPad 縦は 2 列(4 列だと病名が途中までしか見えない) */}
                 <KKField label="病名" box={TSU_BOXCAP.kk.byomei} value={editing.byomei} onChange={v=>upd({byomei:v})}/>
                 <KKDateField label="発症日・受傷日" value={editing.hasshoDate} onChange={v=>upd({hasshoDate:v})}/>
                 <KKDateField label="直近の入院日" value={editing.nyuinDate} onChange={v=>upd({nyuinDate:v})}/>
@@ -59670,10 +59716,12 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       {/* ★ 2026-10-27(店舗要望): 達成予定日をその月の末日に(未入力なら設定日/今日の月の末日) */}
                       <button type="button" data-testid={`tk-${k}-due-eom`} title="達成予定日をその月の末日にします（未入力なら設定日か今日の月）" onClick={()=>{const cur=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate'])||parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(cur.getFullYear(),cur.getMonth()+1,0);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}} className="px-1.5 py-0.5 rounded border border-indigo-300 bg-indigo-50 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100">月末</button></div>
                     {k==='long' && <button onClick={copyLongPeriodToServices} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold whitespace-nowrap">期間を①〜⑤へコピー</button>}
+                    <span data-testid={`tk-${k}-achieve`} className="inline-flex items-center gap-2 whitespace-nowrap">{/* ★ trial738: 見出しと札を 1 つの組に(見出しだけ上の行に残っていた) */}
                     <span className="text-[11px] text-slate-400 ml-1">達成度</span>
                     {TK_ACHIEVE.map(o=>(
                       <button key={o} onClick={()=>upd({[k+'Achieve']: editing[k+'Achieve']===o?'':o})} className={`px-2.5 py-1 rounded border text-xs font-bold ${editing[k+'Achieve']===o?'bg-emerald-500 text-white border-emerald-500':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
                     ))}
+                    </span>
                   </div>
                   <KKField presets={_kkP.tsGoal} label="" box={_cap[k+'Goal']} value={editing[k+'Goal']} onChange={v=>upd({[k+'Goal']:v})} rows={2}/>
                 </div>
@@ -62057,6 +62105,7 @@ function MonitoringSheetModal({ patient, cmFax: cmFaxProp, facility, period, rec
                   className="px-2 py-1 text-xs font-bold bg-white border border-slate-300 rounded-md outline-none focus:border-blue-400">
                   <option value="">— 選択 —</option>
                   {it.options.map(o=> <option key={o} value={o}>{o}</option>)}
+                  {vals[it.key].sel && !it.options.includes(vals[it.key].sel) && <option value={vals[it.key].sel}>{vals[it.key].sel}</option>}{/* ★ trial738: 一覧に無い前の言葉が入っている記録は、その言葉を出す(「— 選択 —」に見えて、入っていないと思われた) */}
                 </select>
               </div>
               <div className="px-3 pt-1.5 text-[11px] text-slate-400 leading-snug">{it.explain}</div>
@@ -62140,10 +62189,35 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   // 保存ボタン押下時: 一覧のプルダウン変更・手入力・AI下書きは updateSheetInline/upsertSheet で
   //   その都度 monitoringRecords に保存済み(シート構造を保持)。 ここで要約のみのレコードで
   //   上書きするとシート(①〜⑤・AI下書き)が消えるため、 dirty を落とすだけにする。
+  // ★ 2026-12-12 trial738(総点検の残り「文を打っている途中で再読み込みすると消える」): 一覧の文の欄は 欄を離れたときに保存する作り。
+  //   離れる前に 画面が隠れた・再読み込みした ときも、打っている途中の文を保存する(欄と元の文を monCellRef に覚えておく)
+  const monCellRef = React.useRef(null); // { patient, key, el, orig }
   React.useEffect(() => {
     if (!saveFnRef) return;
-    saveFnRef.current = () => { if (dirtyRef) dirtyRef.current = false; };
+    saveFnRef.current = () => {
+      try { const c = monCellRef.current; if (c && c.el && c.el.isConnected) { const v = tsuNlKeep(c.el.value, MON_NL_C, MON_TEXT_MAX, c.orig || ''); if (v !== (c.orig || '')) { updateSheetInline(c.patient, c.key, 'text', v); c.orig = v; } } } catch {}
+      if (dirtyRef) dirtyRef.current = false;
+    };
   });
+  //   再読み込み・アプリを閉じたとき は、上の保存が端末に書かれる前に画面が消える → 打っている文を 1 つだけ端末に控え(欄を離れて保存できたら消す)、次に開いたときに保存する
+  const _monDraftStore = () => { try { return String(_tsuPushSession().storeId || ''); } catch { return ''; } };
+  const _monDraftPut = (pid, key, text) => { try { localStorage.setItem('tsumugiMonCellDraft', JSON.stringify({ store: _monDraftStore(), ym: targetMonth, pid, key, text: String(text || ''), t: Date.now() })); } catch {} };
+  const _monDraftDrop = () => { try { localStorage.removeItem('tsumugiMonCellDraft'); } catch {} };
+  React.useEffect(() => {
+    let d = null; try { d = JSON.parse(localStorage.getItem('tsumugiMonCellDraft') || 'null'); } catch {}
+    if (!d || d.store !== _monDraftStore() || d.ym !== targetMonth) return;
+    _monDraftDrop();
+    try {
+      if ((Date.now() - (Number(d.t) || 0)) > 86400000) return;
+      const pt = (appData.patients || []).find(x => String(x.id) === String(d.pid)); if (!pt || !MON_ITEMS.some(it => it.key === d.key)) return;
+      const rec = getSheetRecord(pt.id); if (rec && rec.confirmed) return;
+      const cur = _monCell(getOrInitSheetFor(pt)[d.key]).text || '';
+      const v = tsuNlKeep(String(d.text || ''), MON_NL_C, MON_TEXT_MAX, cur);
+      if (v === cur) return;
+      updateSheetInline(pt, d.key, 'text', v);
+      window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: '打っている途中だったモニタリングの文を保存しました' } }));
+    } catch {}
+  }, [targetMonth]);
 
   const [tY, tM] = targetMonth.split('-').map(Number);
   // ★ 2026-09-07 店舗要望: 「毎月15日以降のみ」の制限を撤廃。月内いつでも作成・AI下書き・記入できる。
@@ -63300,6 +63374,7 @@ ${optionsDesc}
                                 style={{fontSize:11,fontWeight:'bold',border:'1px solid #7dd3fc',borderRadius:6,padding:'2px 4px',background:confirmed?'#f1f5f9':'white',color:'#0369a1',flexShrink:0,width:150,boxSizing:'border-box'}}>
                                 <option value="">— 選択 —</option>
                                 {it.options.map(o=> <option key={o} value={o}>{o}</option>)}
+                                {c.sel && !it.options.includes(c.sel) && <option value={c.sel}>{c.sel}</option>}
                               </select>
                               {/* ★ 折りたたみ中でもワンクリックでコピーできるよう常時表示(2026-09-24 ユーザー要望) */}
                               <button type="button" title="この項目をコピー" onClick={()=>copyText(copyId, `${it.no}${it.title}：${c.sel}${c.text?` / ${c.text}`:''}`)}
@@ -63318,8 +63393,9 @@ ${optionsDesc}
                             {_exp && ((!confirmed && editing2) ? (
                               <div>
                               <textarea autoFocus defaultValue={c.text} rows={2} maxLength={MON_TEXT_MAX}
-                                onInput={e=>{ const el = e.currentTarget.nextSibling; if (el) el.textContent = `${tsuNlLen(e.currentTarget.value, MON_NL_C)} / ${MON_TEXT_MAX}`; }}
-                                onBlur={e=>{ updateSheetInline(patient, it.key, 'text', tsuNlKeep(e.target.value, MON_NL_C, MON_TEXT_MAX, c.text || '')); setEditTextCell(null); }}
+                                data-testid={`mon-cell-${patient.id}-${it.key}`}
+                                onInput={e=>{ const el = e.currentTarget.nextSibling; if (el) el.textContent = `${tsuNlLen(e.currentTarget.value, MON_NL_C)} / ${MON_TEXT_MAX}`; if (!monCellRef.current || monCellRef.current.el !== e.currentTarget) monCellRef.current = { patient, key: it.key, el: e.currentTarget, orig: c.text || '' }; if (dirtyRef) dirtyRef.current = true; _monDraftPut(patient.id, it.key, e.currentTarget.value); }}
+                                onBlur={e=>{ const _o = (monCellRef.current && monCellRef.current.el === e.currentTarget) ? monCellRef.current.orig : (c.text || ''); monCellRef.current = null; if (dirtyRef) dirtyRef.current = false; _monDraftDrop(); updateSheetInline(patient, it.key, 'text', tsuNlKeep(e.target.value, MON_NL_C, MON_TEXT_MAX, _o)); setEditTextCell(null); }}
                                 style={{width:'100%',boxSizing:'border-box',fontSize:12,border:'1px solid #93c5fd',borderRadius:6,padding:'4px 6px',outline:'none',fontFamily:'inherit',resize:'vertical'}}/>
                               <span className="no-print" style={{fontSize:10,color:'#94a3b8',display:'block',textAlign:'right'}}>{tsuNlLen(c.text, MON_NL_C)} / {MON_TEXT_MAX}</span>
                               </div>
@@ -66141,6 +66217,22 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
     savePatientTop(np, { manual:true, message: _reservedMsg ? `✓ ${_reservedMsg}に変更予定として保存しました（開始日に自動で切り替わります）` : '✓ 利用者マスタに反映しました' });
   };
 
+  // ★ 2026-12-12 trial738(総点検の残り「個人ファイルで介護度を選んで、保存を押さずに × を押すと、知らせなしに消える」):
+  //   保険証・負担割合証の欄に未保存の変更があるときは、閉じる / ほかの方へ / ほかの画面へ の前に、変えたところを並べて聞く
+  const _pfDraftLines = () => {
+    const out = []; const add = (label, b, a) => { if (String(b || '') !== String(a || '')) out.push(`${label}：${tsuGuardShort(b)} → ${tsuGuardShort(a)}`); };
+    if (docInsDraft) { add('介護度', patient.careLevel, docInsDraft.careLevel); add('認定の開始日', patient.careLevelFrom, docInsDraft.careLevelFrom); add('認定の終了日', patient.careLevelTo, docInsDraft.careLevelTo); }
+    if (docBurDraft) { add('負担割合', patient.costBurden, docBurDraft.costBurden); add('負担割合の開始日', patient.costBurdenFrom, docBurDraft.costBurdenFrom); add('負担割合の終了日', patient.costBurdenTo, docBurDraft.costBurdenTo); }
+    return out;
+  };
+  const _pfGuard = (go, what) => {
+    const lines = _pfDraftLines();
+    if (!lines.length) { go && go(); return; }
+    tsuGuardAsk({ lines, canSave: true, what: what || '閉じる' }).then((r) => {
+      if (r === 'discard') { setDocInsDraft(null); setDocBurDraft(null); go && go(); }
+      else if (r === 'save') { try { saveMaster({ ...(docInsDraft || {}), ...(docBurDraft || {}) }); } catch {} setDocInsDraft(null); setDocBurDraft(null); go && go(); }
+    });
+  };
   // ★ 支援経過表 (カテゴリ9)。 既存データを自動でマージ表示し、手動編集・追加もできる。
   //   保存構造: personalFile.supportProgress = [手動行 or 自動行の上書き(srcKey付)], supportProgressHidden = [削除した自動行のsrcKey]
   const _spActiveRec = (()=>{ try { return (JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder')||'null')||{}).name || ''; } catch { return ''; } })();
@@ -66600,14 +66692,14 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                 ゴミ箱{trashItems.length>0?` (${trashItems.length})`:''}
               </button>
             </div>
-            {onSwitchPatient ? <TsuPfPatientSwitch patient={patient} patients={appData.patients || []} onPick={onSwitchPatient} /> : <div className="text-xs text-slate-500 mt-0.5 truncate">{patient.name} 様 ({patient.kana || ''})</div>}
+            {onSwitchPatient ? <TsuPfPatientSwitch patient={patient} patients={appData.patients || []} onPick={(x)=>_pfGuard(()=>onSwitchPatient(x), '移る')} /> : <div className="text-xs text-slate-500 mt-0.5 truncate">{patient.name} 様 ({patient.kana || ''})</div>}
           </div>
           {/* ★ 2026-10-29(ユーザー「個人ファイルの項目名がダブっていて画面が狭い・左上の行の右が空いていてもったいない」): iPad・PC は選んでいる見出しと説明をここに(中の見出しの段はなくした) */}
           <div data-testid="pf-cat-head" className="hidden md:block flex-1 min-w-0 border-l border-slate-200 pl-4">
             <div className="text-base font-bold text-slate-800 truncate">{activeCategory.name}</div>
             {activeCategory.note && <div className="text-xs text-slate-500 mt-0.5 truncate" title={activeCategory.note}>{activeCategory.note}</div>}
           </div>
-          <button data-testid="pf-close-btn" onClick={onClose} aria-label="閉じる" title="閉じる" className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-full"><X size={22}/></button>
+          <button data-testid="pf-close-btn" onClick={()=>_pfGuard(onClose)} aria-label="閉じる" title="閉じる" className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-full"><X size={22}/></button>
         </div>
         {/* ゴミ箱 (削除後7日間は復元可能) */}
         {showTrash && (
@@ -66824,7 +66916,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                         <div className="tsu-hint-row"><TsuHint>認定開始日が先の日付なら「変更予定」になり、開始日までは今の介護度のままです。</TsuHint></div>
                         <div>
                           <label className="block text-[11px] font-bold text-slate-500 mb-0.5">介護度</label>
-                          <select value={d.careLevel} onChange={e=>upd({careLevel:e.target.value})} style={{maxWidth:200}} className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none">
+                          <select data-testid="pf-ins-care" value={d.careLevel} onChange={e=>upd({careLevel:e.target.value})} style={{maxWidth:200}} className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none">
                             <option value="">未選択</option>{['事業対象者','要支援1','要支援2','要介護1','要介護2','要介護3','要介護4','要介護5'].map(v=><option key={v} value={v}>{v}</option>)}
                           </select>
                         </div>
@@ -66911,7 +67003,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
               <div className="flex items-center gap-2 flex-wrap">
                 {[['seikatsu_kinou','生活機能チェックシート (3-2)','seikatsuKinouRecords'],['kyomi_kanshin','興味・関心チェックシート (3-1)','kyomiKanshinRecords']].map(([view,label,key])=>{
                   const cnt=(appData[key]||[]).filter(r=>r.patientId===patient.id).length;
-                  return <button key={view} onClick={()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo(view); }} className="px-3 py-1.5 bg-white border border-cyan-200 rounded-lg text-[12px] font-bold text-cyan-700 hover:bg-cyan-100">{label}（{cnt}件）→</button>;
+                  return <button key={view} onClick={()=>_pfGuard(()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo(view); }, '移る')} className="px-3 py-1.5 bg-white border border-cyan-200 rounded-lg text-[12px] font-bold text-cyan-700 hover:bg-cyan-100">{label}（{cnt}件）→</button>;
                 })}
               </div>
             </div>
@@ -66927,7 +67019,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                   ...(kpCareGroup(patient) !== 'kaigo' ? [['undouki_keikaku','運動器機能向上計画書','undoukiRecords']] : []), // ★ 2026-11-22 trial612(要支援・事業対象者・アドオンに関係なく)
                 ].map(([view,label,key])=>{
                   const cnt=(appData[key]||[]).filter(r=>r.patientId===patient.id).length;
-                  return <button key={view} onClick={()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo(view); }} className="px-3 py-1.5 bg-white border border-cyan-200 rounded-lg text-[12px] font-bold text-cyan-700 hover:bg-cyan-100">{label}（{cnt}件）→</button>;
+                  return <button key={view} onClick={()=>_pfGuard(()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo(view); }, '移る')} className="px-3 py-1.5 bg-white border border-cyan-200 rounded-lg text-[12px] font-bold text-cyan-700 hover:bg-cyan-100">{label}（{cnt}件）→</button>;
                 })}
               </div>
               {!hasAddon(appData,'tsusho_keikaku') && !hasAddon(appData,'kinou_keikaku') && (
@@ -66957,7 +67049,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
               <div className="bg-white rounded-xl border border-slate-200 p-3">
                 <div className="flex items-center justify-between mb-2">
                   <div className="font-bold text-sm text-slate-700">{title}（{list.length}件）</div>
-                  {navigateTo && <button onClick={()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo(view); }} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded hover:bg-blue-100">作成・出力へ →</button>}
+                  {navigateTo && <button onClick={()=>_pfGuard(()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo(view); }, '移る')} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded hover:bg-blue-100">作成・出力へ →</button>}
                 </div>
                 {list.length===0 ? <div className="text-xs text-slate-400 py-2">履歴なし</div> : (
                   <div className="divide-y divide-slate-100">
@@ -67062,7 +67154,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                     <div className="font-bold text-sm text-slate-700">体力測定（{fitRecs.length}件）</div>
                     <div className="flex items-center gap-1.5">
                       {fitRecs.length>0 && <button data-testid="pf-fit-dl" onClick={_printFitness} className="text-[11px] font-bold text-slate-700 bg-white border border-slate-300 px-2 py-1 rounded hover:bg-slate-50 flex items-center gap-1">ダウンロード</button>}
-                      {navigateTo && <button onClick={()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo('fitness'); }} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded hover:bg-blue-100">測定・入力へ →</button>}
+                      {navigateTo && <button onClick={()=>_pfGuard(()=>{ onPatientChange&&onPatientChange(patient.id); onClose&&onClose(); navigateTo('fitness'); }, '移る')} className="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded hover:bg-blue-100">測定・入力へ →</button>}
                     </div>
                   </div>
                   {fitRecs.length===0 ? <div className="text-xs text-slate-400 py-2">記録なし</div> : (
