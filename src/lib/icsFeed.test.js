@@ -51,6 +51,24 @@ describe('カレンダーを外に出す文(ICS)', () => {
     expect(v.some(x => /SUMMARY:担当者会議\r?$/m.test(x))).toBe(true); expect(v.some(x => /SUMMARY:タスク\r?$/m.test(x))).toBe(true);
     expect(ics).not.toContain('見本 花子'); expect(ics).not.toContain('ご自宅で'); expect(ics).not.toContain('実績の確認');
   });
+  it('管理者用(admin)は「管理者だけ」も出す・全員用には出ない', () => {
+    const ev = [{ id: 'adm', date: '2026-12-15', title: '面談', adminOnly: true }, { id: 'at', kind: 'task', date: '2026-12-15', title: '給与の確認', adminOnly: true }, { id: 'e', date: '2026-12-15', title: '行事' }];
+    const a = buildIcs(base(ev), NOW, { admin: true }), s = buildIcs(base(ev), NOW);
+    expect(a).toContain('面談'); expect(a).toContain('給与の確認'); expect(a).toContain('X-WR-CALNAME:つむぎ 管理者（見本デイ）'); expect(vevents(a).length).toBe(3);
+    expect(s).not.toContain('面談'); expect(s).not.toContain('給与の確認'); expect(vevents(s).length).toBe(1);
+  });
+  it('色分け用(only): そのラベルの予定だけ・タスクだけ・ラベルに無い色だけ。合わせると全部になる(重なりなし)', () => {
+    const ev = [{ id: 'a', date: '2026-12-15', title: 'A', color: '#3b82f6' }, { id: 'b', date: '2026-12-15', title: 'B', color: '#EF4444' }, { id: 't', kind: 'task', date: '2026-12-15', title: 'T', color: '#3b82f6' }, { id: 'x', date: '2026-12-15', title: 'X', color: '#123456' }, { id: 'n', date: '2026-12-15', title: 'N' }];
+    const ids = (only) => vevents(buildIcs(base(ev), NOW, { only })).map(v => (v.match(/UID:tsu-([a-z]+)-/) || [])[1]).sort().join('');
+    expect(ids('#3b82f6')).toBe('a'); expect(ids('#ef4444')).toBe('b'); expect(ids('task')).toBe('t'); expect(ids('rest')).toBe('nx'); expect(ids('')).toBe('abntx');
+    const blue = buildIcs(base(ev), NOW, { only: '#3b82f6' });
+    expect(blue).toContain('X-WR-CALNAME:つむぎ 担当者会議（見本デイ）'); expect(blue).toContain('X-APPLE-CALENDAR-COLOR:#3B82F6');
+    expect(buildIcs(base(ev), NOW, { only: 'task' })).toContain('X-WR-CALNAME:つむぎ タスク（見本デイ）');
+    // 店舗で決めたラベルがあれば、その名前と色で
+    const own = buildIcs(base(ev, { colorLabels: [{ color: '#123456', label: '研修' }] }), NOW, { only: '#123456' });
+    expect(own).toContain('X-WR-CALNAME:つむぎ 研修（見本デイ）'); expect(vevents(own).length).toBe(1);
+    expect(vevents(buildIcs(base(ev, { colorLabels: [{ color: '#123456', label: '研修' }] }), NOW, { only: 'rest' })).length).toBe(3); // a・b・n(店舗のラベルに無い色)
+  });
   it('記号は決まりどおりに直す・長い行は 75 バイトで折る(日本語を途中で切らない)', () => {
     expect(icsEsc('a,b;c\\d\ne')).toBe('a\\,b\;c\\\\d\\ne');
     const f = icsFold('SUMMARY:' + 'あ'.repeat(60)); const lines = f.split('\r\n');

@@ -2,7 +2,10 @@
 //   出すもの: カレンダーの予定とタスク(繰り返しも 1 回ずつ)。出さないもの: 申し送り(kind:'memo')・「管理者だけ」(adminOnly)・済みのタスク
 //   期間: 今日の CAL_PAST_DAYS 日前 〜 CAL_AHEAD_DAYS 日先。masked=true(店舗でつむぎが CAL_MASK_DAYS 日開かれていない)は ラベルだけ(題名・利用者名を出さない)
 //   繰り返しの判定は通知と同じ(api/_push_plan.js occursOn = 画面の tsuOccursOn と同じ決まり)
-import { occursOn, isTask, taskDoneOn, labelOf, evText, JST_OFF, isoOfJst } from './_push_plan.js';
+//   ★ 2026-12-12 trial737(本部「管理者は管理者のタスクも出てほしい」「つむぎの色分けに合わせたい」):
+//     opt.admin=true は「管理者だけ」も出す(管理者用の URL)。opt.only は 1 つのラベルだけ('#色')・タスクだけ('task')・ラベルに無い色の予定だけ('rest')。
+//     iPhone・Google は 1 つのカレンダーに 1 色なので、色分けは ラベルごとに別のカレンダーとして出す
+import { occursOn, isTask, taskDoneOn, labelOf, evText, JST_OFF, isoOfJst, DEFAULT_LABELS } from './_push_plan.js';
 
 export const CAL_PAST_DAYS = 31;
 export const CAL_AHEAD_DAYS = 92;
@@ -25,12 +28,18 @@ export function icsFold(line) {
 }
 const uidSafe = (s) => String(s).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
 
+// 画面のラベルの色(店舗で決めていればそれ・無ければ既定)
+export const calLabelsOf = (colorLabels) => { const own = (Array.isArray(colorLabels) ? colorLabels : []).filter(x => x && x.color); return (own.length ? own : DEFAULT_LABELS).map(x => ({ color: String(x.color).toLowerCase(), label: String(x.label || '予定').slice(0, 20) })); };
+const colorOf = (e) => String((e && e.color) || '').toLowerCase();
+// only: '' | 'task' | 'rest' | '#rrggbb'
+const onlyOk = (e, only, labels) => { if (!only) return true; if (only === 'task') return isTask(e); if (isTask(e)) return false; if (only === 'rest') return !labels.some(l => l.color === colorOf(e)); return colorOf(e) === String(only).toLowerCase(); };
 // 期間の中の 1 回ずつ。{ e, day, endDay, allDay, startMin, endMin }
-export function calItems({ events, closedDays, holidays }, nowMs, opt) {
+export function calItems({ events, closedDays, holidays, colorLabels }, nowMs, opt) {
   const o = opt || {}; const past = o.past == null ? CAL_PAST_DAYS : o.past; const ahead = o.ahead == null ? CAL_AHEAD_DAYS : o.ahead;
   const today = isoOfJst(new Date(nowMs + JST_OFF)); const from = isoAdd(today, -past), to = isoAdd(today, ahead);
   const ctx = { closedDays: Array.isArray(closedDays) ? closedDays : [0], holidays: Array.isArray(holidays) ? holidays : [] };
-  const all = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && ISO.test(String(e.date || '')) && e.kind !== 'memo' && e.adminOnly !== true && !e._deleted);
+  const labels = calLabelsOf(colorLabels); const only = o.only || '';
+  const all = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && ISO.test(String(e.date || '')) && e.kind !== 'memo' && (e.adminOnly !== true || o.admin === true) && !e._deleted && onlyOk(e, only, labels));
   const days = []; for (let d = from; d <= to; d = isoAdd(d, 1)) days.push(d);
   const out = [];
   const put = (e, day) => {
@@ -56,9 +65,12 @@ export function calItems({ events, closedDays, holidays }, nowMs, opt) {
 // ICS の全文。d = { events, colorLabels, closedDays, holidays, names, storeName }・opt = { masked, past, ahead }
 export function buildIcs(d, nowMs, opt) {
   const o = opt || {}; const masked = o.masked === true; const stamp = utcStamp(nowMs);
-  const name = 'つむぎ' + (d && d.storeName ? `（${String(d.storeName).replace(/\s+/g, ' ').trim().slice(0, 30)}）` : '');
+  const only = o.only || ''; const labels = calLabelsOf(d && d.colorLabels);
+  const part = only === 'task' ? 'タスク' : only === 'rest' ? 'ほかの予定' : only ? ((labels.find(l => l.color === String(only).toLowerCase()) || {}).label || '予定') : (o.admin === true ? '管理者' : '');
+  const name = 'つむぎ' + (part ? ' ' + part : '') + (d && d.storeName ? `（${String(d.storeName).replace(/\s+/g, ' ').trim().slice(0, 30)}）` : '');
+  const hex = /^#[0-9a-f]{6}$/i.test(only) ? String(only).toUpperCase() : '';
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//tsumugi//calendar//JA', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    'X-WR-CALNAME:' + icsEsc(name), 'X-WR-TIMEZONE:Asia/Tokyo', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H',
+    'X-WR-CALNAME:' + icsEsc(name), 'X-WR-TIMEZONE:Asia/Tokyo', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M', 'X-PUBLISHED-TTL:PT15M', ...(hex ? ['X-APPLE-CALENDAR-COLOR:' + hex] : []), // ★ trial737: 読みに来る間の目安を 1 時間 → 15 分(決めるのは各アプリ)
     'X-WR-CALDESC:' + icsEsc(masked ? `つむぎが ${CAL_MASK_DAYS} 日間開かれていないため、題名と名前を伏せています。つむぎを開くと元に戻ります。` : 'つむぎのカレンダーの予定とタスクです。直すときは つむぎ で直してください。')];
   calItems(d || {}, nowMs, o).forEach(it => {
     const e = it.e; const task = isTask(e);

@@ -1,8 +1,11 @@
 // つむぎ: カレンダーを iPhone・Google のカレンダーに出す(★ 2026-12-12 trial735・11/27 本部の決定: URL は店舗ごとに 1 つ・名前と題名は出す(対策つき))
 //
 // GET  /cal/<店舗>/<鍵>.ics (= /api/calendar?s=<店舗>&k=<鍵>)   → 予定とタスク(text/calendar)。ログインなしで読める(カレンダーのアプリが読みに来るため)
+// GET  /cal/<店舗>/<鍵>/<指定>.ics (= ...&o=<指定>)              ★ 2026-12-12 trial737。指定は「.」でつなぐ:
+//        a<管理者の番号(base64url)>  管理者用(「管理者だけ」の予定・タスクも出す)。鍵は その方だけのもの。読むたびに 今も管理者かを確かめ、管理者でなければ全員用と同じ中身
+//        c<色 6 桁> / task / rest    色分け用(そのラベルの予定だけ・タスクだけ・ラベルに無い色の予定だけ)
 // POST /api/calendar { action, token, store_id?, member_id? }
-//   status                 → { on, url?, at?, admin }   職員ならだれでも(スマホに入れるのは職員それぞれ)
+//   status                 → { on, url?, adminUrl?, at?, admin }   職員ならだれでも(スマホに入れるのは職員それぞれ)。adminUrl は 今 管理者の方にだけ返す
 //   issue  (管理者・本部)   → { on:true, url }           出しはじめる(もうあれば同じ URL)
 //   renew  (管理者・本部)   → { on:true, url }           URL を作り直す(前の URL は止まる)
 //   stop   (管理者・本部)   → { on:false }               出すのをやめる
@@ -45,11 +48,24 @@ async function feedSave(storeId, v) {
   await sb('app_secrets', { method: 'POST', headers: { Prefer: 'return=minimal,resolution=merge-duplicates' }, body: JSON.stringify({ key, value, updated_at, updated_by: 'calendar' }) });
 }
 async function feedDel(storeId) { await sb(`app_secrets?key=eq.${encodeURIComponent(feedKey(storeId))}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); }
-const keyOf = (storeId, n) => crypto.createHmac('sha256', 'tsumugi-cal-feed|' + SERVICE_KEY).update(storeId + '|' + n).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64u = (s) => Buffer.from(String(s), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// 鍵: 全員用は 店舗|乱数。管理者用は 店舗|乱数|adm|番号(全員用の鍵からは作れない)
+const keyOf = (storeId, n, admMid) => crypto.createHmac('sha256', 'tsumugi-cal-feed|' + SERVICE_KEY).update(storeId + '|' + n + (admMid ? '|adm|' + admMid : '')).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const sameKey = (a, b) => { try { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); } catch { return false; } };
 const PROD_HOST = 'tsumugi.ones-style.co.jp';
 const hostOf = (req) => { const h = String((req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || '').split(',')[0].trim(); return /^[A-Za-z0-9.-]+(:\d+)?$/.test(h) ? h : PROD_HOST; };
-const urlOf = (req, storeId, n) => { const h = hostOf(req); return `${/^localhost(:\d+)?$/.test(h) ? 'http' : 'https'}://${h}/cal/${storeId}/${keyOf(storeId, n)}.ics`; };
+const baseOf = (req) => { const h = hostOf(req); return `${/^localhost(:\d+)?$/.test(h) ? 'http' : 'https'}://${h}`; };
+const urlOf = (req, storeId, n) => `${baseOf(req)}/cal/${storeId}/${keyOf(storeId, n)}.ics`;
+const adminUrlOf = (req, storeId, n, mid) => `${baseOf(req)}/cal/${storeId}/${keyOf(storeId, n, mid)}/a${b64u(mid)}.ics`;
+// 指定(o): { mid, only } か null(読めない指定)
+const parseOpt = (o) => { const out = { mid: '', only: '' }; const s = String(o || '').replace(/\.ics$/i, ''); if (!s) return out;
+  for (const t of s.split('.')) {
+    if (/^a[A-Za-z0-9_-]{1,120}$/.test(t) && !out.mid) { try { out.mid = unb64u(t.slice(1)); } catch { return null; } if (!out.mid) return null; }
+    else if (/^c[0-9a-fA-F]{6}$/.test(t) && !out.only) out.only = '#' + t.slice(1).toLowerCase();
+    else if ((t === 'task' || t === 'rest') && !out.only) out.only = t;
+    else return null;
+  }
+  return out; };
 
 async function storeAll(storeId) {
   const rows = await sb(`app_state?key=eq.${encodeURIComponent(storeId)}&select=updated_at,ev:data->scheduleEvents,cl:data->systemSettings->scheduleColorLabels,cd:data->systemSettings->facilityInfo->closedDays,hol:data->holidays,nm:data->systemSettings->facilityInfo->name,pt:data->patients&limit=1`);
@@ -71,12 +87,15 @@ export default async function handler(req, res) {
       const q = req.query || {}; const storeId = String(q.s || ''); const k = String(q.k || '').replace(/\.ics$/i, '');
       if (!STORE_RE.test(storeId) || !/^[A-Za-z0-9_-]{20,64}$/.test(k)) return plain(res, 404, 'not found');
       const f = await feedLoad(storeId);
-      if (!f || !sameKey(k, keyOf(storeId, f.n))) return plain(res, 404, 'not found');
+      const op = parseOpt(q.o); if (!op) return plain(res, 404, 'not found');
+      if (!f || !sameKey(k, keyOf(storeId, f.n, op.mid))) return plain(res, 404, 'not found');
       const d = await storeAll(storeId); if (!d) return plain(res, 404, 'not found');
+      // 管理者用: 読むたびに 今も管理者かを確かめる(交代・退職のあとは 全員用と同じ中身になる)
+      let admin = false; if (op.mid) { try { admin = isStoreAdminNow(op.mid, await storeAdminData(storeId), isoOfJst(new Date(Date.now() + JST_OFF))); } catch { admin = false; } }
       const now = Date.now(); const last = Date.parse(d.updatedAt) || 0;
       const masked = !(last > 0 && (now - last) <= CAL_MASK_DAYS * 86400000);
       res.setHeader('Content-Type', 'text/calendar; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-      return res.status(200).send(buildIcs(d, now, { masked }));
+      return res.status(200).send(buildIcs(d, now, { masked, admin, only: op.only }));
     }
     if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
     const body = (req.body && typeof req.body === 'object') ? req.body : {};
@@ -89,15 +108,16 @@ export default async function handler(req, res) {
     const isAdmin = async () => { if (isHq) return true; if (!mid) return false; try { return isStoreAdminNow(mid, await storeAdminData(storeId), today); } catch { return false; } };
     const info = { pastDays: CAL_PAST_DAYS, aheadDays: CAL_AHEAD_DAYS, maskDays: CAL_MASK_DAYS };
     if (action === 'status') {
-      const f = await feedLoad(storeId);
-      return res.status(200).json({ ...info, on: !!f, ...(f ? { url: urlOf(req, storeId, f.n), at: f.at || '' } : {}), admin: await isAdmin() });
+      const f = await feedLoad(storeId); const adm = await isAdmin(); const memAdm = adm && !!mid && !isHq ? true : (adm && !!mid && isHq ? await (async () => { try { return isStoreAdminNow(mid, await storeAdminData(storeId), today); } catch { return false; } })() : false);
+      return res.status(200).json({ ...info, on: !!f, ...(f ? { url: urlOf(req, storeId, f.n), at: f.at || '', ...(memAdm ? { adminUrl: adminUrlOf(req, storeId, f.n, mid) } : {}) } : {}), admin: adm });
     }
     if (action === 'issue' || action === 'renew' || action === 'stop') {
       if (!(await isAdmin())) return res.status(403).json({ error: '管理者の方だけが変えられます。スタッフ切替で管理者の方を選んでから、もう一度押してください' });
       if (action === 'stop') { await feedDel(storeId); return res.status(200).json({ ...info, on: false, admin: true }); }
       let f = await feedLoad(storeId);
       if (!f || action === 'renew') { f = { n: crypto.randomBytes(24).toString('hex'), at: new Date().toISOString(), by: String(t.sid).slice(0, 80) }; await feedSave(storeId, f); }
-      return res.status(200).json({ ...info, on: true, url: urlOf(req, storeId, f.n), at: f.at || '', admin: true });
+      const memAdm2 = !!mid && (!isHq || await (async () => { try { return isStoreAdminNow(mid, await storeAdminData(storeId), today); } catch { return false; } })());
+      return res.status(200).json({ ...info, on: true, url: urlOf(req, storeId, f.n), ...(memAdm2 ? { adminUrl: adminUrlOf(req, storeId, f.n, mid) } : {}), at: f.at || '', admin: true });
     }
     return res.status(400).json({ error: '分からない操作です' });
   } catch (e) {

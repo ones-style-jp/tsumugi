@@ -25,7 +25,7 @@ const mock = async (page, st) => { st.calls = []; await page.route('**/api/calen
   if (b.action === 'issue') { if (!st.on) { st.on = true; st.key = 'KEY1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; } }
   if (b.action === 'renew') { st.on = true; st.key = 'KEY2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'; }
   if (b.action === 'stop') { st.on = false; }
-  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...info, on: !!st.on, ...(st.on ? { url: url(), at: '2026-12-12T09:00:00.000Z' } : {}), admin: adm }) });
+  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...info, on: !!st.on, ...(st.on ? { url: url(), at: '2026-12-12T09:00:00.000Z', ...(adm ? { adminUrl: `https://feed.invalid/cal/store_demo/ADM${st.key}/aZGVtb19hZG0.ics` } : {}) } : {}), admin: adm }) });
 }); };
 const setRec = (page, rec) => page.evaluate((r) => sessionStorage.setItem('tsumugiActiveRecorder', JSON.stringify(r)), rec);
 const ADM = { id: 'demo_adm', name: '見本 管理者', roleLabel: '管理者', isAdmin: true }, STF = { id: 'demo_rec', name: '見本 職員', roleLabel: '介護職員' };
@@ -54,7 +54,7 @@ const shot = async (page, name) => { if (process.env.TSU_SHOT) { try { await pag
   ok(clip === u1 && (await page.getByTestId('calfeed-msg').innerText()).includes('コピーしました'), 'A 「URL をコピー」でコピーされる');
   await shot(page, 'calfeed_pc_on');
   page.__dismiss = true; await page.getByTestId('calfeed-renew').click(); await page.waitForTimeout(400); page.__dismiss = false;
-  ok((await page.getByTestId('calfeed-url').inputValue()) === u1 && dlg.some(m => m.includes('前の URL は止まり')), 'A 「URL を作り直す」は確かめが出る・やめれば変わらない');
+  ok((await page.getByTestId('calfeed-url').inputValue()) === u1 && dlg.some(m => m.includes('前の URL は全部') && m.includes('みんな、入れ直しが要ります')), 'A 「URL を作り直す」は確かめが出る・やめれば変わらない');
   await page.getByTestId('calfeed-renew').click(); await page.waitForTimeout(600);
   const u2 = await page.getByTestId('calfeed-url').inputValue();
   ok(u2 !== u1 && /KEY2/.test(u2) && (await page.getByTestId('calfeed-msg').innerText()).includes('作り直しました'), 'A 作り直すと URL が替わる');
@@ -104,6 +104,42 @@ const shot = async (page, name) => { if (process.env.TSU_SHOT) { try { await pag
     ok(m.hs.every(h => h >= 44), `D スマホ: ボタンは 44px 以上 (${m.hs.join(' / ')})`);
     ok(m.over === 0 && m.sw <= m.iw + 1, `D スマホ: 横にはみ出さない (はみ出し ${m.over}・幅 ${m.sw}/${m.iw})`);
     await shot(page, 'calfeed_phone'); }
+  await ctx.close(); }
+
+// ===== E 管理者用の URL・色を分けて入れる(trial737) =====
+{ const { ctx, page } = await mk({ width: 1366, height: 900 }); const st = { on: true, key: 'KEY1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }; await mock(page, st);
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.scheduleEvents = [{ id: 'ev_x', date: '2026-12-20', title: '検査の予定', color: '#123456' }]; d.systemSettings.scheduleColorLabels = []; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
+  await setRec(page, ADM); await go(page, 'schedule'); await setRec(page, ADM);
+  await page.getByTestId('sch-calfeed-open').click(); await page.waitForTimeout(600);
+  ok(await vis(page, 'calfeed-adm'), 'E 管理者には「管理者用」の枠が出る');
+  const ha = await page.getByTestId('calfeed-adm-ios').getAttribute('href'); const ua = await page.getByTestId('calfeed-adm-url').inputValue();
+  ok(ua.includes('/cal/store_demo/ADMKEY1') && ua.endsWith('/aZGVtb19hZG0.ics') && ha === ua.replace(/^https:/, 'webcal:'), 'E 管理者用の URL と「iPhone に入れる」の行き先');
+  ok((await page.getByTestId('calfeed-adm').innerText()).includes('こちらだけ'), 'E 「こちらだけを入れる」(二重になる)の案内');
+  ok(!(await vis(page, 'calfeed-split')), 'E 色を分けて入れる: はじめは閉じている');
+  await page.getByTestId('calfeed-split-toggle').click(); await page.waitForTimeout(300);
+  const rows = await page.locator('[data-testid="calfeed-split"] > [data-testid^="calfeed-part-"]').count();
+  ok(rows === 8, `E 開くと ラベル 6 つ + タスク + ほかの予定(ラベルに無い色があるとき)の 8 行 (${rows})`);
+  const p1 = await page.getByTestId('calfeed-part-c3b82f6-ios').getAttribute('href');
+  ok(p1 === ua.replace(/^https:/, 'webcal:').replace(/\.ics$/, '.c3b82f6.ics'), 'E 管理者用で分ける: URL の後ろに「.c色」が付く');
+  const g1 = await page.getByTestId('calfeed-part-task-google').getAttribute('href');
+  ok(decodeURIComponent((g1 || '').split('cid=')[1] || '').endsWith('/aZGVtb19hZG0.task.ics'), 'E タスクの行: Google の行き先');
+  await page.getByTestId('calfeed-split-all').click(); await page.waitForTimeout(200);
+  const p2 = await page.getByTestId('calfeed-part-c3b82f6-ios').getAttribute('href'); const u1 = await page.getByTestId('calfeed-url').inputValue();
+  ok(p2 === u1.replace(/^https:/, 'webcal:').replace(/\.ics$/, '/c3b82f6.ics'), 'E 全員用で分ける: URL の後ろに「/c色」が付く');
+  ok((await page.getByTestId('calfeed-part-rest-ios').getAttribute('href')).endsWith('/rest.ics'), 'E ほかの予定の行');
+  await shot(page, 'calfeed_split');
+  await ctx.close(); }
+{ const { ctx, page } = await mk(devices['iPhone 13']); const st = { on: true, key: 'KEY1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }; await mock(page, st);
+  await setRec(page, STF); await go(page, 'settings'); await setRec(page, STF); await page.waitForTimeout(500);
+  await page.locator('[data-testid="settings-tabs"] button', { hasText: 'システム' }).first().click(); await page.waitForTimeout(900);
+  await page.getByTestId('calfeed-card').scrollIntoViewIfNeeded();
+  ok(!(await vis(page, 'calfeed-adm')), 'E 管理者でない方には「管理者用」を出さない');
+  await page.getByTestId('calfeed-split-toggle').click(); await page.waitForTimeout(300);
+  ok(!(await vis(page, 'calfeed-split-adm')), 'E 管理者でない方には「管理者用で分ける」を出さない');
+  const m = await page.evaluate(() => { const c = document.querySelector('[data-testid="calfeed-split"]'); const hs = [...c.querySelectorAll('a,button')].map(e => Math.round(e.getBoundingClientRect().height)); const over = [...c.querySelectorAll('*')].filter(e => { const x = e.getBoundingClientRect(); return x.width > 0 && (x.right > window.innerWidth + 1 || x.left < -1); }).length; const one = [...c.querySelectorAll('[data-testid^="calfeed-part-"]')].filter(r => r.tagName === 'DIV').every(r => { const ys = [...r.querySelectorAll('a,button')].map(e => Math.round(e.getBoundingClientRect().top)); return new Set(ys).size === 1; }); return { one, min: Math.min(...hs), n: hs.length, over, sw: document.documentElement.scrollWidth, iw: window.innerWidth }; });
+  ok(m.one, 'E スマホ: 1 つのラベルのボタン 3 つは 1 行に並ぶ');
+  ok(m.min >= 44 && m.over === 0 && m.sw <= m.iw + 1, `E スマホ: 色を分けて入れるの行は 44px 以上・はみ出さない (最小 ${m.min}・${m.n} 個・はみ出し ${m.over})`);
+  await page.getByTestId('calfeed-split').scrollIntoViewIfNeeded(); await shot(page, 'calfeed_split_phone');
   await ctx.close(); }
 
 await b.close(); console.log(fails ? `FAIL ${fails} / ${n}` : `ALL PASS ${n}`); process.exit(fails ? 1 : 0);

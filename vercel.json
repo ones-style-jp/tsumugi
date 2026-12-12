@@ -20,6 +20,10 @@
     {
       "source": "/cal/:s/:k",
       "destination": "/api/calendar?s=:s&k=:k"
+    },
+    {
+      "source": "/cal/:s/:k/:o",
+      "destination": "/api/calendar?s=:s&k=:k&o=:o"
     }
   ],
   "headers": [

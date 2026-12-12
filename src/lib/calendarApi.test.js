@@ -82,6 +82,31 @@ describe('カレンダーを外に出すサーバー', () => {
     db.state.store_a.updated_at = new Date(Date.now() - 13 * 86400000).toISOString();
     expect((await call({ method: 'GET', query: qOf(r.body.url) })).body).toContain('見本 花子');
   });
+  it('管理者用の URL: 管理者にだけ返す・「管理者だけ」も読める・全員用の鍵では作れない・管理者でなくなると全員用と同じ中身', async () => {
+    const t = token({ store_id: 'store_a' }); const r = await post({ action: 'issue', token: t, member_id: 'm_adm' });
+    expect(r.body.adminUrl).toMatch(/\/cal\/store_a\/[A-Za-z0-9_-]{43}\/a[A-Za-z0-9_-]+\.ics$/);
+    expect((await post({ action: 'status', token: t, member_id: 'm_st' })).body.adminUrl).toBeUndefined();
+    expect((await post({ action: 'status', token: t })).body.adminUrl).toBeUndefined();
+    const m = r.body.adminUrl.match(/\/cal\/([^/]+)\/([^/]+)\/([^/]+)$/); const qa = { s: m[1], k: m[2], o: m[3] };
+    const g = await call({ method: 'GET', query: qa }); expect(g.code).toBe(200);
+    const txt = g.body.replace(/\r\n /g, ''); expect(txt).toContain('面談'); expect(txt).toContain('X-WR-CALNAME:つむぎ 管理者（けんさ店）');
+    const qs = qOf(r.body.url);
+    expect((await call({ method: 'GET', query: { s: qs.s, k: qs.k.replace(/\.ics$/, ''), o: qa.o } })).code).toBe(404); // 全員用の鍵 + 管理者の指定
+    expect((await call({ method: 'GET', query: { s: qa.s, k: qa.k } })).code).toBe(404); // 管理者用の鍵だけ(指定なし)
+    const other = 'a' + Buffer.from('m_st', 'utf8').toString('base64').replace(/=+$/, '');
+    expect((await call({ method: 'GET', query: { s: qa.s, k: qa.k, o: other + '.ics' } })).code).toBe(404); // ほかの方の番号に差し替え
+    db.state.store_a.data.storeMembers[0].isAdmin = false; // 管理者でなくなった
+    const g2 = await call({ method: 'GET', query: qa }); expect(g2.code).toBe(200); expect(g2.body).not.toContain('面談'); expect(g2.body.replace(/\r\n /g, '')).toContain('ご自宅で');
+  });
+  it('色分け用: 指定したラベルだけ・タスクだけ・読めない指定は 404・管理者用と組み合わせられる', async () => {
+    const t = token({ store_id: 'store_a' }); const r = await post({ action: 'issue', token: t, member_id: 'm_adm' }); const qs = qOf(r.body.url); const k = qs.k.replace(/\.ics$/, '');
+    const n = async (o, q0) => { const g = await call({ method: 'GET', query: { ...(q0 || { s: qs.s, k }), o } }); return g.code === 200 ? (g.body.match(/BEGIN:VEVENT/g) || []).length : -g.code; };
+    expect(await n('c3b82f6.ics')).toBe(1); expect(await n('cef4444.ics')).toBe(0); expect(await n('task.ics')).toBe(0); expect(await n('rest.ics')).toBe(0);
+    expect(await n('zzz.ics')).toBe(-404); expect(await n('c3b82f6.task.ics')).toBe(-404); expect(await n('c12345.ics')).toBe(-404);
+    const m = r.body.adminUrl.match(/\/cal\/([^/]+)\/([^/]+)\/([^/]+)$/);
+    expect(await n(m[3].replace(/\.ics$/, '.rest.ics'), { s: m[1], k: m[2] })).toBe(1); // 管理者用 + ラベルに無い色(面談)
+    expect(await n(m[3].replace(/\.ics$/, '.c3b82f6.ics'), { s: m[1], k: m[2] })).toBe(1);
+  });
   it('本部は店舗を指定して出せる・店舗の職員はほかの店舗を指定しても自分の店舗になる', async () => {
     const hq = token({ role: 'super_admin' }); const r = await post({ action: 'issue', token: hq, store_id: 'store_b' });
     expect(r.code).toBe(200); expect(r.body.url).toContain('/cal/store_b/');
