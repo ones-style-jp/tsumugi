@@ -101,3 +101,19 @@ export const tsuBpReRows = (logSorted, cur) => {
   rows.push(c);
   return rows;
 };
+
+// ★ 2026-12-12 trial731(本部「再検したときは、開始の血圧を上に書いて、その下に再検の血圧・脈を。数値が 2 段になるように」):
+//   連絡帳の 1 行(開始時 / 終了時)を 2 段にするための値。log = その列・その時間帯の控え(順は問わない)・cur = 今の欄の値。
+//   控えが無ければ null(今までどおり 1 段)。first = 1 回目の値・re = 測り直した方だけ(それぞれいちばん新しい値 = tsuBpRecheckRow)。
+//   reBp / rePl = 「再」の印を付ける方(下の段に値がある方。まだ何も入れていないときは最後の回の印から)。n = 測り直した回数
+export const tsuBpCbTiers = (log, cur) => {
+  const s = (x) => (x == null ? '' : String(x));
+  const L = (Array.isArray(log) ? log : []).filter(Boolean).slice().sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
+  if (!L.length) return null;
+  const first = { up: s(L[0].up), dn: s(L[0].dn), pl: s(L[0].pl) };
+  const re = tsuBpRecheckRow(L, cur);
+  const any = !!(re.up || re.dn || re.pl);
+  const last = L[L.length - 1];
+  const k = last.carry === 'bp' ? 'pl' : last.carry === 'pl' ? 'bp' : 'both';
+  return { first, re, reBp: any ? !!(re.up || re.dn) : k !== 'pl', rePl: any ? !!re.pl : k !== 'bp', n: L.length };
+};

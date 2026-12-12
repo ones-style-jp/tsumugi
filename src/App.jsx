@@ -37,7 +37,7 @@ import { tsuInsurancePatch } from './lib/insPatch.js';
 import { photoQMake, photoQOpen, photoQApply, photoQPut, photoQList, photoQDel, photoQClearEnc, photoQPurge } from './lib/photoQ.js'; // ★ trial701 送れなかった写真の控え
 import { tsuPageMarginWrap, tsuDocClean } from './lib/pageMargin.js'; // ★ 2026-12-11 trial729
 import { tsuVvOk, tsuVvLim, tsuVv } from './lib/vvSane.js'; // ★ 2026-12-11: 壊れた visualViewport(高さ −62 など)を使わない
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown, tsuBpReRows } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpRecheckRow, tsuBpShown, tsuBpReRows, tsuBpCbTiers } from './lib/bpCarry.js'; // ★ 2026-12-03 1203e
 import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDrafts, tsuPendingAdds, tsuGuardShort } from './lib/unsavedGuard.js'; // ★ 2026-12-11 trial727: 保存せずに閉じる前の確かめ(変えたところの一覧)
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
@@ -893,7 +893,7 @@ function TsuHint({ children, className }) {
   const _enter = () => { if (!hover) return; clearTimeout(tRef.current); setOpen(true); };
   const _leave = () => { if (!hover) return; clearTimeout(tRef.current); tRef.current = setTimeout(() => setOpen(false), 180); };
   return (<>
-    <button ref={btnRef} type="button" data-testid="tsu-hint" aria-label="説明を見る" aria-expanded={open} onClick={(e) => { e.preventDefault(); e.stopPropagation(); clearTimeout(tRef.current); if (hover) setOpen(true); else setOpen(v => !v); }} onMouseEnter={_enter} onMouseLeave={_leave} className={`tsu-hint-btn inline-flex items-center gap-1 h-5 pl-0.5 pr-1.5 rounded-full border border-slate-300 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-700 align-middle shrink-0 ${className || ''}`}><Info size={13} /><span className="text-[10px] font-bold leading-none">説明</span></button>
+    <button ref={btnRef} type="button" data-testid="tsu-hint" aria-label="説明を見る" aria-expanded={open} onClick={(e) => { e.preventDefault(); e.stopPropagation(); clearTimeout(tRef.current); if (hover) setOpen(true); else setOpen(v => !v); }} onMouseEnter={_enter} onMouseLeave={_leave} className={`tsu-hint-btn tsu-tap-s inline-flex items-center gap-1 h-5 pl-0.5 pr-1.5 rounded-full border border-slate-300 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-700 align-middle shrink-0 ${className || ''}`}><Info size={13} /><span className="text-[10px] font-bold leading-none">説明</span></button>
     {open && pos && ReactDOM.createPortal(<span data-tsu-hint-pop="1" role="tooltip" onMouseEnter={_enter} onMouseLeave={_leave} className="fixed z-[11000] block rounded-xl border border-slate-300 bg-white shadow-xl px-3 py-2.5 text-[12px] font-normal text-slate-700 leading-relaxed text-left whitespace-normal" style={{ left: pos.left, width: pos.w, ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }) }}>{children}</span>, document.body)}
   </>);
 }
@@ -2091,7 +2091,11 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
   // 「8:」のあとに 845 / 0930 と全部打った → 打った数字だけで時刻にする
   const fixDash = (v, on) => { if (!(on || dashRef.current)) return v; const mm = z2h(v).match(/^(\d{1,2}):(\d{3,4})$/); return mm ? mm[2] : v; };
   const commit = (v) => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (v === lastSent.current) return; lastSent.current = v; if (v !== String(value ?? '')) onCommit(v); };
-  const schedule = (v) => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { timer.current = null; const f = norm(fixDash(v), true); if (f === '' || /^\d{1,2}:\d{2}$/.test(f)) commit(f); }, 1200); };
+  // ★ 2026-12-12 trial731(総点検「お迎えの時間に 85 や 2500 がそのまま入る」): 数字だけで打ったのに時刻にならないもの(85・2500・85:99)は入れない(欄は前の値に戻る)。
+  //   時だけ(0〜23)を打って離れたら「8:--」(時だけ決まっている形)にする。数字以外の文字が入った値(呼び出し側の決まった言葉)はさわらない
+  const okTime = (f) => f === '' || /^([01]?\d|2[0-3]):([0-5]\d|--)$/.test(f);
+  const finTime = (raw) => { const f = norm(raw, true); const z = z2h(f); if (!/^[\d:]+$/.test(z) || okTime(z)) return f; const h = z.match(/^(\d{1,2})$/); return (h && +h[1] <= 23) ? `${+h[1]}:--` : null; };
+  const schedule = (v) => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { timer.current = null; const f = norm(fixDash(v), true); if (f === '' || (/^\d{1,2}:\d{2}$/.test(f) && okTime(f))) commit(f); }, 1200); };
   React.useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const place = (el) => requestAnimationFrame(() => { try { const d = dashRef.current; if (!d || document.activeElement !== el) return;
     if (d.mode === 'hour') { const m = el.value.match(/^(\d{0,2}):/); el.setSelectionRange(0, m ? m[1].length : 0); }
@@ -2130,8 +2134,8 @@ const TpTimeInput = ({ value, onCommit, normalize, ...rest }) => {
         if (v === '' || /^:?-*$/.test(v)) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (!d.pristine && String(e.target.value).trim() === '') commit(''); return; } // 何も入れていない → 元のまま ★ 1202b: 文字を消して離れた → 空(1.2秒待たなくても)
         const hm = v.match(/^(\d{1,2}):(--)?$/);
         if (hm) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } if (+hm[1] === +d.hour) return; commit(`${+hm[1]}:--`); return; } // 時だけ直した → 9:--
-        commit(norm(v, true)); return; }
-      commit(norm(e.target.value, true)); }} />;
+        { const f = finTime(v); if (f === null) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } return; } commit(f); } return; }
+      { const f = finTime(e.target.value); if (f === null) { if (timer.current) { clearTimeout(timer.current); timer.current = null; } return; } commit(f); } }} />;
 };
 // ★ 2026-10-01(試験版・ユーザー要望「再読み込み中や何かの動作で画面が固まっている時は分かりやすくアニメーションを」):
 //   処理中・読み込み中の共通の回る輪。文字の大きさ・色に合わせて回る(見た目は src/index.css の .tsumugi-busy-spin)。
@@ -28445,7 +28449,7 @@ export default function App() {
                  currentView === 'family_admin' ? '家族関係者閲覧 管理' :
                  currentView === 'emergency' ? '災害時' :
                  currentView === 'cmmaster' ? 'ケアマネ事業所・担当者' :
-                 currentView === 'settings' ? '各種設定' : 'システム画面'}
+                 currentView === 'settings' ? '各種設定' : (TSU_VIEW_LABELS[currentView] || 'システム画面')}
               </h1>
             </div>
             {(!appData._sbStoreId && appData._bootCache) ? (
@@ -31501,7 +31505,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               <div key={`m-${p.id}`} data-rec-card={p.id} data-rv-open={recCardMode !== 'all' ? '1' : undefined} data-rv-mark={_rvMarks.includes(p.id) ? '1' : undefined} className={`bg-white rounded-xl border-2 shadow-sm p-3 transition-shadow ${isAbsent||isPause?'border-slate-200 opacity-70':'border-slate-300'} ${recFlash===p.id?'ring-4 ring-amber-400':''}`}>
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <button {..._rvLpHandlers(p.id)} onClick={_rvLpClick(()=>setPatientInfoModal(masterData))} data-testid={`rv-cname-${p.id}`} style={{WebkitUserSelect:'none',userSelect:'none',WebkitTouchCallout:'none'}} className="font-bold text-base text-slate-800 flex items-center gap-1 min-w-0"><span className="truncate">{p.name}</span><span className="text-[10px] text-blue-500 shrink-0">ⓘ</span></button>
-                  <button type="button" onClick={()=>setZoomPid(p.id)} title="この方だけを大きな文字で入力します" className="shrink-0 text-teal-600 hover:text-teal-800 bg-teal-50 border border-teal-200 rounded-md p-1.5" style={{lineHeight:0}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.6" y1="15.6" x2="21" y2="21"/><line x1="10.5" y1="8" x2="10.5" y2="13"/><line x1="8" y1="10.5" x2="13" y2="10.5"/></svg></button>
+                  <button type="button" onClick={()=>setZoomPid(p.id)} title="この方だけを大きな文字で入力します" data-testid={`rv-zoom-${p.id}`} className="tsu-tap shrink-0 text-teal-600 hover:text-teal-800 bg-teal-50 border border-teal-200 rounded-md p-1.5" style={{lineHeight:0}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.6" y1="15.6" x2="21" y2="21"/><line x1="10.5" y1="8" x2="10.5" y2="13"/><line x1="8" y1="10.5" x2="13" y2="10.5"/></svg></button>
                   {isReadOnly||isPause ? <span className={`px-3 py-1.5 rounded-lg text-sm font-bold ${config.lightColor} ${config.textColor}`}>{p.status||'出席'}</span>
                     : <select value={p.status||'出席'} onChange={e=>handleStatusChange(p.id,e.target.value)} className={`px-2 py-1.5 rounded-lg text-sm font-bold border-0 shadow-sm outline-none ${config.lightColor} ${config.textColor} ring-1 ring-inset ${config.ring}`} style={{maxWidth:'7.5rem'}}>{(()=>{
                         if (p.status==='振替') return (<><option value="振替">振替</option><option value="取り消し">取り消し</option></>);
@@ -31775,14 +31779,14 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                                 style={{fontSize:tsuFz(8),fontWeight:'bold',background:'#fff7ed',color:'#c2410c',border:'1px solid #fb923c',padding:'1px 5px',borderRadius:4,lineHeight:1,whiteSpace:'nowrap',cursor:'pointer'}}>申し送り</button>}
                             </div>); })()}
                           <div className={`flex flex-row items-center justify-center w-full gap-1 whitespace-nowrap truncate cursor-pointer hover:text-amber-800 ${(isAbsent || isPause) ? 'text-slate-400' : 'text-slate-800'}`}
-                            data-testid={`rv-name-${p.id}`} title="押すと利用者情報・長押しで印（何人でも）" style={{WebkitUserSelect:'none',userSelect:'none',WebkitTouchCallout:'none'}}
+                            data-testid={`rv-name-${p.id}`} title="押すと利用者情報・長押しで印（何人でも）" style={{WebkitUserSelect:'none',userSelect:'none',WebkitTouchCallout:'none',overflowX:'clip',overflowY:'visible' /* ★ trial731: 横だけ切る(長い名前)。縦は切らない = 虫眼鏡の押せる範囲(.tsu-tap)を上下へ広げられる */}}
                             {..._rvLpHandlers(p.id)} onClick={_rvLpClick(()=>setPatientInfoModal(masterData))}>
                             {_kinouOn && p[_kinouGField] && <span data-testid={`kinou-group-badge-${p.id}`} className={`text-[10px] font-bold rounded px-1 leading-tight ${kinouGroupSel === p[_kinouGField] ? 'bg-emerald-600 text-white' : 'bg-emerald-100 text-emerald-800'}`}>{p[_kinouGField]}</span>}
                             <span className="text-sm">{nameParts[0]}</span>
                             {nameParts[1] && <span className="text-sm">{nameParts[1]}</span>}
                             {/* ★ 拡大入力(2026-09-09 店舗要望→09-09改善: 行高を増やさないよう名前と同じ行のアイコンに) */}
                             <button type="button" onClick={(e)=>{ e.stopPropagation(); setZoomPid(p.id); }} title="この方だけを大きな文字で入力します"
-                              className="shrink-0 text-teal-600 hover:text-teal-800 hover:bg-teal-50 rounded p-0.5" style={{lineHeight:0}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.6" y1="15.6" x2="21" y2="21"/><line x1="10.5" y1="8" x2="10.5" y2="13"/><line x1="8" y1="10.5" x2="13" y2="10.5"/></svg></button>
+                              data-testid={`rv-zoom-${p.id}`} className="tsu-tap shrink-0 text-teal-600 hover:text-teal-800 hover:bg-teal-50 rounded p-0.5" style={{lineHeight:0}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.6" y1="15.6" x2="21" y2="21"/><line x1="10.5" y1="8" x2="10.5" y2="13"/><line x1="8" y1="10.5" x2="13" y2="10.5"/></svg></button>
                           </div>
                         </div>
                       );
@@ -31879,7 +31883,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                         </div>
                       )}
                       <input type="text" inputMode="numeric" readOnly={_keypadOn} disabled={isAbsent || isReadOnly || isPause} value={vPl} onClick={() => { if(_keypadOn){ openKeypad(p.id, fPl, vPl, isAbsent); setActiveCell(`${p.id}-${fPl}`); } }} onChange={_keypadOn ? undefined : (e)=>updateRecord(p.id, fPl, e.target.value)} style={{fontSize:tsuFz(14),padding:'0 1px',width:55,height:42,boxSizing:'border-box'}} className={`border rounded-lg text-center ${_keypadOn?'cursor-pointer':''} ml-1 disabled:bg-transparent disabled:opacity-50 outline-none ${getPulseColorClass(vPl, true)} ${isReadOnly ? 'border-transparent bg-transparent cursor-default shadow-none' : activeCell===`${p.id}-${fPl}` ? 'border-amber-500 ring-2 ring-amber-300 bg-yellow-50' : 'border-slate-300 bg-white shadow-inner'}`} />
-                      {((_reOn && !(isAbsent || isReadOnly || isPause)) || bpReHas(p,'St',timeFilter)) && <button type="button" data-testid={`bp-re-St-${p.id}`} data-re-kind={bpReKind(p,'St',timeFilter)} title="再検: 押すと、今までの回と今の値が大きく出ます。そこから「再検する」を選べます" onClick={()=>applyBpRemeasure(p.id, 'St', isAbsent || isReadOnly || isPause || !_reOn)} className={`shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'St',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'St',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='St').length : ''}</button>}
+                      {((_reOn && !(isAbsent || isReadOnly || isPause)) || bpReHas(p,'St',timeFilter)) && <button type="button" data-testid={`bp-re-St-${p.id}`} data-re-kind={bpReKind(p,'St',timeFilter)} title="再検: 押すと、今までの回と今の値が大きく出ます。そこから「再検する」を選べます" onClick={()=>applyBpRemeasure(p.id, 'St', isAbsent || isReadOnly || isPause || !_reOn)} className={`tsu-tap-s shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'St',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'St',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='St').length : ''}</button>}
                     </div>
                     </>);})()}
                   </td>
@@ -31912,7 +31916,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                         </div>
                       )}
                       <input type="text" inputMode="numeric" readOnly={_keypadOn} disabled={isAbsent || isReadOnly || isPause} value={vPl} onClick={() => { if(_keypadOn){ openKeypad(p.id, fPl, vPl, isAbsent); setActiveCell(`${p.id}-${fPl}`); } }} onChange={_keypadOn ? undefined : (e)=>updateRecord(p.id, fPl, e.target.value)} style={{fontSize:tsuFz(14),padding:'0 1px',width:55,height:42,boxSizing:'border-box'}} className={`border rounded-lg text-center ${_keypadOn?'cursor-pointer':''} ml-1 disabled:bg-transparent disabled:opacity-50 outline-none ${getPulseColorClass(vPl, true)} ${isReadOnly ? 'border-transparent bg-transparent cursor-default shadow-none' : activeCell===`${p.id}-${fPl}` ? 'border-amber-500 ring-2 ring-amber-300 bg-yellow-50' : 'border-slate-300 bg-white shadow-inner'}`} />
-                      {((_reOn && !(isAbsent || isReadOnly || isPause)) || bpReHas(p,'En',timeFilter)) && <button type="button" data-testid={`bp-re-En-${p.id}`} data-re-kind={bpReKind(p,'En',timeFilter)} title="再検: 押すと、今までの回と今の値が大きく出ます。そこから「再検する」を選べます" onClick={()=>applyBpRemeasure(p.id, 'En', isAbsent || isReadOnly || isPause || !_reOn)} className={`shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'En',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'En',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='En').length : ''}</button>}
+                      {((_reOn && !(isAbsent || isReadOnly || isPause)) || bpReHas(p,'En',timeFilter)) && <button type="button" data-testid={`bp-re-En-${p.id}`} data-re-kind={bpReKind(p,'En',timeFilter)} title="再検: 押すと、今までの回と今の値が大きく出ます。そこから「再検する」を選べます" onClick={()=>applyBpRemeasure(p.id, 'En', isAbsent || isReadOnly || isPause || !_reOn)} className={`tsu-tap-s shrink-0 text-[10px] font-bold rounded px-1 py-0.5 border ${bpReHas(p,'En',timeFilter) ? 'bg-amber-100 border-amber-400 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-blue-50'}`}>再{bpReHas(p,'En',timeFilter) ? bpReList(p,timeFilter).filter(e=>e.phase==='En').length : ''}</button>}
                     </div>
                     </>);})()}
                   </td>
@@ -40616,7 +40620,10 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
     const en = { up: _cbVr('bpUpEn', _amEn), dn: _cbVr('bpDnEn', _amEn), pl: _cbVr('plEn', _amEn) };
     // ★ 2026-12-11 1211a: どちらを測り直したか(最後の控えの印 carry: 'bp' = 血圧は前の回のまま = 脈だけ / 'pl' = 血圧だけ / 印なし = 両方)。「(再測定)」の印を測り直した方に付けるのに使う
     const _reKind = (ph, am) => { const l = (Array.isArray(record?.bpRe) ? record.bpRe : []).filter(e => e && e.phase === ph && (!am || (e.ampm || 'AM') === am)); if (!l.length) return ''; const last = l.reduce((a, b) => ((Number(b.n) || 0) >= (Number(a.n) || 0) ? b : a)); return last.carry === 'bp' ? 'pl' : last.carry === 'pl' ? 'bp' : 'both'; };
-    if (_bpMode !== 'startOnly') return { row1: cur, row1Re: bpReHas(record, 'St'), row1ReKind: _reKind('St', _amSt), label2: _bpMode === 'recheckStart' ? '再測定' : '終了時', row2: en, row2Re: _bpMode !== 'recheckStart' && bpReHas(record, 'En'), row2ReKind: _reKind('En', _amEn) };
+    // ★ 2026-12-12 trial731(本部「再検したときは、開始の血圧を上に、その下に再検の血圧・脈を。数値が 2 段になるように」): 測り直した行は 2 段(上 = 1 回目・下 = 測り直した方だけ)。
+    //   時間帯が決まらず 午前・午後 の控えが混ざるときは 2 段にしない(今までどおり今の値 + 印)
+    const _tiers = (ph, am, c) => { const l = (Array.isArray(record?.bpRe) ? record.bpRe : []).filter(e => e && e.phase === ph && (!am || (e.ampm || 'AM') === am)); if (!l.length) return null; if (!am && new Set(l.map(e => e.ampm || 'AM')).size > 1) return null; return tsuBpCbTiers(l, c); };
+    if (_bpMode !== 'startOnly') return { row1: cur, row1Re: bpReHas(record, 'St'), row1ReKind: _reKind('St', _amSt), row1Tiers: _tiers('St', _amSt, cur), label2: _bpMode === 'recheckStart' ? '再測定' : '終了時', row2: en, row2Re: _bpMode !== 'recheckStart' && bpReHas(record, 'En'), row2ReKind: _reKind('En', _amEn), row2Tiers: _bpMode !== 'recheckStart' ? _tiers('En', _amEn, en) : null };
     let st = (Array.isArray(record.bpRe) ? record.bpRe : []).filter(e => e && e.phase === 'St');
     const ams = [...new Set(st.map(e => e.ampm).filter(Boolean))];
     if (ams.length > 1) { const hit = ams.find(a => String(record[`bpUpSt_${a}`] || '') === String(record.bpUpSt || '')); if (hit) st = st.filter(e => e.ampm === hit); }
@@ -40799,7 +40806,7 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
               {/* ★ 2026-09-11(iOS印刷調査): 行高はrem指定だと環境で解釈差が出るためpx固定 */}
               {/* ★ 2026-09-30(不具合修正・印刷のずれ): 1行目と2行目を同じ列幅のグリッドにそろえる(従来は文字の空白で位置を合わせており、
                   1行目が約20px右へずれ、脈拍が枠からはみ出していた)。列=体温｜余白｜開始時/終了時｜血圧｜脈拍｜値 */}
-              {[1, 2].map(rowNo => { const _r = rowNo === 1 ? _cbBp.row1 : _cbBp.row2; const _re = rowNo === 1 ? _cbBp.row1Re : _cbBp.row2Re; const _reK = _re ? (rowNo === 1 ? _cbBp.row1ReKind : _cbBp.row2ReKind) : ''; const _reBp = _re && _reK !== 'pl', _rePl = _re && _reK !== 'bp'; /* ★ 2026-12-11 trial730(本部「脈拍の横の『再』が小さすぎる・血圧の『(再測定)』は測定まで入っている」): 印は同じ「(再)」・同じ大きさ(15px)で、測り直した方の「血圧」「脈拍」の文字のすぐ下に。両方測り直したら両方に付く */ if (rowNo === 1 && typeof window !== 'undefined') { try { window.__tsuCbBp = window.__tsuCbBp || {}; window.__tsuCbBp[String(patient?.id)] = { up: _r.up, dn: _r.dn, pl: _r.pl, r2: _cbBp.row2 }; } catch {} } return (
+              {[1, 2].map(rowNo => { const _r = rowNo === 1 ? _cbBp.row1 : _cbBp.row2; const _re = rowNo === 1 ? _cbBp.row1Re : _cbBp.row2Re; const _reK = _re ? (rowNo === 1 ? _cbBp.row1ReKind : _cbBp.row2ReKind) : ''; const _reBp = _re && _reK !== 'pl', _rePl = _re && _reK !== 'bp'; const _tw = _re ? ((rowNo === 1 ? _cbBp.row1Tiers : _cbBp.row2Tiers) || null) : null; /* ★ 2026-12-11 trial730(本部「脈拍の横の『再』が小さすぎる・血圧の『(再測定)』は測定まで入っている」): 印は同じ「(再)」・同じ大きさ(15px)で、測り直した方の「血圧」「脈拍」の文字のすぐ下に。両方測り直したら両方に付く */ if (rowNo === 1 && typeof window !== 'undefined') { try { window.__tsuCbBp = window.__tsuCbBp || {}; window.__tsuCbBp[String(patient?.id)] = { up: _r.up, dn: _r.dn, pl: _r.pl, r2: _cbBp.row2 }; } catch {} } return (
               <tr key={rowNo} className={rowNo === 1 ? 'border-b border-black' : ''} style={{height:58}}>
                 <td className="p-0" colSpan={2}>
                   <div data-testid={`cb-vitals-row${rowNo}`} className="h-full px-3" style={{display:'grid', gridTemplateColumns:'136px minmax(4px,1fr) 106px 165px 54px 50px', alignItems:'center', columnGap:0}}>
@@ -40811,10 +40818,30 @@ function ContactBookCard({ record, patient, selectedDate, config, appData, onOpe
                       </>}
                     </div>
                     <div />
+                    {_tw ? (<>
+                      {/* ★ 2026-12-12 trial731: 測り直した行は 2 段。上 = 1 回目(開始の値)・下 = 測り直した方だけ(印は「再」・ラベルと同じ 17px)。行の高さ(58px)は変えない */}
+                      <div data-testid="cb-two" data-cb-two-n={_tw.n} style={{fontSize:17, whiteSpace:'nowrap', textAlign:'left', lineHeight:'27px'}}>
+                        <div>{rowNo === 1 ? '開始時' : _cbBp.label2}　血圧</div>
+                        <div style={{textAlign:'right', paddingRight:2}}>{_tw.reBp ? <span data-testid="cb-re-bp">再</span> : '　'}</div>
+                      </div>
+                      <div style={{fontSize:24, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'center', lineHeight:'27px', fontVariantNumeric:'tabular-nums'}}>
+                        <div data-testid="cb-first-bp">{_tw.first.up ? `${_tw.first.up} / ${_tw.first.dn}` : '　'}</div>
+                        <div data-testid="cb-re-bp-v">{(_tw.re.up || _tw.re.dn) ? `${_tw.re.up} / ${_tw.re.dn}` : '　'}</div>
+                      </div>
+                      <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'center', lineHeight:'27px'}}>
+                        <div>脈拍</div>
+                        <div>{_tw.rePl ? <span data-testid="cb-re-pl">再</span> : '　'}</div>
+                      </div>
+                      <div style={{fontSize:24, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'right', lineHeight:'27px', fontVariantNumeric:'tabular-nums'}}>
+                        <div data-testid="cb-first-pl">{_tw.first.pl || '　'}</div>
+                        <div data-testid="cb-re-pl-v">{_tw.re.pl || '　'}</div>
+                      </div>
+                    </>) : (<>
                     <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'left', lineHeight:1.15}}>{rowNo === 1 ? '開始時' : _cbBp.label2}　血圧{_reBp && <div data-testid="cb-re-bp" style={{fontSize:15,fontWeight:'normal',lineHeight:1.05,textAlign:'right',paddingRight:2}}>(再)</div>}</div>
                     <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'center'}}>{_r.up ? `${_r.up} / ${_r.dn}` : '　'}</div>
                     <div style={{fontSize:17, whiteSpace:'nowrap', textAlign:'center', lineHeight:1.15}}>脈拍{_rePl && <div data-testid="cb-re-pl" style={{fontSize:15,fontWeight:'normal',lineHeight:1.05}}>(再)</div>}</div>
                     <div style={{fontSize:29, fontWeight:'bold', whiteSpace:'nowrap', textAlign:'right', fontVariantNumeric:'tabular-nums'}}>{_r.pl || '　'}</div>
+                    </>)}
                   </div>
                 </td>
               </tr>
@@ -44743,7 +44770,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                 <button onClick={()=>{ if (!dragMv) setEditP({pid:m.pid}); }} {..._dragHandlers(m.pid, iso, sl)} title="タップ=場所・乗車時間の編集 / 長押し=つかんで移動(別の日に落とすと振替)" className="text-[16px] font-bold text-slate-800 flex-1 min-w-0 text-left leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2" style={{touchAction:'pan-y'}}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></button>{_isTplIso(iso) && _tplPausedNow(m.pid) && <span data-testid="tp-paused-tag" className="ml-1 shrink-0 text-[10px] leading-none px-1 py-0.5 rounded border border-slate-300 bg-slate-100 text-slate-600">休止中</span>}
                                 <TpTimeInput value={_fmtT(m.t)} normalize={_normTimeInput} onCommit={v => setTime(iso, sl, m.pid, v)} data-testid={`tp-time-${m.pid}`} data-tel={_tpRed(pl, iso, m.pid) ? '1' : '0'} data-notime={/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? '0' : '1'} placeholder="—:—" className={`w-[58px] text-center text-[16px] font-bold rounded px-0.5 py-1 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border-2 border-red-600 text-slate-800' : (/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? 'border border-slate-300' : 'border-2 border-amber-400 bg-amber-50')}`} style={{fontVariantNumeric:'tabular-nums'}}/>
                                 {/* ★ 2026-10-21: 送りで家に着く時間。押すとテンキーで直せる(送りが迎えと同じ日もここで)。その日に送りの時間が1つでもあれば、空いている方にも出す */}
-                                {_dropShown && (() => { const _da = _dropAtOf(pl, m.pid); const _any = Object.values(pl.dropAt || {}).some(Boolean); if (!_da && !_any && pl.dropMode === 'custom') return null; /* ★ 2026-10-23: 迎えと同じの日はいつも出す(ここから入れ始められる) */ return <button type="button" data-testid={`tp-dat-${m.pid}`} onClick={() => setSeatAtKp({ iso, sl, cid: c.id, pid: m.pid })} title="送りで家に着く時間（押すと入力）" className={`shrink-0 text-[11px] font-bold tabular-nums whitespace-nowrap rounded px-0.5 ${_da ? (_dropAtAutoOf(pl, m.pid) ? 'text-slate-400' : 'text-indigo-600') : 'text-slate-300 border border-dashed border-slate-300'}`}>送{_da || '--:--'}</button>; })()}
+                                {_dropShown && (() => { const _da = _dropAtOf(pl, m.pid); const _any = Object.values(pl.dropAt || {}).some(Boolean); if (!_da && !_any && pl.dropMode === 'custom') return null; /* ★ 2026-10-23: 迎えと同じの日はいつも出す(ここから入れ始められる) */ return <button type="button" data-testid={`tp-dat-${m.pid}`} onClick={() => setSeatAtKp({ iso, sl, cid: c.id, pid: m.pid })} title="送りで家に着く時間（押すと入力）" className={`tsu-tap-s shrink-0 text-[12px] font-bold tabular-nums whitespace-nowrap rounded px-1 py-0.5 ${_da ? (_dropAtAutoOf(pl, m.pid) ? 'text-slate-400' : 'text-indigo-600') : 'text-slate-300 border border-dashed border-slate-300'}`}>送{_da || '--:--'}</button>; })()}
                               </div>
                             ))}
                             {Array.from({ length: Math.max(0, _maxE(c.id) - (pl.cars?.[c.id]||[]).length) }, (_, i) => (i === 0 && !(pl.cars?.[c.id]||[]).length)
@@ -45784,11 +45811,11 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
                       <div className="px-1.5 sm:px-4 py-2 font-bold text-[13px] sm:text-sm text-slate-700 leading-tight flex flex-wrap items-center gap-1.5 min-w-0">{/* ★ 2026-11-19 1119g(ユーザー「スマホの体力測定で備考が入力欄と被る」): 折り返し可にし、＋備考はスマホでは次の行へ */}
                         {item.side !== 'L' ? <span>{item.pairName || fitPairBaseName(item.name)}<span className="text-xs text-slate-400 ml-0.5">（{item.unit}）</span></span> : <span className="invisible">{item.pairName || fitPairBaseName(item.name)}</span>}
                         <span className={`shrink-0 text-[11px] font-bold rounded px-1.5 py-0.5 ${item.side === 'L' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'}`}>{item.side === 'L' ? '左' : '右'}</span>
-                        {!(fitNoteOpen[item.id] || (fitNotes[item.id] ?? '') !== '') && <button type="button" data-testid={`fit-note-btn-${item.id}`} onClick={() => setFitNoteOpen(o => ({ ...o, [item.id]: true }))} className="basis-full sm:basis-auto text-left text-[11px] font-bold text-indigo-600 hover:underline whitespace-nowrap">＋備考</button>}
+                        {!(fitNoteOpen[item.id] || (fitNotes[item.id] ?? '') !== '') && <button type="button" data-testid={`fit-note-btn-${item.id}`} onClick={() => setFitNoteOpen(o => ({ ...o, [item.id]: true }))} className="tsu-tap-s basis-full sm:basis-auto text-left text-[11px] font-bold text-indigo-600 hover:underline whitespace-nowrap">＋備考</button>}
                       </div>
                     ) : (
                     <div className="px-1.5 sm:px-4 py-3 font-bold text-[13px] sm:text-sm text-slate-700 leading-tight">{item.name}<span className="block sm:inline text-xs text-slate-400 sm:ml-0.5 whitespace-nowrap">（{item.unit}）</span>
-                      {!(fitNoteOpen[item.id] || (fitNotes[item.id] ?? '') !== '') && <button type="button" data-testid={`fit-note-btn-${item.id}`} onClick={() => setFitNoteOpen(o => ({ ...o, [item.id]: true }))} className="block mt-0.5 text-[11px] font-bold text-indigo-600 hover:underline">＋備考</button>}
+                      {!(fitNoteOpen[item.id] || (fitNotes[item.id] ?? '') !== '') && <button type="button" data-testid={`fit-note-btn-${item.id}`} onClick={() => setFitNoteOpen(o => ({ ...o, [item.id]: true }))} className="tsu-tap-s block mt-0.5 text-[11px] font-bold text-indigo-600 hover:underline">＋備考</button>}
                     </div>
                     )}
                     <div className="px-1 sm:px-4 py-2">
@@ -53134,7 +53161,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     {/* ★ グラフタイプ: 運動トレンドでの描画方式を選択 (auto=自動推測) */}
                     <select value={item.graphType || 'auto'} onChange={e=>{
                       const arr=[...exerciseItems]; arr[i]={...arr[i],graphType:e.target.value}; setExerciseItems(arr);
-                    }} className="w-24 px-1 py-1 bg-white border border-slate-200 rounded text-[10px] font-bold outline-none focus:border-blue-400 cursor-pointer" title="運動トレンドのグラフ種別">
+                    }} data-testid="ex-graphtype" className="w-[116px] sm:w-24 px-1 py-1 bg-white border border-slate-200 rounded text-[10px] font-bold outline-none focus:border-blue-400 cursor-pointer" title="運動トレンドのグラフ種別">
                       <option value="auto">自動判定</option>
                       <option value="single">折れ線のみ</option>
                       <option value="weight_reps">棒+折れ線</option>
@@ -53486,10 +53513,10 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             <div key={o.origIdx} onClick={()=>setSelectedOfficeIdx(sel ? null : o.origIdx)} className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition-colors ${sel?'bg-blue-50 border-blue-300':'bg-white border-slate-200 hover:bg-slate-50'}`}>
                               <div className="flex-1 min-w-0">
                                 <div className="font-bold text-sm text-slate-800 truncate">{o.name}</div>
-                                <div className="text-[11px] text-slate-500 truncate">{o.phone||'-'} / FAX {o.fax||'-'}</div>
+                                <div data-testid="cm-office-tel" className="text-[11px] text-slate-500 flex flex-wrap gap-x-1">{/* ★ 2026-12-12 trial731: iPad 縦で FAX の番号が「…」で欠けた → 切らずに折り返す */}<span className="whitespace-nowrap">{o.phone||'-'}</span><span className="whitespace-nowrap">/ FAX {o.fax||'-'}</span></div>
                               </div>
-                              <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', kana:o.kana||'', phone:o.phone||'', fax:o.fax||''}});}} className="text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
-                              <button type="button" onClick={(e)=>{e.stopPropagation(); if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==o.origIdx), null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(o.name)) }); if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
+                              <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', kana:o.kana||'', phone:o.phone||'', fax:o.fax||''}});}} className="tsu-tap-min text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
+                              <button type="button" onClick={(e)=>{e.stopPropagation(); if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==o.origIdx), null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(o.name)) }); if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="tsu-tap-min text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
                             </div>
                           );
                         })}</div>
@@ -53551,7 +53578,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                               }}/>
                             </label>
                             <button type="button" onClick={()=>setCmEditModal({kind:'person', orig:p, form:{office:p.office||'', name:p.name||'', kanaLast:p.kanaLast||'', kanaFirst:p.kanaFirst||'', phone:p.phoneDirect||p.phone||'', email:p.email||''}})} className="text-slate-300 hover:text-blue-500 p-1 shrink-0" title="編集"><Edit3 size={14}/></button>
-                            <button type="button" onClick={()=>{ if(!window.confirm('この担当者を削除しますか？')) return; persistCm(null, cmPersons.filter((_,j)=>j!==origIdx), '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyPerson(p.office, p.name)) }); }} className="text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
+                            <button type="button" onClick={()=>{ if(!window.confirm('この担当者を削除しますか？')) return; persistCm(null, cmPersons.filter((_,j)=>j!==origIdx), '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyPerson(p.office, p.name)) }); }} className="tsu-tap-min text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
                           </div>
                           {/* ★ 登録状況 + 担当利用者 + 招待メール(2026-08-31 店舗要望): 閲覧アカウントの登録をここから案内する */}
                           {(() => {
@@ -54725,7 +54752,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
                     placeholder="名"
                     className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
                   </div>
-                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" className="w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
+                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className="w-[158px] sm:w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
                     <option value="">副の役職: なし</option>
                     {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
                   </select>
@@ -56319,7 +56346,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
                 <button type="button" title={it.prefix?'クリックで送迎車割り当てを開く':'クリックで該当箇所へ移動'}
                   onClick={()=>{ if(it.prefix){ setCarAssignModal({prefix:it.prefix}); setCarAssignSelections({}); return; } const el=it.aid&&document.getElementById(it.aid); if(!el) return; el.scrollIntoView({behavior:'smooth',block:'center'}); const _o=el.style.outline; el.style.outline='3px solid #f59e0b'; el.style.outlineOffset='3px'; setTimeout(()=>{ el.style.outline=_o||''; el.style.outlineOffset=''; },1800); }}
                   className="inline-flex items-center px-2 py-0.5 bg-white border border-amber-400 text-amber-800 rounded-full text-xs font-bold cursor-pointer hover:bg-amber-50">{it.label}</button>
-                {it.gensanRole && !isReadOnly && <button type="button" data-testid={`kenmu-btn-${it.gensanRole}`} title={`別の役職の人が「${it.gensanRole}」を兼務するときに記録します`} onClick={()=>setKenmuModal(it.gensanRole)} className="inline-flex items-center px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold">兼務</button>}
+                {it.gensanRole && !isReadOnly && <button type="button" data-testid={`kenmu-btn-${it.gensanRole}`} title={`別の役職の人が「${it.gensanRole}」を兼務するときに記録します`} onClick={()=>setKenmuModal(it.gensanRole)} className="tsu-tap-s inline-flex items-center px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold">兼務</button>}
                 {it.gensanRole && !isReadOnly && DIARY_GENSAN_ROLES.includes(it.gensanRole) && <button type="button" title={it.gensanRole==='機能訓練指導員' ? '機能訓練指導員が不在＝この日の個別機能訓練加算は算定できません。記録してこの警告を消します（下の「取消」で戻せます）' : `${it.gensanRole}が不在＝人員基準欠如の減算として記録し、この警告を消します（下の「取消」で戻せます）`} onClick={()=>updateLog({ gensan: { ...(log.gensan||{}), [it.gensanRole]: true } })} className="inline-flex items-center px-2 py-0.5 bg-red-600 text-white rounded-full text-xs font-bold cursor-pointer hover:bg-red-700">{it.gensanRole==='機能訓練指導員' ? '加算なし' : '減算'}</button>}
               </span>))}
               <span className="text-xs font-normal text-amber-700">…すべて入力・確認すると完成します</span>
@@ -57000,7 +57027,7 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
       <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',columnGap:6,rowGap:3,marginBottom:4}}>
         {label ? <label className="tsu-kk-lbl" style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
         <span style={{display:'flex',alignItems:'center',gap:6,marginLeft:'auto',minWidth:0,flex:'0 1 auto'}}>
-          {presets && presets.length && presetMode !== 'check' ? <select value="" onChange={e=>_pick(e.target.value)} className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
+          {presets && presets.length && presetMode !== 'check' ? <select value="" onChange={e=>_pick(e.target.value)} className="tsu-tap-h text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
           {_full ? <span className="text-[11px] font-bold text-red-600 whitespace-nowrap">印刷に入りきらないので入れられません</span> : box ? <TsuBoxCount value={value} box={box}/> : <CharCount value={value} max={lim}/>}
         </span>
       </div>
@@ -59455,7 +59482,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       {[[3,'+3か月'],[6,'+6か月'],[12,'+1年']].map(([m,l])=>(
                         <button key={m} type="button" title="設定日(未入力なら今日)から自動計算します"
                           onClick={()=>{const base=parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(base);d.setMonth(d.getMonth()+m);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}}
-                          className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-bold text-slate-500 hover:bg-slate-100">{l}</button>
+                          className="tsu-tap-h px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-bold text-slate-500 hover:bg-slate-100">{l}</button>
                       ))}
                       {/* ★ 2026-10-27(店舗要望): 達成予定日をその月の末日に(未入力なら設定日/今日の月の末日) */}
                       <button type="button" data-testid={`tk-${k}-due-eom`} title="達成予定日をその月の末日にします（未入力なら設定日か今日の月）" onClick={()=>{const cur=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate'])||parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(cur.getFullYear(),cur.getMonth()+1,0);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}} className="px-1.5 py-0.5 rounded border border-indigo-300 bg-indigo-50 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100">月末</button></div>
@@ -63084,7 +63111,7 @@ ${optionsDesc}
                           <div key={it.key} style={_exp ? {marginBottom:6,paddingBottom:6,borderBottom: ii<MON_ITEMS.length-1?'1px dashed #d7e3ec':'none'} : {marginBottom:3}}>
                             <div className="tsu-mon-line" style={{display:'flex',alignItems:'center',gap:6,flexWrap:_exp?'wrap':'nowrap',marginBottom:_exp?2:0,minWidth:0}}>
                               {/* ★ ラベルを固定幅にして、選択・本文の開始位置を①〜⑤で揃える(2026-09-07 店舗要望: 凹凸解消) */}
-                              <span className="tsu-mon-label" title={`${it.no}${it.title}`} style={{fontWeight:'bold',color:'#0c4a6e',background:'#e0f2fe',borderRadius:5,padding:'1px 7px',fontSize:11,flexShrink:0,whiteSpace:'nowrap',width:212,boxSizing:'border-box',overflow:'hidden',textOverflow:'ellipsis'}}>{it.no}{it.title}</span>
+                              <span className="tsu-mon-label" title={`${it.no}${it.title}`} style={{fontWeight:'bold',color:'#0c4a6e',background:'#e0f2fe',borderRadius:5,padding:'1px 7px',fontSize:11,flexShrink:0,whiteSpace:'nowrap',width:228,boxSizing:'border-box',overflow:'hidden',textOverflow:'ellipsis'}}>{it.no}{it.title}</span>
                               <select className="tsu-mon-sel" value={c.sel} disabled={confirmed} onChange={e=>updateSheetInline(patient, it.key, 'sel', e.target.value)}
                                 style={{fontSize:11,fontWeight:'bold',border:'1px solid #7dd3fc',borderRadius:6,padding:'2px 4px',background:confirmed?'#f1f5f9':'white',color:'#0369a1',flexShrink:0,width:150,boxSizing:'border-box'}}>
                                 <option value="">— 選択 —</option>
@@ -63092,8 +63119,8 @@ ${optionsDesc}
                               </select>
                               {/* ★ 折りたたみ中でもワンクリックでコピーできるよう常時表示(2026-09-24 ユーザー要望) */}
                               <button type="button" title="この項目をコピー" onClick={()=>copyText(copyId, `${it.no}${it.title}：${c.sel}${c.text?` / ${c.text}`:''}`)}
-                                style={{background:copiedId===copyId?'#d1fae5':'#f8fafc',border:'1px solid #e2e8f0',color:copiedId===copyId?'#059669':'#94a3b8',borderRadius:6,padding:'2px 6px',fontSize:10,fontWeight:'bold',cursor:'pointer',display:'flex',alignItems:'center',gap:2}}>
-                                {copiedId===copyId?'✓':<Copy size={9}/>}
+                                style={{background:copiedId===copyId?'#d1fae5':'#f8fafc',border:'1px solid #e2e8f0',color:copiedId===copyId?'#059669':'#94a3b8',borderRadius:6,padding:'4px 8px',fontSize:11,fontWeight:'bold',cursor:'pointer',display:'flex',alignItems:'center',gap:2,flexShrink:0}} className="tsu-tap-s" data-testid="mon-copy">
+                                {copiedId===copyId?'✓':<Copy size={12}/>}
                               </button>
                               {/* ★ コンパクト時: 本文を同じ行に1行省略表示(クリックで編集=自動展開) */}
                               {!_exp && (
@@ -63143,7 +63170,7 @@ ${optionsDesc}
                   </thead>
                   <tbody>
                     {attendedPats.length === 0
-                      ? <tr><td colSpan={4} style={{padding:'24px',textAlign:'center',color:'#64748b',fontSize:12}}>対象者なし</td></tr>
+                      ? <tr><td colSpan={3} style={{padding:'24px',textAlign:'center',color:'#64748b',fontSize:12}}>対象者なし</td></tr> /* ★ 2026-12-12 trial731: 列は 3 つ(colSpan)。4 と書いていたため見えない 4 列目ができ、見出しの帯が途中で切れていた */
                       : attendedPats.map((p,i) => renderRow(p,i,false))
                     }
                   </tbody>
@@ -65811,6 +65838,21 @@ const tsuSpAutoEvents = (appData, patient) => {
     }
     return out;
 };
+// ★ 2026-12-12 trial731(本部「電波が無い所で見る会議の控えで、支援経過表も見られるといい」): 支援経過表に出る行(個人ファイルの画面の spMergedList と同じ決まり)。
+//   自動の行(消した行は除く・直した行は直した内容)+ 手で足した行。会議の控えを作るときに、これを控えの中に入れる(控えの画面は見るだけ)
+const tsuSpMergedRows = (appData, patient) => {
+  try {
+    const pf = (patient && patient.personalFile) || {};
+    const stored = Array.isArray(pf.supportProgress) ? pf.supportProgress : []; const hidden = new Set(pf.supportProgressHidden || []);
+    const ov = {}; stored.forEach(e => { if (e && e.srcKey) ov[e.srcKey] = e; });
+    const rows = [];
+    tsuSpAutoEvents(appData, patient).forEach(a => { if (hidden.has(a.srcKey)) return; const o = ov[a.srcKey]; rows.push(o ? { ...a, ...o, _auto: true } : a); });
+    stored.forEach(e => { if (e && !e.srcKey) rows.push({ ...e, _auto: false }); });
+    return rows.filter(e => String(e.content || '').trim() || String(e.date || '').trim())
+      .sort((a, b) => { const da = String(a.date || ''), db = String(b.date || ''); if (!da && !db) return 0; if (!da) return 1; if (!db) return -1; return da.localeCompare(db); })
+      .map(e => ({ date: String(e.date || '').slice(0, 10), staff: String(e.staff || ''), from: String(e.from || ''), content: String(e.content || '') }));
+  } catch { return []; }
+};
 // モニタリングの要約に渡す、その月の支援経過表の行(日付順)。
 //   ・手で足した行・申し送りから残した行・自動の行を書き足したものは入れる
 //   ・自動の行のうち、提供記録から同じ内容を渡してあるもの(特記・欠席・休み連絡)と、作った・測った・発行しただけの行(モニタリング・体力測定・アカウント・書類の更新・初回報告)は入れない
@@ -67781,6 +67823,7 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
       if (isSupabaseEnabled) { try { rows = await Promise.race([fetchTicketRecordsForPatients(storeId, [pt.id], '1970-01-01T00:00:00+00:00'), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 30000))]); } catch { warn = '提供記録は、この端末にある分だけ入れました（電波が弱いため）。'; } }
       setBusy('端末に入れています…');
       const data = buildMeetPackData(appData, pt.id, rows);
+      try { data.supportRows = tsuSpMergedRows({ ...appData, ticketRecords: data.ticketRecords }, pt); } catch { data.supportRows = []; } // ★ trial731: 支援経過表(準備したときの内容・見るだけ)
       const fi = (appData.systemSettings && appData.systemSettings.facilityInfo) || {};
       const expiresAt = meetPackExpiresAt(day, Date.now(), keep);
       const meta = { storeId: String(storeId), storeName: fi.name || '', pid: pt.id, name: pt.name || '', meetingDate: day, preparedAt: Date.now(), expiresAt, by: recorderName || '' };
@@ -67800,7 +67843,7 @@ function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
       <div onClick={e => e.stopPropagation()} role="dialog" aria-label="会議の準備" className="tsu-cap-dvh-top" style={{background:'white',borderRadius:16,width:460,maxWidth:'100%',maxHeight:'88vh',overflowY:'auto',overflowX:'hidden',overscrollBehavior:'contain',padding:'16px 18px',boxSizing:'border-box',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
         <div style={{display:'flex',alignItems:'center',gap:6}}>
           <div style={{fontSize:17,fontWeight:'bold',color:'#1e293b'}}>会議の準備（電波が無い所で使う）</div>
-          <TsuHint>利用者のお宅など電波が無い所で担当者会議をするとき、この方の分析（個人）・提供記録・体力測定・モニタリング・計画書・会議記録を、前もってこの端末に入れておきます。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から、ここで決めた番号で開きます。担当者会議記録も書けます（電波が戻ってログインすると記録に入ります）。控えは、下の「控えを残す期間」で選んだ日の終わりに自動で消えます。</TsuHint>
+          <TsuHint>利用者のお宅など電波が無い所で担当者会議をするとき、この方の分析（個人）・提供記録・体力測定・モニタリング・計画書・会議記録・支援経過表を、前もってこの端末に入れておきます。電波が無い所では、つむぎを開いてログイン画面の「会議の控えを見る」から、ここで決めた番号で開きます。担当者会議記録も書けます（電波が戻ってログインすると記録に入ります）。控えは、下の「控えを残す期間」で選んだ日の終わりに自動で消えます。</TsuHint>
           <button type="button" aria-label="閉じる" data-testid="meet-prep-close" disabled={!!busy} onClick={onClose} style={{marginLeft:'auto',width:44,height:44,border:'none',background:'transparent',color:'#64748b',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}><X size={20}/></button>
         </div>
         <div style={{fontSize:15,fontWeight:'bold',color:'#065f46',margin:'6px 0 12px'}}>{pt ? pt.name : '（利用者が見つかりません）'}</div>
@@ -67914,6 +67957,7 @@ function TsuMeetPackViewer({ onClose }) {
   const [stage, setStage] = React.useState('pin'); const [pin, setPin] = React.useState(''); const [msg, setMsg] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const [items, setItems] = React.useState([]); const [sel, setSel] = React.useState(0); const [tab, setTab] = React.useState('dash'); const [float, setFloat] = React.useState(null);
   const [count, setCount] = React.useState(null); const pinRef = React.useRef('');
+  const [spY, setSpY] = React.useState(''); // ★ trial731: 支援経過表の年の絞り込み(空 = 全部)
   const [photos, setPhotos] = React.useState([]); const [pCat, setPCat] = React.useState('slot:docInsurance'); const [pIns, setPIns] = React.useState(null); // ★ trial702: 入れる所の既定は介護保険証。pIns = 介護度・期間・負担割合(写真と一緒に送る)
   const [pTitle, setPTitle] = React.useState(''); const [pBusy, setPBusy] = React.useState(''); // ★ trial701 写真・書類
   React.useEffect(() => { (async () => { try { await meetPackPurge(); setCount((await meetPackList()).length); } catch { setCount(0); } })(); }, []);
@@ -67992,7 +68036,7 @@ function TsuMeetPackViewer({ onClose }) {
           <select data-testid="meet-pack-sel" value={sel} onChange={e => { setSel(Number(e.target.value)); setFloat(null); }} style={{minHeight:44,fontSize:16,fontWeight:'bold',borderRadius:10,border:'2px solid #a7f3d0',padding:'0 8px'}}>{items.map((x, i) => <option key={x.rec.key} value={i}>{x.meta.name}</option>)}</select>
         ) : <div style={{fontWeight:'bold',fontSize:16,color:'#065f46'}}>{cur && cur.meta.name}</div>}
         <div style={{fontSize:12,color:'#64748b'}}>{cur ? `${_tsuMd(cur.meta.preparedAt)}に準備・${_tsuMd(cur.meta.expiresAt)}まで・見るだけ（担当者会議記録と写真・書類は足せます）` : ''}</div>
-        <div style={{display:'flex',gap:6,marginLeft:'auto'}}>{tb('dash', '分析（個人）')}{tb('meet', '担当者会議記録')}{tb('photo', `写真・書類${photos.length ? `（${photos.length}）` : ''}`)}
+        <div style={{display:'flex',gap:6,marginLeft:'auto'}}>{tb('dash', '分析（個人）')}{tb('meet', '担当者会議記録')}{tb('sp', '支援経過表')}{tb('photo', `写真・書類${photos.length ? `（${photos.length}）` : ''}`)}
           <button type="button" data-testid="meet-pack-close" onClick={() => { lock(''); onClose(); }} style={{minHeight:44,padding:'0 14px',borderRadius:10,border:'1px solid #cbd5e1',background:'white',color:'#475569',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>閉じる</button></div>
       </div>
       {cur && tab === 'dash' && (
@@ -68014,6 +68058,35 @@ function TsuMeetPackViewer({ onClose }) {
             </div>)}
         </div>
       )}
+      {cur && tab === 'sp' && (() => {
+        // ★ 2026-12-12 trial731(本部「支援経過表も見られるといい」): 準備したときの支援経過表(見るだけ・新しい日が上)。前に作った控えには入っていない → 準備し直すと入る
+        const all = Array.isArray(cur.data.supportRows) ? cur.data.supportRows : null;
+        if (!all) return <div data-testid="meet-pack-sp-none" style={{maxWidth:760,margin:'12px auto 0',padding:'14px 16px',background:'white',borderRadius:12,fontSize:15,color:'#475569',lineHeight:1.7}}>この控えには支援経過表が入っていません。<br/>電波がある所で「会議の準備」をし直すと、支援経過表も入ります。</div>;
+        const years = [...new Set(all.map(e => String(e.date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort().reverse();
+        const rows = all.filter(e => !spY || String(e.date || '').slice(0, 4) === spY).slice().reverse();
+        const dl = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : '日付なし'; };
+        const yb = (on) => ({minHeight:44,padding:'0 14px',borderRadius:10,border:on ? '2px solid #16a34a' : '1px solid #cbd5e1',background:on ? '#ecfdf5' : 'white',color:on ? '#065f46' : '#475569',fontWeight:'bold',fontSize:15,cursor:'pointer'});
+        return (
+          <div data-testid="meet-pack-sp" style={{maxWidth:860,margin:'12px auto 0',padding:'0 12px'}}>
+            <div style={{fontSize:13,color:'#475569',marginBottom:8}}>{_tsuMd(cur.meta.preparedAt)}に準備したときの内容です（見るだけ・新しい日が上）。{all.length} 件</div>
+            {years.length > 1 && <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:10}}>
+              <button type="button" data-testid="meet-pack-sp-y-all" onClick={() => setSpY('')} style={yb(!spY)}>すべて</button>
+              {years.map(y => <button key={y} type="button" data-testid={`meet-pack-sp-y-${y}`} onClick={() => setSpY(y)} style={yb(spY === y)}>{y}年</button>)}
+            </div>}
+            {rows.length === 0 ? <div style={{fontSize:15,color:'#94a3b8',padding:14,background:'white',borderRadius:12}}>記録はありません</div> : (
+              <div style={{background:'white',borderRadius:12,border:'1px solid #e2e8f0',overflow:'hidden'}}>
+                {rows.map((e, i) => (
+                  <div key={i} data-testid="meet-pack-sp-row" style={{padding:'10px 14px',borderTop:i ? '1px solid #eef2f6' : 'none'}}>
+                    <div style={{display:'flex',flexWrap:'wrap',alignItems:'baseline',columnGap:10,rowGap:2}}>
+                      <span style={{fontSize:15,fontWeight:'bold',color:'#1e293b',fontVariantNumeric:'tabular-nums'}}>{dl(e.date)}</span>
+                      {e.from ? <span style={{fontSize:13,fontWeight:'bold',color:'#065f46',background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:8,padding:'1px 8px'}}>{e.from}</span> : null}
+                      {e.staff ? <span style={{fontSize:13,color:'#64748b'}}>担当: {e.staff}</span> : null}
+                    </div>
+                    <div style={{fontSize:16,color:'#1e293b',lineHeight:1.6,marginTop:3,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{e.content}</div>
+                  </div>))}
+              </div>)}
+          </div>);
+      })()}
       {cur && tab === 'photo' && (() => {
         const pf = ((cur.data.patients && cur.data.patients[0]) || {}).personalFile || {};
         const cats = [...DEFAULT_PF_CATEGORIES.filter(c => ['cat_1', 'cat_2', 'cat_4', 'cat_3', 'cat_teikyohyo', 'cat_5'].includes(c.id)), ...((pf.categories || []).filter(c => c && c.id && c.name))];

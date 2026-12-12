@@ -320,8 +320,8 @@ input.tsu-fit[type="time"], input.tsu-fit[type="date"], input.tsu-fit[type="mont
   .tsu-staffrow .tsu-st-q:nth-of-type(2) { grid-column: 3 / 5; }
 }
 @media (max-width: 767px) {
-  .tsu-exrow input[list] { width: 62px !important; }
-  .tsu-exrow > select { width: 88px !important; }
+  .tsu-exrow input[list] { width: 76px !important; } /* ★ trial731: スマホの入力欄の字は 16px。62px では「往復」「任意」が欠けた */
+  .tsu-exrow > select { width: 116px !important; } /* ★ trial731: 88px では「自動判定」が欠けた */
 }
 
 /* ★ 2026-10-08(ユーザー要望: スマホの日誌の「操作」は 担当者追加・送迎表取込・迎え・送り・ダウンロード を1行に) */
@@ -853,3 +853,19 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
 
 /* ★ 2026-12-11(総点検・スマホの幅): 計画書の欄の見出しは、スマホでは折り返す(長い見出しが右へはみ出して、画面ごと横に動いていた) */
 @media (max-width: 767px) { .tsu-kk-lbl { white-space: normal !important; } }
+
+/* ★ 2026-12-12 trial731(iPad・スマホの点検「小さい押す所」): 指で押す端末だけ、小さいボタンの押せる範囲を広げる。
+   .tsu-tap / .tsu-tap-s = 見た目と並びは変えず、見えない押せる範囲だけを外へ 9px / 6px 広げる(となりに別のボタンがある所は -s)
+   .tsu-tap-min = ボタンそのものを 36px 以上にする(となりに「削除」がある所。見えない範囲を重ねない)
+   .tsu-tap-h = 高さだけ 32px 以上にする(小さい選ぶ欄・小さいボタン) */
+@media (pointer: coarse) {
+  .tsu-tap, .tsu-tap-s { position: relative; }
+  .tsu-tap::after { content: ''; position: absolute; inset: -9px; }
+  .tsu-tap-s::after { content: ''; position: absolute; inset: -6px; }
+  .tsu-tap-min { min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
+  .tsu-tap-h { min-height: 32px; }
+}
+/* モニタリングの選ぶ欄: iPad では高さが 19px ほどで押しにくい(スマホは上の決まりで 34〜40px) */
+@media (pointer: coarse) and (min-width: 768px) {
+  .tsu-mon-sel { min-height: 30px; }
+}
