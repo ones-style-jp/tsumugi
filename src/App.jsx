@@ -23178,7 +23178,7 @@ function StaffLoginGate({ onLogin }) {
       const staff = await supabaseStaffLogin({ username: form.username, password: form.password, code: form.needCode ? form.code : '', noMail: _tryPk });
       if (staff && staff._needCode) { // ★ 本部: 確認コードの入力へ
         if (_tryPk && staff._passkeyFirst) {
-          _condStop();
+          _condStop(); await _pkBlur();
           try { const st2 = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: staff._pkAllow, expectSid: staff._pkSid }); await finishLogin(st2); return; } // ★ trial580: この人の登録済みパスキーだけを端末に出す(古い残りを選ばせない)
           catch (e2) { // パスキーを取り消した・使えない → メールを送ってコード入力へ
             _condStart(); setForm(f=>({...f, pkBusy:''}));
@@ -23204,15 +23204,21 @@ function StaffLoginGate({ onLogin }) {
   // ★ 2026-10-23 本部のパスキー(Touch ID・Face ID): ID・パスワード・確認コードなしで入る(登録は管理局の「パスキー」から)
   const passkeyLogin = async () => {
     if (!isSupabaseEnabled) { setForm(f=>({...f, error:'Supabase が未接続です'})); return; }
-    setForm(f=>({...f, loading:true, error:''})); _condStop();
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); await _pkBlur();
     try { const staff = await _pkLoginWithRetry(); try { localStorage.setItem('tsumugiHqPasskeyDev', '1'); } catch {} await finishLogin(staff); } // ★ 2026-10-26: パスキーで入れた端末に印(次からは自動) ★ trial580: 古いパスキーなら登録済みだけでやり直す
     catch (err) { _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした')})); }
   };
   // ★ 2026-11-01 従業員のパスキー: この端末で職員が登録した(または入れたことがある)ときだけ、ID・パスワードなしの「パスキーで入る」を出す(印 tsumugiStaffPasskeyDev)
   const _staffPkDev = (() => { try { return localStorage.getItem('tsumugiStaffPasskeyDev') === '1'; } catch { return false; } })();
+  // ★ 2026-12-12 trial732 / 1211b(本部「iPad のサインインの画面が右端に出て押せない」・ホーム画面のアプリ・Safari 27.2):
+  //   ID の欄に出るパスキーの候補(自動入力)から開く OS のサインインの画面が、カーソルのある欄の右端から始まって画面の外へはみ出していた(OS 側の出し方・こちらでは位置を決められない)。
+  //   → iPad では ①欄からの自動入力(conditional UI)を使わない ②代わりに「パスキーで入る」を押して開く(押す前にカーソルを欄から外す = 画面のまん中に出る見込み)。
+  //   iPhone・PC は今までどおり。実機でしか確かめられない(検査は「iPad では自動入力を頼まない・ボタンが出る・押す前に欄から外れる」まで)
+  const _ipad = (() => { try { return !!_ios && Math.min(window.screen.width, window.screen.height) >= 700; } catch { return false; } })();
+  const _pkBlur = async () => { try { const a = document.activeElement; if (a && a !== document.body && typeof a.blur === 'function') { a.blur(); if (_ios) await new Promise(r => setTimeout(r, 250)); } } catch {} };
   const passkeyLoginStaff = async () => {
     if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') { setForm(f=>({...f, error:'Supabase が未接続です'})); return; } // (自動テストの見本ビルドでは API を模擬)
-    setForm(f=>({...f, loading:true, error:''})); _condStop();
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); await _pkBlur();
     try { const staff = await _pkLoginWithRetry(); try { localStorage.setItem('tsumugiStaffPasskeyDev', '1'); } catch {} await finishLogin(staff); }
     catch (err) { _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした。ID とパスワードで入ってください')})); }
   };
@@ -23226,6 +23232,7 @@ function StaffLoginGate({ onLogin }) {
   const _condStop = () => { const c = _condRef.current; c.gen += 1; if (c.timer) { clearTimeout(c.timer); c.timer = null; } if (c.ac) { try { c.ac.abort(); } catch {} c.ac = null; } };
   const _condStart = async () => {
     _condStop(); const c = _condRef.current; const gen = c.gen;
+    if (_ipad) return; // ★ trial732: iPad は欄からの自動入力を使わない(サインインの画面が右端にはみ出す)
     try {
       if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') return;
       if (!(await tsuPasskeyAutofillAvailable())) return;
@@ -23310,7 +23317,7 @@ function StaffLoginGate({ onLogin }) {
         <form onSubmit={handleSubmit}>
           <div style={{marginBottom:14}}>
             <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>ログインID<span style={{fontWeight:'normal',color:'#64748b',marginLeft:6}}>（登録したメールアドレスでも入れます）</span></label>{/* ★ 2026-11-19 trial591: ID の欄にメールアドレスも可(サーバーが ID で見つからなければメールで探す) */}
-            <ImeSafeInput value={form.username} onChange={e=>setForm(f=>({...f,username:toHalfWidth(e.target.value),error:''}))} autoFocus={!_ios} autoComplete="username webauthn" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            <ImeSafeInput value={form.username} onChange={e=>setForm(f=>({...f,username:toHalfWidth(e.target.value),error:''}))} autoFocus={!_ios} autoComplete={_ipad ? 'username' : 'username webauthn'} data-testid="login-id" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
               style={{width:'100%',padding:'12px 14px',border:'1px solid #cbd5e1',borderRadius:12,fontSize:15,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>{/* ★ 2026-11-01 trial496: "webauthn" で ID 欄にパスキーの候補(指紋・顔)が出る */}
           </div>
           <div style={{marginBottom:18}}>
@@ -23343,6 +23350,12 @@ function StaffLoginGate({ onLogin }) {
             {form.loading ? <><BusySpin/>ログイン中...</> : 'ログイン'}
           </button>
         </form>
+        {_ipad && !_staffPkDev && tsuPasskeyAvailable() && !form.needCode && (
+          <button type="button" data-testid="staff-passkey-login-sub" onClick={passkeyLoginStaff} disabled={form.loading}
+            style={{width:'100%',minHeight:44,marginTop:10,padding:'10px',background:'white',color:'#3d5021',border:'1px solid #c5dea0',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
+            パスキー（指紋・顔）を登録してある方はこちら
+          </button>
+        )}
         {form.needCode && tsuPasskeyAvailable() && (
           <button type="button" data-testid="passkey-login" onClick={passkeyLogin} disabled={form.loading}
             style={{width:'100%',marginTop:10,padding:'12px',background:'white',color:'#3d5021',border:'2px solid #94c456',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
