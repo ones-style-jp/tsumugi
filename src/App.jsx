@@ -1874,7 +1874,7 @@ const monConfirmInto = (acc, rec, { auto = false, tsNow = Date.now(), sync = tsN
     body: `${rec.period}分のモニタリング表を${_again ? '更新' : '作成'}しました。ご確認ください。`,
     date: _d, postedAt: _now.toISOString(), audience: ['caremanager'], jumpTo: 'sec-monitoring', jumpLabel: 'モニタリング表を見る', photos: [], _savedAt: sync };
   const i = acc.existing.findIndex(r => r && r.id === rec.id);
-  const next = { ...rec, confirmed: true, sheet: { ...(rec.sheet || {}), implDate: _d }, monAnnId: annId, monNotifiedAt: rec.monNotifiedAt || _now.toISOString(), monConfirmedAt: _now.toISOString(), ...(auto ? { monAutoConfirmed: true } : {}), _savedAt: sync };
+  const next = { ...rec, confirmed: true, monNoAuto: false, sheet: { ...(rec.sheet || {}), implDate: _d }, monAnnId: annId, monNotifiedAt: rec.monNotifiedAt || _now.toISOString(), monConfirmedAt: _now.toISOString(), ...(auto ? { monAutoConfirmed: true } : {}), _savedAt: sync };
   if (i >= 0) acc.existing[i] = next; else acc.existing.push(next);
   if (!acc.anns.some(a => a && a.id === annId)) acc.anns = [ann, ...acc.anns];
   return true;
@@ -1882,7 +1882,8 @@ const monConfirmInto = (acc, rec, { auto = false, tsNow = Date.now(), sync = tsN
 // 締切(その月の末日 18:00)を過ぎた未確定のうち「下書きに記入がある」ものを自動で確定する。戻り値 = 確定した件数(0なら変更なし)
 const monDeadlineOf = (period) => { const m = String(period || '').match(/^(\d{4})年(\d{1,2})月$/); if (!m) return null; return new Date(+m[1], +m[2], 0, 18, 0, 0, 0).getTime(); };
 const monSheetHasContent = (sheet) => { if (!sheet || typeof sheet !== 'object') return false; return ['s1','goal','s2','s3','s4'].some(k => { const c = sheet[k]; return c && typeof c === 'object' ? !!(String(c.text || '').trim()) : !!(c && String(c).trim()); }); };
-const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && r.sheet && monSheetHasContent(r.sheet) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
+// ★ 2026-12-12 trial736(12/11 の総点検「前の月の確定を取り消しても、開き直すと自動でまた確定になる」): 人が確定を取り消したもの(monNoAuto)は自動で確定しない。もう一度 確定を押すと印は消える
+const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && !r.monNoAuto && r.sheet && monSheetHasContent(r.sheet) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
 // ★ 2026-10-02(ユーザー要望「分析個人・体力測定にBMIをグラフ化」): BMIの推移グラフ(共通)。
 //   points=[{date,bmi}](古い順)。普通体重 18.5〜25 を薄い緑の帯、65歳以上は目標 21.5〜24.9 を少し濃い帯で示し、点は判定の色。
 function BmiTrendChart({ points, age, height = 150 }) {
@@ -62074,6 +62075,7 @@ ${TSU_MON_TIME_RULE}
       } else if (prev) {
         existing[_i] = { ..._rec, monAnnId: prev.monAnnId || null, monNotifiedAt: prev.monNotifiedAt || null, monConfirmedAt: prev.monConfirmedAt || null };
       }
+      if (!conf && (_prevConf || (prev && prev.monNoAuto))) existing[_i] = { ...existing[_i], monNoAuto: true }; // ★ trial736: 人が確定を取り消した → 締切を過ぎていても自動では確定しない
     }
     onSave({...appData, monitoringRecords: existing, ...(extra||{}), ..._annPatch}, opts);
     setResults(prev2=>({...prev2,[patient.id]:{text:sm, loading:false, error:null}}));
@@ -62751,7 +62753,7 @@ ${optionsDesc}
             {attendedPats.length > 0 && (<>
               <span data-testid="mon-conf-n" style={{color:'#059669'}}>✓ 確定 {_confN}名</span>
               <span data-testid="mon-todo-n" style={{color:_todoN>0?'#d97706':'#94a3b8'}}>● 未確定 {_todoN}名</span>
-              <span style={{color:'#475569',fontWeight:'normal'}}>締切: {tM}月{_lastDay}日 18:00（過ぎると記入済みは自動で確定）</span>
+              <span style={{color:'#475569',fontWeight:'normal'}}>締切: {tM}月{_lastDay}日 18:00（過ぎると記入済みは自動で確定。確定を解除したものは、自動では確定しません）</span>
               <span style={{borderLeft:'1px solid #e2e8f0',height:16}}/>
             </>)}
             <span style={{color:_aiRemaining>0?'#1e40af':'#b91c1c',fontWeight:'normal'}}>
