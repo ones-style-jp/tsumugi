@@ -1,0 +1,91 @@
+// ★ 2026-12-12 trial735: カレンダーを外に出すサーバー(api/calendar.js)。にせのデータベースで、鍵・権限・伏せる決まりを確かめる。名前はすべて見本
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import crypto from 'crypto';
+
+const KEY = 'unit-test-service-key';
+let handler; const realFetch = globalThis.fetch;
+const db = { secrets: {}, state: {} };
+const b64u = (s) => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const token = (o) => { const p = b64u(JSON.stringify({ sid: 'staff1', exp: Date.now() + 3600000, ...o })); return p + '.' + crypto.createHmac('sha256', 'tsumugi-staff-token|' + KEY).update(p).digest('hex'); };
+const iso = (ms) => { const t = new Date(ms + 9 * 3600000); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`; };
+const fakeFetch = async (url, init) => {
+  const u = new URL(String(url)); const m = (init && init.method) || 'GET'; const tbl = u.pathname.split('/').pop(); const keyEq = (u.searchParams.get('key') || '').replace(/^eq\./, '');
+  const out = (v, st) => ({ ok: (st || 200) < 300, status: st || 200, text: async () => (v == null ? '' : JSON.stringify(v)) });
+  if (tbl === 'app_secrets') {
+    if (m === 'GET') return out(db.secrets[keyEq] != null ? [{ value: db.secrets[keyEq] }] : []);
+    if (m === 'PATCH') { if (db.secrets[keyEq] == null) return out([]); db.secrets[keyEq] = JSON.parse(init.body).value; return out([{ key: keyEq }]); }
+    if (m === 'POST') { const b = JSON.parse(init.body); db.secrets[b.key] = b.value; return out(null, 201); }
+    if (m === 'DELETE') { delete db.secrets[keyEq]; return out(null, 204); }
+  }
+  if (tbl === 'app_state') {
+    const r = db.state[keyEq]; if (!r) return out([]); const d = r.data; const sel = u.searchParams.get('select') || '';
+    if (sel.includes('sm:')) return out([{ sm: d.storeMembers, st: (d.diarySettings || {}).staff, ad: (d.systemSettings || {}).adminDelegate }]);
+    return out([{ updated_at: r.updated_at, ev: d.scheduleEvents, cl: null, cd: [0], hol: [], nm: 'けんさ店', pt: d.patients }]);
+  }
+  return out({ message: 'unexpected' }, 500);
+};
+const call = async (req) => { const res = { code: 0, body: null, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, status(c) { this.code = c; return this; }, json(j) { this.body = j; return this; }, send(t) { this.body = t; return this; } }; await handler({ headers: { host: 'tsumugi-git-trial-x.vercel.app' }, query: {}, ...req }, res); return res; };
+const post = (body) => call({ method: 'POST', body });
+const qOf = (url) => { const m = String(url).match(/\/cal\/([^/]+)\/([^/]+)$/); return { s: m[1], k: m[2] }; };
+
+beforeAll(async () => { process.env.SUPABASE_URL = 'http://db.invalid'; process.env.SUPABASE_SERVICE_ROLE_KEY = KEY; globalThis.fetch = fakeFetch; handler = (await import('../../api/calendar.js')).default; });
+afterAll(() => { globalThis.fetch = realFetch; });
+beforeEach(() => {
+  db.secrets = {}; const today = iso(Date.now());
+  db.state = { store_a: { updated_at: new Date().toISOString(), data: { scheduleEvents: [{ id: 'e1', date: today, start: '14:00', title: 'ご自宅で', color: '#3b82f6', patientId: 7 }, { id: 'adm', date: today, title: '面談', adminOnly: true }], patients: [{ id: 7, name: '見本 花子' }], storeMembers: [{ id: 'm_adm', name: '見本 管理者', isAdmin: true }, { id: 'm_st', name: '見本 職員', roleLabel: '介護職員' }], diarySettings: { staff: [] }, systemSettings: {} } },
+    store_b: { updated_at: new Date().toISOString(), data: { scheduleEvents: [{ id: 'b1', date: today, title: 'べつの店の予定' }], patients: [], storeMembers: [], diarySettings: { staff: [] }, systemSettings: {} } } };
+});
+
+describe('カレンダーを外に出すサーバー', () => {
+  it('ログインしていない・職員の証が違うと 401', async () => {
+    expect((await post({ action: 'status', token: '' })).code).toBe(401);
+    expect((await post({ action: 'status', token: token({ store_id: 'store_a' }).replace(/.$/, 'x') })).code).toBe(401);
+  });
+  it('管理者でない方は 出しはじめられない・管理者は出せる・職員は URL を見られる', async () => {
+    const t = token({ store_id: 'store_a' });
+    expect((await post({ action: 'issue', token: t, member_id: 'm_st' })).code).toBe(403);
+    expect((await post({ action: 'issue', token: t })).code).toBe(403);
+    const r = await post({ action: 'issue', token: t, member_id: 'm_adm' });
+    expect(r.code).toBe(200); expect(r.body.on).toBe(true); expect(r.body.url).toMatch(/^https:\/\/tsumugi-git-trial-x\.vercel\.app\/cal\/store_a\/[A-Za-z0-9_-]{43}\.ics$/);
+    const s = await post({ action: 'status', token: t, member_id: 'm_st' });
+    expect(s.body.on).toBe(true); expect(s.body.url).toBe(r.body.url); expect(s.body.admin).toBe(false);
+    expect((await post({ action: 'issue', token: t, member_id: 'm_adm' })).body.url).toBe(r.body.url); // もう 1 度押しても同じ URL
+    expect(db.secrets.cal_feed_store_a).not.toContain(qOf(r.body.url).k.replace(/\.ics$/, '')); // 表に URL の鍵そのものは置かない
+  });
+  it('URL で予定が読める(題名と名前)・「管理者だけ」は出ない・鍵が違えば 404・ほかの店舗の鍵では読めない', async () => {
+    const t = token({ store_id: 'store_a' }); const r = await post({ action: 'issue', token: t, member_id: 'm_adm' }); const q = qOf(r.body.url);
+    const g = await call({ method: 'GET', query: q });
+    expect(g.code).toBe(200); expect(g.headers['content-type']).toContain('text/calendar');
+    const txt = g.body.replace(/\r\n /g, ''); expect(txt).toContain('SUMMARY:担当者会議：ご自宅で（見本 花子様）'); expect(txt).not.toContain('面談'); expect(txt).toContain('X-WR-CALNAME:つむぎ（けんさ店）');
+    expect((await call({ method: 'GET', query: { s: q.s, k: q.k.replace(/^./, c => (c === 'A' ? 'B' : 'A')) } })).code).toBe(404);
+    expect((await call({ method: 'GET', query: { s: 'store_b', k: q.k } })).code).toBe(404);
+    expect((await call({ method: 'GET', query: { s: 'store_zz', k: q.k } })).code).toBe(404);
+    expect((await call({ method: 'GET', query: {} })).code).toBe(404);
+    expect((await call({ method: 'GET', query: { s: q.s, k: q.k.replace(/\.ics$/, '') } })).code).toBe(200); // .ics なしでも
+  });
+  it('作り直すと前の URL は止まる・やめると読めない', async () => {
+    const t = token({ store_id: 'store_a' }); const r1 = await post({ action: 'issue', token: t, member_id: 'm_adm' });
+    expect((await post({ action: 'renew', token: t, member_id: 'm_st' })).code).toBe(403);
+    const r2 = await post({ action: 'renew', token: t, member_id: 'm_adm' }); expect(r2.body.url).not.toBe(r1.body.url);
+    expect((await call({ method: 'GET', query: qOf(r1.body.url) })).code).toBe(404);
+    expect((await call({ method: 'GET', query: qOf(r2.body.url) })).code).toBe(200);
+    expect((await post({ action: 'stop', token: t, member_id: 'm_st' })).code).toBe(403);
+    expect((await post({ action: 'stop', token: t, member_id: 'm_adm' })).body.on).toBe(false);
+    expect((await call({ method: 'GET', query: qOf(r2.body.url) })).code).toBe(404);
+    expect((await post({ action: 'status', token: t })).body.on).toBe(false);
+  });
+  it('店舗の保存が 14 日より前なら 題名と名前を伏せる', async () => {
+    const t = token({ store_id: 'store_a' }); const r = await post({ action: 'issue', token: t, member_id: 'm_adm' });
+    db.state.store_a.updated_at = new Date(Date.now() - 15 * 86400000).toISOString();
+    const txt = (await call({ method: 'GET', query: qOf(r.body.url) })).body.replace(/\r\n /g, '');
+    expect(txt).toMatch(/SUMMARY:担当者会議\r\n/); expect(txt).not.toContain('見本 花子'); expect(txt).not.toContain('ご自宅で');
+    db.state.store_a.updated_at = new Date(Date.now() - 13 * 86400000).toISOString();
+    expect((await call({ method: 'GET', query: qOf(r.body.url) })).body).toContain('見本 花子');
+  });
+  it('本部は店舗を指定して出せる・店舗の職員はほかの店舗を指定しても自分の店舗になる', async () => {
+    const hq = token({ role: 'super_admin' }); const r = await post({ action: 'issue', token: hq, store_id: 'store_b' });
+    expect(r.code).toBe(200); expect(r.body.url).toContain('/cal/store_b/');
+    const t = token({ store_id: 'store_a' }); const s = await post({ action: 'status', token: t, store_id: 'store_b' });
+    expect(s.body.on).toBe(false); // store_a はまだ出していない(store_b の URL は見えない)
+  });
+});

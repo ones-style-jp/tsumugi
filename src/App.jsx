@@ -15123,7 +15123,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const [selDay, setSelDay] = useState(_schJumpRef.current || todayStr);
   React.useEffect(() => { if (_schJumpRef.current) setCurMonth(_schJumpRef.current.slice(0, 7)); }, []);
   const [modal, setModal] = useState(null); // {id?, date, start, end, title, note, color, repeat, repeatUntil}
-  const [labelEditorOpen, setLabelEditorOpen] = useState(false); // ラベル編集モーダル(ヘッダから・色/名前/追加)
+  const [labelEditorOpen, setLabelEditorOpen] = useState(false);
+  const [calFeedOpen, setCalFeedOpen] = useState(false); // ★ trial735: スマホのカレンダーに出す(小窓) // ラベル編集モーダル(ヘッダから・色/名前/追加)
   // ★ ラベル編集は自動保存をやめ下書き+保存/キャンセル方式に(2026-08-28 店舗要望)
   const [labelDraft, setLabelDraft] = useState(null);
   const [repeatMgrOpen, setRepeatMgrOpen] = useState(false); // 繰り返し設定 管理モーダル
@@ -15378,6 +15379,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         <div className="tsu-sch-btns" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
           <button onClick={()=>setLabelEditorOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>ラベル編集</button>
           <button onClick={()=>setRepeatMgrOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>繰り返し設定</button>
+          {!_schPhone && <button data-testid="sch-calfeed-open" title="iPhone のカレンダーや Google カレンダーに、つむぎの予定を出します" onClick={()=>setCalFeedOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>スマホに出す</button>}{/* ★ trial735: スマホは見出しが狭いので、各種設定 → システム から */}
           <button data-testid="sch-add" title="予定・タスク・申し送りを追加" aria-label="予定・タスク・申し送りを追加" onClick={()=>openNew(selDay)} style={{background:'white',color:'#6d28d9',border:'none',borderRadius:10,padding:'8px 16px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>＋ 追加</button>{/* ★ 2026-11-30 trial664(ユーザー「予定を追加だと、タスクや申し送りは入れられないと思うかもしれない」): 「予定を追加」→「＋ 追加」 */}
         </div>
       </div></TsuPhonePin>
@@ -15903,6 +15905,17 @@ function ScheduleView({ appData, onSave, navigateTo }) {
           </div>
         </div>
         ); })()}
+      {calFeedOpen && (
+        <div data-testid="sch-calfeed-box" style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.55)',zIndex:120,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={()=>setCalFeedOpen(false)}>
+          <div className="tsu-cap-dvh" onClick={e=>e.stopPropagation()} style={{background:'white',borderRadius:16,width:560,maxWidth:'100%',maxHeight:'88vh',overflow:'auto',padding:20,boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+            <div style={{display:'flex',alignItems:'center',marginBottom:10}}>
+              <div style={{fontSize:16,fontWeight:'bold',color:'#0f172a'}}>スマホのカレンダーに出す</div>
+              <button type="button" aria-label="閉じる" data-testid="sch-calfeed-close" onClick={()=>setCalFeedOpen(false)} style={{marginLeft:'auto',width:44,height:44,border:'none',background:'transparent',color:'#64748b',cursor:'pointer',fontSize:22,lineHeight:1}}>×</button>
+            </div>
+            <TsuCalFeedCard/>
+          </div>
+        </div>
+      )}
       {labelEditorOpen && (()=>{
         const dl = labelDraft || colorLabels;
         const _dirtyL = JSON.stringify(dl) !== JSON.stringify(colorLabels);
@@ -51409,6 +51422,65 @@ function TsuPushDeviceCard() {
 }
 // 各種設定 → システム: 予定のお知らせ(店舗の設定・全端末共通)
 const TSU_PUSH_DEFAULT_LABELS = [{ color: '#3b82f6', label: '担当者会議' }, { color: '#ef4444', label: '契約' }, { color: '#10b981', label: '見学' }, { color: '#f59e0b', label: '避難訓練' }, { color: '#8b5cf6', label: '行事' }, { color: '#0ea5e9', label: 'その他' }];
+// ★ 2026-12-12 trial735(本部 11/27 決定「カレンダーを iPhone・Google のカレンダーに出す」・12/12「早めにやりたい」): 店舗ごとに 1 つの URL(api/calendar.js)。
+//   つむぎ → スマホのカレンダーの一方通行。出すのは 予定とタスク(申し送り・「管理者だけ」は出さない)・1 か月前〜3 か月先。
+//   出しはじめる/作り直す/やめる は管理者(と本部)だけ。スマホに入れるのは職員それぞれ(URL は職員ならだれでも見られる)
+async function tsuCalApi(payload) {
+  const ss = _tsuPushSession();
+  const r = await fetch('/api/calendar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: ss.token || '', store_id: ss.storeId || '', ...payload }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `カレンダーの設定に失敗しました（${r.status}）`);
+  return j;
+}
+const tsuCalWebcal = (url) => 'webcal:' + String(url || '').replace(/^https?:/, ''); // https: を webcal: に(カレンダーのアプリが開く形)
+const tsuCalGoogle = (url) => 'https://calendar.google.com/calendar/render?cid=' + encodeURIComponent(tsuCalWebcal(url));
+function TsuCalFeedCard() {
+  const [st, setSt] = React.useState({ loading: true }); const [busy, setBusy] = React.useState(false); const [msg, setMsg] = React.useState('');
+  const mid = () => { const rec = tsuPushAdminRec(); return rec ? { member_id: String(rec.id) } : {}; };
+  const load = React.useCallback(async () => { try { const j = await tsuCalApi({ action: 'status', ...mid() }); setSt({ loading: false, ...j }); } catch (e) { setSt({ loading: false, err: (e && e.message) || '読めませんでした' }); } }, []);
+  React.useEffect(() => { load(); }, [load]);
+  const act = async (action, okMsg) => { setBusy(true); setMsg(''); try { const j = await tsuCalApi({ action, ...mid() }); setSt({ loading: false, ...j }); setMsg(okMsg); } catch (e) { setMsg(`⚠ ${(e && e.message) || '失敗しました'}`); } setBusy(false); };
+  const copy = async () => { try { await navigator.clipboard.writeText(st.url); setMsg('✓ URL をコピーしました'); } catch { setMsg('⚠ コピーできませんでした。下の URL を長押しして、コピーしてください'); } };
+  const canEdit = st.admin === true || tsuIsHqSession();
+  const btn = 'px-4 py-2 min-h-[44px] rounded-lg text-sm font-bold disabled:opacity-50 inline-flex items-center justify-center'; // 指で押す大きさ(44px)
+  const sub = 'bg-white border border-slate-300 text-slate-700';
+  return (
+    <div data-testid="calfeed-card" className="space-y-2">
+      <div className="tsu-hint-row"><TsuHint>つむぎのカレンダーの予定とタスクを、iPhone のカレンダーや Google カレンダーに出します。つむぎからスマホのカレンダーへの一方通行です（スマホのカレンダーで直しても、つむぎには入りません）。出るのは {st.pastDays || 31} 日前から {st.aheadDays || 92} 日先までで、申し送りと「管理者だけ」の予定は出ません。</TsuHint></div>
+      {st.loading ? <div className="text-xs text-slate-500">確認しています…</div> : st.err ? <div data-testid="calfeed-err" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{st.err}</div> : (
+        <>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span data-testid="calfeed-state" className={`text-sm font-bold px-3 py-1 rounded-full ${st.on ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{st.on ? '出しています' : '出していません'}</span>
+            {!st.on && canEdit && <button type="button" data-testid="calfeed-issue" disabled={busy} onClick={() => act('issue', '✓ 出しはじめました。下のボタンで、スマホのカレンダーに入れてください')} className={`${btn} bg-emerald-600 text-white`}>出しはじめる</button>}
+          </div>
+          {!st.on && !canEdit && <div data-testid="calfeed-need-admin" className="text-sm text-slate-600">管理者の方が、ここで出しはじめられます（スタッフ切替で管理者の方を選んでください）。</div>}
+          {st.on && (
+            <>
+              <div className="flex items-center gap-2 flex-wrap">
+                <a data-testid="calfeed-ios" href={tsuCalWebcal(st.url)} className={`${btn} bg-emerald-600 text-white`} style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>iPhone に入れる</a>
+                <a data-testid="calfeed-google" href={tsuCalGoogle(st.url)} target="_blank" rel="noopener noreferrer" className={`${btn} ${sub}`} style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>Google に入れる</a>
+                <button type="button" data-testid="calfeed-copy" onClick={copy} className={`${btn} ${sub}`}>URL をコピー</button>
+                <TsuHint>「iPhone に入れる」は、入れたい iPhone・iPad でつむぎを開いて押します（「照会」を選びます）。「Google に入れる」はパソコンで押すのが確実です。うまく入らないときは「URL をコピー」して、iPhone は 設定 → アプリ → カレンダー → カレンダーアカウント → アカウントを追加 → その他 → 照会するカレンダーを追加、Google はパソコンの Google カレンダー → 他のカレンダーの「＋」→「URL で追加」に貼ってください。</TsuHint>
+              </div>
+              <input readOnly data-testid="calfeed-url" value={st.url || ''} onFocus={e => { try { e.target.select(); } catch {} }} className="w-full px-2 py-2 border border-slate-300 rounded-lg text-xs bg-slate-50 text-slate-600" style={{ userSelect: 'text', WebkitUserSelect: 'text' }} aria-label="カレンダーの URL"/>
+              <div className="text-xs text-slate-600">入れたあと、つむぎで足した予定が出るまで、iPhone は数時間、Google は 1 日ほどかかることがあります。</div>
+              <div data-testid="calfeed-caution" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 space-y-1">
+                <div>この URL を知っている人は、ログインなしで予定（利用者名も）を見られます。<b>職員のほかには渡さないでください。</b>退職した方がいるときは「URL を作り直す」を押してください。</div>
+                <div>iPhone のロック画面に置くカレンダーは、鍵がかかっていても題名が見えます。置くなら<b>ホーム画面</b>にしてください。</div>
+                <div>つむぎが {st.maskDays || 14} 日間使われていない店舗は、題名と名前を伏せて出します。</div>
+              </div>
+              {canEdit && <div className="flex items-center gap-2 flex-wrap">
+                <button type="button" data-testid="calfeed-renew" disabled={busy} onClick={() => { if (window.confirm('URL を作り直します。\n\n前の URL は止まり、すでに入れてあるスマホのカレンダーには新しい予定が出なくなります（入れ直しが要ります）。\n\n作り直しますか？')) act('renew', '✓ URL を作り直しました。スマホのカレンダーは、前のものを消して入れ直してください'); }} className={`${btn} bg-white border border-orange-300 text-orange-700`}>URL を作り直す</button>
+                <button type="button" data-testid="calfeed-stop" disabled={busy} onClick={() => { if (window.confirm('スマホのカレンダーに出すのをやめます。\n\nすでに入れてあるスマホのカレンダーには、新しい予定が出なくなります。\n\nやめますか？')) act('stop', '✓ 出すのをやめました'); }} className={`${btn} ${sub}`}>出すのをやめる</button>
+              </div>}
+            </>
+          )}
+          {msg && <div data-testid="calfeed-msg" className={`text-sm font-bold ${msg.startsWith('⚠') ? 'text-amber-800' : 'text-emerald-700'}`}>{msg}</div>}
+        </>
+      )}
+    </div>
+  );
+}
 function TsuPushStoreCard({ appData, saveSS }) {
   const ss = appData.systemSettings || {}; const cfg = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7, ...(ss.pushNotify || {}) }; // ★ 2026-11-02: atStart ★ 2026-11-27 trial645: detail・detailDays
   const labels = (Array.isArray(ss.scheduleColorLabels) && ss.scheduleColorLabels.length) ? ss.scheduleColorLabels : TSU_PUSH_DEFAULT_LABELS;
@@ -54043,6 +54115,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             {!cmOnly && <TsuOnboardingDocsPanel appData={appData} onSave={onSave} />}
             <SectionCard title="この端末の通知"><TsuPushDeviceCard/></SectionCard>
             <SectionCard title="予定のお知らせ（店舗の設定）"><TsuPushStoreCard appData={appData} saveSS={saveSS}/></SectionCard>
+            <SectionCard title="スマホのカレンダーに出す"><TsuCalFeedCard/></SectionCard>{/* ★ trial735 */}
             <SectionCard title="この端末の名前・最終更新">
               <div className="tsu-hint-row mb-3"><TsuHint>端末に名前を付けると、「どの端末で最後に更新したか」が表示されます（名前はこの端末だけに保存）。</TsuHint></div>
               {/* ★ 保存済みの端末名を常時表示(確定値がどこにも出ず、保存されたか分からない問題の解消) */}

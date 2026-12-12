@@ -16,6 +16,12 @@
       "schedule": "30 18 * * *"
     }
   ],
+  "rewrites": [
+    {
+      "source": "/cal/:s/:k",
+      "destination": "/api/calendar?s=:s&k=:k"
+    }
+  ],
   "headers": [
     {
       "source": "/",
