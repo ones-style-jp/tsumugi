@@ -14541,9 +14541,10 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
                 {noticeDetail.photos.map((ph,i)=>(<StoredImage key={i} file={ph} style={{width:'100%',height:150,objectFit:'cover',borderRadius:10,border:'1px solid #e2e8f0'}}/>))}
               </div>
             )}
-            <div style={{display:'flex',gap:8,marginTop:20,justifyContent:'flex-end'}}>
+            <div style={{display:'flex',gap:8,marginTop:20,justifyContent:'flex-end',flexWrap:'wrap'}}>
               {noticeDetail.view === 'schedule' && <button data-testid="notice-to-calendar" onClick={()=>{ setNoticeDetail(null); navigateTo('schedule'); }} style={{padding:'9px 18px',borderRadius:10,border:'1px solid #cbd5e1',background:'white',color:'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>カレンダーへ</button>}{/* ★ 2026-10-27 */}
               {noticeDetail.patientId && <button data-testid="notice-to-meeting" onClick={()=>{const pid=noticeDetail.patientId; const _e = noticeDetail._ev && tsuIsMeetEvent(noticeDetail._ev) ? noticeDetail._ev : null; setNoticeDetail(null); tsuGoMeetingFromEvent(navigateTo, pid, _e, noticeDetail._evDay);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>担当者会議を記録</button>}
+              {noticeDetail.patientId && noticeDetail._ev && tsuMeetPrepCanFrom(noticeDetail._ev, noticeDetail._evDay || noticeDetail._ev.date) && <button data-testid="notice-meet-prep" title={TSU_MEET_PREP_TIP} onClick={()=>{ const pid = noticeDetail.patientId, _d = noticeDetail._evDay || noticeDetail._ev.date; setNoticeDetail(null); tsuMeetPrepOpen(pid, _d); }} style={{whiteSpace:'nowrap',padding:'9px 18px',borderRadius:10,border:'1px solid #f59e0b',background:'white',color:'#9a3412',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>会議の準備</button>}
               {noticeDetail.patientId && <button onClick={()=>{const pid=noticeDetail.patientId;setNoticeDetail(null);navigateTo('master',pid);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2f7a3d',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>利用者を開く</button>}
               <button onClick={()=>setNoticeDetail(null)} style={{whiteSpace:'nowrap',padding:'9px 18px',borderRadius:10,border:'1px solid #cbd5e1',background:'#f8fafc',color:'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>閉じる</button>
             </div>
@@ -15611,6 +15612,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                       </div>
                       {e.patientId && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
                         style={{background:'#2563eb',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'white',cursor:'pointer',whiteSpace:'nowrap'}}>担当者会議を記録</button>}
+                      {e.patientId && tsuMeetPrepCanFrom(e, e.date) && <button type="button" data-testid={`sch-meet-prep-${_bid}`} className="tsu-tap-s" title={TSU_MEET_PREP_TIP} onClick={()=>tsuMeetPrepOpen(e.patientId, e.date)}
+                        style={{background:'white',border:'1px solid #f59e0b',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#9a3412',cursor:'pointer',whiteSpace:'nowrap'}}>会議の準備</button>}
                       <button type="button" data-testid={`sch-copy-${_bid}`} onClick={()=>startCopy(e)} title="ほかの日に同じ予定を作ります" style={{whiteSpace:'nowrap',background:'white',border:'1px solid #6ee7b7',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#047857',cursor:'pointer'}}>複製</button>
                       <button data-testid={`sch-edit-${_bid}`} onClick={()=>editEvent(e)} style={{whiteSpace:'nowrap',background:'#e2e8f0',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>編集</button>
                       <button onClick={()=>delEvent(e)} style={{whiteSpace:'nowrap',background:'#fee2e2',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#b91c1c',cursor:'pointer'}}>削除</button>
@@ -15677,7 +15680,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録(利用者が紐付いていれば必ず表示)・右に削除/編集/閉じる */}
             <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 20px 18px',flexWrap:'wrap'}}>
               {e.patientId && <button type="button" data-testid="sch-evd-to-meeting" onClick={()=>{ setEvDetail(null); _goMeeting(e.patientId, e); }}
-                style={{background:'#2563eb',border:'none',color:'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginRight:'auto'}}>担当者会議を記録</button>}
+                style={{background:'#2563eb',border:'none',color:'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginRight: tsuMeetPrepCanFrom(e, e.date) ? 0 : 'auto'}}>担当者会議を記録</button>}
+              {e.patientId && tsuMeetPrepCanFrom(e, e.date) && <button type="button" data-testid="sch-evd-meet-prep" title={TSU_MEET_PREP_TIP} onClick={()=>{ const _p = e.patientId, _d = e.date; setEvDetail(null); tsuMeetPrepOpen(_p, _d); }}
+                style={{whiteSpace:'nowrap',background:'white',border:'1px solid #f59e0b',color:'#9a3412',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginRight:'auto'}}>会議の準備</button>}
               {!e.patientId && <span style={{marginRight:'auto'}}/>}
               {tsuIsTask(e) && (() => { const _dn = tsuTaskDoneOn(e, e.date); return <button type="button" data-testid="sch-evd-task-toggle" onClick={()=>{ tsuTaskToggle(appData, onSave, { id: e._occ ? e._baseId : e.id }, e.date, !_dn); setEvDetail(null); }} style={{whiteSpace:'nowrap',background:_dn?'white':TSU_TASK_COLOR,border:`1px solid ${TSU_TASK_COLOR}`,color:_dn?'#047857':'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>{_dn ? '済んでいないに戻す' : '済みにする'}</button>; })()}
               <button type="button" data-testid="sch-evd-copy" onClick={()=>startCopy(e)} title="ほかの日に同じ予定を作ります" style={{whiteSpace:'nowrap',background:'white',border:'1px solid #6ee7b7',color:'#047857',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>複製</button>
@@ -23214,7 +23219,7 @@ function StaffLoginGate({ onLogin }) {
       const staff = await supabaseStaffLogin({ username: form.username, password: form.password, code: form.needCode ? form.code : '', noMail: _tryPk });
       if (staff && staff._needCode) { // ★ 本部: 確認コードの入力へ
         if (_tryPk && staff._passkeyFirst) {
-          _condStop();
+          _condStop(); await _pkBlur();
           try { const st2 = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: staff._pkAllow, expectSid: staff._pkSid }); await finishLogin(st2); return; } // ★ trial580: この人の登録済みパスキーだけを端末に出す(古い残りを選ばせない)
           catch (e2) { // パスキーを取り消した・使えない → メールを送ってコード入力へ
             _condStart(); setForm(f=>({...f, pkBusy:''}));
@@ -23240,15 +23245,21 @@ function StaffLoginGate({ onLogin }) {
   // ★ 2026-10-23 本部のパスキー(Touch ID・Face ID): ID・パスワード・確認コードなしで入る(登録は管理局の「パスキー」から)
   const passkeyLogin = async () => {
     if (!isSupabaseEnabled) { setForm(f=>({...f, error:'Supabase が未接続です'})); return; }
-    setForm(f=>({...f, loading:true, error:''})); _condStop();
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); await _pkBlur();
     try { const staff = await _pkLoginWithRetry(); try { localStorage.setItem('tsumugiHqPasskeyDev', '1'); } catch {} await finishLogin(staff); } // ★ 2026-10-26: パスキーで入れた端末に印(次からは自動) ★ trial580: 古いパスキーなら登録済みだけでやり直す
     catch (err) { _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした')})); }
   };
   // ★ 2026-11-01 従業員のパスキー: この端末で職員が登録した(または入れたことがある)ときだけ、ID・パスワードなしの「パスキーで入る」を出す(印 tsumugiStaffPasskeyDev)
   const _staffPkDev = (() => { try { return localStorage.getItem('tsumugiStaffPasskeyDev') === '1'; } catch { return false; } })();
+  // ★ 2026-12-12 trial732 / 1211b(本部「iPad のサインインの画面が右端に出て押せない」・ホーム画面のアプリ・Safari 27.2):
+  //   ID の欄に出るパスキーの候補(自動入力)から開く OS のサインインの画面が、カーソルのある欄の右端から始まって画面の外へはみ出していた(OS 側の出し方・こちらでは位置を決められない)。
+  //   → iPad では ①欄からの自動入力(conditional UI)を使わない ②代わりに「パスキーで入る」を押して開く(押す前にカーソルを欄から外す = 画面のまん中に出る見込み)。
+  //   iPhone・PC は今までどおり。実機でしか確かめられない(検査は「iPad では自動入力を頼まない・ボタンが出る・押す前に欄から外れる」まで)
+  const _ipad = (() => { try { return !!_ios && Math.min(window.screen.width, window.screen.height) >= 700; } catch { return false; } })();
+  const _pkBlur = async () => { try { const a = document.activeElement; if (a && a !== document.body && typeof a.blur === 'function') { a.blur(); if (_ios) await new Promise(r => setTimeout(r, 250)); } } catch {} };
   const passkeyLoginStaff = async () => {
     if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') { setForm(f=>({...f, error:'Supabase が未接続です'})); return; } // (自動テストの見本ビルドでは API を模擬)
-    setForm(f=>({...f, loading:true, error:''})); _condStop();
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); await _pkBlur();
     try { const staff = await _pkLoginWithRetry(); try { localStorage.setItem('tsumugiStaffPasskeyDev', '1'); } catch {} await finishLogin(staff); }
     catch (err) { _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした。ID とパスワードで入ってください')})); }
   };
@@ -23262,6 +23273,7 @@ function StaffLoginGate({ onLogin }) {
   const _condStop = () => { const c = _condRef.current; c.gen += 1; if (c.timer) { clearTimeout(c.timer); c.timer = null; } if (c.ac) { try { c.ac.abort(); } catch {} c.ac = null; } };
   const _condStart = async () => {
     _condStop(); const c = _condRef.current; const gen = c.gen;
+    if (_ipad) return; // ★ trial732: iPad は欄からの自動入力を使わない(サインインの画面が右端にはみ出す)
     try {
       if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') return;
       if (!(await tsuPasskeyAutofillAvailable())) return;
@@ -23346,7 +23358,7 @@ function StaffLoginGate({ onLogin }) {
         <form onSubmit={handleSubmit}>
           <div style={{marginBottom:14}}>
             <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>ログインID<span style={{fontWeight:'normal',color:'#64748b',marginLeft:6}}>（登録したメールアドレスでも入れます）</span></label>{/* ★ 2026-11-19 trial591: ID の欄にメールアドレスも可(サーバーが ID で見つからなければメールで探す) */}
-            <ImeSafeInput value={form.username} onChange={e=>setForm(f=>({...f,username:toHalfWidth(e.target.value),error:''}))} autoFocus={!_ios} autoComplete="username webauthn" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            <ImeSafeInput value={form.username} onChange={e=>setForm(f=>({...f,username:toHalfWidth(e.target.value),error:''}))} autoFocus={!_ios} autoComplete={_ipad ? 'username' : 'username webauthn'} data-testid="login-id" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
               style={{width:'100%',padding:'12px 14px',border:'1px solid #cbd5e1',borderRadius:12,fontSize:15,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>{/* ★ 2026-11-01 trial496: "webauthn" で ID 欄にパスキーの候補(指紋・顔)が出る */}
           </div>
           <div style={{marginBottom:18}}>
@@ -23379,6 +23391,12 @@ function StaffLoginGate({ onLogin }) {
             {form.loading ? <><BusySpin/>ログイン中...</> : 'ログイン'}
           </button>
         </form>
+        {_ipad && !_staffPkDev && tsuPasskeyAvailable() && !form.needCode && (
+          <button type="button" data-testid="staff-passkey-login-sub" onClick={passkeyLoginStaff} disabled={form.loading}
+            style={{width:'100%',minHeight:44,marginTop:10,padding:'10px',background:'white',color:'#3d5021',border:'1px solid #c5dea0',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
+            パスキー（指紋・顔）を登録してある方はこちら
+          </button>
+        )}
         {form.needCode && tsuPasskeyAvailable() && (
           <button type="button" data-testid="passkey-login" onClick={passkeyLogin} disabled={form.loading}
             style={{width:'100%',marginTop:10,padding:'12px',background:'white',color:'#3d5021',border:'2px solid #94c456',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
@@ -25160,7 +25178,7 @@ export default function App() {
   const [photoPin, setPhotoPin] = useState(null); // ★ trial701: 会議の番号が要る写真 { n, bad }
   const _photoRunRef = useRef(null); const _photoLaterRef = useRef(false);
   const [meetPackOpen, setMeetPackOpen] = useState(false); // ★ trial699: ログイン画面から開く「会議の控え」
-  useEffect(() => { const h = (e) => { const d = (e && e.detail) || {}; if (d.pid != null) setMeetPrep({ pid: d.pid }); }; const o = () => setMeetPackOpen(true);
+  useEffect(() => { const h = (e) => { const d = (e && e.detail) || {}; if (d.pid != null) setMeetPrep({ pid: d.pid, day: d.day || '' }); }; const o = () => setMeetPackOpen(true);
     window.addEventListener('tsumugi-meet-prep', h); window.addEventListener('tsumugi-meet-pack-open', o);
     return () => { window.removeEventListener('tsumugi-meet-prep', h); window.removeEventListener('tsumugi-meet-pack-open', o); }; }, []);
   const meetingFloatRef = React.useRef(null); meetingFloatRef.current = meetingFloat;
@@ -27640,7 +27658,7 @@ export default function App() {
       {/* グローバルプリントプレビュー */}
       {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
       {photoPin && staffSession && <TsuPhotoPinPrompt info={photoPin} storeId={staffSession.storeId} onSend={async (pn) => { const f = _photoRunRef.current; return f ? f(pn) : null; }} onLater={() => { _photoLaterRef.current = true; setPhotoPin(null); }} />}
-      {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
+      {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} day0={meetPrep.day} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
       {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); setPersonLocked(false); }} />}
       {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {}
         // ★ 2026-12-08 trial703: 決めた名前をすぐ端末の控えへ(次の定時の知らせは 5 分後。そのあいだに同じスマホの別のブラウザで開くと、前の仮の名前を拾ってしまうため)
@@ -67545,6 +67563,10 @@ function tsuMeetPlannedEvents(appData, patient, todayIso) {
   } catch { return []; }
 }
 // 予定から担当者会議記録へ: 個人ファイル(ケアプラン・担当者会議)を開き、記録があればそれ・無ければ予定の内容を入れた新しい記録を開く
+// ★ 2026-12-12 trial732(本部「会議の準備はカレンダーからもできるようにしてほしい」): 担当者会議の予定(利用者つき・今日から先)から、会議の準備の小窓を開く(会議の日 = 予定の日)
+const tsuMeetPrepCanFrom = (ev, dayIso) => { try { const d = dayIso || (ev && ev.date) || ''; return !!(ev && tsuIsMeetEvent(ev) && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= tsuTodayIso()); } catch { return false; } };
+const tsuMeetPrepOpen = (pid, dayIso) => { try { window.dispatchEvent(new CustomEvent('tsumugi-meet-prep', { detail: { pid, day: dayIso || '' } })); } catch {} };
+const TSU_MEET_PREP_TIP = '電波が無い所(利用者のお宅など)で会議をするとき、この方の分析と記録を端末に入れておきます';
 const tsuGoMeetingFromEvent = (navigateTo, pid, ev, dayIso) => {
   try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: pid, tab: 'cat_3', focus: 'meeting' })); if (ev) sessionStorage.setItem('tsumugiMeetFromEv', JSON.stringify({ pid, t: Date.now(), init: tsuMeetInitFromEvent(ev, dayIso) })); else sessionStorage.removeItem('tsumugiMeetFromEv'); } catch {}
   if (navigateTo) navigateTo('master', pid);
@@ -67795,10 +67817,10 @@ function TsuMeetCloseAsk({ onSaveClose, onDiscard, onBack }) {
 // ★ 2026-12-07 trial699(本部「担当者会議を電波が無い所でも。分析個人など会議で使うデータを前もって」): 会議の準備(控えを作る小窓)
 //   その方の分析・提供記録の全部・体力測定・モニタリング・計画書・会議記録を、会議の番号(6 けた以上)で暗号にして端末へ(lib/meetPack.js)。会議の日の翌日の終わりで自動で消える
 const _tsuMd = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}月${d.getDate()}日`; };
-function TsuMeetPrepModal({ appData, storeId, pid, recorderName, onClose }) {
+function TsuMeetPrepModal({ appData, storeId, pid, day0, recorderName, onClose }) {
   useTsuBackLock(true);
   const pt = ((appData && appData.patients) || []).find(p => p && String(p.id) === String(pid));
-  const [day, setDay] = React.useState(tsuTodayIso());
+  const [day, setDay] = React.useState(() => { const t = tsuTodayIso(); return (day0 && /^\d{4}-\d{2}-\d{2}$/.test(day0) && day0 >= t) ? day0 : t; }); // ★ trial732: カレンダーの予定から開いたときは、その予定の日を会議の日に(過ぎた日は今日)
   // ★ 2026-12-08 trial707(本部「会議が終わったら、残しておく期間を決めておいて、過ぎたら自動で外してほしい。ずっと残ると邪魔」): 残す期間を選べる(端末が覚える・既定は今までどおり翌日まで)
   const [keep, setKeep] = React.useState(() => { try { const v = localStorage.getItem('tsumugiMeetPackKeep'); return MEET_PACK_KEEPS.some(k => String(k.days) === v) ? Number(v) : 1; } catch { return 1; } });
   const pickKeep = (d) => { setKeep(d); try { localStorage.setItem('tsumugiMeetPackKeep', String(d)); } catch {} };
