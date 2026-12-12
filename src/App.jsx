@@ -866,6 +866,9 @@ ${allPagesHtml}
 };
 
 // ★ 全角数字・全角記号を半角へ変換 (全角でも数字入力できるように)。 数字入力欄の onChange で使用
+// ★ 2026-12-12 trial733(総点検「メールアドレスが全角のまま保存される」): 全角の英数字・＠・．・＿ を半角に、空白を取る。打っている最中には掛けない(iPad で字が増える)= 欄を離れたとき(onBlur)に使う
+const tsuMailFix = (v) => String(v == null ? '' : v).normalize('NFKC').replace(/[ー−—―]/g, '-').replace(/\s+/g, '');
+const tsuMailBlur = (set) => (e) => { try { const v = tsuMailFix(e.target.value); if (v !== e.target.value) set(v); } catch {} };
 const toHankaku = (s) => String(s == null ? '' : s)
   .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
   .replace(/[Ａ-Ｚａ-ｚ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
@@ -20091,7 +20094,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               </div>
               <div>
                 <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>メールアドレス</label>
-                <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={myInfoForm.email} onChange={e=>setMyInfoForm(f=>({...f,email:e.target.value,savedMsg:''}))}
+                <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={myInfoForm.email} onChange={e=>setMyInfoForm(f=>({...f,email:e.target.value,savedMsg:''}))} onBlur={tsuMailBlur(v=>setMyInfoForm(f=>({...f,email:v})))}
                   placeholder="hanako@example.com"
                   style={{width:'100%',padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
               </div>
@@ -20579,7 +20582,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
               <div>
                 <div style={{marginBottom:10}}>
                   <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>{relLabel}のメールアドレス <span style={{color:'#dc2626'}}>*</span></label>
-                  <input type="email" value={inviteFamForm.email} onChange={e=>setInviteFamForm(f=>({...f,email:e.target.value}))}
+                  <input type="email" value={inviteFamForm.email} onChange={e=>setInviteFamForm(f=>({...f,email:e.target.value}))} onBlur={tsuMailBlur(v=>setInviteFamForm(f=>({...f,email:v})))}
                     placeholder="brother@example.com"
                     style={{width:'100%',padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
                 </div>
@@ -20863,7 +20866,7 @@ function AdminAuthModal({ mode, adminName, existingHash, onSuccess, onCancel, on
             {resetStep === 1 ? (
               <>
                 <div style={{fontSize:12,color:'#64748b',marginBottom:14}}>登録済みの再設定用メールアドレスを入力してください。確認コードをメールでお送りします。</div>
-                <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={rEmail} onChange={e=>setREmail(e.target.value)} placeholder="登録メールアドレス" autoFocus style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:10}}/>
+                <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={rEmail} onChange={e=>setREmail(e.target.value)} onBlur={tsuMailBlur(setREmail)} placeholder="登録メールアドレス" autoFocus style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:10}}/>
                 {err && <div style={{color:'#dc2626',fontSize:12,fontWeight:'bold',marginBottom:10}}>{err}</div>}
                 <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
                   <button onClick={()=>{ setResetStep(0); setErr(''); }} disabled={busy} style={{whiteSpace:'nowrap',padding:'9px 16px',background:'#f1f5f9',color:'#475569',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer'}}>戻る</button>
@@ -20894,7 +20897,7 @@ function AdminAuthModal({ mode, adminName, existingHash, onSuccess, onCancel, on
         {mode==='set' && <>
           <input type="password" value={pw2} onChange={e=>setPw2(e.target.value)} placeholder="パスワード(確認用)"
             style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:10}}/>
-          <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" name="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="再設定用メールアドレス（必須）"
+          <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" name="email" value={email} onChange={e=>setEmail(e.target.value)} onBlur={tsuMailBlur(setEmail)} placeholder="再設定用メールアドレス（必須）"
             style={{width:'100%',padding:'11px 13px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:14,outline:'none',boxSizing:'border-box',marginBottom:6}}/>
           <div style={{fontSize:10,color:'#64748b',marginBottom:10}}>※ パスワードを忘れた時の再設定に使います。<b style={{color:'#dc2626'}}>必須</b>です。</div>
         </>}
@@ -23041,7 +23044,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
                 <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:12}}>
                   <div>
                     <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>連絡先メール <span style={{fontWeight:'normal',color:'#64748b'}}>(任意)</span></label>
-                    <input type="email" value={storeForm.login_email} onChange={e=>setStoreForm(f=>({...f,login_email:e.target.value}))} placeholder="store@example.com" style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
+                    <input type="email" value={storeForm.login_email} onChange={e=>setStoreForm(f=>({...f,login_email:e.target.value}))} onBlur={tsuMailBlur(v=>setStoreForm(f=>({...f,login_email:v})))} placeholder="store@example.com" style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
                     <div style={{fontSize:10,color:'#0e7490',marginTop:3,lineHeight:1.5}}>入力すると、作成時にこのアドレスへ<b>ログインURL・ID・パスワード</b>の登録完了メールを自動送信します。</div>
                   </div>
                   <div>
@@ -23097,7 +23100,7 @@ function SuperAdminConsole({ staffSession, onSelectStore, onLogout }) {
               </div>
               <div style={{marginBottom:16}}>
                 <label style={{display:'block',fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:4}}>メール</label>
-                <input type="email" value={staffForm.email} onChange={e=>setStaffForm(f=>({...f,email:e.target.value}))} style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
+                <input type="email" value={staffForm.email} onChange={e=>setStaffForm(f=>({...f,email:e.target.value}))} onBlur={tsuMailBlur(v=>setStaffForm(f=>({...f,email:v})))} style={{width:'100%',padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:13,outline:'none',boxSizing:'border-box'}}/>
               </div>
               {staffForm.error && <div style={{color:'#dc2626',fontSize:12,fontWeight:'bold',marginBottom:12,padding:8,background:'#fef2f2',borderRadius:8}}>{staffForm.error}</div>}
               <div style={{display:'flex',gap:8}}>
@@ -28699,7 +28702,7 @@ export default function App() {
                     if (e.event === 'delivered') return `配信済み（${t}・相手のサーバーが受け取りました）`; if (e.event === 'opened' || e.event === 'clicks') return `開封済み（${t}）`; if (e.event === 'requests') return `送信中（${t}・配信の結果待ち。1〜2分後にもう一度押してください）`; if (e.event === 'deferred') return `配信を再試行中（${t}）`;
                     return `届いていません（${t}・${e.event}）。${why}`; };
                   _setF({ mailMsg: jp(ev) + (r.reason ? `（${r.reason}）` : '') }); } catch (e) { _setF({ mailMsg: `確認できませんでした（${e?.message || ''}）` }); } };
-              const emailInput = <input type="email" value={_email} onChange={e => _setF({ inviteEmail: e.target.value })} placeholder="本人のメールアドレス（招待メールの宛先）" inputMode="email" autoCapitalize="none" className="w-full sm:w-72 px-3 py-2 border border-slate-300 rounded-lg text-sm"/>;
+              const emailInput = <input type="email" value={_email} onChange={e => _setF({ inviteEmail: e.target.value })} onBlur={tsuMailBlur(v => _setF({ inviteEmail: v }))} placeholder="本人のメールアドレス（招待メールの宛先）" inputMode="email" autoCapitalize="none" className="w-full sm:w-72 px-3 py-2 border border-slate-300 rounded-lg text-sm"/>;
               const toggle = async () => { if (!acct) return; if (!window.confirm(acct.is_active ? `「${acct.name}」を退職にしますか？\n（この人のログインはすぐに使えなくなります。記録に残っている名前はそのままです）` : `「${acct.name}」を復帰にしますか？`)) return; try { await supabaseStaffSetActive(staffSession.token, acct.staff_id, !acct.is_active); await _reloadStaffAcct(); } catch (e) { alert(e?.message || '変更できませんでした'); } };
               return (
                 <div data-testid="member-account-panel" className="mt-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
@@ -48450,7 +48453,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   {/* メールアドレス (単独行) */}
                   <div>
                     <label className="block text-sm font-bold text-slate-600 mb-1.5">メールアドレス</label>
-                    <input type="email" disabled={isOff} value={localPatient.familyEmail||''} onChange={e=>updateLP('familyEmail',e.target.value)} placeholder="hanako@example.com" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none disabled:opacity-60 focus:border-blue-400"/>
+                    <input type="email" disabled={isOff} value={localPatient.familyEmail||''} onChange={e=>updateLP('familyEmail',e.target.value)} onBlur={tsuMailBlur(v=>updateLP('familyEmail',v))} placeholder="hanako@example.com" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold outline-none disabled:opacity-60 focus:border-blue-400"/>
                   </div>
                 </div>
                 <div className="mt-4 max-w-2xl">
@@ -51470,7 +51473,7 @@ function AdminSettingsSection({ appData, onSave }) {
         <div className="text-sm font-bold text-slate-700 mb-1">再設定用メールアドレス</div>
         <div className="tsu-hint-row mb-2"><TsuHint>パスワードを忘れた時の再設定に使います（任意・推奨）。</TsuHint></div>
         <div className="flex gap-2">
-          <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" name="email" value={email} onChange={e=>{setEmail(e.target.value);setEmailMsg('');}} placeholder="admin@example.com" className={inp}/>
+          <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" name="email" value={email} onChange={e=>{setEmail(e.target.value);setEmailMsg('');}} onBlur={tsuMailBlur(setEmail)} placeholder="admin@example.com" className={inp}/>
           <button type="button" onClick={()=>{ saveSS({adminAuth:{...auth, email:email.trim()}}, '✓ メールを保存しました'); setEmailMsg('保存しました'); }} className="px-4 py-2 bg-slate-800 text-white rounded-lg font-bold text-sm whitespace-nowrap">保存</button>
         </div>
         {emailMsg && <div className="text-xs font-bold text-emerald-600 mt-1">✓ {emailMsg}</div>}
@@ -52495,7 +52498,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 <div><label className="block text-xs font-bold text-slate-500 mb-1">電話番号（直通）</label>
                   <input value={cmEditModal.form.phone} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,phone:e.target.value}}))} onBlur={()=>setCmEditModal(m=>({...m,form:{...m.form,phone:formatJpPhone(m.form.phone)}}))} inputMode="tel" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
                 <div><label className="block text-xs font-bold text-slate-500 mb-1">メールアドレス <span className="font-normal text-slate-400">（お知らせ・招待メールの送信先）</span></label>
-                  <input value={cmEditModal.form.email||''} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,email:e.target.value}}))} type="email" inputMode="email" placeholder="例: suzuki@example.com" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
+                  <input value={cmEditModal.form.email||''} onChange={e=>setCmEditModal(m=>({...m,form:{...m.form,email:e.target.value}}))} onBlur={tsuMailBlur(v=>setCmEditModal(m=>m?({...m,form:{...m.form,email:v}}):m))} type="email" inputMode="email" placeholder="例: suzuki@example.com" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
               </div>
             )}
             <div className="flex gap-3 mt-5">
@@ -52555,7 +52558,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               <div><label className="block text-xs font-bold text-slate-500 mb-1">電話番号（直通）</label>
                 <input value={newPerson.phone} onChange={e=>setNewPerson({...newPerson,phone:e.target.value})} onBlur={()=>setNewPerson(o=>({...o,phone:formatJpPhone(o.phone)}))} inputMode="tel" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
               <div><label className="block text-xs font-bold text-slate-500 mb-1">メールアドレス <span className="font-normal text-slate-400">（お知らせ・招待メール用）</span></label>
-                <input value={newPerson.email||''} onChange={e=>setNewPerson({...newPerson,email:e.target.value})} type="email" inputMode="email" placeholder="例: suzuki@example.com" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
+                <input value={newPerson.email||''} onChange={e=>setNewPerson({...newPerson,email:e.target.value})} onBlur={tsuMailBlur(v=>setNewPerson(q=>({...q,email:v})))} type="email" inputMode="email" placeholder="例: suzuki@example.com" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/></div>
             </div>
             <div className="flex gap-3 mt-5">
               <button onClick={()=>setAddPersonModal(false)} className="whitespace-nowrap flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm">キャンセル</button>
@@ -52814,7 +52817,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 {/* ★ 電話/FAX: ハイフン自動付与 (数字のみ入力 → formatJpPhone で表示) */}
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話番号</label><ImeSafeInput type="tel" inputMode="numeric" value={formatJpPhone(facilityInfo.phone || "")} onChange={e => setFacilityInfo({...facilityInfo, phone: toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,11)})} placeholder="0312345678" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/></div>
                 <div><label className="block text-sm font-bold text-slate-600 mb-1.5">FAX</label><ImeSafeInput type="tel" inputMode="numeric" value={formatJpPhone(facilityInfo.fax || "")} onChange={e => setFacilityInfo({...facilityInfo, fax: toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,11)})} placeholder="0312345679" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/></div>
-                <div><label className="block text-sm font-bold text-slate-600 mb-1.5">メールアドレス</label><input type="email" value={facilityInfo.email || ""} onChange={e => setFacilityInfo({...facilityInfo, email: e.target.value})} placeholder="store@example.com" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/><div className="tsu-hint-row mt-1"><TsuHint>つむぎ管理局の店舗登録時に入力されたメールアドレスが初期反映されます。</TsuHint></div></div>
+                <div><label className="block text-sm font-bold text-slate-600 mb-1.5">メールアドレス</label><input type="email" value={facilityInfo.email || ""} onChange={e => setFacilityInfo({...facilityInfo, email: e.target.value})} onBlur={tsuMailBlur(v => setFacilityInfo(q => ({...q, email: v})))} placeholder="store@example.com" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/><div className="tsu-hint-row mt-1"><TsuHint>つむぎ管理局の店舗登録時に入力されたメールアドレスが初期反映されます。</TsuHint></div></div>
                 <div className="border-t border-slate-200 pt-4"><h4 className="text-sm font-bold text-slate-700 mb-3">サービス提供時間</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">{/* ★ 2026-10-08(店舗報告: スマホで時間の欄が重なる): スマホは1項目1行・時間の欄は幅を分け合う */}
                     <div><label className="block text-sm font-bold text-slate-600 mb-1.5">1単位目</label>
@@ -63598,6 +63601,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   //   status を printed にする handlePrint は使われていなかった。プレビュー画面の「印刷 / PDF保存」で
   //   window に 'tsumugi:printed' が飛ぶので、開いている送付状(selectedEntry)を「連絡済」にする。
   const _printedRef = React.useRef(null);
+  const _absMgrNowRef = React.useRef(null); // ★ trial733: 開いている送付状の今の担当(出したときに控える)
   const _absMemoNowRef = React.useRef(null); // ★ trial678: 開いている送付状の今の文(出したときに控える)
   _printedRef.current = (method) => {
     if (!selectedEntry) return;
@@ -63605,7 +63609,9 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const cur = getFax(selectedEntry.date, selectedEntry.patient.id);
     // ★ 2026-12-03 trial678(ユーザー「ダウンロードしたら、次に開いたときに文が変わらないように」): 出したときの文を memoFixed に控える(状態=編集済/連絡済には数えない)
     const _fix = (cur.memo === undefined && typeof cur.memoFixed !== 'string' && _absMemoNowRef.current && _absMemoNowRef.current.key === key) ? { memoFixed: _absMemoNowRef.current.text } : {};
-    if (cur.status === 'faxed' || cur.status === 'both') { if (_fix.memoFixed !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
+    // ★ 2026-12-12 trial733(総点検「休み連絡の担当が保存されない」): 出したときの担当を控える(次に別の職員が開いても、出したときの担当のまま)
+    const _mn = _absMgrNowRef.current; if (cur.mgr === undefined && _mn && _mn.key === key && _mn.mgr) { _fix.mgr = _mn.mgr; if (_mn.mgr === TSU_MGR_OTHER) _fix.mgrOther = _mn.mgrOther; }
+    if (cur.status === 'faxed' || cur.status === 'both') { if (_fix.memoFixed !== undefined || _fix.mgr !== undefined) updateFax(key, _fix, { autoSave: true }); return; }
     // ★ 2026-10-04(ユーザー指摘「ダウンロードしても連絡済になる」): ダウンロード(PDF)は連絡済にしない。印刷は 'printed' = 「連絡済」
     // ★ 2026-11-10 trial545(ユーザー「連絡済にするボタンがあるので、ダウンロード済は不要」): ダウンロードでは状態を変えない(「DL済」は廃止・古い 'pdf' は編集済として扱う)
     // ★ 2026-12-04 trial688(本部「休み連絡でダウンロードしたら連絡済に自動でなるように」): ダウンロード(PDF)も印刷と同じく「連絡済」にする(10/4・11/10 の決まりを改める)
@@ -63649,6 +63655,12 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const today = toWareki(tsuTodayIso());
     const absDate = toWareki(date);
     const checks = fax.checkboxes;
+    // ★ trial733: 担当は送付状ごとに覚える(fax.mgr / fax.mgrOther)。覚えていない送付状は今までどおり(今の記録者 → 管理者 → 先頭)。名簿から外れた人が残っていたら今の既定へ
+    const _mgrSel = (fax.mgr && (fax.mgr === TSU_MGR_OTHER || staffList.some(x => _mgrKey(x) === fax.mgr))) ? fax.mgr : selectedManager;
+    const _mgrO = (fax.mgrOther && typeof fax.mgrOther === 'object') ? { name: String(fax.mgrOther.name || ''), role: String(fax.mgrOther.role || '') } : mgrOther;
+    const _mgrPick = (v) => { setSelectedManager(v); updateFax(key, { mgr: v, ...(v === TSU_MGR_OTHER ? { mgrOther: _mgrO } : {}) }); };
+    const _mgrOSet = (patch) => { const o = { ..._mgrO, ...patch }; setMgrOther(o); updateFax(key, { mgr: TSU_MGR_OTHER, mgrOther: o }); };
+    _absMgrNowRef.current = { key, mgr: _mgrSel, mgrOther: _mgrO };
     // tokki から振替情報と理由を分離
     // 例: "4月9日AMへ振替（私用）" → reason:"私用", furikaeNote:"4月9日AM振替"
     const parseFurikaeTokki = (t) => {
@@ -63790,7 +63802,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
                 ✓ 連絡済（取消）
               </button>
             ) : (
-              <button type="button" data-testid="abs-done-toggle" onClick={()=>updateFax(key, { status: 'printed', ...((fax.memo === undefined && typeof fax.memoFixed !== 'string') ? { memoFixed: defaultMemo } : {}) }, { autoSave: true })} title="印刷せずに連絡したときは、ここで連絡済にできます（印刷・PDF保存では自動で連絡済）" style={{background:'#f0fdf4',border:'1px solid #86efac',color:'#166534',borderRadius:8,padding:'6px 14px',fontWeight:'bold',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',gap:5}}>
+              <button type="button" data-testid="abs-done-toggle" onClick={()=>updateFax(key, { status: 'printed', ...((fax.memo === undefined && typeof fax.memoFixed !== 'string') ? { memoFixed: defaultMemo } : {}), ...((fax.mgr === undefined && _mgrSel) ? { mgr: _mgrSel, ...(_mgrSel === TSU_MGR_OTHER ? { mgrOther: _mgrO } : {}) } : {}) }, { autoSave: true })} title="印刷せずに連絡したときは、ここで連絡済にできます（印刷・PDF保存では自動で連絡済）" style={{background:'#f0fdf4',border:'1px solid #86efac',color:'#166534',borderRadius:8,padding:'6px 14px',fontWeight:'bold',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',gap:5}}>
                 連絡済にする
               </button>
             )}
@@ -63861,14 +63873,14 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
                 {/* ★ 担当: 他の TEL/FAX 行と同じ display:block + textAlign:'left' で左詰め統一 */}
                 <div style={{display:'block',width:'100%',textAlign:'left',whiteSpace:'nowrap'}}>
                   <span>担当：</span>
-                  {selectedManager === TSU_MGR_OTHER ? (
+                  {_mgrSel === TSU_MGR_OTHER ? (
                   <span data-testid="fax-mgr-other" style={{display:'inline-flex',alignItems:'baseline',gap:2,width:'calc(100% - 3.4em)',verticalAlign:'baseline'}}>{/* ★ trial604: その他=名前と職種を自由に入力 */}
-                    <TsuFitInput type="text" basePx={16} value={mgrOther.name} onChange={e=>setMgrOther(o=>({...o, name:e.target.value}))} placeholder="氏名" className="fax-inline-input" style={{width:'52%',minWidth:0,border:'none',outline:'none',background:'transparent',padding:0,fontFamily:'inherit',color:'inherit'}}/>
-                    <span>（</span><TsuFitInput type="text" basePx={16} value={mgrOther.role} onChange={e=>setMgrOther(o=>({...o, role:e.target.value}))} placeholder="職種" className="fax-inline-input" style={{width:'36%',minWidth:0,border:'none',outline:'none',background:'transparent',padding:0,fontFamily:'inherit',color:'inherit'}}/><span>）</span>
-                    <button type="button" className="no-print" onClick={()=>setSelectedManager(defaultManagerKey)} title="一覧から選び直す" style={{marginLeft:4,fontSize:10,padding:'1px 6px',border:'1px solid #cbd5e1',borderRadius:6,background:'#f8fafc',color:'#475569',cursor:'pointer',whiteSpace:'nowrap'}}>一覧</button>
+                    <TsuFitInput type="text" basePx={16} value={_mgrO.name} onChange={e=>_mgrOSet({ name: e.target.value })} placeholder="氏名" className="fax-inline-input" style={{width:'52%',minWidth:0,border:'none',outline:'none',background:'transparent',padding:0,fontFamily:'inherit',color:'inherit'}}/>
+                    <span>（</span><TsuFitInput type="text" basePx={16} value={_mgrO.role} onChange={e=>_mgrOSet({ role: e.target.value })} placeholder="職種" className="fax-inline-input" style={{width:'36%',minWidth:0,border:'none',outline:'none',background:'transparent',padding:0,fontFamily:'inherit',color:'inherit'}}/><span>）</span>
+                    <button type="button" className="no-print" onClick={()=>_mgrPick(defaultManagerKey)} title="一覧から選び直す" style={{marginLeft:4,fontSize:10,padding:'1px 6px',border:'1px solid #cbd5e1',borderRadius:6,background:'#f8fafc',color:'#475569',cursor:'pointer',whiteSpace:'nowrap'}}>一覧</button>
                   </span>
                 ) : (
-<TsuFitSelect label={(() => { const _s = staffList.find(x => _mgrKey(x) === selectedManager); return _s ? `${_s.name}${_s.role ? `（${_s.role}）` : ''}` : ''; })()} basePx={16} value={selectedManager} onChange={e=>setSelectedManager(e.target.value)}
+<TsuFitSelect label={(() => { const _s = staffList.find(x => _mgrKey(x) === _mgrSel); return _s ? `${_s.name}${_s.role ? `（${_s.role}）` : ''}` : ''; })()} basePx={16} data-testid="fax-mgr-sel" value={_mgrSel} onChange={e=>_mgrPick(e.target.value)}
                     style={{width:'calc(100% - 3.4em)',maxWidth:'calc(100% - 3.4em)',verticalAlign:'baseline',lineHeight:1.2,fontFamily:'inherit',border:'none',outline:'none',background:'transparent',padding:0,margin:0,cursor:'pointer',appearance:'none',WebkitAppearance:'none',MozAppearance:'none',color:'inherit',textAlign:'left',textAlignLast:'left'}}>
                     {staffList.length === 0 && <option value="">（従業員未登録）</option>}
                     {staffList.map((s, i) => (
@@ -68380,7 +68392,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                 <Field label="建物名・部屋番号"><input value={fs.addressBuilding} onChange={e=>update('addressBuilding', e.target.value)} placeholder="例: 見本ハイツ 101" className={inputCls}/></Field>
                 <Field label="電話（固定）"><ImeSafeInput value={fs.phone} onChange={e=>update('phone', formatJpPhone(e.target.value))} placeholder="03-XXXX-XXXX" className={inputCls}/></Field>
                 <Field label="電話（携帯）"><ImeSafeInput value={fs.phoneMobile} onChange={e=>update('phoneMobile', formatJpPhone(e.target.value))} placeholder="090-XXXX-XXXX" className={inputCls}/></Field>
-                <Field label="メールアドレス"><input type="email" value={fs.email} onChange={e=>update('email', e.target.value)} placeholder="example@xxx.com" className={inputCls}/></Field>
+                <Field label="メールアドレス"><input type="email" value={fs.email} onChange={e=>update('email', e.target.value)} onBlur={tsuMailBlur(v=>update('email', v))} placeholder="example@xxx.com" className={inputCls}/></Field>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
