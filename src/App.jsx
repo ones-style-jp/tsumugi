@@ -1863,7 +1863,7 @@ const monConfirmInto = (acc, rec, { auto = false, tsNow = Date.now(), sync = tsN
     body: `${rec.period}分のモニタリング表を${_again ? '更新' : '作成'}しました。ご確認ください。`,
     date: _d, postedAt: _now.toISOString(), audience: ['caremanager'], jumpTo: 'sec-monitoring', jumpLabel: 'モニタリング表を見る', photos: [], _savedAt: sync };
   const i = acc.existing.findIndex(r => r && r.id === rec.id);
-  const next = { ...rec, confirmed: true, sheet: { ...(rec.sheet || {}), implDate: _d }, monAnnId: annId, monNotifiedAt: rec.monNotifiedAt || _now.toISOString(), monConfirmedAt: _now.toISOString(), ...(auto ? { monAutoConfirmed: true } : {}), _savedAt: sync };
+  const next = { ...rec, confirmed: true, monNoAuto: false, sheet: { ...(rec.sheet || {}), implDate: _d }, monAnnId: annId, monNotifiedAt: rec.monNotifiedAt || _now.toISOString(), monConfirmedAt: _now.toISOString(), ...(auto ? { monAutoConfirmed: true } : {}), _savedAt: sync };
   if (i >= 0) acc.existing[i] = next; else acc.existing.push(next);
   if (!acc.anns.some(a => a && a.id === annId)) acc.anns = [ann, ...acc.anns];
   return true;
@@ -1871,7 +1871,8 @@ const monConfirmInto = (acc, rec, { auto = false, tsNow = Date.now(), sync = tsN
 // 締切(その月の末日 18:00)を過ぎた未確定のうち「下書きに記入がある」ものを自動で確定する。戻り値 = 確定した件数(0なら変更なし)
 const monDeadlineOf = (period) => { const m = String(period || '').match(/^(\d{4})年(\d{1,2})月$/); if (!m) return null; return new Date(+m[1], +m[2], 0, 18, 0, 0, 0).getTime(); };
 const monSheetHasContent = (sheet) => { if (!sheet || typeof sheet !== 'object') return false; return ['s1','goal','s2','s3','s4'].some(k => { const c = sheet[k]; return c && typeof c === 'object' ? !!(String(c.text || '').trim()) : !!(c && String(c).trim()); }); };
-const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && r.sheet && monSheetHasContent(r.sheet) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
+// ★ 2026-12-12 trial736(12/11 の総点検「前の月の確定を取り消しても、開き直すと自動でまた確定になる」): 人が確定を取り消したもの(monNoAuto)は自動で確定しない。もう一度 確定を押すと印は消える
+const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && !r.monNoAuto && r.sheet && monSheetHasContent(r.sheet) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
 // ★ 2026-10-02(ユーザー要望「分析個人・体力測定にBMIをグラフ化」): BMIの推移グラフ(共通)。
 //   points=[{date,bmi}](古い順)。普通体重 18.5〜25 を薄い緑の帯、65歳以上は目標 21.5〜24.9 を少し濃い帯で示し、点は判定の色。
 function BmiTrendChart({ points, age, height = 150 }) {
@@ -15216,7 +15217,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
     if (ev.kind === 'task' && String(ckNew || '').trim()) ev.checklist = [...(ev.checklist || []), { id: `c${Date.now().toString(36)}`, text: String(ckNew).trim() }]; // ★ 2026-12-11 1211a(総点検): チェック項目の欄に打って「足す」を押さずに保存すると、その項目が入らなかった → 保存のときに足す
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
-    delete ev._allDay; delete ev._viewDay; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
+    delete ev._allDay; delete ev._viewDay; delete ev._endNote; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
     // ★ trial702: 担当者会議の予定でなければ、記録に入れる内容は持たない。★ trial704: 利用者がまだでも内容は持つ(予定に出す)・場所を押していなければ画面に出ていた「事業所」
     if (!tsuIsMeetKind(ev) || !ev.meet || !Object.values(ev.meet).some(v => v)) delete ev.meet; else if (!ev.meet.locationType) ev.meet = { ...ev.meet, locationType: TSU_MEET_LOC_DEFAULT }; // ★ trial733: 画面に出ていた最初の場所は「自宅」
     if (ev.meetWith !== true || tsuMeetTitleHit(ev.title)) delete ev.meetWith; // ★ trial704: 印は、題名に担当者会議が無い予定(契約など)だけが持つ
@@ -15721,8 +15722,9 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             <span style={{position:'absolute',top:3,left:on?23:3,width:25,height:25,borderRadius:'50%',background:'white',boxShadow:'0 1px 3px rgba(0,0,0,0.3)',transition:'left .15s'}}/>
           </button>);
         const chipBtn = (on, color) => ({fontSize:12,fontWeight:'bold',padding:'6px 10px',borderRadius:14,border:on?`2px solid ${color}`:'1px solid #cbd5e1',background:on?`${color}18`:'white',color:on?'#1e293b':'#64748b',cursor:'pointer'});
-        const setStartDate = (v) => setModal(m => ({ ...m, date: v, ...((m.endDate && v && String(m.endDate) <= String(v)) ? { endDate: '' } : {}) }));
-        const setEndDate = (v) => setModal(m => ({ ...m, endDate: (v && m.date && String(v) > String(m.date)) ? v : '' }));
+        // ★ 2026-12-12 trial736(12/11 の総点検「終わりの日を開始より前にすると、黙って同じ日になる」): 直したことを欄の下に出す(_endNote は画面だけ・保存しない)
+        const setStartDate = (v) => setModal(m => ({ ...m, date: v, ...((m.endDate && v && String(m.endDate) <= String(v)) ? { endDate: '' } : {}), _endNote: (m.endDate && v && String(m.endDate) < String(v)) ? '開始の日を終わりの日より後にしたので、終わりの日も同じ日にしました。' : '' }));
+        const setEndDate = (v) => setModal(m => ({ ...m, endDate: (v && m.date && String(v) > String(m.date)) ? v : '', _endNote: (v && m.date && String(v) < String(m.date)) ? '終わりの日は、開始の日より前にはできません。開始と同じ日にしました。' : '' }));
         return (
         <div style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.55)',zIndex:100,display:'flex',alignItems:_schPhone?'flex-end':'flex-start',justifyContent:'center',padding:_schPhone?0:16,...(_schPhone?{}:{paddingTop:TSU_SCH_TOP})}}>{/* ★ 外側タップでは閉じない(入力が消えるため・×のみ) 2026-09-27 */}
           {/* ★ 2026-12-04 trial693(ユーザー「予定→タスク→申し送りと切り替えると、真ん中寄せなので上の位置がずれる。上の高さは変えずに」): iPad/PC は上の位置を決めて下へ伸ばす。スマホは 3 つとも同じ高さの紙(上の段が動かない) */}
@@ -15752,6 +15754,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 {!allDay && <input type="time" data-testid="sch-end-time" value={modal.end||''} onChange={e=>setModal(m=>({...m,end:e.target.value}))} style={pillTime}/>}
                 {!allDay && modal.end && clearTimeBtn('end', '終了')}
               </>)}
+              {!isTask && modal._endNote && <div data-testid="sch-end-note" role="status" style={{fontSize:12,fontWeight:'bold',color:'#b45309',background:'#fffbeb',border:'1px solid #fde68a',borderRadius:8,padding:'6px 10px',margin:'0 0 8px'}}>{modal._endNote}</div>}
               {!isTask && !allDay && (
                 <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',padding:'2px 0 8px',borderBottom:'1px solid #eef0f3'}}>
                   <span style={{fontSize:11,fontWeight:'bold',color:'#64748b'}}>終了を自動:</span>
@@ -62461,6 +62464,7 @@ ${TSU_MON_TIME_RULE}
       } else if (prev) {
         existing[_i] = { ..._rec, monAnnId: prev.monAnnId || null, monNotifiedAt: prev.monNotifiedAt || null, monConfirmedAt: prev.monConfirmedAt || null };
       }
+      if (!conf && (_prevConf || (prev && prev.monNoAuto))) existing[_i] = { ...existing[_i], monNoAuto: true }; // ★ trial736: 人が確定を取り消した → 締切を過ぎていても自動では確定しない
     }
     onSave({...appData, monitoringRecords: existing, ...(extra||{}), ..._annPatch}, opts);
     setResults(prev2=>({...prev2,[patient.id]:{text:sm, loading:false, error:null}}));
@@ -63138,7 +63142,7 @@ ${optionsDesc}
             {attendedPats.length > 0 && (<>
               <span data-testid="mon-conf-n" style={{color:'#059669'}}>✓ 確定 {_confN}名</span>
               <span data-testid="mon-todo-n" style={{color:_todoN>0?'#d97706':'#94a3b8'}}>● 未確定 {_todoN}名</span>
-              <span style={{color:'#475569',fontWeight:'normal'}}>締切: {tM}月{_lastDay}日 18:00（過ぎると記入済みは自動で確定）</span>
+              <span style={{color:'#475569',fontWeight:'normal'}}>締切: {tM}月{_lastDay}日 18:00（過ぎると記入済みは自動で確定。確定を解除したものは、自動では確定しません）</span>
               <span style={{borderLeft:'1px solid #e2e8f0',height:16}}/>
             </>)}
             <span style={{color:_aiRemaining>0?'#1e40af':'#b91c1c',fontWeight:'normal'}}>
