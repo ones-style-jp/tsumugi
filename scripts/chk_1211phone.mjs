@@ -38,7 +38,10 @@ for (const [name, vp] of [['390', { width: 390, height: 844 }], ['360', { width:
     ok(r && r.over === 0 && r.sw <= r.cw + 1, `N ${name} 個別機能訓練計画書: 右へはみ出す欄が無い (${JSON.stringify(r)})`);
   } catch (e) { ok(false, `N ${name} 例外 ` + String(e).slice(0, 200)); }
   // ---------- M 体調 / P テンキー
-  try { await go('record'); await page.locator('[data-testid="rv-crow-9"]').click(); await w(page, 800);
+  try {
+    // ★ 2026-12-12: 土曜・日曜・休業日は番号 9 の方が出ていなかった(検査の側の都合)→ 見本の 20 人を毎日 午前の利用にしてから開く
+    await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.patients.filter(x => x.status === '利用中' && !x.endDate).slice(0, 20).forEach(p => { p.scheduleAmPm = ['AM', 'AM', 'AM', 'AM', 'AM', 'AM', 'AM']; p.scheduleChangeHistory = []; p.pauseHistory = []; p.startDate = '2025-01-01'; }); d.holidays = []; d.systemSettings.facilityInfo = { ...(d.systemSettings.facilityInfo || {}), closedDays: [] }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
+    await go('record'); await page.locator('[data-testid="rv-crow-9"]').click(); await w(page, 800);
     if (TRIAL) { const out = [];
       for (const re of [/踏み台/, /ステッパー/]) { const bt = page.locator('button:visible', { hasText: re }).first(); if (!(await bt.count())) continue;
         await bt.evaluate(e => { const r = e.getBoundingClientRect(); window.scrollBy(0, r.bottom - (innerHeight - 110)); }); await w(page, 300);
@@ -67,6 +70,7 @@ for (const [name, vp] of [['390', { width: 390, height: 844 }], ['360', { width:
 // iPad の縦: 体調の文字が 1 行
 try { const ctx = await b.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); const page = await ctx.newPage(); page.on('dialog', d => d.accept().catch(() => {}));
   await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(800); if (await page.getByText('担当者を選択', { exact: false }).count()) { await page.locator('button', { hasText: /見本|例示|架空/ }).first().click().catch(() => {}); await page.waitForTimeout(800); }
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.patients.filter(x => x.status === '利用中' && !x.endDate).slice(0, 20).forEach(p => { p.scheduleAmPm = ['AM', 'AM', 'AM', 'AM', 'AM', 'AM', 'AM']; p.scheduleChangeHistory = []; p.pauseHistory = []; p.startDate = '2025-01-01'; }); d.holidays = []; d.systemSettings.facilityInfo = { ...(d.systemSettings.facilityInfo || {}), closedDays: [] }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); }); // ★ 2026-12-12: 土曜・日曜でも人が出るように
   await page.evaluate(() => { localStorage.setItem('tsumugiSidebarOpen', '0'); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'record', pid: null, date: null, ampm: 'AM', t: Date.now() })); }); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2400);
   { const pid = await page.locator('#record-table tr[data-rv-pid]').first().getAttribute('data-rv-pid'); await page.locator(`[data-testid="rv-kibun-open-arrival-${pid}"]`).first().click(); await page.waitForTimeout(900); }
   const m = await page.evaluate(() => { const g = document.querySelector('[data-testid="kibun-grid"]'); if (!g) return null; const bs = [...g.children].map(b => { const l = b.lastElementChild.getBoundingClientRect(); const r = b.getBoundingClientRect(); return { lh: Math.round(l.height), over: l.right > r.right + 1 || l.left < r.left - 1 }; }); return { n: bs.length, maxLabelH: Math.max(...bs.map(x => x.lh)), over: bs.filter(x => x.over).length }; });
