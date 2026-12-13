@@ -111,6 +111,8 @@ import {
   senderId as opSenderId,
 } from './lib/syncOps';
 import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
+import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
+import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
@@ -1437,7 +1439,7 @@ const bpReLines = (r, ampm) => bpReList(r, ampm).map(e => `${e.phase === 'En' ? 
 
 
 // セル幅に収まる最大フォントで表示し、はみ出す場合は自動縮小する (折り返さない)
-function AutoFitText({ text, max = 13, min = 6, bold, color, wrap = false }) {
+function AutoFitText({ text, max = 13, min = 6, bold, color, wrap = false, tail, onTail }) { // ★ trial743: tail=文の終わりに足す言葉(特記の「…（続きは支援経過表）」)・onTail=それを押したとき
   const ref = React.useRef(null);
   const [fs, setFs] = React.useState(max);
   // ★ 内容/サイズが変わった時だけ計測してフォントを確定 (状態保持。 毎レンダリングでは再計算しない=UIを固めない)
@@ -1461,8 +1463,8 @@ function AutoFitText({ text, max = 13, min = 6, bold, color, wrap = false }) {
     let ro = null;
     try { if (typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(() => fit()); ro.observe(parent); } } catch {}
     return () => { try { ro && ro.disconnect(); } catch {} };
-  }, [text, max, min, wrap]);
-  return <span ref={ref} style={{ display: wrap ? 'block' : 'inline-block', whiteSpace: wrap ? 'normal' : 'nowrap', wordBreak: wrap ? 'break-all' : undefined, fontWeight: bold ? 'bold' : 'normal', color: color || 'inherit', fontSize: fs, lineHeight: 1.05 }}>{text}</span>;
+  }, [text, max, min, wrap, tail]);
+  return <span ref={ref} style={{ display: wrap ? 'block' : 'inline-block', whiteSpace: wrap ? 'normal' : 'nowrap', wordBreak: wrap ? 'break-all' : undefined, fontWeight: bold ? 'bold' : 'normal', color: color || 'inherit', fontSize: fs, lineHeight: 1.05 }}>{text}{tail ? <span data-testid="tk-more" data-go={onTail ? '1' : '0'} className={onTail ? 'tk-more' : undefined} role={onTail ? 'link' : undefined} title={onTail ? '押すと、支援経過表のこの日の行を開きます' : undefined} onClick={onTail || undefined}>{tail}</span> : null}</span>;
 }
 
 // 利用者の予定運動メニューを「指定年月」時点の値で返す (月別バージョン対応)
@@ -2475,6 +2477,15 @@ const tsuNlFit = (e, c, max, prev) => { const v = e && e.target ? e.target.value
 const tsuNlCompStart = (e) => { try { e.currentTarget.dataset.nlPrev = e.currentTarget.value; } catch {} };
 const tsuNlCompEnd = (e, c, max) => { const el = e.currentTarget; const v = el.value; let prev; try { prev = el.dataset.nlPrev; delete el.dataset.nlPrev; } catch {} const t = tsuNlKeep(v, c, max, prev); return t === v ? null : t; };
 const CharCount = ({ value, max, style, c }) => { const n = tsuNlLen(value, c); return <span className="no-print" style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: n >= max ? '#dc2626' : n >= max * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', ...(style || {}) }} title={c ? `改行すると、その行の残り（1行${c}字）も使います` : undefined}>{n} / {max}{n >= max ? <b data-testid="char-full" style={{ marginLeft: 4 }}>上限です</b> : null}</span>; }; // ★ 2026-12-12 trial734(総点検の残り「上限を超えた分が知らせなしに切れる」): 上限に達したら数字の横に「上限です」
+// ★ 2026-12-13 trial743(本部「特記の欄は文字数の制限なしに。サービス提供記録には 100 文字まで入る、と書いておけばいい」):
+//   特記の欄の字数。上限ではなく「サービス提供記録の紙に入る量(100 字)」を出す。超えたら 字数と「紙は 100 字まで」(続きは支援経過表に全文)
+const TOKKI_PAPER_TIP = 'サービス提供記録の紙に入るのは 100 字までです（改行すると、その行の残りも使います）。それより長いときは、紙には入る所までと「続きは支援経過表」が出て、全文は支援経過表に出ます';
+const TokkiCount = ({ value, style, wide }) => { const t = String(value ?? ''); const n = tsuNlLen(t.replace(/[\s\u3000]+$/, ''), TOKKI_NL_C); const over = n > TOKKI_MAX; const _ch = [...t.replace(/[\s\u3000]+$/, '')].length;
+  return <span className="no-print" data-testid="tokki-count" data-over={over ? '1' : '0'} title={TOKKI_PAPER_TIP} style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: over ? '#b45309' : n >= TOKKI_MAX * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', lineHeight: 1.3, textAlign: 'right', ...(style || {}) }}>{over ? <>{_ch > TOKKI_MAX ? `${_ch} 字` : `${n} 字ぶん`}{wide ? '・' : <br/>}<b>紙は 100 字まで</b></> : <>{n} / {TOKKI_MAX}</>}</span>; }; // 改行で 100 を超えたとき(字の数は 100 以下)は、紙で使う量を「◯ 字ぶん」で出す
+// ★ 2026-12-13 trial744(本部「カレンダーで URL を設定したら、そのままクリックできるように」): 文の中の URL(http / https)だけ押せる文字にする。
+//   行ごと押せる所の中でも、URL を押したときは その行の動きを起こさない(stopPropagation)。新しい画面(タブ)で開く
+const TsuLinkText = ({ text }) => { const ps = tsuLinkParts(text); if (!ps.some(x => x.url)) return <>{text}</>;
+  return <>{ps.map((x, i) => x.url ? <a key={i} data-testid="tsu-link" href={x.url} target="_blank" rel="noopener noreferrer" onClick={(ev) => ev.stopPropagation()} style={{ color: '#047857', textDecoration: 'underline', overflowWrap: 'anywhere', userSelect: 'text', WebkitUserSelect: 'text' }}>{x.t}</a> : <React.Fragment key={i}>{x.t}</React.Fragment>)}</>; };
 // 日本の電話番号フォーマッタ: ハイフン無しの数字 → 自動でハイフン付与 (実装は下部 formatJpPhone)
 // ★ 稼働率/出席率の「予定(分母)」判定。 振替=出席扱い。 振替済みの欠席(tokkiに「へ振替」)は相殺で分母から除外。
 const isPlannedRec = (r) => !!r && (r.status==='出席'||r.status==='振替'||r.status==='臨時'||r.status==='休止'||(r.status==='欠席'&&!(r.tokki||'').includes('へ振替')));
@@ -12178,6 +12189,26 @@ function tsuUseCount(src, view) {
 }
 function tsuUseRead() { try { const o = JSON.parse(localStorage.getItem(TSU_USE_KEY) || '{}'); return (o && typeof o === 'object') ? o : {}; } catch { return {}; } }
 const TSU_VIEW_LABELS = { record:'提供記録入力', print:'連絡帳', diary:'日誌', fitness:'体力測定', absence_fax:'休み連絡', general_fax:'各種連絡', monitoring:'モニタリング', master:'利用者マスタ', kinou_keikaku:'個別機能訓練計画書', undouki_keikaku:'運動器機能向上計画書', tsusho_keikaku:'通所介護計画書', seikatsu_kinou:'生活機能', kyomi_kanshin:'興味関心', dash_personal:'分析（個人）', dash_operation:'分析（稼働）', family_admin:'家族関係者 投稿', schedule:'カレンダー', settings:'各種設定', transport:'送迎表', roster:'勤務表', kinou_yotei:'機能訓練予定', keikaku_yotei:'計画書予定', jisseki:'実績', emergency:'緊急連絡', dashboard:'ホーム', cmmaster:'ケアマネ', class_roster:'クラス名簿', ticket:'チケット', life:'LIFE' };
+// ★ 2026-12-13 trial743(本部「別の画面に飛んだら、1 個前の画面に戻るボタンがあると使いやすい。日誌から送迎表へ行って戻るときは、その日の日誌に」):
+//   開いた画面の順を覚えておき(最大 20)、上の帯(と、飛んで開いた個人ファイルの上)に「〇〇に戻る」を出す。
+//   戻るときは 日付・午前 / 午後・利用者・開いていた個人ファイルの見出し・サービス提供記録の月と利用者も戻す。
+//   ・1 つ前がホームのときは出さない(ホームは 1 回で行ける)。スマホの「左端から右へ」も同じ順で戻る
+let _tsuPfNow = null;      // いま開いている個人ファイル { patientId, tab }(利用者マスタの画面が入れる)
+let _tsuTicketNow = null;  // サービス提供記録の今の { month, patientId, fromPF }
+let _tsuNavRestore = null; // 「戻る」で開く画面に渡す覚え { view, date, ampm, pid, pf, ticket, t }
+let _tsuBackTop = null;    // いちばん新しい「1 つ前の画面」
+let _tsuBackGo = null;     // 戻る(App が入れる)
+const TSU_BACK_LABELS = { ticket: 'サービス提供記録', record: '提供記録入力', master: '利用者マスタ', class_roster: 'クラス在籍表', emergency: '災害時', cmmaster: 'ケアマネ事業所・担当者', jisseki: '実績登録', keikaku_yotei: '計画書の作成予定', kinou_yotei: '機能訓練の作成予定', family_admin: 'お知らせ・閲覧管理', life_hub: 'ADL評価・科学的介護', life_submit: 'LIFE提出', kinou_patient: '個別機能訓練・LIFE', seikatsu_kinou: '生活機能チェックシート', kyomi_kanshin: '興味・関心チェックシート' };
+const tsuBackLabel = (s) => !s ? '' : (s.view === 'master' && s.pf) ? '個人ファイル' : (TSU_BACK_LABELS[s.view] || TSU_VIEW_LABELS[s.view] || '前の画面');
+const tsuBackSetTop = (s) => { _tsuBackTop = s || null; try { window.dispatchEvent(new Event('tsumugi-back-top')); } catch {} };
+function TsuBackChip({ where, guard }) {
+  const [, setTick] = useState(0);
+  React.useEffect(() => { const h = () => setTick(t => t + 1); window.addEventListener('tsumugi-back-top', h); return () => window.removeEventListener('tsumugi-back-top', h); }, []);
+  const s = _tsuBackTop; if (!s || s.view === 'dashboard') return null;
+  const lb = tsuBackLabel(s); const go = () => { try { _tsuBackGo && _tsuBackGo(); } catch {} };
+  return (<button type="button" data-testid={where === 'pf' ? 'back-chip-pf' : 'back-chip'} data-back-view={s.view} onClick={() => (guard ? guard(go) : go())} title={`1 つ前に開いていた「${lb}」に戻ります`}
+    className={`tsu-tap-h40 shrink-0 ${where === 'pf' ? 'mr-2' : 'ml-2 md:ml-3'} px-3 py-1 rounded-full border border-emerald-500 bg-white text-emerald-800 text-[12px] font-bold whitespace-nowrap hover:bg-emerald-50 active:scale-95`}><span className="hidden md:inline">{lb}に戻る</span><span className="md:hidden">戻る</span></button>);
+}
 const tsuFsMode = () => { try { return localStorage.getItem(TSU_FS_MODE_KEY) === 'fit' ? 'fit' : 'zoom'; } catch { return 'zoom'; } };
 const tsuKpLayout = () => { try { return localStorage.getItem(TSU_KP_LAYOUT_KEY) === 'phone' ? 'phone' : 'calc'; } catch { return 'calc'; } };
 const tsuKpDigits9 = () => tsuKpLayout() === 'phone' ? [1,2,3,4,5,6,7,8,9] : [7,8,9,4,5,6,1,2,3];
@@ -14539,7 +14570,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
                         <span>{x.change || x.what}</span>
                       </div>))}</div>
                   </div>); })}
-              </div>); })() : (noticeDetail.body && <div style={{fontSize:13,color:'#334155',whiteSpace:'pre-wrap',lineHeight:1.75}}>{noticeDetail.body}</div>)}
+              </div>); })() : (noticeDetail.body && <div data-testid="notice-detail-body" style={{fontSize:13,color:'#334155',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.75}}><TsuLinkText text={noticeDetail.body}/></div>)}{/* ★ trial744 */}
             {Array.isArray(noticeDetail.photos) && noticeDetail.photos.length > 0 && (
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:12}}>
                 {noticeDetail.photos.map((ph,i)=>(<StoredImage key={i} file={ph} style={{width:'100%',height:150,objectFit:'cover',borderRadius:10,border:'1px solid #e2e8f0'}}/>))}
@@ -15063,7 +15094,7 @@ function TsuMemoRow({ appData, onSave, m, onEdit, showDate, day }) {
           <span style={{ fontSize: 12, fontWeight: 'bold', color: '#475569', background: '#f1f5f9', borderRadius: 6, padding: '1px 8px', whiteSpace: 'nowrap' }}>{pt ? `${pt.name} 様` : '全体'}</span>
           {meta && <span style={{ fontSize: 11, color: '#9a3412' }}>{meta}</span>}
         </div>
-        <div data-testid={`memo-text-${m.id}`} style={{ fontSize: _ph ? 16 : 14, color: '#1e293b', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5 }}>{m.title}</div>
+        <div data-testid={`memo-text-${m.id}`} style={{ fontSize: _ph ? 16 : 14, color: '#1e293b', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5 }}><TsuLinkText text={m.title}/></div>
       </div>
       {onSave && <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center', marginLeft: _ph ? 'auto' : 0 }}>
         <button type="button" data-testid={`memo-copy-${m.id}`} onClick={() => setCp(true)} title="同じ内容を、選んだ日にも出します" style={{ ...btn, color: '#047857', background: 'white', border: '1px solid #6ee7b7' }}>複製</button>
@@ -15380,7 +15411,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         <div className="tsu-sch-btns" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
           <button onClick={()=>setLabelEditorOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>ラベル編集</button>
           <button onClick={()=>setRepeatMgrOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>繰り返し設定</button>
-          {!_schPhone && <button data-testid="sch-calfeed-open" title="iPhone のカレンダーや Google カレンダーに、つむぎの予定を出します" onClick={()=>setCalFeedOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>スマホに出す</button>}{/* ★ trial735: スマホは見出しが狭いので、各種設定 → システム から */}
+          {!_schPhone && <button data-testid="sch-calfeed-open" title="iPhone・iPad・Mac のカレンダーや Google カレンダーに、つむぎの予定を出します" onClick={()=>setCalFeedOpen(true)} style={{background:'rgba(255,255,255,0.18)',color:'white',border:'1px solid rgba(255,255,255,0.5)',borderRadius:10,padding:'8px 14px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>端末に出す</button>}{/* ★ trial735: スマホは見出しが狭いので、各種設定 → システム から */}
           <button data-testid="sch-add" title="予定・タスク・申し送りを追加" aria-label="予定・タスク・申し送りを追加" onClick={()=>openNew(selDay)} style={{background:'white',color:'#6d28d9',border:'none',borderRadius:10,padding:'8px 16px',fontWeight:'bold',fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:6}}>＋ 追加</button>{/* ★ 2026-11-30 trial664(ユーザー「予定を追加だと、タスクや申し送りは入れられないと思うかもしれない」): 「予定を追加」→「＋ 追加」 */}
         </div>
       </div></TsuPhonePin>
@@ -15614,7 +15645,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           <button type="button" onClick={()=>_goMaster(p.id)} title="利用者マスタを開く" style={{background:'none',border:'none',padding:0,color:'#4338ca',fontWeight:'bold',fontSize:11,cursor:'pointer',textDecoration:'underline'}}>{p.name}</button>
                           {p.cmOffice?`（${p.cmOffice}${p.cmName?` ${p.cmName}様`:''}）`:''}</div> : null; })()}
                         {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid={`sch-meet-lines-${_bid}`} style={{fontSize:12,color:'#047857',fontWeight:'bold',whiteSpace:'pre-wrap'}}>{ml.join('　')}</div> : null; })()}{/* ★ trial704: 担当者会議の場所・開催理由 */}
-                        {e.note && <div style={{fontSize:12,color:'#64748b',whiteSpace:'pre-wrap'}}>{e.note}</div>}
+                        {e.note && <div data-testid={`sch-note-${_bid}`} style={{fontSize:12,color:'#64748b',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><TsuLinkText text={e.note}/></div>}{/* ★ trial744: メモの中の URL は押せる */}
                       </div>
                       {e.patientId && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
                         style={{background:'#2563eb',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'white',cursor:'pointer',whiteSpace:'nowrap'}}>担当者会議を記録</button>}
@@ -15681,7 +15712,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                   style={{background:'none',border:'none',padding:0,color:'#4338ca',fontWeight:'bold',fontSize:16,cursor:'pointer',textDecoration:'underline'}}>{patName(e)} 様</button>
                 {(()=>{const p=(appData.patients||[]).find(x=>x.id===e.patientId); return p?.cmName?`（担当CM: ${p.cmName}）`:'';})()}</div>}
               {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid="sch-evd-meet" style={{fontSize:15,color:'#065f46',fontWeight:'bold',marginTop:10,background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:10,padding:'8px 12px',lineHeight:1.7}}>{ml.map((t, i) => <div key={i}>{t}</div>)}</div> : null; })()}{/* ★ trial704 */}
-              {e.note && <div style={{fontSize:15,color:'#334155',marginTop:10,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'10px 12px',whiteSpace:'pre-wrap',lineHeight:1.6}}>{e.note}</div>}
+              {e.note && <div data-testid="sch-evd-note" style={{fontSize:15,color:'#334155',marginTop:10,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'10px 12px',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.6}}><TsuLinkText text={e.note}/></div>}{/* ★ trial744 */}
             </div>
             {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録(利用者が紐付いていれば必ず表示)・右に削除/編集/閉じる */}
             <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 20px 18px',flexWrap:'wrap'}}>
@@ -15862,7 +15893,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             {/* メモ */}
             <div style={{...card,padding:'10px 14px'}}>
               <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:4}}>メモ</div>
-              <textarea data-testid="sch-note" value={modal.note||''} onChange={e=>setModal(m=>({...m,note:e.target.value}))} rows={3} placeholder={isTask ? '手順・気をつけることなど' : '場所・持ち物・参加者など'} style={{width:'100%',boxSizing:'border-box',padding:'8px 10px',border:'none',borderRadius:10,fontSize:15,outline:'none',resize:'vertical',background:'#eceff3',fontFamily:'inherit'}}/>
+              <textarea data-testid="sch-note" value={modal.note||''} onChange={e=>setModal(m=>({...m,note:e.target.value}))} rows={3} placeholder={isTask ? '手順・気をつけること・URL など' : '場所・持ち物・URL など'} style={{width:'100%',boxSizing:'border-box',padding:'8px 10px',border:'none',borderRadius:10,fontSize:15,outline:'none',resize:'vertical',background:'#eceff3',fontFamily:'inherit'}}/>
             </div>
             {/* 色・分類 */}
             {!isTask && <div style={{...card,padding:'10px 14px'}}>
@@ -15912,7 +15943,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         <div data-testid="sch-calfeed-box" style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.55)',zIndex:120,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={()=>setCalFeedOpen(false)}>
           <div className="tsu-cap-dvh" onClick={e=>e.stopPropagation()} style={{background:'white',borderRadius:16,width:560,maxWidth:'100%',maxHeight:'88vh',overflow:'auto',padding:20,boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
             <div style={{display:'flex',alignItems:'center',marginBottom:10}}>
-              <div style={{fontSize:16,fontWeight:'bold',color:'#0f172a'}}>スマホのカレンダーに出す</div>
+              <div style={{fontSize:16,fontWeight:'bold',color:'#0f172a'}}>端末のカレンダーに出す</div>
               <button type="button" aria-label="閉じる" data-testid="sch-calfeed-close" onClick={()=>setCalFeedOpen(false)} style={{marginLeft:'auto',width:44,height:44,border:'none',background:'transparent',color:'#64748b',cursor:'pointer',fontSize:22,lineHeight:1}}>×</button>
             </div>
             <TsuCalFeedCard appData={appData}/>
@@ -25238,8 +25269,8 @@ export default function App() {
   const _tabBarOn = _phoneW && tsuTabBarOn(); // _tabBarTick が変わるたびに描き直されて読み直す
   const _gestOn = _phoneW; // ★ 2026-11-11 trial565(ユーザー「下のバーを切るとスワイプも使えなくなる。バーの有無にかかわらず使えるように」): スマホ幅ならスワイプ(右端=サイドバー・左端=戻る・上端から下=今日の予定)は常に有効
   // ★ 2026-11-11 trial560(ユーザー「左端から右へスワイプしたら前の画面に戻る」): 開いた画面の履歴(最大20)。戻るで開いた分は積まない。履歴が無ければホームへ
-  const _viewStackRef = useRef([]); const _backNavRef = useRef(false);
-  const _phoneBack = () => { if (tsuCloseTopOverlay()) return; const st = _viewStackRef.current; let v = null; while (st.length) { const x = st.pop(); if (x && x !== currentView) { v = x; break; } } if (!v) v = currentView === 'dashboard' ? null : 'dashboard'; if (!v) return; _backNavRef.current = true; navigateTo(v); };
+  // ★ 2026-12-13 trial743: 戻る順の覚えは 1 か所に(下の _backStackRef)。日付なども戻る。覚えが無ければホームへ(ホームへ行った分は積まない)
+  const _phoneBack = () => { if (tsuCloseTopOverlay()) return; if (_goBackJump()) return; if (currentView === 'dashboard') return; _tsuNavRestore = { view: 'dashboard', t: Date.now() }; navigateTo('dashboard'); };
   // ★ 2026-11-11 trial560(ユーザー「上のバー(ホーム・送迎表…)から下にスワイプしたら、カレンダーや今日の予定が出てくるように」): 上の帯を下へ引く(60px 以上・縦優先)と今日の予定の小窓
   const [_todaySheetOpen, _setTodaySheetOpen] = useState(false);
   // ★ trial563(ユーザー「提供記録や連絡帳のように上の帯が無い画面でも、上から下にスワイプで出るように。全ての画面で」): 画面の上端 56px から始めた下向きのスワイプを document で受ける
@@ -25798,7 +25829,8 @@ export default function App() {
     sessionStorage.removeItem('tsumugiStaffSession');
     sessionStorage.removeItem('tsumugiActiveRecorder');
     // ★ 2026-10-26(ユーザー報告「ログアウトしてログインするとホームでなく事業所情報になる」): 見ていた画面の控え(今すぐ更新用)はログアウトでは使わない
-    try { sessionStorage.removeItem('tsumugi_resume_view'); sessionStorage.removeItem('tsumugiSettingsOrigin'); sessionStorage.removeItem('tsumugiReopenPF'); sessionStorage.removeItem('tsumugiPFOrigin'); sessionStorage.setItem('tsumugiNoResume', '1'); } catch {} // ★ 2026-11-17: 開いたままの個人ファイルの控えもログアウトでは使わない
+    try { sessionStorage.removeItem('tsumugi_resume_view'); sessionStorage.removeItem('tsumugiSettingsOrigin'); sessionStorage.removeItem('tsumugiReopenPF'); sessionStorage.removeItem('tsumugiPFOrigin'); sessionStorage.setItem('tsumugiNoResume', '1'); } catch {}
+    try { _backStackRef.current.length = 0; _tsuNavRestore = null; _tsuPfNow = null; _tsuTicketNow = null; tsuBackSetTop(null); } catch {} // ★ trial743: 戻る順の覚えも捨てる // ★ 2026-11-17: 開いたままの個人ファイルの控えもログアウトでは使わない
     // ★ 2026-10-08(店舗報告: iPhoneでアプリを開いたままログアウト→ログインすると画面の上の方が白いまま。アプリを起動し直すと正常):
     //   同じ画面のままログイン画面⇔アプリを切り替えると、iPhone の描画が前の画面の区画を残す。ログアウトしたら画面を読み込み直し、
     //   起動し直したときと同じ状態でログイン画面を出す(店舗切替と同じ方式。メモリも片付く)。
@@ -27340,10 +27372,12 @@ export default function App() {
   };
   // ★ 1つ前の画面(2026-09-29 ユーザー指示): 提供記録などの「戻る」は固定の画面ではなく直前の画面へ
   const prevViewRef = useRef(null); const lastViewRef = useRef(currentView);
+  const _backStackRef = useRef([]); const _viewSnapRef = useRef(null); // ★ trial743: 戻る順の覚え(画面ごとの 日付・午前 / 午後・利用者 つき)
   React.useEffect(() => { if (lastViewRef.current !== currentView) {
+    const _rs = (_tsuNavRestore && _tsuNavRestore.view === currentView && Date.now() - (_tsuNavRestore.t || 0) < 120000) ? _tsuNavRestore : null; _tsuNavRestore = null; // ★ trial743: 「戻る」で来たときの覚え(2 分より古いものは使わない)
     // ★ 2026-10-01(ユーザー要望): 送迎表で来週(10/5 など)を開いたまま提供記録入力・日誌などへ移ると、その日付のまま表示されていた。
     //   送迎表から別の画面へ移ったときは今日(定休日なら次の営業日)に戻す。
-    if (lastViewRef.current === 'transport' && currentView !== 'transport') {
+    if (lastViewRef.current === 'transport' && currentView !== 'transport' && !(_rs && _rs.date)) {
       try {
         const cd = appData?.systemSettings?.facilityInfo?.closedDays || []; const holiSet = fullHolidaySet(appData.holidays);
         const _iso2 = (x) => `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
@@ -27352,10 +27386,21 @@ export default function App() {
         if (selectedDate !== iso) setSelectedDate(iso);
       } catch {}
     }
-    if (_backNavRef.current) _backNavRef.current = false; else { const st = _viewStackRef.current; if (st[st.length - 1] !== lastViewRef.current) st.push(lastViewRef.current); if (st.length > 20) st.splice(0, st.length - 20); } // ★ trial560: 戻る用の履歴
+    // ★ trial560: 戻る用の履歴 ★ trial743: 画面ごとの 日付・午前 / 午後・利用者・個人ファイル・サービス提供記録の月 も覚える。「戻る」で来たときは積まずに 1 つ外し、日付などを戻す
+    { const st = _backStackRef.current; const _lv = lastViewRef.current; const _sn = _viewSnapRef.current || {};
+      if (_rs) { const top = st[st.length - 1]; if (top && top.view === currentView) st.pop(); if (_rs.date && _rs.date !== selectedDate) setSelectedDate(_rs.date); if ((_rs.ampm === 'AM' || _rs.ampm === 'PM') && _rs.ampm !== sharedAmpm) setSharedAmpm(_rs.ampm); }
+      else { const same = _sn.view === _lv; st.push({ view: _lv, date: same ? (_sn.date || null) : null, ampm: same ? (_sn.ampm || null) : null, pid: same ? (_sn.pid ?? null) : null, pf: _lv === 'master' ? _tsuPfNow : null, ticket: _lv === 'ticket' ? _tsuTicketNow : null }); if (st.length > 20) st.splice(0, st.length - 20); }
+      if (_lv === 'master') _tsuPfNow = null;
+      _viewSnapRef.current = { view: currentView, date: (_rs && _rs.date) || selectedDate, ampm: (_rs && _rs.ampm) || sharedAmpm, pid: targetPatientId ?? null };
+      tsuBackSetTop(st.length ? st[st.length - 1] : null); }
     prevViewRef.current = lastViewRef.current; lastViewRef.current = currentView; } }, [currentView]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { try { tsuGuardReset('view'); } catch {} }, [currentView]); // ★ trial727: 画面が替わったら覚えを捨てる
-  const navigateBack = (fallback = 'master') => navigateTo(prevViewRef.current && prevViewRef.current !== currentView ? prevViewRef.current : fallback);
+  // ★ trial743: いまの画面の 日付・午前 / 午後・利用者(画面が替わるときに「戻る先」として覚える)
+  React.useEffect(() => { const c = _viewSnapRef.current; if (!c || c.view === currentView) _viewSnapRef.current = { view: currentView, date: selectedDate, ampm: sharedAmpm, pid: targetPatientId ?? null }; }, [selectedDate, sharedAmpm, targetPatientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ★ trial743: 1 つ前の画面へ(日付なども戻す)。戻れたら true
+  const _goBackJump = () => { const st = _backStackRef.current; while (st.length && st[st.length - 1].view === currentView) st.pop(); const s = st[st.length - 1]; if (!s) { tsuBackSetTop(null); return false; } _tsuNavRestore = { ...s, t: Date.now() }; navigateTo(s.view, s.pid ?? null); return true; };
+  _tsuBackGo = _goBackJump;
+  const navigateBack = (fallback = 'master') => { const st = _backStackRef.current; const top = st[st.length - 1]; if (top && top.view !== currentView && top.view === prevViewRef.current) { _goBackJump(); return; } navigateTo(prevViewRef.current && prevViewRef.current !== currentView ? prevViewRef.current : fallback); }; // ★ trial743: 覚えがあれば 日付なども戻す
 
   const formatDateDisplay = (dateString) => {
     if (!dateString) return '';
@@ -28517,6 +28562,7 @@ export default function App() {
                  currentView === 'cmmaster' ? 'ケアマネ事業所・担当者' :
                  currentView === 'settings' ? '各種設定' : (TSU_VIEW_LABELS[currentView] || 'システム画面')}
               </h1>
+              <TsuBackChip/>{/* ★ trial743: 1 つ前の画面に戻る(ホームから来たときは出さない) */}
             </div>
             {(!appData._sbStoreId && appData._bootCache) ? (
               <TsuBootCacheBanner onTap={(off) => { setToastMsg((off ? '通信がつながっていないため、' : '最新の内容をまだ確かめられていないため（電波を確かめてください）、') + 'この端末に残っている前回の内容を表示しています。いまは見るだけで、入力はできません。通信が戻ると自動で最新の内容になり、入力できるようになります'); setShowToast(true); setTimeout(() => setShowToast(false), 9000); }}/>
@@ -29476,7 +29522,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     let t = String(tokki || ''); const pv = String(prevNote || '').trim(), nv = String(newNote || '').trim();
     if (pv && t.includes(pv)) { t = t.replace(pv, nv); t = t.replace(/^[\s　]+|[\s　]+$/g, '').replace(/[　 ]{2,}/g, '　'); }
     else if (nv) { t = t.trim() ? (/[。．.、]$/.test(t.trim()) ? `${t.trim()}${nv}` : `${t.trim()}　${nv}`) : nv; }
-    return tsuNlLen(t, TOKKI_NL_C) <= TOKKI_MAX ? t : t.slice(0, TOKKI_MAX); // ★ 2026-11-05: 体調の理由の欄は特記の残り(改行の数え方)で入力を止めている。超えたときは今までどおり
+    return t; // ★ 2026-12-13 trial743: 特記に上限は付けない(前は 100 字で切っていた)
   };
 
   const getKibunKey = (timing) => timing === 'arrival' ? 'kibunArrival' : 'kibunDeparture';
@@ -31748,8 +31794,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     className="shrink-0 w-[4.5rem] h-11 px-1 text-[14px] font-bold border border-slate-300 rounded-lg bg-white text-slate-700 outline-none"/>}
                   {!isReadOnly && !isAbsent && !isPause && !appData.systemSettings?.tokkiVoiceOff && <TsuMicButton testid={`rv-ctokki-mic-${p.id}`} getBase={() => p.tokki || ''} onLive={(t, base) => updateRecord(p.id, 'tokki', tsuTokkiAppend(base, t))} onText={(t, base) => updateRecord(p.id, 'tokki', tsuTokkiAppend(base, t))} className="w-11 h-11" size={20}/>}
                   {!!(p.tokki||'').trim() && _famHideBtn(p, { testid: `rv-ctokki-fam-${p.id}` })}
-                  <input type="text" disabled={isReadOnly} value={p.tokki||''} maxLength={TOKKI_MAX} title="100文字まで（それ以上は支援経過表へ）" onChange={e=>updateRecord(p.id,'tokki',e.target.value.slice(0, TOKKI_MAX))} placeholder={isReadOnly?'':((isPause||p.status==='休止')?'休止中の特記...':(isAbsent?'欠席理由...':'特記...'))} className="flex-1 min-w-0 h-11 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-50"/>
-                </div>{!isReadOnly && <div className="text-right -mt-0.5"><CharCount value={p.tokki} max={TOKKI_MAX} c={TOKKI_NL_C}/></div>}
+                  {/* ★ 2026-12-13 trial743(本部「特記は文字数の制限なしに」): 上限を外した。長い文も見えるように、量に合わせて 5 行まで伸びる欄にした */}
+                  <textarea data-testid={`rv-ctokki-${p.id}`} disabled={isReadOnly} value={p.tokki||''} title={TOKKI_PAPER_TIP} rows={Math.min(5, Math.max(1, Math.ceil([...(p.tokki||'')].length / 12) + (String(p.tokki||'').match(/\n/g) || []).length))} onChange={e=>updateRecord(p.id,'tokki',e.target.value)} placeholder={isReadOnly?'':((isPause||p.status==='休止')?'休止中の特記...':(isAbsent?'欠席理由...':'特記（紙は100字まで）'))} className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-50 resize-none" style={{minHeight:44,lineHeight:1.5}}/>
+                </div>{!isReadOnly && <div className="text-right mt-0.5"><TokkiCount value={p.tokki} wide/></div>}
                 {/* ★ trial538: たたむ / 次の方へ(次の人を広げてそこまで送る) */}
                 {recCardMode !== 'all' && <div className="tsu-rv-foot">
                   <button type="button" data-testid={`rv-fold-${p.id}`} onClick={() => setRecOpenId(null)}><ChevronUp size={16}/> たたむ</button>
@@ -32176,11 +32223,12 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                             </button>
                           )}
                           {/* ★ 2026-10-02(ユーザー指示): 特記は100文字まで(印刷の2行に収まる範囲)。それ以上は支援経過表へ */}
-                          <textarea disabled={isReadOnly} value={p.tokki || ""} maxLength={TOKKI_MAX} title="100文字まで（それ以上は支援経過表へ。改行すると、その行の残りも使います）" onChange={(e) => updateRecord(p.id, 'tokki', tsuNlFit(e, TOKKI_NL_C, TOKKI_MAX, p.tokki || ''))} onCompositionStart={tsuNlCompStart} onCompositionEnd={(e) => { const t = tsuNlCompEnd(e, TOKKI_NL_C, TOKKI_MAX); if (t != null) updateRecord(p.id, 'tokki', t); }} rows={2}
+                          {/* ★ 2026-12-13 trial743(本部「特記は文字数の制限なしに。提供記録には 100 文字まで入る、と書いておけばいい」): 上限を外した(欄の中で送って見る)。紙に入る量は 右の数字と 空のときの薄い字で知らせる */}
+                          <textarea data-testid={`rv-tokki-${p.id}`} disabled={isReadOnly} value={p.tokki || ""} title={TOKKI_PAPER_TIP} onChange={(e) => updateRecord(p.id, 'tokki', e.target.value)} rows={2}
                             className={`flex-1 px-2 border rounded-lg text-xs bg-transparent outline-none disabled:opacity-80 resize-none ${isReadOnly ? 'border-transparent' : 'border-slate-300 shadow-inner bg-white'}`}
                             style={{fontSize:tsuFz(14),lineHeight:1.4,padding:'2px 6px',height:'100%'}}
-                            placeholder={isReadOnly ? "" : (isAbsent ? "欠席理由等..." : "特記事項...")} />
-                          {!isReadOnly && <CharCount value={p.tokki} max={TOKKI_MAX} c={TOKKI_NL_C} style={{alignSelf:'flex-end'}}/>}
+                            placeholder={isReadOnly ? "" : (isAbsent ? "欠席理由等..." : "特記事項...（サービス提供記録の紙には 100 字まで入ります）")} />
+                          {!isReadOnly && <TokkiCount value={p.tokki} style={{alignSelf:'flex-end'}}/>}
                         </div>
                       );
                     })()}
@@ -32757,16 +32805,15 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             ) : (
               <div className="flex-1 flex flex-col items-center justify-start gap-4 p-6 overflow-y-auto">
                 {/* ★ 2026-10-14(ユーザー指示): 理由の選択肢は廃止。ここに書いた内容は「決定」で特記欄に反映される(様子は特記に集約) */}
-                {(() => { const _pv = String(currentRec?.[reasonKey] || ''); const _base = _pv && String(currentRec?.tokki||'').includes(_pv) ? String(currentRec?.tokki||'').replace(_pv,'').trim() : String(currentRec?.tokki||'').trim(); const _room = Math.max(0, TOKKI_MAX - tsuNlLen(_base, TOKKI_NL_C) - (_base ? 1 : 0)); return (
+                {(() => { const _pv = String(currentRec?.[reasonKey] || ''); const _base = _pv && String(currentRec?.tokki||'').includes(_pv) ? String(currentRec?.tokki||'').replace(_pv,'').trim() : String(currentRec?.tokki||'').trim(); return (
                 <div className="w-full max-w-3xl mt-2" data-testid="kibun-note">
                   <div className="text-slate-700 text-2xl font-bold mb-2">特記に書く内容（任意）</div>
-                  <textarea rows={3} value={kibunNote} maxLength={_room}
-                    onChange={e => setKibunNote(e.target.value.replace(/\n/g, ' ').slice(0, _room))}
+                  <textarea rows={3} value={kibunNote}
+                    onChange={e => setKibunNote(e.target.value.replace(/\n/g, ' '))}
                     onFocus={(e) => { if (Date.now() - _lpLastFireAt < 600) e.target.blur(); }}
                     placeholder="例: 昨夜あまり眠れなかったとのこと" className="w-full px-5 py-4 rounded-2xl bg-slate-100 text-slate-800 border-2 border-slate-300 outline-none text-2xl leading-relaxed" />
                   <div className="flex justify-between items-baseline mt-1">
-                    <div className="text-slate-400 text-base font-bold">「決定」で特記に入ります（100文字まで）</div>
-                    <CharCount value={kibunNote} max={_room}/>
+                    <div className="text-slate-400 text-base font-bold">「決定」で特記に入ります</div>
                   </div>
                   {_base ? <div className="mt-3 text-base text-slate-500"><span className="font-bold">今の特記：</span>{_base}</div> : null}
                 </div>); })()}
@@ -38501,6 +38548,11 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
       }
     } catch {}
   }, []);
+  // ★ trial743: 「戻る」でこの画面へ戻ったときは、前に見ていた月と利用者に。いま見ている月と利用者は「戻る先」として覚えておく
+  React.useEffect(() => { try { const o = (_tsuNavRestore && _tsuNavRestore.view === 'ticket') ? _tsuNavRestore.ticket : null; if (o) { if (o.month) setCurMonth(o.month); if (o.patientId != null) { setSelId(o.patientId); openedPatientRef.current = o.patientId; } if (o.fromPF) cameFromPFRef.current = true; } } catch {} }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { _tsuTicketNow = { month: curMonth, patientId: selId, fromPF: !!cameFromPFRef.current }; }, [curMonth, selId]);
+  // ★ 2026-12-13 trial743(本部「続きは支援経過表 を押したら、すぐ支援経過表に飛ぶように」): その方の個人ファイルの支援経過表を開き、その日の行を見える所へ出す
+  const goSupportRow = (key, iso) => { try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: sp && sp.id, tab: 'cat_9', spFocus: { key, date: iso } })); } catch {} navigateTo && navigateTo('master'); };
   // ★ 「戻る」: 個人ファイルから来たなら、その利用者の個人ファイル(サービス提供記録タブ)に戻る。それ以外は利用者マスタへ。
   const goBackFromTicket = () => {
     if (cameFromPFRef.current) {
@@ -38522,6 +38574,9 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
     if (!sp) return [];
     return generateMonthlySchedule([sp], tY, tM, appData.monthlyShifts, appData.ticketRecords || [], appData.holidays, (appData.systemSettings?.facilityInfo?.closedDays||[0]), { includeFuture: true }).sort((a, b) => a.dayNum - b.dayNum);
   }, [appData, sp, tY, tM]);
+  // ★ trial743: この方の支援経過表に出ている自動の行(紙に入りきらない特記があるときだけ 1 回作る)
+  const _spEvMemo = useMemo(() => ({ v: null }), [appData, sp && sp.id]);
+  const _spKeyOf = (rec, iso) => { if (!_spEvMemo.v) _spEvMemo.v = tsuSpVisibleAuto(appData, sp); return tsuSpKeyForRec(appData, sp, rec, iso, _spEvMemo.v); };
   // ★ 2026-10-02(試験版・ユーザー指示): 提供記録は1日=「バイタル行(状態/気分/体温/血圧/再検)」「運動行(運動すべて+介護整体)」「特記行」の3行。
   //   列は運動項目の数で均等に割る。1ページ5日(備考2行)。用紙(A4横)に必ず収まる高さで固定し、画面にも用紙内にスクロールを出さない。
   const TK_EX_PER_ROW = 10; // ★ 2026-10-02 ユーザー指示: 運動は1行10項目まで、超えた分は2段目(介護整体は数えず、最後の段の右端に付く)
@@ -38751,6 +38806,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                   display:flex; align-items:center; justify-content:flex-start; line-height:1.15; white-space:normal; word-break:break-all; text-align:left; padding-left:4px;
                 }
                 .tp table tbody tr.tokki-row td>div.cell-wrap>span { text-align:left; width:100%; }
+                @media screen { .ticket-outer .tk-more { color:#047857; text-decoration:underline; cursor:pointer; } } /* ★ trial743: 画面の紙だけ(ダウンロードした紙は ふつうの字) */
                 .tp table tbody tr.bikou-row td>div.cell-wrap {
                   height:22px; max-height:22px; overflow:hidden; display:flex; align-items:center; justify-content:flex-start;
                   line-height:1.2; white-space:nowrap; text-align:left; padding-left:4px;
@@ -38838,7 +38894,10 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                         </Fragment>))}
                         <tr className={`tokki-row ${rc}`}>
                           <td className="border-l border-b border-slate-400 px-1 py-0 bg-slate-100 text-center text-[9px] text-slate-500 font-bold"><div className="cell-wrap" style={{justifyContent:'center',paddingLeft:0}}>特記</div></td>
-                          <td colSpan={N - 1} className="border-r border-b border-slate-400 px-1.5 py-0 text-[10px] text-slate-700"><div className="cell-wrap" style={{overflow:'hidden'}}><AutoFitText text={r.tokki||''} max={10} min={7} wrap/></div></td>
+                          <td colSpan={N - 1} className="border-r border-b border-slate-400 px-1.5 py-0 text-[10px] text-slate-700"><div className="cell-wrap" style={{overflow:'hidden'}}>{(() => { /* ★ 2026-12-13 trial743: 紙に入る量(100 字)までは今までどおり。入りきらないときは 様式も字の大きさも変えず、入る所までと「…（続きは支援経過表）」(画面では押すと その日の行へ) */
+                            if (!tsuTokkiOver(r.tokki)) return <AutoFitText text={r.tokki||''} max={10} min={7} wrap/>;
+                            const _iso = `${tY}-${String(tM).padStart(2,'0')}-${String(r.dayNum).padStart(2,'0')}`; const _k = _spKeyOf(r, _iso); const _tp = tsuTokkiPaper(r.tokki, _k ? TOKKI_MORE : TOKKI_MORE_NONE);
+                            return <AutoFitText text={_tp.head} tail={_tp.more} onTail={(_k && navigateTo) ? () => goSupportRow(_k, _iso) : undefined} max={10} min={7} wrap/>; })()}</div></td>
                         </tr>
                       </Fragment>
                     );
@@ -41902,8 +41961,8 @@ const tsuFitNotePresets = (appData) => { const v = appData && appData.systemSett
 const TOKKI_PRESET_MAX = 15, TOKKI_PRESET_MAX_N = 20;
 const TOKKI_PRESETS_DEFAULT = ['体調不良', '歩行不安定', 'ふらつきあり', '眠気あり', '疲れやすい'];
 const tsuTokkiPresets = (appData) => { const a = appData?.systemSettings?.tokkiPresets; return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.trim()) : TOKKI_PRESETS_DEFAULT; };
-// 今の特記の後ろに足す(同じ言葉は二度入れない・区切りは「・」・100文字まで)
-const tsuTokkiAppend = (cur, phrase) => { const c = String(cur || '').trim(); const ph = String(phrase || '').trim(); if (!ph || c.includes(ph)) return c; const sep = !c ? '' : /[。、・\s]$/.test(c) ? '' : '・'; return (c + sep + ph).slice(0, TOKKI_MAX); };
+// 今の特記の後ろに足す(同じ言葉は二度入れない・区切りは「・」)
+const tsuTokkiAppend = (cur, phrase) => { const c = String(cur || '').trim(); const ph = String(phrase || '').trim(); if (!ph || c.includes(ph)) return c; const sep = !c ? '' : /[。、・\s]$/.test(c) ? '' : '・'; return c + sep + ph; }; // ★ trial743: 上限は付けない
 function TsuTokkiPresetSelect({ appData, onPick, className, style, testid, label = '一言' }) {
   const list = tsuTokkiPresets(appData); if (!list.length) return null;
   if (appData && appData.systemSettings && appData.systemSettings.tokkiPresetOff) return null; // ★ 2026-10-26(ユーザー要望): 各種設定で「一言のボタンを出さない」
@@ -46704,24 +46763,25 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
   // ★ サービス提供記録から「戻る」で戻ってきたとき、元の個人ファイル(サービス提供記録タブ)を再度開く
   // ★ 2026-10-02(ユーザー報告「利用者マスタ管理で移動→個人ファイルが開かない」): すでにこの画面にいるときは画面が作り直されず
   //   起動時の読み取りが走らなかった。右上の「移動」からは合図(tsumugiReopenPF イベント)も送るので、それでも開く
-  const _reopenPF = React.useCallback(() => {
+  const _reopenPF = React.useCallback((atMount) => {
     try {
-      const raw = sessionStorage.getItem('tsumugiReopenPF');
-      if (raw) {
-        sessionStorage.removeItem('tsumugiReopenPF');
-        const o = JSON.parse(raw);
+      const _rs = (atMount === true && _tsuNavRestore && _tsuNavRestore.view === 'master' && _tsuNavRestore.pf) ? _tsuNavRestore.pf : null; // ★ trial743: 「戻る」で、開いていた個人ファイルへ
+      const raw = _rs ? null : sessionStorage.getItem('tsumugiReopenPF');
+      if (raw || _rs) {
+        if (raw) sessionStorage.removeItem('tsumugiReopenPF');
+        const o = _rs ? { patientId: _rs.patientId, tab: _rs.tab } : JSON.parse(raw);
         const pat = (appData.patients||[]).find(p => String(p.id) === String(o.patientId));
-        if (pat) { setEditingPatientId(pat.id); onPatientChange && onPatientChange(pat.id); setPersonalFileModal({ patient: pat, initialTab: o.tab || 'cat_6', focus: o.focus }); }
+        if (pat) { setEditingPatientId(pat.id); onPatientChange && onPatientChange(pat.id); setPersonalFileModal({ patient: pat, initialTab: o.tab || 'cat_6', focus: o.focus, spFocus: o.spFocus || null /* ★ trial743 */, viaJump: atMount === true && !o.keep /* ★ trial743: ほかの画面から飛んで開いた(上に「〇〇に戻る」を出す) */ }); }
       }
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appData.patients]);
-  React.useEffect(() => { _reopenPF(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { _reopenPF(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 2026-10-17(ユーザー要望「再読み込みしても同じ画面に」): 個人ファイルを開いている間はその控え(利用者・タブ)を置き、閉じたら消す。
   //   タブの変更は PersonalFileModal から合図(tsumugi-pf-tab)で受け取る
   const _pfTabRef = React.useRef(null);
-  React.useEffect(() => { const h = (e) => { _pfTabRef.current = e.detail && e.detail.tab; try { if (personalFileModal) sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: personalFileModal.patient.id, tab: _pfTabRef.current || personalFileModal.initialTab || 'cat_1', keep: true })); } catch {} }; window.addEventListener('tsumugi-pf-tab', h); return () => window.removeEventListener('tsumugi-pf-tab', h); }, [personalFileModal]);
-  React.useEffect(() => { try { if (personalFileModal) sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: personalFileModal.patient.id, tab: _pfTabRef.current || personalFileModal.initialTab || 'cat_1', keep: true })); else { const raw = sessionStorage.getItem('tsumugiReopenPF'); if (raw && JSON.parse(raw).keep) sessionStorage.removeItem('tsumugiReopenPF'); } } catch {} }, [personalFileModal]);
+  React.useEffect(() => { const h = (e) => { _pfTabRef.current = e.detail && e.detail.tab; if (personalFileModal) _tsuPfNow = { patientId: personalFileModal.patient.id, tab: _pfTabRef.current || personalFileModal.initialTab || 'cat_1' }; /* ★ trial743 */ try { if (personalFileModal) sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: personalFileModal.patient.id, tab: _pfTabRef.current || personalFileModal.initialTab || 'cat_1', keep: true })); } catch {} }; window.addEventListener('tsumugi-pf-tab', h); return () => window.removeEventListener('tsumugi-pf-tab', h); }, [personalFileModal]);
+  React.useEffect(() => { _tsuPfNow = personalFileModal ? { patientId: personalFileModal.patient.id, tab: _pfTabRef.current || personalFileModal.initialTab || 'cat_1' } : null; /* ★ trial743: 戻る先の覚え */ try { if (personalFileModal) sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: personalFileModal.patient.id, tab: _pfTabRef.current || personalFileModal.initialTab || 'cat_1', keep: true })); else { const raw = sessionStorage.getItem('tsumugiReopenPF'); if (raw && JSON.parse(raw).keep) sessionStorage.removeItem('tsumugiReopenPF'); } } catch {} }, [personalFileModal]);
   React.useEffect(() => { window.addEventListener('tsumugiReopenPF', _reopenPF); return () => window.removeEventListener('tsumugiReopenPF', _reopenPF); }, [_reopenPF]);
   // ★ 2026-11-17: 個人ファイルを開いたまま別の画面へ移ったら(この画面が片付くとき)開いたままの控え(keep)は捨てる。
   //   再読み込み(今すぐ更新)では片付けが走らないので、戻ってきたときにだけ開き直す(10/17 の動きはそのまま)
@@ -49966,6 +50026,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
           appData={appData}
           initialTab={personalFileModal.initialTab}
           focusSection={personalFileModal.focus}
+          spFocus={personalFileModal.spFocus}
+          viaJump={!!personalFileModal.viaJump}
           onSave={(updated, opts)=>{ /* ★ 2026-11-27 trial652: 結果の文の指定(manual/message)を渡す(渡しておらず「削除しています…」「保存しました」が出なかった) */ onSave(updated, opts); }}
           onClose={()=>setPersonalFileModal(null)}
           navigateTo={navigateTo}
@@ -51525,19 +51587,29 @@ const tsuCalGoogle = (url) => 'https://calendar.google.com/calendar/render?cid='
 //   ・管理者用の URL(その方だけの鍵・「管理者だけ」も出る・管理者でなくなると全員用と同じ中身)。今 管理者の方にだけ見せる
 //   ・色を分けて入れる: iPhone・Google は 1 つのカレンダーに 1 色 → ラベルごと(とタスク)を別のカレンダーとして入れる。URL は元の URL の後ろに指定を足す(サーバー parseOpt)
 const tsuCalPart = (url, tok) => { const u = String(url || ''); return /\/cal\/[^/]+\/[^/]+\/[^/]+$/.test(u) ? u.replace(/\.ics$/, '.' + tok + '.ics') : u.replace(/\.ics$/, '/' + tok + '.ics'); };
-function TsuCalFeedLinks({ url, tid, small, onMsg }) {
-  const btn = `${small ? 'px-2 shrink-0' : 'px-4'} py-2 min-h-[44px] rounded-lg text-sm font-bold inline-flex items-center justify-center`; // 指で押す大きさ(44px)
+function TsuCalFeedLinks({ url, tid, onMsg }) {
+  const btn = 'px-4 py-2 min-h-[44px] rounded-lg text-sm font-bold inline-flex items-center justify-center'; // 指で押す大きさ(44px)
   const sub = 'bg-white border border-slate-300 text-slate-700';
   const copy = async () => { try { await navigator.clipboard.writeText(url); onMsg('✓ URL をコピーしました'); } catch { onMsg('⚠ コピーできませんでした。URL を長押しして、コピーしてください'); } };
   return (<>
-    <a data-testid={`${tid}-ios`} href={tsuCalWebcal(url)} className={`${btn} ${small ? sub : 'bg-emerald-600 text-white'}`} style={{ textDecoration: 'none' }}>{small ? 'iPhone' : 'iPhone に入れる'}</a>
-    <a data-testid={`${tid}-google`} href={tsuCalGoogle(url)} target="_blank" rel="noopener noreferrer" className={`${btn} ${sub}`} style={{ textDecoration: 'none' }}>{small ? 'Google' : 'Google に入れる'}</a>
-    <button type="button" data-testid={`${tid}-copy`} onClick={copy} className={`${btn} ${sub}`}>{small ? 'コピー' : 'URL をコピー'}</button>
+    <a data-testid={`${tid}-ios`} href={tsuCalWebcal(url)} className={`${btn} ${sub}`} style={{ textDecoration: 'none' }}>iPhone・iPad・Mac に入れる</a>
+    <a data-testid={`${tid}-google`} href={tsuCalGoogle(url)} target="_blank" rel="noopener noreferrer" className={`${btn} ${sub}`} style={{ textDecoration: 'none' }}>Google・Android に入れる</a>
+    <button type="button" data-testid={`${tid}-copy`} onClick={copy} className={`${btn} ${sub}`}>URL をコピー</button>
   </>);
 }
+// ★ 2026-12-13 trial744(本部「名前は 端末のカレンダーに」「iOS・Mac / Google / Android」「全員用・管理者用 × まとめて・色分けの 4 つは ややこしい → 色分けに統一」「まとめて入れたい」):
+//   ・はじめから色分け(ラベルごと + タスク)。管理者の方には管理者用・ほかの方には全員用を出す(選ばせない)
+//   ・入れ先(iPhone・iPad・Mac / Google・Android)を 1 回選んで、上から順に「入れる」を押すだけ。押したものに「済み」の印(この端末だけ・localStorage)と「次はこれ」
+//     (1 回で全部入れる方法は iPhone・Google の側に無い: 1 つのカレンダーに 1 色・照会は 1 つずつ)
+//   ・1 つにまとめる入れ方と、職員に渡す URL(全員用)は「ほかの入れ方」にたたむ。前に入れた URL はそのまま使える(サーバーは変えていない)
+const TSU_CAL_ADDED_KEY = 'tsumugiCalAdded';
+const tsuCalHash = (u) => { let h = 5381; const t = String(u || ''); for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36); }; // URL そのものは控えない(印の見分けだけ)
+const tsuCalAddedLoad = () => { try { const v = JSON.parse(localStorage.getItem(TSU_CAL_ADDED_KEY) || '{}'); return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; } catch { return {}; } };
+const tsuCalAddedSave = (v) => { try { const o = {}; Object.keys(v || {}).slice(-80).forEach(k => { o[k] = 1; }); localStorage.setItem(TSU_CAL_ADDED_KEY, JSON.stringify(o)); } catch {} };
+const tsuCalTargetDefault = () => { try { if (/Android/i.test(String(navigator.userAgent || ''))) return 'google'; return (tsuIsIOSDevice() || /^Mac/.test(String(navigator.platform || ''))) ? 'apple' : 'google'; } catch { return 'google'; } }; // Android を先に見る(画面の向きや機種で platform が当てにならない)
 function TsuCalFeedCard({ appData }) {
   const [st, setSt] = React.useState({ loading: true }); const [busy, setBusy] = React.useState(false); const [msg, setMsg] = React.useState('');
-  const [split, setSplit] = React.useState(false); const [splitAdm, setSplitAdm] = React.useState(true);
+  const [target, setTarget] = React.useState(tsuCalTargetDefault); const [added, setAdded] = React.useState(tsuCalAddedLoad); const [more, setMore] = React.useState(false);
   const [ask, setAsk] = React.useState(null); // ★ 2026-12-12 trial738(本部「作り直す・やめるは、かならず確かめを出して『本当にそれでいいですか』を」): 'renew' | 'stop'。ブラウザの確かめ(止められることがある)ではなく、画面の中の小窓で聞く
   const mid = () => { const rec = tsuPushAdminRec(); return rec ? { member_id: String(rec.id) } : {}; };
   const load = React.useCallback(async () => { try { const j = await tsuCalApi({ action: 'status', ...mid() }); setSt({ loading: false, ...j }); } catch (e) { setSt({ loading: false, err: (e && e.message) || '読めませんでした' }); } }, []);
@@ -51546,64 +51618,76 @@ function TsuCalFeedCard({ appData }) {
   const canEdit = st.admin === true || tsuIsHqSession();
   const btn = 'px-4 py-2 min-h-[44px] rounded-lg text-sm font-bold disabled:opacity-50 inline-flex items-center justify-center'; // 指で押す大きさ(44px)
   const sub = 'bg-white border border-slate-300 text-slate-700';
-  // 色を分けて入れる: 画面のラベル(店舗で決めていればそれ・無ければ既定) + タスク + ラベルに無い色の予定(あるときだけ)
+  // 色分け: 画面のラベル(店舗で決めていればそれ・無ければ既定) + タスク + ラベルに無い色の予定(あるときだけ)
   const ss = (appData && appData.systemSettings) || {};
   const labels = ((Array.isArray(ss.scheduleColorLabels) && ss.scheduleColorLabels.length) ? ss.scheduleColorLabels : TSU_PUSH_DEFAULT_LABELS).filter(l => l && /^#[0-9a-fA-F]{6}$/.test(String(l.color || '')));
   const _lc = new Set(labels.map(l => String(l.color).toLowerCase()));
   const hasRest = ((appData && appData.scheduleEvents) || []).some(e => e && e.kind !== 'memo' && e.kind !== 'task' && !_lc.has(String(e.color || '').toLowerCase()));
   const parts = [...labels.map(l => ({ tok: 'c' + String(l.color).slice(1).toLowerCase(), label: l.label || '予定', color: l.color })), { tok: 'task', label: 'タスク', color: '' }, ...(hasRest ? [{ tok: 'rest', label: 'ほかの予定', color: '' }] : [])];
-  const splitBase = (st.adminUrl && splitAdm) ? st.adminUrl : st.url;
+  const base = st.adminUrl || st.url; // 管理者の方は管理者用・ほかの方は全員用
+  const rows = parts.map(pt => ({ ...pt, url: tsuCalPart(base, pt.tok) }));
+  const kOf = (u) => `${target}:${tsuCalHash(u)}`;
+  const mark = (u) => setAdded(prev => { const nx = { ...prev, [kOf(u)]: 1 }; tsuCalAddedSave(nx); return nx; });
+  const unmarkAll = () => setAdded(prev => { const nx = { ...prev }; rows.forEach(r => { delete nx[kOf(r.url)]; }); tsuCalAddedSave(nx); return nx; });
+  const copyUrl = async (u) => { try { await navigator.clipboard.writeText(u); setMsg('✓ URL をコピーしました'); } catch { setMsg('⚠ コピーできませんでした。下の「ほかの入れ方」の URL を長押しして、コピーしてください'); } };
+  const doneN = rows.filter(r => added[kOf(r.url)]).length; const nextTok = (rows.find(r => !added[kOf(r.url)]) || {}).tok;
   const urlBox = (u, tid) => <input readOnly data-testid={tid} value={u || ''} onFocus={e => { try { e.target.select(); } catch {} }} className="w-full px-2 py-2 border border-slate-300 rounded-lg text-xs bg-slate-50 text-slate-600" style={{ userSelect: 'text', WebkitUserSelect: 'text' }} aria-label="カレンダーの URL"/>;
   return (
     <div data-testid="calfeed-card" className="space-y-2">
-      <div className="tsu-hint-row"><TsuHint>つむぎのカレンダーの予定とタスクを、iPhone のカレンダーや Google カレンダーに出します。つむぎからスマホのカレンダーへの一方通行です（スマホのカレンダーで直しても、つむぎには入りません）。出るのは {st.pastDays || 31} 日前から {st.aheadDays || 92} 日先までで、申し送りは出ません。「管理者だけ」の予定・タスクは、管理者用の URL にだけ出ます。</TsuHint></div>
+      <div className="tsu-hint-row"><TsuHint>つむぎのカレンダーの予定とタスクを、iPhone・iPad・Mac のカレンダーや Google カレンダー（Android）に出します。メモ・担当者会議の場所と開催理由・タスクのチェック項目も出ます。つむぎから端末のカレンダーへの一方通行です（端末のカレンダーで直しても、つむぎには入りません）。出るのは {st.pastDays || 31} 日前から {st.aheadDays || 92} 日先までで、申し送りは出ません。「管理者だけ」の予定・タスクは、管理者の方の分にだけ出ます。</TsuHint></div>
       {st.loading ? <div className="text-xs text-slate-500">確認しています…</div> : st.err ? <div data-testid="calfeed-err" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{st.err}</div> : (
         <>
           <div className="flex items-center gap-2 flex-wrap">
             <span data-testid="calfeed-state" className={`text-sm font-bold px-3 py-1 rounded-full ${st.on ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{st.on ? '出しています' : '出していません'}</span>
-            {!st.on && canEdit && <button type="button" data-testid="calfeed-issue" disabled={busy} onClick={() => act('issue', '✓ 出しはじめました。下のボタンで、スマホのカレンダーに入れてください')} className={`${btn} bg-emerald-600 text-white`}>出しはじめる</button>}
+            {!st.on && canEdit && <button type="button" data-testid="calfeed-issue" disabled={busy} onClick={() => act('issue', '✓ 出しはじめました。下の「入れる」で、端末のカレンダーに入れてください')} className={`${btn} bg-emerald-600 text-white`}>出しはじめる</button>}
           </div>
           {!st.on && !canEdit && <div data-testid="calfeed-need-admin" className="text-sm text-slate-600">管理者の方が、ここで出しはじめられます（スタッフ切替で管理者の方を選んでください）。</div>}
           {st.on && (
             <>
-              {st.adminUrl && <div className="text-sm font-bold text-slate-700">全員用（職員みんな同じ中身）</div>}
-              <div className="flex items-center gap-2 flex-wrap">
-                <TsuCalFeedLinks url={st.url} tid="calfeed" onMsg={setMsg}/>
-                <TsuHint>「iPhone に入れる」は、入れたい iPhone・iPad でつむぎを開いて押します（「照会」を選びます）。「Google に入れる」はパソコンで押すのが確実です。うまく入らないときは「URL をコピー」して、iPhone は 設定 → アプリ → カレンダー → カレンダーアカウント → アカウントを追加 → その他 → 照会するカレンダーを追加、Google はパソコンの Google カレンダー → 他のカレンダーの「＋」→「URL で追加」に貼ってください。</TsuHint>
+              {st.adminUrl && <div data-testid="calfeed-who" className="text-sm text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">いま選んでいる<b>管理者の方の専用</b>です（「管理者だけ」の予定・タスクも入ります）。ほかの方に渡すときは、下の「ほかの入れ方」の<b>全員用</b>を使ってください。</div>}
+              <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}>
+                <span className="text-sm font-bold text-slate-700">入れ先</span>
+                {[['apple', 'iPhone・iPad・Mac'], ['google', 'Google・Android']].map(([v, l]) => <button key={v} type="button" data-testid={`calfeed-target-${v}`} aria-pressed={target === v} onClick={() => setTarget(v)} className={`px-3 py-2 min-h-[44px] rounded-lg text-sm font-bold border ${target === v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300'}`}>{l}</button>)}
+                <TsuHint>iPhone・iPad・Mac は、入れたい端末でつむぎを開いて「入れる」を押します（「照会」を選びます）。Google はパソコンで押すのが確実です。Android は、Google カレンダーに入れると、同じ Google アカウントのスマホにも出ます（出ないときは、スマホの Google カレンダー → 設定 → 入れたカレンダー →「同期」をオンにしてください）。うまく入らないときは「コピー」して、iPhone は 設定 → アプリ → カレンダー → カレンダーアカウント → アカウントを追加 → その他 → 照会するカレンダーを追加、Google はパソコンの Google カレンダー → 他のカレンダーの「＋」→「URL で追加」に貼ってください。</TsuHint>
               </div>
-              {urlBox(st.url, 'calfeed-url')}
-              {st.adminUrl && (
-                <div data-testid="calfeed-adm" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 space-y-2">
-                  <div className="text-sm font-bold text-emerald-900">管理者用（「管理者だけ」の予定・タスクも出ます）</div>
-                  <div className="flex items-center gap-2 flex-wrap"><TsuCalFeedLinks url={st.adminUrl} tid="calfeed-adm" onMsg={setMsg}/></div>
-                  {urlBox(st.adminUrl, 'calfeed-adm-url')}
-                  <div className="text-xs text-emerald-900">管理者の方は、<b>こちらだけ</b>を入れてください（全員用と両方入れると、同じ予定が 2 つ出ます）。この URL は、いま選んでいる管理者の方の専用です。ほかの方には渡さないでください。管理者でなくなると、自動で全員用と同じ中身になります。</div>
-                </div>
-              )}
+              <div data-testid="calfeed-parts" data-target={target} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-2">
+                <div className="text-sm text-slate-700 flex items-center gap-1 flex-wrap" style={{ justifyContent: 'flex-start' }}><span><b>上から順に「入れる」を押してください</b>（{rows.length} 個のうち 済み <span data-testid="calfeed-done-n">{doneN}</span> 個）</span>
+                  <TsuHint>iPhone・Google のカレンダーは、1 つのカレンダーに 1 色です。つむぎと同じ色分けにするために、ラベルごと（とタスク）を別のカレンダーとして入れます。1 回で全部入れる方法が iPhone・Google の側に無いため、順に押す形にしています。色は、入れたあとに それぞれのアプリで選べます。いらないラベルは、入れなくてかまいません。押すと「済み」の印が付きます（この端末だけの印です。カレンダーに入ったかどうかは、つむぎからは分かりません）。</TsuHint></div>
+                {rows.map(r => { const dn = !!added[kOf(r.url)]; const nx = r.tok === nextTok; return (
+                  <div key={r.tok} data-testid={`calfeed-part-${r.tok}`} data-done={dn ? '1' : '0'} data-next={nx ? '1' : '0'} className="flex items-center gap-2" style={{ justifyContent: 'flex-start' }}>{/* スマホでも 1 行(名前は狭くなったら折り返す) */}
+                    <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-800" style={{ minWidth: 0, flex: '1 1 0', overflowWrap: 'anywhere' }}>
+                      <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 4, background: r.color || '#fff', border: r.color ? 'none' : '2px solid #94a3b8', flexShrink: 0 }}/>{r.label}
+                    </span>
+                    <a data-testid={`calfeed-part-${r.tok}-add`} href={target === 'apple' ? tsuCalWebcal(r.url) : tsuCalGoogle(r.url)} {...(target === 'google' ? { target: '_blank', rel: 'noopener noreferrer' } : {})} onClick={() => mark(r.url)}
+                      className={`px-3 py-2 min-h-[44px] shrink-0 rounded-lg text-sm font-bold inline-flex items-center justify-center border ${dn ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : nx ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-emerald-800 border-emerald-500'}`} style={{ textDecoration: 'none', minWidth: 72 }}>{dn ? '済み' : '入れる'}</a>
+                    <button type="button" data-testid={`calfeed-part-${r.tok}-copy`} onClick={() => copyUrl(r.url)} className={`px-2 py-2 min-h-[44px] shrink-0 rounded-lg text-sm font-bold inline-flex items-center justify-center ${sub}`}>コピー</button>
+                  </div>); })}
+                {doneN > 0 && <div><button type="button" data-testid="calfeed-unmark" onClick={unmarkAll} className="tsu-tap-h40 text-xs font-bold text-slate-600 underline bg-transparent border-0 px-1">「済み」の印を消す</button></div>}
+              </div>
               <div className="text-xs text-slate-600 flex items-center gap-1 flex-wrap"><span>入れたあと、つむぎで足した予定が出るまで、iPhone は 15 分〜数時間、Google は半日〜 1 日ほどかかります。</span><TsuHint>iPhone は、読みに行く間を短くできます: 設定 → アプリ → カレンダー → カレンダーアカウント → データの取得方法 →（いちばん下の）フェッチを「15分ごと」に。カレンダーのアプリを開いて、下の「カレンダー」の一覧を下へ引っぱると、その場で読み直します。Google は読みに来る間を変えられません（Google の決まりです）。急ぎの予定は、つむぎの「予定のお知らせ」（通知）が確実です。</TsuHint></div>
               <div>
-                <button type="button" data-testid="calfeed-split-toggle" aria-expanded={split} onClick={() => setSplit(v => !v)} className={`${btn} ${sub}`}>{split ? '色を分けて入れる（閉じる）' : '色を分けて入れる'}</button>
+                <button type="button" data-testid="calfeed-more-toggle" aria-expanded={more} onClick={() => setMore(v => !v)} className={`${btn} ${sub}`}>{more ? 'ほかの入れ方（閉じる）' : 'ほかの入れ方'}</button>
               </div>
-              {split && (
-                <div data-testid="calfeed-split" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-2">
-                  <div className="text-xs text-slate-700">iPhone・Google のカレンダーは、<b>1 つのカレンダーに 1 色</b>です。つむぎと同じ色分けにしたいときは、下のラベルごとに、別のカレンダーとして入れます（上の「まとめて 1 つ」で入れた分は、同じ予定が 2 つ出るので消してください）。色は、入れたあとに それぞれのアプリで選べます。</div>
-                  {st.adminUrl && <div className="flex items-center gap-2 flex-wrap text-sm">
-                    {[[true, '管理者用で分ける'], [false, '全員用で分ける']].map(([v, l]) => <button key={l} type="button" data-testid={`calfeed-split-${v ? 'adm' : 'all'}`} aria-pressed={splitAdm === v} onClick={() => setSplitAdm(v)} className={`px-3 py-2 min-h-[44px] rounded-lg text-sm font-bold border ${splitAdm === v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300'}`}>{l}</button>)}
-                  </div>}
-                  {parts.map(pt => (
-                    <div key={pt.tok} data-testid={`calfeed-part-${pt.tok}`} className="flex items-center gap-2" style={{ justifyContent: 'flex-start' }}>{/* スマホでも 1 行(名前は狭くなったら折り返す) */}
-                      <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-800" style={{ minWidth: 0, flex: '1 1 0', wordBreak: 'break-all' }}>
-                        <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 4, background: pt.color || '#fff', border: pt.color ? 'none' : '2px solid #94a3b8', flexShrink: 0 }}/>{pt.label}
-                      </span>
-                      <TsuCalFeedLinks url={tsuCalPart(splitBase, pt.tok)} tid={`calfeed-part-${pt.tok}`} small onMsg={setMsg}/>
+              {more && (
+                <div data-testid="calfeed-more" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-2">
+                  <div className="text-xs text-slate-700">色を分けずに <b>1 つのカレンダー</b>で入れたいとき・URL を渡したいときに使います（上の色分けと両方入れると、同じ予定が 2 つ出ます）。職員の方は、自分のスマホでつむぎを開いて、この画面から入れるのが かんたんです。</div>
+                  {st.adminUrl && (
+                    <div data-testid="calfeed-adm" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 space-y-2">
+                      <div className="text-sm font-bold text-emerald-900">管理者用（1 つにまとめる）</div>
+                      <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}><TsuCalFeedLinks url={st.adminUrl} tid="calfeed-adm" onMsg={setMsg}/></div>
+                      {urlBox(st.adminUrl, 'calfeed-adm-url')}
+                      <div className="text-xs text-emerald-900">この URL は、いま選んでいる管理者の方の専用です。ほかの方には渡さないでください。管理者でなくなると、自動で全員用と同じ中身になります。</div>
                     </div>
-                  ))}
+                  )}
+                  <div className="text-sm font-bold text-slate-700">{st.adminUrl ? '全員用（職員に渡す URL・1 つにまとめる）' : '1 つにまとめる'}</div>
+                  <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}><TsuCalFeedLinks url={st.url} tid="calfeed" onMsg={setMsg}/></div>
+                  {urlBox(st.url, 'calfeed-url')}
                 </div>
               )}
               <div data-testid="calfeed-caution" className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 space-y-1">
-                <div>この URL を知っている人は、ログインなしで予定（利用者名も）を見られます。<b>職員のほかには渡さないでください。</b>退職した方がいるときは「URL を作り直す」を押してください。</div>
+                <div>この URL を知っている人は、ログインなしで予定（利用者名・メモも）を見られます。<b>職員のほかには渡さないでください。</b>退職した方がいるときは「URL を作り直す」を押してください。</div>
                 <div>iPhone のロック画面に置くカレンダーは、鍵がかかっていても題名が見えます。置くなら<b>ホーム画面</b>にしてください。</div>
-                <div>つむぎが {st.maskDays || 14} 日間使われていない店舗は、題名と名前を伏せて出します。</div>
+                <div>つむぎが {st.maskDays || 14} 日間使われていない店舗は、題名・名前・メモを伏せて出します。</div>
               </div>
               {canEdit && <div className="flex items-center gap-2 flex-wrap">
                 <button type="button" data-testid="calfeed-renew" disabled={busy} onClick={() => setAsk('renew')} className={`${btn} bg-white border border-orange-300 text-orange-700`}>URL を作り直す</button>
@@ -51616,16 +51700,16 @@ function TsuCalFeedCard({ appData }) {
           {ask && ReactDOM.createPortal((
             <div data-testid="calfeed-ask" role="alertdialog" aria-modal="true" className="fixed inset-0 bg-slate-900/50 flex items-start justify-center p-4 pt-24" style={{ zIndex: 10000 }}>
               <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5">
-                <div className="font-bold text-slate-800 mb-2">{ask === 'renew' ? 'URL を作り直します' : 'スマホのカレンダーに出すのをやめます'}</div>
+                <div className="font-bold text-slate-800 mb-2">{ask === 'renew' ? 'URL を作り直します' : '端末のカレンダーに出すのをやめます'}</div>
                 <div className="text-sm text-slate-700 space-y-2 mb-4">
                   {ask === 'renew'
-                    ? <><div>前の URL は<b>全部</b>（全員用・管理者用・色を分けた分も）止まります。</div><div><b>職員みんな</b>のスマホのカレンダーに、新しい予定が出なくなります。みんな、前のカレンダーを消して、新しい URL で入れ直しが要ります。</div></>
-                    : <><div><b>職員みんな</b>のスマホのカレンダーに、新しい予定が出なくなります。</div><div>もう一度出すときは、新しい URL になるので、みんな入れ直しが要ります。</div></>}
+                    ? <><div>前の URL は<b>全部</b>（全員用・管理者用・色を分けた分も）止まります。</div><div><b>職員みんな</b>の端末のカレンダーに、新しい予定が出なくなります。みんな、前のカレンダーを消して、新しい URL で入れ直しが要ります。</div></>
+                    : <><div><b>職員みんな</b>の端末のカレンダーに、新しい予定が出なくなります。</div><div>もう一度出すときは、新しい URL になるので、みんな入れ直しが要ります。</div></>}
                   <div className="font-bold text-orange-700">{ask === 'renew' ? '本当に作り直してよいですか？' : '本当にやめてよいですか？'}</div>
                 </div>
                 <div className="space-y-2">
                   <button type="button" data-testid="calfeed-ask-cancel" onClick={() => setAsk(null)} className="w-full py-3 rounded-xl text-sm font-bold bg-emerald-600 text-white">{ask === 'renew' ? '作り直さない（今のまま）' : 'やめない（今のまま）'}</button>
-                  <button type="button" data-testid="calfeed-ask-ok" disabled={busy} onClick={() => { const a2 = ask; setAsk(null); if (a2 === 'renew') act('renew', '✓ URL を作り直しました。スマホのカレンダーは、前のものを消して入れ直してください'); else act('stop', '✓ 出すのをやめました'); }} className="w-full py-2.5 rounded-xl text-sm font-bold bg-white border border-orange-300 text-orange-700">{ask === 'renew' ? '作り直す' : '出すのをやめる'}</button>
+                  <button type="button" data-testid="calfeed-ask-ok" disabled={busy} onClick={() => { const a2 = ask; setAsk(null); if (a2 === 'renew') act('renew', '✓ URL を作り直しました。端末のカレンダーは、前のものを消して入れ直してください'); else act('stop', '✓ 出すのをやめました'); }} className="w-full py-2.5 rounded-xl text-sm font-bold bg-white border border-orange-300 text-orange-700">{ask === 'renew' ? '作り直す' : '出すのをやめる'}</button>
                 </div>
               </div>
             </div>), document.body)}
@@ -54279,7 +54363,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             {!cmOnly && <TsuOnboardingDocsPanel appData={appData} onSave={onSave} />}
             <SectionCard title="この端末の通知"><TsuPushDeviceCard/></SectionCard>
             <SectionCard title="予定のお知らせ（店舗の設定）"><TsuPushStoreCard appData={appData} saveSS={saveSS}/></SectionCard>
-            <SectionCard title="スマホのカレンダーに出す"><TsuCalFeedCard appData={appData}/></SectionCard>{/* ★ trial735 */}
+            <SectionCard title="端末のカレンダーに出す"><TsuCalFeedCard appData={appData}/></SectionCard>{/* ★ trial735 */}
             <SectionCard title="この端末の名前・最終更新">
               <div className="tsu-hint-row mb-3"><TsuHint>端末に名前を付けると、「どの端末で最後に更新したか」が表示されます（名前はこの端末だけに保存）。</TsuHint></div>
               {/* ★ 保存済みの端末名を常時表示(確定値がどこにも出ず、保存されたか分からない問題の解消) */}
@@ -56129,7 +56213,9 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
                 </td>
                 {(() => {
                   // 様子・欠席理由 cell: 1行に収まる短文はしっかり大きく(名前と同等)。 2行→3行と長くなるほど段階的に縮小し、折り返して全体が収まるように
-                  const tk = (pt?.tokki) || '';
+                  // ★ 2026-12-13 trial743: 紙に入る量(100 字)を超える特記は、入る所までと「…（続きは支援経過表）」(日誌の行の高さは変えない)
+                  const _tk0 = (pt?.tokki) || '';
+                  const tk = !tsuTokkiOver(_tk0) ? _tk0 : (() => { const _tp = tsuTokkiPaper(_tk0, tsuSpKeyForRec(appData, (appData.patients||[]).find(pp => pp.id === pt.patientId), { id: pt.id }, selectedDate) ? TOKKI_MORE : TOKKI_MORE_NONE); return _tp.head + _tp.more; })();
                   const len = tk.length;
                   const bigFs = _patientRowH >= 34 ? 13 : _patientRowH >= 30 ? 12 : _patientRowH >= 26 ? 11 : 10;
                   const fs = len > 52 ? Math.min(8, bigFs)   // ~3行超: 最小
@@ -66128,10 +66214,11 @@ const tsuSpAutoEvents = (appData, patient) => {
           if (_faxAbsDates.has(iso)) return; // 休み連絡の行があるので重複させない
           push(`st_${r.id}`, iso, (tsuAbsFromOf(appData, iso, patient.id) || 'ご家族/ご本人'), `欠席${_tk?`　理由: ${_tk}`:''}`, r.recorder);
         } else if (r.status==='休止' || r.status==='休業') {
-          if (r.status==='休止' && _inPause(iso)) return; // ★ 1119h: 休止の履歴にある期間は履歴の行だけ(重複させない)
+          const _long = tsuTokkiOver(r.tokki); // ★ 2026-12-13 trial743: 紙(サービス提供記録)に入りきらない特記は、休止・休業の日でも その日の行を出す(紙の「続きは支援経過表」の行き先。100 字までの記録は今までどおり)
+          if (r.status==='休止' && _inPause(iso) && !_long) return; // ★ 1119h: 休止の履歴にある期間は履歴の行だけ(重複させない)
           const prev = _prevByStatus[r.status]; _prevByStatus[r.status] = iso;
           // 8日以内に同じ状態が続く場合は同じ期間とみなし開始日のみ記載(週1利用でも繋がるように)
-          if (prev && (new Date(iso) - new Date(prev)) / 86400000 <= 8) return;
+          if (!_long && prev && (new Date(iso) - new Date(prev)) / 86400000 <= 8) return;
           push(`st_${r.id}`, iso, r.status==='休止'?'ご家族/ケアマネ':'当事業所', `${r.status==='休止'?'利用休止':'施設休業'}${_tk?`（${_tk}）`:''}`);
         } else if ((r.status==='出席'||r.status==='振替'||r.status==='臨時') && _tk) {
           push(`st_${r.id}`, iso, '当事業所', `特記：${_tk}`, r.recorder);
@@ -66140,6 +66227,9 @@ const tsuSpAutoEvents = (appData, patient) => {
     }
     return out;
 };
+// ★ 2026-12-13 trial743: 提供記録の 1 件(その日)が、支援経過表のどの自動の行に出ているか(消した行は除く)。出ていなければ ''
+const tsuSpVisibleAuto = (appData, patient) => { try { const hidden = new Set(((patient && patient.personalFile) || {}).supportProgressHidden || []); return tsuSpAutoEvents(appData, patient).filter(a => !hidden.has(a.srcKey)); } catch { return []; } };
+const tsuSpKeyForRec = (appData, patient, rec, iso, _ev) => { if (!patient || !rec || rec.id == null) return ''; const ev = _ev || tsuSpVisibleAuto(appData, patient); const k = `st_${rec.id}`; const hit = ev.find(a => a.srcKey === k) || ev.find(a => String(a.srcKey || '').startsWith('fax_abs_') && String(a.date || '').slice(0, 10) === iso); return hit ? hit.srcKey : ''; };
 // ★ 2026-12-12 trial731(本部「電波が無い所で見る会議の控えで、支援経過表も見られるといい」): 支援経過表に出る行(個人ファイルの画面の spMergedList と同じ決まり)。
 //   自動の行(消した行は除く・直した行は直した内容)+ 手で足した行。会議の控えを作るときに、これを控えの中に入れる(控えの画面は見るだけ)
 const tsuSpMergedRows = (appData, patient) => {
@@ -66177,7 +66267,7 @@ const tsuSpMonthLines = (appData, patient, y, m) => {
       .slice(-40);
   } catch { return []; }
 };
-function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, navigateTo, onPatientChange, initialTab, focusSection, onSwitchPatient }) {
+function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, navigateTo, onPatientChange, initialTab, focusSection, onSwitchPatient, spFocus, viaJump }) {
   // ★ 個人ファイルを開いている間はクラウドポーリング(4秒)を止める。 pull は patients を丸ごと置換するため、
   //   書類の削除や添付の保存(push)が完了する前に pull が走ると、その操作が古いクラウド値で消える。
   //   (フェイスシートのモーダルと同じ扱い。 閉じたら解除)
@@ -66273,6 +66363,10 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   const [spEditId, setSpEditId] = useState(null); // スマホの一覧で編集中の行
   const [spMonth, setSpMonth] = useState(null); // ★ 2026-10-29(ユーザー要望): 支援経過表の月の絞り込み(null=その年の全部・1〜12)
   const [spYear, setSpYear] = useState(null); // 支援経過表: 選択中の年
+  // ★ 2026-12-13 trial743(本部「続きは支援経過表 を押したら、すぐ支援経過表に飛ぶように」): サービス提供記録の紙から来たとき、その日の年を選び、行を見える所へ出して しばらく色を付ける
+  React.useEffect(() => { const f = spFocus; if (!f || !f.key) return; const y = String(f.date || '').slice(0, 4); if (/^\d{4}$/.test(y)) setSpYear(y); setSpMonth(null);
+    const t = setTimeout(() => { try { const el = [...document.querySelectorAll('[data-sp-id]')].find(x => x.getAttribute('data-sp-id') === f.key); if (el) { el.scrollIntoView({ block: 'center' }); el.setAttribute('data-sp-flash', '1'); setTimeout(() => { try { el.removeAttribute('data-sp-flash'); } catch {} }, 5000); } } catch {} }, 450);
+    return () => clearTimeout(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // 既存データから自動生成される行(srcKey付き)
   const spAutoEvents = () => tsuSpAutoEvents(appData, patient); // ★ trial711: 中身は部品の外へ(モニタリングの要約でも使う)
   // 表示用: 自動行(上書き反映) + 手動行 をマージ(削除済みは除外)
@@ -66732,6 +66826,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
             <div className="text-base font-bold text-slate-800 truncate">{activeCategory.name}</div>
             {activeCategory.note && <div className="text-xs text-slate-500 mt-0.5 truncate" title={activeCategory.note}>{activeCategory.note}</div>}
           </div>
+          {viaJump && <TsuBackChip where="pf" guard={(fn) => _pfGuard(fn, '移る')}/>}{/* ★ trial743: ほかの画面から飛んで開いたときは、ここから 1 つ前の画面へ戻れる */}
           <button data-testid="pf-close-btn" onClick={()=>_pfGuard(onClose)} aria-label="閉じる" title="閉じる" className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-full"><X size={22}/></button>
         </div>
         {/* ゴミ箱 (削除後7日間は復元可能) */}
@@ -67694,7 +67789,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                             <td className="border border-slate-300 p-0.5 align-top"><input type="date" defaultValue={e.date} onBlur={ev=>ev.target.value!==e.date&&spEditRow(e,{date:ev.target.value})} className="w-full px-1 py-1 text-[11px] outline-none border border-transparent focus:border-blue-300 rounded"/></td>
                             <td className="border border-slate-300 p-0.5 align-top"><input defaultValue={e.staff} placeholder="担当者" onBlur={ev=>ev.target.value!==(e.staff||'')&&spEditRow(e,{staff:ev.target.value})} className="w-full px-1 py-1 text-[11px] outline-none border border-transparent focus:border-blue-300 rounded"/></td>
                             <td className="border border-slate-300 p-0.5 align-top"><input defaultValue={e.from} placeholder="連絡元" onBlur={ev=>ev.target.value!==(e.from||'')&&spEditRow(e,{from:ev.target.value})} className="w-full px-1 py-1 text-[11px] outline-none border border-transparent focus:border-blue-300 rounded"/></td>
-                            <td className="border border-slate-300 p-0.5 align-top"><textarea defaultValue={e.content} placeholder="内容・特記事項" rows={2} onBlur={ev=>ev.target.value!==(e.content||'')&&spEditRow(e,{content:ev.target.value})} className="w-full px-1 py-1 text-[11px] outline-none border border-transparent focus:border-blue-300 rounded resize-y leading-relaxed"/></td>
+                            <td className="border border-slate-300 p-0.5 align-top"><textarea defaultValue={e.content} placeholder="内容・特記事項" rows={Math.min(12, Math.max(2, Math.ceil([...String(e.content||'')].length / 56) + (String(e.content||'').match(/\n/g) || []).length))} onBlur={ev=>ev.target.value!==(e.content||'')&&spEditRow(e,{content:ev.target.value})} className="w-full px-1 py-1 text-[11px] outline-none border border-transparent focus:border-blue-300 rounded resize-y leading-relaxed"/>{/* ★ trial743: 長い内容(特記の全文など)は、量に合わせて 12 行まで広げて見せる(前は 2 行で、下が隠れていた) */}</td>
                             <td className="border border-slate-300 text-center align-top"><button onClick={()=>spDel(e)} className="text-red-400 hover:text-red-600 p-1"><X size={13}/></button></td>
                           </tr>
                         ))}

@@ -1,6 +1,6 @@
 // ★ 2026-12-12 trial735: カレンダーを iPhone・Google のカレンダーに出す文(api/_ics.js)。名前はすべて見本
 import { describe, it, expect } from 'vitest';
-import { buildIcs, calItems, icsFold, icsEsc, CAL_PAST_DAYS, CAL_AHEAD_DAYS } from '../../api/_ics.js';
+import { buildIcs, calItems, icsFold, icsEsc, calDescOf, calUrlOf, calMeetOf, CAL_DESC_MAX, CAL_PAST_DAYS, CAL_AHEAD_DAYS } from '../../api/_ics.js';
 
 const NOW = Date.UTC(2026, 11, 14, 1, 0, 0); // 日本時間 2026-12-14(月) 10:00
 const base = (events, more) => ({ events, colorLabels: [], closedDays: [0], holidays: [], names: { 7: '見本 花子' }, storeName: '見本デイ', ...(more || {}) });
@@ -77,4 +77,45 @@ describe('カレンダーを外に出す文(ICS)', () => {
     expect(lines.slice(1).every(l => l.startsWith(' '))).toBe(true);
     expect(lines.map((l, i) => i ? l.slice(1) : l).join('')).toBe('SUMMARY:' + 'あ'.repeat(60));
   });
+});
+
+// ★ 2026-12-13 trial744: メモ・場所・チェック項目・URL も出す(伏せているときは出さない)
+describe('カレンダーを外に出す文: メモ・場所・URL(trial744)', () => {
+  const one = (e, opt) => vevents(buildIcs(base([{ id: 'x', date: '2026-12-15', ...e }]), NOW, opt))[0];
+  it('メモは説明の欄に入る(改行は \\n・, と ; は逃がす)', () => {
+    const v = one({ title: '見学', note: '持ち物: 上ばき, タオル; 飲み物\n玄関で待ち合わせ' });
+    expect(v).toContain('DESCRIPTION:持ち物: 上ばき\\, タオル\; 飲み物\\n玄関で待ち合わせ');
+  });
+  it('メモが無ければ 説明の欄そのものを出さない', () => {
+    const v = one({ title: '見学' }); expect(v).not.toContain('DESCRIPTION:'); expect(v).not.toContain('URL:'); expect(v).not.toContain('LOCATION:');
+  });
+  it('メモの中の URL は URL の欄にも入る(うしろの句読点は付けない)', () => {
+    const v = one({ title: 'オンライン研修', note: '入室はこちら https://example.com/j/123?pwd=abc。5 分前に' });
+    expect(v).toContain('URL:https://example.com/j/123?pwd=abc'); expect(v).toContain('DESCRIPTION:入室はこちら https://example.com/j/123?pwd=abc。5 分前に');
+    expect(calUrlOf({ note: 'なし' })).toBe(''); expect(calUrlOf({ title: '資料 https://example.com/a.pdf)' })).toBe('https://example.com/a.pdf');
+    expect(calUrlOf({ note: 'javascript:alert(1) http://' })).toBe('');
+  });
+  it('担当者会議は 場所と開催理由が入る(場所は LOCATION にも)・メモはそのあと', () => {
+    const v = one({ title: '担当者会議', color: '#3b82f6', patientId: 7, start: '14:00', meet: { locationType: '自宅', reasonType: '区分変更（介護度の変更）', careBefore: '要介護1', careAfter: '要介護2', reasonNote: '見本の補足' }, note: 'ケアマネさんも同席' });
+    expect(v).toContain('LOCATION:自宅');
+    expect(v).toContain('DESCRIPTION:場所：自宅\\n開催理由：区分変更（介護度の変更）（要介護1→要介護2） 見本の補足\\n\\nケアマネさんも同席');
+    expect(calMeetOf({ title: '契約', meetWith: true, meet: { locationType: 'その他', locationOther: '見本の集会所' } })).toEqual({ loc: '見本の集会所', reason: '', also: true });
+    expect(calMeetOf({ title: '行事', meet: { locationType: '自宅' } }).loc).toBe(''); // 担当者会議でない予定は 場所を出さない
+  });
+  it('タスクはチェック項目が 1 行ずつ入る', () => {
+    const v = one({ kind: 'task', title: '月末の締め', checklist: [{ id: 'a', text: '請求の確認' }, { id: 'b', text: '  ' }, { id: 'c', text: '実績の送付' }], note: '見本のメモ' });
+    expect(v).toContain('DESCRIPTION:・請求の確認\\n・実績の送付\\n\\n見本のメモ');
+  });
+  it('長いメモは CAL_DESC_MAX で切る', () => {
+    const d = calDescOf({ note: 'あ'.repeat(5000) }); expect(d.length).toBe(CAL_DESC_MAX); expect(d.endsWith('…')).toBe(true);
+  });
+  it('伏せているときは メモ・場所・URL を出さない', () => {
+    const v = one({ title: '担当者会議', color: '#3b82f6', meet: { locationType: '自宅' }, note: '見本のメモ https://example.com/x' }, { masked: true });
+    expect(v).not.toContain('DESCRIPTION:'); expect(v).not.toContain('LOCATION:'); expect(v).not.toContain('URL:'); expect(v).not.toContain('見本のメモ');
+  });
+  it('「管理者だけ」の予定のメモは 管理者用にだけ出る', () => {
+    const d = base([{ id: 'adm', date: '2026-12-15', title: '面談', adminOnly: true, note: '管理者のメモ' }]);
+    expect(buildIcs(d, NOW)).not.toContain('管理者のメモ'); expect(buildIcs(d, NOW, { admin: true })).toContain('DESCRIPTION:管理者のメモ');
+  });
+  it('; は \; に逃がす', () => { expect(icsEsc('a;b,c')).toBe('a\;b\\,c'); });
 });

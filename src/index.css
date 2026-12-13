@@ -883,3 +883,7 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
 @media (pointer: coarse) and (min-width: 768px) {
   .tsu-mon-sel { min-height: 30px; }
 }
+
+/* ★ 2026-12-13 trial743: サービス提供記録の「続きは支援経過表」から開いた行を しばらく目立たせる(支援経過表) */
+[data-sp-flash] { outline: 2px solid #f59e0b; outline-offset: -2px; background-color: #fef3c7 !important; }
+tr[data-sp-flash] > td, tr[data-sp-flash] textarea, tr[data-sp-flash] input { background-color: #fef3c7 !important; }

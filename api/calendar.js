@@ -13,7 +13,7 @@
 // 鍵: 店舗ごとに 乱数(n)を app_secrets 'cal_feed_<店舗>' に置き、URL の鍵は HMAC(サーバーの鍵, 店舗|n)。表には URL そのものを置かない。
 //   作り直す=乱数を替える・やめる=行を消す。
 // 対策: 出すのは 今日の 31 日前〜92 日先 だけ／申し送り・「管理者だけ」は出さない／店舗の保存が 14 日間 無ければ 題名と名前を伏せる(_ics.js)
-// 本部の作業は要らない(既存の app_secrets を使う)。画面: 各種設定 → システム「スマホのカレンダーに出す」(App.jsx TsuCalFeedCard)
+// 本部の作業は要らない(既存の app_secrets を使う)。画面: 各種設定 → システム「端末のカレンダーに出す」(trial744 で名前を変えた・前は「スマホのカレンダーに出す」)(App.jsx TsuCalFeedCard)
 import crypto from 'crypto';
 import { isStoreAdminNow, JST_OFF, isoOfJst } from './_push_plan.js';
 import { buildIcs, CAL_MASK_DAYS, CAL_PAST_DAYS, CAL_AHEAD_DAYS } from './_ics.js';

@@ -28,6 +28,28 @@ export function icsFold(line) {
 }
 const uidSafe = (s) => String(s).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
 
+// ★ 2026-12-13 trial744(本部「メモに書いたものも iPhone・Google のカレンダーに。つむぎで設定した内容は全部 そっちでも」「URL はそのまま押せるように」):
+//   説明の欄(DESCRIPTION)に 担当者会議の場所と開催理由・タスクのチェック項目・メモ を入れる。メモ・題名の中の最初の URL は URL の欄にも(iPhone・Mac は押せる欄になる)。
+//   伏せているとき(masked)は どれも出さない。利用者の住所・電話は つむぎの予定に持っていないので出ない(メモに書いた文字はそのまま出る)
+export const CAL_DESC_MAX = 2000;
+const URL_RE = /https?:\/\/[^\s<>"'　、。」）]+/;
+export const calUrlOf = (e) => { const m = (String((e && e.note) || '') + '\n' + String((e && e.title) || '')).match(URL_RE); if (!m) return ''; const u = m[0].replace(/[.,;:!?)\]]+$/, ''); return /^https?:\/\/[^/]+/.test(u) ? u.slice(0, 500) : ''; };
+const meetHit = (e) => !!e && !isTask(e) && (e.meetWith === true || /担当者会議|担会/.test(String(e.title || '')));
+const CARE_REASON = /介護認定の更新|区分変更/;
+export const calMeetOf = (e) => { if (!meetHit(e)) return { loc: '', reason: '', also: false }; const mt = (e && e.meet) || {};
+  const loc = mt.locationType === 'その他' ? String(mt.locationOther || 'その他') : String(mt.locationType || '');
+  const t = mt.reasonType && mt.reasonType !== 'その他' ? String(mt.reasonType) : ''; const cl = (CARE_REASON.test(t) && (mt.careBefore || mt.careAfter)) ? `（${mt.careBefore || '　'}→${mt.careAfter || '　'}）` : '';
+  const reason = [t + cl, String(mt.reasonNote || '').trim()].filter(Boolean).join(' ') || (mt.reasonType === 'その他' ? 'その他' : '');
+  return { loc: loc.replace(/\s+/g, ' ').trim().slice(0, 60), reason: reason.slice(0, 200), also: e.meetWith === true && !/担当者会議|担会/.test(String(e.title || '')) }; };
+export function calDescOf(e) {
+  const L = []; const mt = calMeetOf(e);
+  if (mt.also) L.push('担当者会議も行います'); if (mt.loc) L.push(`場所：${mt.loc}`); if (mt.reason) L.push(`開催理由：${mt.reason}`);
+  if (isTask(e)) (Array.isArray(e.checklist) ? e.checklist : []).forEach(c => { const t = String((c && c.text) || '').replace(/\s+/g, ' ').trim(); if (t) L.push(`・${t.slice(0, 80)}`); });
+  const note = String((e && e.note) || '').replace(/\r\n?/g, '\n').trim();
+  if (note) { if (L.length) L.push(''); L.push(note); }
+  const out = L.join('\n'); return out.length > CAL_DESC_MAX ? out.slice(0, CAL_DESC_MAX - 1) + '…' : out;
+}
+
 // 画面のラベルの色(店舗で決めていればそれ・無ければ既定)
 export const calLabelsOf = (colorLabels) => { const own = (Array.isArray(colorLabels) ? colorLabels : []).filter(x => x && x.color); return (own.length ? own : DEFAULT_LABELS).map(x => ({ color: String(x.color).toLowerCase(), label: String(x.label || '予定').slice(0, 20) })); };
 const colorOf = (e) => String((e && e.color) || '').toLowerCase();
@@ -71,14 +93,20 @@ export function buildIcs(d, nowMs, opt) {
   const hex = /^#[0-9a-f]{6}$/i.test(only) ? String(only).toUpperCase() : '';
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//tsumugi//calendar//JA', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     'X-WR-CALNAME:' + icsEsc(name), 'X-WR-TIMEZONE:Asia/Tokyo', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M', 'X-PUBLISHED-TTL:PT15M', ...(hex ? ['X-APPLE-CALENDAR-COLOR:' + hex] : []), // ★ trial737: 読みに来る間の目安を 1 時間 → 15 分(決めるのは各アプリ)
-    'X-WR-CALDESC:' + icsEsc(masked ? `つむぎが ${CAL_MASK_DAYS} 日間開かれていないため、題名と名前を伏せています。つむぎを開くと元に戻ります。` : 'つむぎのカレンダーの予定とタスクです。直すときは つむぎ で直してください。')];
+    'X-WR-CALDESC:' + icsEsc(masked ? `つむぎが ${CAL_MASK_DAYS} 日間開かれていないため、題名と名前を伏せています。つむぎを開くと元に戻ります。` : 'つむぎのカレンダーの予定とタスクです（メモも入ります）。直すときは つむぎ で直してください。')];
   calItems(d || {}, nowMs, o).forEach(it => {
     const e = it.e; const task = isTask(e);
     const sum = masked ? (task ? 'タスク' : labelOf(e, d.colorLabels)) : evText(e, d.colorLabels, d.names);
     L.push('BEGIN:VEVENT', `UID:tsu-${uidSafe(e.id)}-${ymd(it.day)}@tsumugi`, 'DTSTAMP:' + stamp);
     if (it.allDay) L.push('DTSTART;VALUE=DATE:' + ymd(it.day), 'DTEND;VALUE=DATE:' + ymd(isoAdd(it.endDay, 1)));
     else L.push('DTSTART:' + jstStamp(it.day, it.startMin), 'DTEND:' + jstStamp(it.endDay, it.endMin));
-    L.push('SUMMARY:' + icsEsc(sum), 'TRANSP:' + (it.allDay ? 'TRANSPARENT' : 'OPAQUE'), 'END:VEVENT');
+    L.push('SUMMARY:' + icsEsc(sum));
+    if (!masked) { // ★ trial744: メモ・場所・URL(伏せているときは出さない)
+      const desc = calDescOf(e); if (desc) L.push('DESCRIPTION:' + icsEsc(desc));
+      const loc = calMeetOf(e).loc; if (loc) L.push('LOCATION:' + icsEsc(loc));
+      const url = calUrlOf(e); if (url) L.push('URL:' + url);
+    }
+    L.push('TRANSP:' + (it.allDay ? 'TRANSPARENT' : 'OPAQUE'), 'END:VEVENT');
   });
   L.push('END:VCALENDAR');
   return L.map(icsFold).join('\r\n') + '\r\n';
