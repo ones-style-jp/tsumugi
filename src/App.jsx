@@ -16125,7 +16125,7 @@ function DisasterView({ appData, onSave, staffSession }) {
               <div className="overflow-x-auto">
                 {/* ★ 2026-10-08(ユーザー報告: スマホで安否のボタンが縦に積まれ、住所が1〜2文字ずつ折れて見づらい): スマホは1人ずつの縦並び(CSS tsu-cards) */}
                 <table className="w-full text-sm tsu-cards">
-                  <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="text-left px-3 py-2">氏名</th><th className="text-left px-3 py-2">安否</th><th className="text-left px-3 py-2">住所</th><th className="text-left px-3 py-2">電話</th><th className="text-left px-3 py-2">緊急連絡先</th><th className="text-left px-3 py-2">担当ケアマネ</th></tr></thead>
+                  <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="text-left px-3 py-2">氏名</th><th className="text-left px-3 py-2">安否</th><th className="text-left px-3 py-2">住所</th><th className="text-left px-3 py-2">電話</th><th className="text-left px-3 py-2 whitespace-nowrap">緊急連絡先</th><th className="text-left px-3 py-2 whitespace-nowrap">担当ケアマネ</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">
                     {pats.map(p => { const k = String(p.id); const st = safety[k] || ''; const cs = contactsOf(p).slice(0, 2); return (
                       <tr key={k} className="align-top">
@@ -26052,9 +26052,14 @@ export default function App() {
         try { pair[1].current(); } catch (e) { console.warn('[autosave-on-hide] failed', e); }
       }
     };
-    const onVis = () => { if (document.visibilityState === 'hidden') flushCurrent(); };
-    const onPageHide = () => flushCurrent();
+    // ★ 2026-12-13 trial739(総点検「欄を離れたときに保存する欄は、打っている途中に 再読み込み・アプリを閉じる・ほかのアプリへ切り替える と消える」):
+    //   画面が隠れる / 閉じる 前に、打っている欄を「離れた」ことにする(blur)。欄を離れたときの保存(クラス在籍表の待ち・モニタリングの文・送迎表の時間 など)が、その場で走る。
+    //   blur は React が「すぐ反映する操作」として扱うので、端末への控えも その場で書かれる(自分で保存を呼ぶと、書かれる前に画面が消える)
+    const blurActive = () => { try { const a = document.activeElement; if (a && a !== document.body && /^(INPUT|TEXTAREA)$/.test(a.tagName || '') && !/^(checkbox|radio|file|button|submit|reset|range|color|image)$/.test(String(a.type || '').toLowerCase()) && typeof a.blur === 'function') a.blur(); } catch {} };
+    const onVis = () => { if (document.visibilityState === 'hidden') { blurActive(); flushCurrent(); } };
+    const onPageHide = () => { blurActive(); flushCurrent(); };
     const onBeforeUnload = (e) => {
+      blurActive();
       const pair = refMap[currentView];
       if (pair && pair[0]?.current) { flushCurrent(); e.preventDefault(); e.returnValue = ''; return ''; }
     };
@@ -51959,6 +51964,17 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   const _cmTombKeyOffice = (name) => `off|${String(name||'').trim()}`;
   const _cmTombKeyPerson = (office, name) => `cm|${String(office||'').trim()}|${String(name||'').trim()}`;
   const _cmTombsWith = (...keys) => { const t = { ...(appData.systemSettings?.cmTombstones||{}) }; keys.forEach(k => { t[k] = syncNow(); }); return t; };
+  // ★ 2026-12-12 trial738(総点検の残り「事業所を消しても、選ぶ欄に名前が残る」): 事業所を消すとき、その事業所の担当者が残っていると 名前が選ぶ欄に残った。
+  //   担当者も一緒に消す(消す前に人数を知らせる)。利用者の担当ケアマネの欄は変えない(人数を知らせる)。もう 1 つの削除ボタンには墓石が無かった(ほかの端末から戻る)ので そろえる
+  const _cmDelOffice = (o, idx) => {
+    const nm = String((o && o.name) || '').trim();
+    const mgrs = cmPersons.filter(c => String(c.office || '').trim() === nm && nm);
+    const pts = (appData.patients || []).filter(p => p && !p._deleted && nm && String(p.cmOffice || '').trim() === nm).length;
+    const msg = ['この事業所を削除しますか？', mgrs.length ? `\nこの事業所の担当者 ${mgrs.length} 名も一緒に削除します。` : '', pts ? `\nこの事業所が担当ケアマネに入っている利用者が ${pts} 名います。利用者の欄はそのまま残ります（変えるときは利用者マスタで）。` : ''].join('');
+    if (!window.confirm(msg)) return false;
+    persistCm(cmOffices.filter((_, j) => j !== idx), mgrs.length ? cmPersons.filter(c => !(String(c.office || '').trim() === nm)) : null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(nm), ...mgrs.map(c => _cmTombKeyPerson(nm, c.name))) });
+    return true;
+  };
   // ★ 追加フォームのポップアップ化(2026-08-31 店舗要望)+重複登録防止
   const [addOfficeModal, setAddOfficeModal] = useState(false);
   const [addPersonModal, setAddPersonModal] = useState(false);
@@ -53394,7 +53410,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 <div data-testid="cm-office-tel" className="text-[11px] text-slate-500 flex flex-wrap gap-x-1">{/* ★ 2026-12-12: iPad 縦で FAX の番号が「…」で欠けた → 切らずに折り返す */}<span className="whitespace-nowrap">{o.phone||'-'}</span><span className="whitespace-nowrap">/ FAX {o.fax||'-'}</span></div>
                               </div>
                               <button type="button" onClick={(e)=>{e.stopPropagation(); setCmEditModal({kind:'office', orig:o, form:{name:o.name||'', kana:o.kana||'', phone:o.phone||'', fax:o.fax||''}});}} className="text-slate-300 hover:text-blue-500 p-1 ml-1 shrink-0" title="編集"><Edit3 size={14}/></button>
-                              <button type="button" onClick={(e)=>{e.stopPropagation(); if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==o.origIdx), null, '削除しました', { cmTombstones: _cmTombsWith(_cmTombKeyOffice(o.name)) }); if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
+                              <button type="button" data-testid="cm-office-del" onClick={(e)=>{e.stopPropagation(); if(!_cmDelOffice(o, o.origIdx)) return; if(selectedOfficeIdx===o.origIdx) setSelectedOfficeIdx(null);}} className="text-slate-300 hover:text-red-500 p-1 ml-1 shrink-0" title="削除"><Trash2 size={14}/></button>
                             </div>
                           );
                         })}</div>
@@ -53611,7 +53627,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 <div className="space-y-2">{cmOffices.map((o, i) => (
                   <div key={i} className="flex items-center justify-between bg-white border border-slate-200 shadow-sm p-3 rounded-xl">
                     <div className="grid grid-cols-3 gap-4 flex-1 text-sm"><span className="font-bold text-slate-800">{o.name}</span><span className="text-slate-500">{o.phone||'ー'}</span><span className="text-slate-500">{o.fax||'ー'}</span></div>
-                    <button type="button" onClick={() => { if(!window.confirm('この事業所を削除しますか？')) return; persistCm(cmOffices.filter((_,j)=>j!==i), null, '削除しました'); }} className="text-slate-300 hover:text-red-500 p-1.5 rounded ml-2"><Trash2 size={16}/></button>
+                    <button type="button" onClick={() => { _cmDelOffice(o, i); }} className="text-slate-300 hover:text-red-500 p-1.5 rounded ml-2"><Trash2 size={16}/></button>
                   </div>
                 ))}</div>
               )}
@@ -58020,7 +58036,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
             {/* 健康状態・経過 */}
             <div className="bg-white rounded-xl border border-slate-200 p-4">
               <div className="text-sm font-bold text-blue-700 mb-3">健康状態・経過</div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">{/* ★ trial738: iPad 縦は 2 列(4 列だと病名が途中までしか見えない) */}
                 <KKField label="病名" box={TSU_BOXCAP.kk.byomei} value={editing.byomei} onChange={v=>upd({byomei:v})}/>
                 <KKDateField label="発症日・受傷日" value={editing.hasshoDate} onChange={v=>upd({hasshoDate:v})}/>
                 <KKDateField label="直近の入院日" value={editing.nyuinDate} onChange={v=>upd({nyuinDate:v})}/>
@@ -59199,10 +59215,12 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       {/* ★ 2026-10-27(店舗要望): 達成予定日をその月の末日に(未入力なら設定日/今日の月の末日) */}
                       <button type="button" data-testid={`tk-${k}-due-eom`} title="達成予定日をその月の末日にします（未入力なら設定日か今日の月）" onClick={()=>{const cur=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate'])||parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(cur.getFullYear(),cur.getMonth()+1,0);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}} className="px-1.5 py-0.5 rounded border border-indigo-300 bg-indigo-50 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100">月末</button></div>
                     {k==='long' && <button onClick={copyLongPeriodToServices} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold whitespace-nowrap">期間を①〜⑤へコピー</button>}
+                    <span data-testid={`tk-${k}-achieve`} className="inline-flex items-center gap-2 whitespace-nowrap">{/* ★ trial738: 見出しと札を 1 つの組に(見出しだけ上の行に残っていた) */}
                     <span className="text-[11px] text-slate-400 ml-1">達成度</span>
                     {TK_ACHIEVE.map(o=>(
                       <button key={o} onClick={()=>upd({[k+'Achieve']: editing[k+'Achieve']===o?'':o})} className={`px-2.5 py-1 rounded border text-xs font-bold ${editing[k+'Achieve']===o?'bg-emerald-500 text-white border-emerald-500':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
                     ))}
+                    </span>
                   </div>
                   <KKField presets={_kkP.tsGoal} label="" box={_cap[k+'Goal']} value={editing[k+'Goal']} onChange={v=>upd({[k+'Goal']:v})} rows={2}/>
                 </div>
@@ -61586,6 +61604,7 @@ function MonitoringSheetModal({ patient, cmFax: cmFaxProp, facility, period, rec
                   className="px-2 py-1 text-xs font-bold bg-white border border-slate-300 rounded-md outline-none focus:border-blue-400">
                   <option value="">— 選択 —</option>
                   {it.options.map(o=> <option key={o} value={o}>{o}</option>)}
+                  {vals[it.key].sel && !it.options.includes(vals[it.key].sel) && <option value={vals[it.key].sel}>{vals[it.key].sel}</option>}{/* ★ trial738: 一覧に無い前の言葉が入っている記録は、その言葉を出す(「— 選択 —」に見えて、入っていないと思われた) */}
                 </select>
               </div>
               <div className="px-3 pt-1.5 text-[11px] text-slate-400 leading-snug">{it.explain}</div>
@@ -61669,10 +61688,35 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   // 保存ボタン押下時: 一覧のプルダウン変更・手入力・AI下書きは updateSheetInline/upsertSheet で
   //   その都度 monitoringRecords に保存済み(シート構造を保持)。 ここで要約のみのレコードで
   //   上書きするとシート(①〜⑤・AI下書き)が消えるため、 dirty を落とすだけにする。
+  // ★ 2026-12-12 trial738(総点検の残り「文を打っている途中で再読み込みすると消える」): 一覧の文の欄は 欄を離れたときに保存する作り。
+  //   離れる前に 画面が隠れた・再読み込みした ときも、打っている途中の文を保存する(欄と元の文を monCellRef に覚えておく)
+  const monCellRef = React.useRef(null); // { patient, key, el, orig }
   React.useEffect(() => {
     if (!saveFnRef) return;
-    saveFnRef.current = () => { if (dirtyRef) dirtyRef.current = false; };
+    saveFnRef.current = () => {
+      try { const c = monCellRef.current; if (c && c.el && c.el.isConnected) { const v = tsuNlKeep(c.el.value, MON_NL_C, MON_TEXT_MAX, c.orig || ''); if (v !== (c.orig || '')) { updateSheetInline(c.patient, c.key, 'text', v); c.orig = v; } } } catch {}
+      if (dirtyRef) dirtyRef.current = false;
+    };
   });
+  //   再読み込み・アプリを閉じたとき は、上の保存が端末に書かれる前に画面が消える → 打っている文を 1 つだけ端末に控え(欄を離れて保存できたら消す)、次に開いたときに保存する
+  const _monDraftStore = () => { try { return String(_tsuPushSession().storeId || ''); } catch { return ''; } };
+  const _monDraftPut = (pid, key, text) => { try { localStorage.setItem('tsumugiMonCellDraft', JSON.stringify({ store: _monDraftStore(), ym: targetMonth, pid, key, text: String(text || ''), t: Date.now() })); } catch {} };
+  const _monDraftDrop = () => { try { localStorage.removeItem('tsumugiMonCellDraft'); } catch {} };
+  React.useEffect(() => {
+    let d = null; try { d = JSON.parse(localStorage.getItem('tsumugiMonCellDraft') || 'null'); } catch {}
+    if (!d || d.store !== _monDraftStore() || d.ym !== targetMonth) return;
+    _monDraftDrop();
+    try {
+      if ((Date.now() - (Number(d.t) || 0)) > 86400000) return;
+      const pt = (appData.patients || []).find(x => String(x.id) === String(d.pid)); if (!pt || !MON_ITEMS.some(it => it.key === d.key)) return;
+      const rec = getSheetRecord(pt.id); if (rec && rec.confirmed) return;
+      const cur = _monCell(getOrInitSheetFor(pt)[d.key]).text || '';
+      const v = tsuNlKeep(String(d.text || ''), MON_NL_C, MON_TEXT_MAX, cur);
+      if (v === cur) return;
+      updateSheetInline(pt, d.key, 'text', v);
+      window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: '打っている途中だったモニタリングの文を保存しました' } }));
+    } catch {}
+  }, [targetMonth]);
 
   const [tY, tM] = targetMonth.split('-').map(Number);
   // ★ 2026-09-07 店舗要望: 「毎月15日以降のみ」の制限を撤廃。月内いつでも作成・AI下書き・記入できる。
@@ -62829,6 +62873,7 @@ ${optionsDesc}
                                 style={{fontSize:11,fontWeight:'bold',border:'1px solid #7dd3fc',borderRadius:6,padding:'2px 4px',background:confirmed?'#f1f5f9':'white',color:'#0369a1',flexShrink:0,width:150,boxSizing:'border-box'}}>
                                 <option value="">— 選択 —</option>
                                 {it.options.map(o=> <option key={o} value={o}>{o}</option>)}
+                                {c.sel && !it.options.includes(c.sel) && <option value={c.sel}>{c.sel}</option>}
                               </select>
                               {/* ★ 折りたたみ中でもワンクリックでコピーできるよう常時表示(2026-09-24 ユーザー要望) */}
                               <button type="button" title="この項目をコピー" onClick={()=>copyText(copyId, `${it.no}${it.title}：${c.sel}${c.text?` / ${c.text}`:''}`)}
@@ -62847,8 +62892,9 @@ ${optionsDesc}
                             {_exp && ((!confirmed && editing2) ? (
                               <div>
                               <textarea autoFocus defaultValue={c.text} rows={2} maxLength={MON_TEXT_MAX}
-                                onInput={e=>{ const el = e.currentTarget.nextSibling; if (el) el.textContent = `${tsuNlLen(e.currentTarget.value, MON_NL_C)} / ${MON_TEXT_MAX}`; }}
-                                onBlur={e=>{ updateSheetInline(patient, it.key, 'text', tsuNlKeep(e.target.value, MON_NL_C, MON_TEXT_MAX, c.text || '')); setEditTextCell(null); }}
+                                data-testid={`mon-cell-${patient.id}-${it.key}`}
+                                onInput={e=>{ const el = e.currentTarget.nextSibling; if (el) el.textContent = `${tsuNlLen(e.currentTarget.value, MON_NL_C)} / ${MON_TEXT_MAX}`; if (!monCellRef.current || monCellRef.current.el !== e.currentTarget) monCellRef.current = { patient, key: it.key, el: e.currentTarget, orig: c.text || '' }; if (dirtyRef) dirtyRef.current = true; _monDraftPut(patient.id, it.key, e.currentTarget.value); }}
+                                onBlur={e=>{ const _o = (monCellRef.current && monCellRef.current.el === e.currentTarget) ? monCellRef.current.orig : (c.text || ''); monCellRef.current = null; if (dirtyRef) dirtyRef.current = false; _monDraftDrop(); updateSheetInline(patient, it.key, 'text', tsuNlKeep(e.target.value, MON_NL_C, MON_TEXT_MAX, _o)); setEditTextCell(null); }}
                                 style={{width:'100%',boxSizing:'border-box',fontSize:12,border:'1px solid #93c5fd',borderRadius:6,padding:'4px 6px',outline:'none',fontFamily:'inherit',resize:'vertical'}}/>
                               <span className="no-print" style={{fontSize:10,color:'#94a3b8',display:'block',textAlign:'right'}}>{tsuNlLen(c.text, MON_NL_C)} / {MON_TEXT_MAX}</span>
                               </div>
