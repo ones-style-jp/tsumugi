@@ -112,7 +112,7 @@ import {
 } from './lib/syncOps';
 import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
-import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
+import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
 import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE, TOKKI_PAPER_MAX, TOKKI_PAPER_COLS, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
@@ -2359,6 +2359,7 @@ const tsumugiBuildPrintSrcDoc = (html) => {
 //   PDF(blob)を渡せず、別タブが作成中のまま残る。画面の中の小窓(App の pdfJob・window.__tsuPdfJobHost)があるときは別タブを開かない
 const tsumugiPdfJobEmit = (job) => { try { window.dispatchEvent(new CustomEvent('tsumugi-pdf-job', { detail: job })); } catch {} };
 const tsumugiOpenPdfWindow = () => { if (!tsumugiIsIOS()) return null; if (typeof window !== 'undefined' && window.__tsuPdfJobHost) return null; try { const w = window.open('', '_blank'); if (w) { try { w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>PDFを作成中…</title></head><body style="font-family:-apple-system,sans-serif;padding:40px;color:#334155;font-size:18px;">PDFを作成しています。しばらくお待ちください…</body></html>'); w.document.close(); } catch {} } return w; } catch { return null; } };
+let _tsuPdfGzOff = false; // ★ trial748: サーバーが縮めた紙を受け取れなかったら、その画面の間は縮めずに送る
 async function tsumugiServerPdf({ html, pageSize, title, win, onReady }) {
   // ★ 1127c: iPhone/iPad は画面の中の小窓で作成中→できました(共有・印刷/新しいタブで開く)を出す(別タブは使わない)
   const _job = !onReady && tsumugiIsIOS() && typeof window !== 'undefined' && !!window.__tsuPdfJobHost;
@@ -2366,7 +2367,12 @@ async function tsumugiServerPdf({ html, pageSize, title, win, onReady }) {
   if (_job) { try { await tsumugiServerPdf({ html, pageSize, title, onReady: (url, fname, blob) => tsumugiPdfJobEmit({ status: 'ready', title: String(title || 'document'), url, fname, blob }) }); } catch (e) { tsumugiPdfJobEmit(null); throw e; } return; }
   // ★ 2026-11-24 trial624(ユーザー「iPad で連絡帳の PDF が『PDFを作成中』のまま止まる」): 75 秒で時間切れにして案内を出す(待ち続けて白い画面にならないように)
   const _ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null; const _tm = setTimeout(() => { try { _ctl && _ctl.abort(); } catch {} }, 75000);
-  let r; try { r = await fetch('/api/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html, pageSize: pageSize || 'A4 portrait', title: title || 'document' }), ...(_ctl ? { signal: _ctl.signal } : {}) }); }
+  // ★ 2026-12-14 trial748(見本のビルド=検査では window.__tsuPdfGz のときだけ): 大きい紙(200KB 以上)は縮めて(gzip)送る。送る量が 1/10 ほどになり、電波の細い店舗でも早い。サーバーが受け取れなかったら そのまま送り直す
+  const _pdfBody = JSON.stringify({ html, pageSize: pageSize || 'A4 portrait', title: title || 'document' });
+  let r; try {
+    let _gz = null; if (_pdfBody.length >= 200000 && typeof CompressionStream !== 'undefined' && !_tsuPdfGzOff && (String(import.meta.env.VITE_E2E_DEMO || '') !== '1' || (typeof window !== 'undefined' && window.__tsuPdfGz))) { try { _gz = new Uint8Array(await new Response(new Blob([_pdfBody]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); } catch { _gz = null; } }
+    if (_gz) { r = await fetch('/api/pdf', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-tsu-gz': '1' }, body: _gz, ...(_ctl ? { signal: _ctl.signal } : {}) }); if (r.status === 400 || r.status === 415) { _tsuPdfGzOff = true; r = null; } }
+    if (!r) r = await fetch('/api/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: _pdfBody, ...(_ctl ? { signal: _ctl.signal } : {}) }); }
   catch (e) { clearTimeout(_tm); const _ab = e && (e.name === 'AbortError'); if (win) { try { if (_ab) { win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;font-size:16px">PDF の作成に時間がかかりすぎたため中止しました（75 秒）。電波の良い場所で、もう一度お試しください。このタブは閉じて構いません。</p>'; } else win.close(); } catch {} } throw new Error(_ab ? 'PDF の作成が 75 秒で終わりませんでした。通信を確認して、もう一度お試しください' : String((e && e.message) || e)); }
   clearTimeout(_tm);
   if (!r.ok) { let msg = `HTTP ${r.status}`; try { const j = await r.json(); if (j && j.error) msg = j.error; } catch {} if (win) { try { win.close(); } catch {} } throw new Error(msg); }
@@ -38533,25 +38539,26 @@ const tsuLoadPdfLib = () => tsuLoadScriptOnce('https://cdn.jsdelivr.net/npm/pdf-
 const tsuLoadZipLib = () => tsuLoadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', () => window.JSZip, 'ZIP の部品を読み込めませんでした（電波をご確認ください）');
 const tsuPdfBlobOf = (html, title) => new Promise((resolve, reject) => { tsumugiServerPdf({ html, pageSize: 'A4 portrait', title, onReady: (url, fname, blob) => { try { URL.revokeObjectURL(url); } catch {} resolve(blob); } }).catch(reject); });
 const tsuPdfBlobRetry = async (html, title) => { try { return await tsuPdfBlobOf(html, title); } catch (e) { if (/too large|forbidden/.test(String((e && e.message) || ''))) throw e; await new Promise(r => setTimeout(r, 1200)); return await tsuPdfBlobOf(html, title); } };
-// 利用者ごとの PDF を 1 つにつなぐ。pad=true なら 奇数枚の方のあとに白紙を 1 枚(いちばん後ろの方には足さない)
-const tsuPdfJoin = async (blobs, pad, title) => { const L = await tsuLoadPdfLib(); const out = await L.PDFDocument.create(); try { out.setTitle(String(title || '')); } catch {} const counts = [];
-  for (let i = 0; i < blobs.length; i++) { const src = await L.PDFDocument.load(await blobs[i].arrayBuffer()); const pgs = await out.copyPages(src, src.getPageIndices()); let last = null; pgs.forEach(p => { out.addPage(p); last = p; }); counts.push(pgs.length);
-    if (pad && pgs.length % 2 === 1 && i < blobs.length - 1) { const sz = last ? last.getSize() : { width: 595.28, height: 841.89 }; out.addPage([sz.width, sz.height]); } }
-  const plan = tsuTkPadPlan(counts, pad); const bytes = await out.save(); return { blob: new Blob([bytes], { type: 'application/pdf' }), counts, blanks: plan.blanks, total: out.getPageCount() }; };
 const tsuBlobSave = (url, fname) => { try { const a = document.createElement('a'); a.href = url; a.download = fname; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch {} };
+// ★ 2026-12-14 trial748(本部「PDF にするのを 5 秒ぐらいに・ZIP の言葉・ほかの画面のように利用者を選んで」):
+//   - 1 名ずつ送ると 1 回 2〜4 秒(本番で測った)→ 何名ぶんかを 1 回にまとめて送り(5 名で 7 秒ほど)、同時に何回か送る。紙は画面の外で同時に 3 名まで描く
+//   - まとめて作った PDF は、紙の枚数(class="tp" の箱の数)で 利用者ごとに切り分ける。枚数が合わないときや 失敗したときは その組を 1 名ずつ作り直す
+//   - 入れる方は 一覧のチェックで選ぶ(はじめは全員にチェック・「全員」「来た方だけ」「すべて外す」)
+const TKB_RENDER = 3, TKB_SEND = 6;
 function TkBatchDialog({ appData, month, onClose }) {
   const [from, setFrom] = useState(month); const [to, setTo] = useState(month);
-  const [all, setAll] = useState(true);
+  const [off, setOff] = useState(() => new Set()); // チェックを外した方の番号(はじめは 全員にチェック)
+  const [q, setQ] = useState('');
   const [form, setForm] = useState(() => { try { return localStorage.getItem('tsumugiTkBatchForm') === 'zip' ? 'zip' : 'one'; } catch { return 'one'; } });
   const [pad, setPad] = useState(() => { try { return localStorage.getItem('tsumugiTkBatchPad') !== '0'; } catch { return true; } });
   const [run, setRun] = useState(null); // null | { i, n, join } | { done, ... } | { error }
-  const [job, setJob] = useState(null); // いま 画面の外で紙を描いている方 { k, patientId }
-  const jobCb = useRef(null); const stopRef = useRef(false);
-  useEffect(() => { try { fetch('/api/pdf?warm=1', { cache: 'no-store' }).catch(() => {}); } catch {} return () => { stopRef.current = true; }; }, []);
+  const [jobs, setJobs] = useState([]); // いま 画面の外で紙を描いている方 [{ k, patientId, from, to }]
+  const jobCbs = useRef(new Map()); const stopRef = useRef(false);
+  useEffect(() => { try { for (let i = 0; i < 3; i++) fetch(`/api/pdf?warm=1&w=${i}`, { cache: 'no-store' }).catch(() => {}); } catch {} return () => { stopRef.current = true; }; }, []); // PDF を作るサーバーを先に起こしておく(同時に送るぶん)
   const months = useMemo(() => tsuTkMonths(from, to), [from, to]);
   const capped = useMemo(() => tsuTkMonths(from, to, 0).length > months.length, [from, to, months]);
   const label = tsuTkPeriodLabel(months);
-  const targets = useMemo(() => { try {
+  const cands = useMemo(() => { try {
     const pts = (appData.patients || []).filter(p => p && p.id != null);
     const closed = appData.systemSettings?.facilityInfo?.closedDays || [0];
     const recsAll = appData.ticketRecords || [];
@@ -38563,64 +38570,112 @@ function TkBatchDialog({ appData, month, onClose }) {
     });
     // 退所済みの方は、その期間に来た日があるときだけ(終了日が入っていない方が 先の月まで並ばないように)
     const gone = new Set(pts.filter(p => { try { return getPatientDisplayStatus(p) === '退所済み'; } catch { return false; } }).map(p => String(p.id)));
-    return tsuTkBatchPick(pts, ms, { all }).filter(t => t.came || !gone.has(String(t.id)));
-  } catch { return []; } }, [appData, months, all]);
+    const st = new Map(pts.map(p => { let s = ''; try { s = getPatientDisplayStatus(p) || ''; } catch {} return [String(p.id), s]; }));
+    return tsuTkBatchPick(pts, ms, { all: true }).filter(t => t.came || !gone.has(String(t.id))).map(t => ({ ...t, st: st.get(String(t.id)) || '' }));
+  } catch { return []; } }, [appData, months]);
+  const targets = useMemo(() => cands.filter(t => !off.has(String(t.id))), [cands, off]);
+  const pick = tsuTkPickLabel(cands, targets);
+  const allOn = cands.length > 0 && targets.length === cands.length;
+  const cameOn = !allOn && pick === '来た方';
+  const shown = useMemo(() => cands.filter(t => tsuSearchHit(q, t.name, t.kana)), [cands, q]);
+  const toggle = (id) => setOff(s => { const n = new Set(s); const k = String(id); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const plan = useMemo(() => tsuTkPadPlan(targets.map(t => t.pages), form === 'one' && pad), [targets, form, pad]);
+  const nChunks = Math.ceil(targets.length / TK_CHUNK_MAX_N);
+  const estSec = Math.max(5, Math.round(3 + targets.length * 0.12 + Math.ceil(nChunks / TKB_SEND) * 7)); // 本番で測った値から(5 名 1 組で 7 秒ほど・同時に 6 組)
   const busy = !!run && !run.done && !run.error;
   const isIOS = tsumugiIsIOS();
   const start = async () => {
     if (busy || !targets.length || !months.length) return;
     stopRef.current = false;
     try { localStorage.setItem('tsumugiTkBatchForm', form); localStorage.setItem('tsumugiTkBatchPad', pad ? '1' : '0'); } catch {}
+    const tune = (typeof window !== 'undefined' && window.__tsuTkBatchTune) || {}; // 検査で 組の大きさ・同時の数を変えて測るとき
+    const MAXN = Number(tune.n) || TK_CHUNK_MAX_N, SEND = Number(tune.s) || TKB_SEND, RENDER = Number(tune.r) || TKB_RENDER;
     const list = targets.slice(); const n = list.length; const f = months[0].key, t = months[months.length - 1].key;
-    const title = `サービス提供記録_${label}_${all ? '全員' : '来た方'}`;
+    const title = `サービス提供記録_${label}_${pick}`;
+    const t0 = Date.now(); let reqs = 0;
     setRun({ i: 0, n });
-    const blobs = new Array(n); let fin = 0; let failed = null; const flying = new Set();
-    try {
-      for (let i = 0; i < n; i++) {
-        if (stopRef.current || failed) break;
-        const html = await new Promise(res => { jobCb.current = res; setJob({ k: i, patientId: list[i].id, from: f, to: t }); });
-        if (stopRef.current) break;
+    const libP = tsuLoadPdfLib(); libP.catch(() => {});
+    const htmls = new Array(n), pages = new Array(n), bytes = new Array(n); const enc = new TextEncoder();
+    let failed = null, fin = 0, nextR = 0, ptr = 0, renderedAll = false; const ready = []; const parts = []; const flying = new Set();
+    const renderOne = (i) => new Promise(res => { jobCbs.current.set(i, res); setJobs(js => [...js, { k: i, patientId: list[i].id, from: f, to: t }]); })
+      .then(html => { setJobs(js => js.filter(j => j.k !== i)); return html; });
+    const workers = Array.from({ length: Math.max(1, RENDER) }, async () => {
+      while (!stopRef.current && !failed) {
+        const i = nextR++; if (i >= n) return;
+        const html = await renderOne(i);
+        if (stopRef.current) return;
         if (!html) throw new Error('紙を作れませんでした');
-        const doc = tsumugiBuildPrintSrcDoc(html);
-        const p = tsuPdfBlobRetry(doc, `tk_${i + 1}`).then(b => { blobs[i] = b; fin++; if (!stopRef.current) setRun(r => (r && !r.done && !r.error && !r.join) ? { ...r, i: fin } : r); }).catch(e => { failed = e || new Error('PDF を作れませんでした'); }).finally(() => { flying.delete(p); });
-        flying.add(p);
-        if (flying.size >= 2) await Promise.race([...flying]);
+        htmls[i] = html; pages[i] = tsuTkPaperPages(html); bytes[i] = enc.encode(html).length;
+        while (ptr < n && htmls[ptr] != null) ready.push(ptr++);
       }
-      await Promise.all([...flying]);
-      setJob(null);
+    });
+    let tR = 0, tS = 0; Promise.all(workers).then(() => { renderedAll = true; tR = Date.now() - t0; }, e => { failed = e || new Error('紙を作れませんでした'); });
+    const mk = async (ids) => { const L = await libP; reqs++; const blob = await tsuPdfBlobRetry(tsumugiBuildPrintSrcDoc(ids.map(i => htmls[i]).join('')), `tk_${ids[0] + 1}`); return L.PDFDocument.load(await blob.arrayBuffer()); };
+    const sendChunk = async (ids) => {
+      if (ids.length > 1) {
+        try { const pdf = await mk(ids); const want = ids.reduce((a, i) => a + pages[i], 0);
+          if (pdf.getPageCount() === want) { const sp = tsuTkSplitPlan(ids.map(i => pages[i])); return ids.map((i, k) => ({ i, pdf, start: sp[k].start, n: sp[k].n })); }
+        } catch (e) { if (stopRef.current) return []; } // 組で だめなら 1 名ずつ作り直す
+      }
+      const out = []; for (const i of ids) { if (stopRef.current) break; const pdf = await mk([i]); out.push({ i, pdf, start: 0, n: pdf.getPageCount() }); } return out;
+    };
+    try {
+      let cur = [], curB = 0;
+      for (;;) {
+        if (stopRef.current || failed) break;
+        while (ready.length) { const i = ready[0]; if (cur.length && (cur.length >= MAXN || curB + bytes[i] > TK_CHUNK_MAX_BYTES)) break; cur.push(ready.shift()); curB += bytes[i]; }
+        const full = cur.length > 0 && (cur.length >= MAXN || ready.length > 0);
+        const last = renderedAll && !ready.length && cur.length > 0;
+        if ((full || last) && flying.size < SEND) {
+          const ids = cur; cur = []; curB = 0;
+          const p = sendChunk(ids).then(r => { parts.push(...r); fin += ids.length; if (!stopRef.current) setRun(x => (x && !x.done && !x.error && !x.join) ? { ...x, i: Math.min(fin, n) } : x); })
+            .catch(e => { failed = e || new Error('PDF を作れませんでした'); }).finally(() => { flying.delete(p); });
+          flying.add(p); continue;
+        }
+        if (renderedAll && !ready.length && !cur.length && !flying.size) break;
+        await new Promise(r => setTimeout(r, 40));
+      }
+      await Promise.all([...flying]); tS = Date.now() - t0;
+      setJobs([]);
       if (stopRef.current) { setRun(null); return; }
       if (failed) throw failed;
+      parts.sort((a, b) => a.i - b.i);
+      if (parts.length !== n) throw new Error('PDF を作れませんでした');
       setRun({ i: n, n, join: true });
+      const L = await libP; const range = (p) => Array.from({ length: p.n }, (_, k) => p.start + k);
       let blob, fname, sum;
       if (form === 'zip') {
         const JSZip = await tsuLoadZipLib(); const zip = new JSZip(); const names = tsuTkZipNames(list, label);
-        blobs.forEach((b, i) => zip.file(names[i], b));
+        for (const p of parts) { const d = await L.PDFDocument.create(); (await d.copyPages(p.pdf, range(p))).forEach(pg => d.addPage(pg)); zip.file(names[p.i], await d.save()); }
         blob = await zip.generateAsync({ type: 'blob' }); fname = `${tsuTkSafeName(title)}.zip`; sum = { files: n };
       } else {
-        const j = await tsuPdfJoin(blobs, pad, title); blob = j.blob; fname = `${tsuTkSafeName(title)}.pdf`; sum = { pages: j.total, blanks: j.blanks, counts: j.counts };
+        const out = await L.PDFDocument.create(); try { out.setTitle(title); } catch {} const counts = []; let blanks = 0;
+        for (let k = 0; k < parts.length; k++) { const p = parts[k]; const pgs = await out.copyPages(p.pdf, range(p)); let lastPg = null; pgs.forEach(pg => { out.addPage(pg); lastPg = pg; }); counts.push(pgs.length);
+          if (pad && pgs.length % 2 === 1 && k < parts.length - 1) { const sz = lastPg ? lastPg.getSize() : { width: 595.28, height: 841.89 }; out.addPage([sz.width, sz.height]); blanks++; } }
+        blob = new Blob([await out.save()], { type: 'application/pdf' }); fname = `${tsuTkSafeName(title)}.pdf`; sum = { pages: out.getPageCount(), blanks, counts };
       }
       if (stopRef.current) { setRun(null); return; }
       const url = URL.createObjectURL(blob); setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 600000);
-      try { window.__tsuTkBatchLast = { form, n, ...sum, size: blob.size }; } catch {} // 検査で読む数字だけ(名前は入れない)
+      try { window.__tsuTkBatchLast = { form, n, ...sum, size: blob.size, reqs, ms: Date.now() - t0, tR, tS }; } catch {} // 検査で読む数字だけ(名前は入れない)
       if (!isIOS) tsuBlobSave(url, fname);
       else if (form === 'one' && window.__tsuPdfJobHost) { tsumugiPdfJobEmit({ status: 'ready', title, url, fname, blob }); onClose(); return; } // iPad・iPhone の PDF は いつもの「PDFができました」の小窓へ(共有・印刷)
       setRun({ done: true, n, url, fname, blob, form, ...sum });
     } catch (e) {
-      setJob(null);
+      stopRef.current = true; jobCbs.current.forEach(f => { try { f(''); } catch {} }); jobCbs.current.clear(); setJobs([]);
       const m = String((e && e.message) || e || '');
       setRun({ error: /too large/.test(m) ? '1 名ぶんの紙が大きすぎて PDF にできませんでした。期間を短くして お試しください。' : (m || 'PDF を作れませんでした') });
     }
   };
-  const stop = () => { stopRef.current = true; const f = jobCb.current; jobCb.current = null; if (f) f(''); setJob(null); setRun(null); };
+  const stop = () => { stopRef.current = true; jobCbs.current.forEach(f => { try { f(''); } catch {} }); jobCbs.current.clear(); setJobs([]); setRun(null); };
   const close = () => { if (busy) return; onClose(); };
   const seg = (on) => ({ flex: 1, minHeight: 44, padding: '8px 10px', borderRadius: 10, border: on ? '2px solid #059669' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontWeight: 'bold', fontSize: 14, cursor: 'pointer', lineHeight: 1.3 });
+  const chip = (on) => ({ minHeight: 44, padding: '0 12px', borderRadius: 10, border: on ? '2px solid #059669' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontWeight: 'bold', fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' });
   const lab = { fontSize: 12, fontWeight: 'bold', color: '#475569', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 4 };
   const mi = { flex: 1, minWidth: 0, minHeight: 44, boxSizing: 'border-box', padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, fontWeight: 'bold', color: '#334155', background: '#f8fafc', outline: 'none' };
   const share = async () => { try { const f = new File([run.blob], run.fname, { type: run.form === 'zip' ? 'application/zip' : 'application/pdf' }); if (navigator.share && navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: run.fname }); return; } } catch (e) { if (e && e.name === 'AbortError') return; } tsuBlobSave(run.url, run.fname); };
   return (
     <div data-testid="tkb" style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.45)',zIndex:10060,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={close}>
-      <div onClick={e=>e.stopPropagation()} style={{background:'white',borderRadius:16,width:480,maxWidth:'100%',maxHeight:'92vh',overflowY:'auto',padding:'20px 22px',boxShadow:'0 20px 60px rgba(0,0,0,0.35)'}}>
+      <div onClick={e=>e.stopPropagation()} style={{background:'white',borderRadius:16,width:520,maxWidth:'100%',maxHeight:'92vh',overflowY:'auto',padding:'20px 22px',boxShadow:'0 20px 60px rgba(0,0,0,0.35)'}}>
         <div style={{fontSize:17,fontWeight:'bold',color:'#1e293b',marginBottom:14}}>全員ぶんをまとめて出す</div>
         {!run && (<>
           <div style={lab}>期間</div>
@@ -38630,15 +38685,28 @@ function TkBatchDialog({ appData, month, onClose }) {
             <input type="month" data-testid="tkb-to" value={to} onChange={e=>setTo(e.target.value || from)} style={mi}/>
           </div>
           {capped && <div data-testid="tkb-capped" style={{fontSize:12,color:'#b45309',fontWeight:'bold',margin:'-8px 0 12px'}}>1 回で出せるのは 12 か月ぶんです（{label} を出します）</div>}
-          <div style={lab}>入れる方<TsuHint>「予定のあった方 全員」は、休止中・欠席だけの方も入ります（特記が書いてあることがあるため）。「来た方だけ」は、その期間に 1 日でも来た方です。</TsuHint></div>
-          <div style={{display:'flex',gap:8,marginBottom:14}}>
-            <button type="button" data-testid="tkb-all" data-on={all ? '1' : '0'} onClick={()=>setAll(true)} style={seg(all)}>予定のあった方 全員</button>
-            <button type="button" data-testid="tkb-came" data-on={!all ? '1' : '0'} onClick={()=>setAll(false)} style={seg(!all)}>来た方だけ</button>
+          <div style={lab}>入れる方<TsuHint>その期間に予定のあった方が並びます（休止中・欠席だけの方も。特記が書いてあることがあるため）。はじめは全員にチェックが入っています。「来た方だけ」は、その期間に 1 日でも来た方です。</TsuHint></div>
+          <div style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'flex-start',marginBottom:8}}>
+            <button type="button" data-testid="tkb-all" data-on={allOn ? '1' : '0'} onClick={()=>setOff(new Set())} style={chip(allOn)}>全員</button>
+            <button type="button" data-testid="tkb-came" data-on={cameOn ? '1' : '0'} onClick={()=>setOff(new Set(cands.filter(x => !x.came).map(x => String(x.id))))} style={chip(cameOn)}>来た方だけ</button>
+            <button type="button" data-testid="tkb-none" onClick={()=>setOff(new Set(cands.map(x => String(x.id))))} style={chip(false)}>すべて外す</button>
           </div>
-          <div style={lab}>出し方<TsuHint>「1 つの PDF」は、全員ぶんが ふりがな順に 1 つのファイルになります（そのまま まとめて印刷できます）。「利用者ごと」は、1 名 1 ファイルの PDF を ZIP にまとめます。</TsuHint></div>
+          {cands.length > 8 && <input type="search" data-testid="tkb-q" {...TSU_NOFILL} value={q} onChange={e=>setQ(e.target.value)} placeholder="さがす（ひらがなでも）" style={{width:'100%',boxSizing:'border-box',minHeight:44,padding:'6px 12px',border:'1px solid #cbd5e1',borderRadius:10,fontSize:16,marginBottom:6,outline:'none'}}/>}
+          <div data-testid="tkb-list" style={{border:'1px solid #e2e8f0',borderRadius:10,maxHeight:260,overflowY:'auto',marginBottom:14}}>
+            {shown.map(x => { const on = !off.has(String(x.id)); return (
+              <label key={x.id} data-testid="tkb-row" data-on={on ? '1' : '0'} style={{display:'flex',alignItems:'center',gap:10,minHeight:44,padding:'4px 12px',borderBottom:'1px solid #f1f5f9',cursor:'pointer',background:on ? 'white' : '#f8fafc'}}>
+                <input type="checkbox" data-testid="tkb-chk" checked={on} onChange={()=>toggle(x.id)} style={{width:20,height:20,flexShrink:0,accentColor:'#059669'}}/>
+                <span style={{flex:1,minWidth:0,fontSize:15,fontWeight:'bold',color:on ? '#1e293b' : '#94a3b8',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{x.name}</span>
+                {x.st === '休止' && <span style={{fontSize:11,fontWeight:'bold',color:'#b45309',border:'1px solid #fcd34d',background:'#fffbeb',borderRadius:6,padding:'1px 6px',flexShrink:0}}>休止</span>}
+                {!x.came && x.st !== '休止' && <span style={{fontSize:11,fontWeight:'bold',color:'#64748b',border:'1px solid #cbd5e1',borderRadius:6,padding:'1px 6px',flexShrink:0}}>来ていない</span>}
+                <span style={{fontSize:12,color:'#64748b',flexShrink:0,fontVariantNumeric:'tabular-nums'}}>{x.pages} 枚</span>
+              </label>); })}
+            {!shown.length && <div style={{padding:'12px',fontSize:13,color:'#64748b'}}>{cands.length ? '見つかりません' : 'この期間に 予定のあった方がいません'}</div>}
+          </div>
+          <div style={lab}>出し方<TsuHint>「1 つの PDF」は、選んだ方の分が ふりがな順に 1 つのファイルになります（そのまま まとめて印刷できます）。「利用者ごと」は、1 名 1 つの PDF にして、まとめて 1 つのファイル（ZIP）で保存します。パソコンや端末によっては、保存したときに自動で開いて、1 名ずつの PDF が並びます。</TsuHint></div>
           <div style={{display:'flex',gap:8,marginBottom:10}}>
             <button type="button" data-testid="tkb-one" data-on={form === 'one' ? '1' : '0'} onClick={()=>setForm('one')} style={seg(form === 'one')}>1 つの PDF</button>
-            <button type="button" data-testid="tkb-zip" data-on={form === 'zip' ? '1' : '0'} onClick={()=>setForm('zip')} style={seg(form === 'zip')}>利用者ごと（ZIP）</button>
+            <button type="button" data-testid="tkb-zip" data-on={form === 'zip' ? '1' : '0'} onClick={()=>setForm('zip')} style={seg(form === 'zip')}>利用者ごとの PDF</button>
           </div>
           {form === 'one' && <div data-testid="tkb-pad-row" style={{display:'flex',alignItems:'center',gap:6,marginBottom:6}}>
             <label style={{display:'flex',alignItems:'center',gap:8,minHeight:44,fontSize:14,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>
@@ -38647,8 +38715,8 @@ function TkBatchDialog({ appData, month, onClose }) {
             <TsuHint>枚数が奇数の方のあとに、白紙を 1 枚入れます。両面で刷っても、次の方が前の方の紙の裏に刷られません。片面で刷るときは外してください。</TsuHint>
           </div>}
           <div data-testid="tkb-sum" data-n={targets.length} data-pages={plan.total} data-blanks={plan.blanks} style={{background:'#f1f5f9',borderRadius:10,padding:'10px 12px',fontSize:14,fontWeight:'bold',color:'#1e293b',margin:'8px 0 16px'}}>
-            {targets.length ? <>{targets.length} 名・およそ {plan.total} 枚{plan.blanks ? `（白紙 ${plan.blanks} 枚を含む）` : ''}</> : 'この期間に 出す方がいません'}
-            {targets.length > 0 && <div style={{fontSize:12,fontWeight:'normal',color:'#64748b',marginTop:2}}>1 名あたり数秒かかります</div>}
+            {targets.length ? <>{targets.length} 名・およそ {plan.total} 枚{plan.blanks ? `（白紙 ${plan.blanks} 枚を含む）` : ''}</> : (cands.length ? 'チェックの付いた方がいません' : 'この期間に 出す方がいません')}
+            {targets.length > 0 && <div data-testid="tkb-est" data-sec={estSec} style={{fontSize:12,fontWeight:'normal',color:'#64748b',marginTop:2}}>およそ {estSec} 秒かかります</div>}
           </div>
           <div style={{display:'flex',gap:8}}>
             <button type="button" data-testid="tkb-go" disabled={!targets.length} onClick={start} style={{flex:1,minHeight:46,background:targets.length ? '#059669' : '#cbd5e1',border:'none',color:'white',borderRadius:10,fontWeight:'bold',fontSize:15,cursor:targets.length ? 'pointer' : 'default'}}>ダウンロード</button>
@@ -38656,14 +38724,14 @@ function TkBatchDialog({ appData, month, onClose }) {
           </div>
         </>)}
         {busy && (<>
-          <div data-testid="tkb-prog" data-i={run.i} data-n={run.n} style={{fontSize:16,fontWeight:'bold',color:'#1e293b',display:'flex',alignItems:'center',gap:8,marginBottom:10}}><BusySpin/>{run.join ? (form === 'zip' ? 'ZIP にまとめています…' : '1 つにつないでいます…') : <>作っています　{run.i} / {run.n} 名</>}</div>
+          <div data-testid="tkb-prog" data-i={run.i} data-n={run.n} style={{fontSize:16,fontWeight:'bold',color:'#1e293b',display:'flex',alignItems:'center',gap:8,marginBottom:10}}><BusySpin/>{run.join ? (form === 'zip' ? '1 つのファイルにまとめています…' : '1 つにつないでいます…') : <>作っています　{run.i} / {run.n} 名</>}</div>
           <div style={{height:8,background:'#e2e8f0',borderRadius:4,overflow:'hidden',marginBottom:10}}><div style={{height:'100%',width:`${Math.round((run.i / Math.max(1, run.n)) * 100)}%`,background:'#059669',transition:'width .3s'}}/></div>
           <div style={{fontSize:13,color:'#64748b',marginBottom:16}}>この画面を開いたまま お待ちください。</div>
           <button type="button" data-testid="tkb-stop" onClick={stop} style={{minHeight:44,background:'#f1f5f9',border:'1px solid #cbd5e1',color:'#334155',borderRadius:10,padding:'0 18px',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>中止</button>
         </>)}
         {run && run.done && (<>
           <div data-testid="tkb-done" style={{fontSize:16,fontWeight:'bold',color:'#065f46',marginBottom:6}}>できました</div>
-          <div style={{fontSize:14,color:'#334155',marginBottom:16}}>{run.n} 名{run.form === 'zip' ? `・${run.files} ファイル（ZIP）` : `・${run.pages} 枚${run.blanks ? `（白紙 ${run.blanks} 枚を含む）` : ''}`}</div>
+          <div style={{fontSize:14,color:'#334155',marginBottom:16}}>{run.n} 名{run.form === 'zip' ? `・1 名ずつの PDF ${run.files} 個（1 つのファイルにまとめてあります）` : `・${run.pages} 枚${run.blanks ? `（白紙 ${run.blanks} 枚を含む）` : ''}`}</div>
           <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
             {isIOS ? <button type="button" data-testid="tkb-share" onClick={share} style={{flex:1,minHeight:46,background:'#059669',border:'none',color:'white',borderRadius:10,fontWeight:'bold',fontSize:15,cursor:'pointer'}}>保存する（共有メニュー）</button>
                    : <button type="button" data-testid="tkb-again" onClick={()=>tsuBlobSave(run.url, run.fname)} style={{flex:1,minHeight:46,background:'white',border:'1px solid #059669',color:'#065f46',borderRadius:10,fontWeight:'bold',fontSize:14,cursor:'pointer'}}>もう一度ダウンロード</button>}
@@ -38678,7 +38746,7 @@ function TkBatchDialog({ appData, month, onClose }) {
           </div>
         </>)}
       </div>
-      {job && <TicketView key={job.k} appData={appData} paper={{ patientId: job.patientId, from: job.from, to: job.to, onReady: (html) => { const f = jobCb.current; jobCb.current = null; if (f) f(html); } }} />}
+      {jobs.map(j => <TicketView key={j.k} appData={appData} paper={{ patientId: j.patientId, from: j.from, to: j.to, onReady: (html) => { const f = jobCbs.current.get(j.k); jobCbs.current.delete(j.k); if (f) f(html); } }} />)}
     </div>
   );
 }
@@ -38751,7 +38819,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
     const t = setTimeout(fit, 50); return () => clearTimeout(t);
   });
   // ★ trial746: 全員ぶんの出力用(paper)。描いて 行の高さを合わせ終わったら(fit は 50ms 後)、紙の HTML を 1 回だけ返す
-  React.useEffect(() => { if (!paper) return; let dead = false; const t = setTimeout(() => { if (dead) return; let html = ''; try { const el = _fitRef.current && _fitRef.current.querySelector('#print-content-ticket'); html = (el && el.querySelector('.tp')) ? el.outerHTML : ''; } catch {} try { paper.onReady(html); } catch {} }, 320); return () => { dead = true; clearTimeout(t); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (!paper) return; let dead = false; const t = setTimeout(() => { if (dead) return; let html = ''; try { const el = _fitRef.current && _fitRef.current.querySelector('#print-content-ticket'); html = (el && el.querySelector('.tp')) ? el.outerHTML : ''; } catch {} try { paper.onReady(html); } catch {} }, 160); return () => { dead = true; clearTimeout(t); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const pages = []; for (let i = 0; i < records.length; i += PER_PAGE) pages.push(records.slice(i, i + PER_PAGE));
   if (pages.length === 0) pages.push([]);
   const getDefTime = (p) => { if (!p?.scheduleAmPm) return fi.serviceTimeAM||""; const h=tsuSchedMonthEnd(p, tY, tM); if(h.some(s=>s==='1日')||(h.some(s=>s==='AM')&&h.some(s=>s==='PM'))) return fi.serviceTimeFullDay||""; if(h.some(s=>s==='PM')) return fi.serviceTimePM||""; return fi.serviceTimeAM||""; };

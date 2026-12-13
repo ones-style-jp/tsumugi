@@ -71,3 +71,32 @@ export const tkZipNames = (targets, label) => {
   const w = String((targets || []).length).length < 2 ? 2 : String(targets.length).length;
   return (targets || []).map((t, i) => `${String(i + 1).padStart(w, '0')}_${tkSafeName(t.name)}_サービス提供記録_${tkSafeName(label)}.pdf`);
 };
+
+// ★ 2026-12-14 trial748(本部「PDF にするのをもう少し早く」): 1 名ずつ送ると 1 回 2〜4 秒かかる → 何名ぶんかを 1 回にまとめて送る(5 名で 7 秒ほど)・同時に何回か送る
+// 送る組を決める。items = [{ bytes }](並び順のまま)。1 組は maxN 名まで・合わせて maxBytes まで(1 名で超える方は その方だけの組)
+export const TK_CHUNK_MAX_N = 5;
+export const TK_CHUNK_MAX_BYTES = 2.3 * 1024 * 1024; // PDF を作るサーバーは 1 回 3MB まで(送るときの包みのぶんを空ける)
+export const tkChunks = (items, opts) => {
+  const maxN = Math.max(1, Number(opts && opts.maxN) || TK_CHUNK_MAX_N);
+  const maxB = Math.max(1, Number(opts && opts.maxBytes) || TK_CHUNK_MAX_BYTES);
+  const out = []; let cur = []; let sz = 0;
+  (items || []).forEach((it, i) => {
+    const b = Math.max(0, Number(it && it.bytes) || 0);
+    if (cur.length && (cur.length >= maxN || sz + b > maxB)) { out.push(cur); cur = []; sz = 0; }
+    cur.push(i); sz += b;
+  });
+  if (cur.length) out.push(cur);
+  return out;
+};
+// まとめて作った PDF を、利用者ごとのページに切り分ける場所。counts = 組の中の方ごとの枚数 → [{ start, n }]
+export const tkSplitPlan = (counts) => { let s = 0; return (counts || []).map((c) => { const n = Math.max(0, Number(c) || 0); const o = { start: s, n }; s += n; return o; }); };
+// 紙の HTML の枚数(1 枚 = class="tp …" の箱 1 つ)
+export const tkPaperPages = (html) => (String(html || '').match(/class="tp[ "]/g) || []).length;
+// 選んだ方の見出し(ファイル名に使う): 候補の全員 → 全員 / 来た方と同じ → 来た方 / それ以外 → N名
+export const tkPickLabel = (cands, sel) => {
+  const c = cands || [], s = sel || [];
+  if (s.length && s.length === c.length) return '全員';
+  const came = c.filter((t) => t.came).map((t) => String(t.id)).sort().join('|');
+  if (s.length && s.map((t) => String(t.id)).sort().join('|') === came) return '来た方';
+  return `${s.length}名`;
+};
