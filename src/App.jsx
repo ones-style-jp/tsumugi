@@ -26127,9 +26127,14 @@ export default function App() {
         try { pair[1].current(); } catch (e) { console.warn('[autosave-on-hide] failed', e); }
       }
     };
-    const onVis = () => { if (document.visibilityState === 'hidden') flushCurrent(); };
-    const onPageHide = () => flushCurrent();
+    // ★ 2026-12-13 trial739(総点検「欄を離れたときに保存する欄は、打っている途中に 再読み込み・アプリを閉じる・ほかのアプリへ切り替える と消える」):
+    //   画面が隠れる / 閉じる 前に、打っている欄を「離れた」ことにする(blur)。欄を離れたときの保存(クラス在籍表の待ち・モニタリングの文・送迎表の時間 など)が、その場で走る。
+    //   blur は React が「すぐ反映する操作」として扱うので、端末への控えも その場で書かれる(自分で保存を呼ぶと、書かれる前に画面が消える)
+    const blurActive = () => { try { const a = document.activeElement; if (a && a !== document.body && /^(INPUT|TEXTAREA)$/.test(a.tagName || '') && !/^(checkbox|radio|file|button|submit|reset|range|color|image)$/.test(String(a.type || '').toLowerCase()) && typeof a.blur === 'function') a.blur(); } catch {} };
+    const onVis = () => { if (document.visibilityState === 'hidden') { blurActive(); flushCurrent(); } };
+    const onPageHide = () => { blurActive(); flushCurrent(); };
     const onBeforeUnload = (e) => {
+      blurActive();
       const pair = refMap[currentView];
       if (pair && pair[0]?.current) { flushCurrent(); e.preventDefault(); e.returnValue = ''; return ''; }
     };
