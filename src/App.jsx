@@ -16810,14 +16810,18 @@ function FamilyAdminView({ appData, onSave }) {
   const FilterPanel = () => (
     <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
       <div className="flex items-center gap-2 flex-wrap">
+        <span data-testid="fa-filter-days" className="inline-flex items-center gap-1 sm:gap-2 flex-nowrap">
         <span className="text-[11px] font-bold text-emerald-700 whitespace-nowrap">曜日:</span>
         {dayLabels.map((l, idx) => (
-          <button key={l} onClick={()=>toggleDay(idx)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${patientFilter.days.includes(idx) ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-50'}`}>{l}</button>
+          <button key={l} onClick={()=>toggleDay(idx)} className={`tsu-tap-h px-2 sm:px-2.5 py-1 rounded-lg text-xs font-bold border ${patientFilter.days.includes(idx) ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-50'}`}>{l}</button>
         ))}
-        <span className="text-[11px] font-bold text-emerald-700 ml-2">時間帯:</span>
+        </span>
+        <span className="inline-flex items-center gap-1 sm:gap-2 flex-nowrap">
+        <span className="text-[11px] font-bold text-emerald-700 sm:ml-2 whitespace-nowrap">時間帯:</span>
         {['AM','PM'].map(v => (
-          <button key={v} onClick={()=>setAmpm(v)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${patientFilter.ampm === v ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-50'}`}>{v}</button>
+          <button key={v} onClick={()=>setAmpm(v)} className={`tsu-tap-h px-2.5 py-1 rounded-lg text-xs font-bold border ${patientFilter.ampm === v ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-50'}`}>{v}</button>
         ))}
+        </span>
         {(patientFilter.days.length > 0 || patientFilter.ampm) && (
           <button onClick={()=>setPatientFilter({days:[],ampm:''})} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-500 hover:bg-slate-200">クリア</button>
         )}
@@ -29150,6 +29154,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   // ★ 2026-10-23(ユーザー報告「11人なのに小さすぎる」): 人数×58px の計算は、表示していない方(午後の方など)まで数えて小さくなっていた。
   //   表の実際の高さと、上の帯の下から画面の下までの高さを測って倍率を決める(0.45〜1.2)。AM/PM を切り替えたり人数が変わったら測り直す
   const [_fitZoom, _setFitZoom] = useState(1);
+  // ★ 2026-12-13 trial742(iPad の点検「30 行あると 45% まで縮んで、字が 5px ほどで読めない」): 自動で合わせる倍率は 60% まで。入りきらないときは下へ送って見る(知らせを帯に出す)。－ で自分で小さくするのは今までどおり 45% まで
+  const [_fitShort, _setFitShort] = useState(false);
   // ★ 2026-10-28(ユーザー報告「1画面に全員表示にするとぐらつく」「10人も15人も下に1人分空いている」):
   //   ①全画面を開くとまず等倍で描き、約0.8秒後に倍率を入れ直して大きさが変わっていた(ぐらつき)→ 描く前(useLayoutEffect)に倍率を決める。
   //     1.5秒ごとの測り直しもやめ、表・表の枠の大きさが変わったとき(ResizeObserver)と窓の大きさが変わったときだけ測る。
@@ -29161,7 +29167,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const _fitCalc = React.useCallback(() => { try { const t = document.getElementById('record-table'); if (!t) return; const sc = t.closest('.record-view-scroll'); const cz = parseFloat(getComputedStyle(t).zoom) || 1; const _rh = t.getBoundingClientRect().height, _oh = t.offsetHeight || 0;
     const natural = (cz !== 1 && _oh > 0 && Math.abs(_rh / _oh - 1) < 0.04 && Math.abs(cz - 1) >= 0.04) ? _rh : _rh / cz;
     let avail; if (sc) { const cs = getComputedStyle(sc); avail = sc.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - 2; } else { avail = window.innerHeight - t.getBoundingClientRect().top - 4; }
-    if (!natural || avail <= 0) return; const z = Math.max(0.45, Math.min(1.5, Math.floor(avail / natural * 100) / 100)); // 10人でも画面の下まで入るよう上限は1.5倍(前は1.2倍で下が空いた)
+    if (!natural || avail <= 0) return; const _zRaw = Math.floor(avail / natural * 100) / 100; _setFitShort(_zRaw < 0.6); const z = Math.max(0.6, Math.min(1.5, _zRaw)); // 10人でも画面の下まで入るよう上限は1.5倍(前は1.2倍で下が空いた)
     const over = sc ? (sc.scrollHeight - sc.clientHeight > 1) : true; // 縮めるのは、いまはみ出しているときだけ(測り直しで0.01ずつ動かない)
     _setFitZoom(prev => ((z < prev && over) || z - prev >= 0.015) ? z : prev); } catch {} }, []);
   React.useLayoutEffect(() => {
@@ -31357,6 +31363,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           {/* ★ 2026-10-28: 倍率(－ ○% ＋)。表の画面だけ。自分で変えたら「全員」で全員が入る倍率に戻す */}
           {/* ★ 2026-10-28 夜(ユーザー指示): 「全員」は倍率の左に */}
           {_fsUserZoom != null && <button type="button" data-testid="fs-zoom-fit" onClick={() => _saveFsZoom(null)} title="全員が1画面に入る大きさに戻します" className="hidden md:block bg-white/90 text-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border border-slate-300">全員</button>}
+          {_fsUserZoom == null && _fitShort && <span data-testid="fs-fit-short" className="hidden md:inline text-[11px] font-bold text-amber-200 whitespace-nowrap">人数が多いので、下へ送って見てください</span>}
           <div data-testid="fs-zoom" className="hidden md:inline-flex items-stretch rounded-lg overflow-hidden border border-slate-300 bg-white/95 text-slate-800">
             <button type="button" data-testid="fs-zoom-minus" onClick={() => _fsZoomStep(-0.05)} disabled={_fsZoom <= 0.45} className="px-3 py-1 text-base font-bold leading-none disabled:opacity-40" aria-label="小さく">－</button>
             <span data-testid="fs-zoom-val" className="px-2 py-1.5 text-xs font-bold tabular-nums border-x border-slate-300 min-w-[3.4em] text-center">{Math.round(_fsZoom * 100)}%</span>
@@ -42319,6 +42326,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     });
     return out;
   };
+  // ★ trial742: 休みの一覧から振替へ動かせる方か(休止の期間・休業・もう振替になっている休みは動かさない)
+  const _absCanFk = (pid, iso) => { const p = (appData.patients||[]).find(x => x.id === pid); if (!p || _isTplIso(iso) || _isPausedOn(p, iso)) return false; return !_recsOn(p.id, iso).some(x => x && (x.status === '休業' || x.status === '休止' || /へ振替/.test(String(x.tokki || '')))); };
   // ★ 2026-10-13(ユーザー要望「確定後に外れた方(休みなど)の理由を表示」): 休みの理由。提供記録の欠席/休止/休業(特記=理由)→休止期間の理由→月間スケジュールの印、の順
   const _absReasonOf = (p, iso, ov) => {
     const r = _recsOn(p.id, iso).find(x => x && (x.status === '欠席' || x.status === '休業' || (x.status === '休止' && _isPausedOn(p, iso)))); // ★ 2026-10-30: 休止の期間外に残った「休止」の記録は理由にしない
@@ -43096,7 +43105,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     //   離した処理が後ろに並んで待たされる。→ 札の位置は DOM に直接書き、落とす先の判定は1フレームに1回、state は落とす先が変わったときだけ更新
     const _sameT = (x, y) => (!x && !y) || (!!x && !!y && x.iso === y.iso && x.slot === y.slot && x.zone === y.zone && String(x.pid) === String(y.pid));
     let _rafMv = 0;
+    // ★ 2026-12-13 trial742(本部「長押しでつかんで動かし、やっぱり戻そうと元の場所で離すと、名前の小窓が出てしまう。出さなくてよい」):
+    //   つかんでから 12px 以上動かしたことがあれば、離した直後の「押した」扱い(click)を 1 回だけ止める。動かさずに離したとき(ゆっくり押しただけ)は今までどおり小窓が出る
+    let _everMoved = false;
     const mv = (e) => {
+      if (!_everMoved) { const d0 = _dragDownRef.current; if (d0 && Math.hypot(e.clientX - d0.x, e.clientY - d0.y) >= 12) _everMoved = true; }
       _lastPt = { x: e.clientX, y: e.clientY };
       try { const g = _dragGhostRef.current; if (g) g.style.transform = `translate(${e.clientX + 10}px, ${e.clientY - 14}px)`; } catch {}
       if (_rafMv) return;
@@ -43120,6 +43133,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       } catch {}
     };
     const up = (e) => {
+      if (_everMoved) { try { const _eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); document.removeEventListener('click', _eat, true); }; document.addEventListener('click', _eat, true); setTimeout(() => document.removeEventListener('click', _eat, true), 350); } catch {} }
       const t = _dropTarget(e);
       // ★ 2026-12-11(iPad 幅の点検): 未割当の名前を長押しすると、上に「徒歩」「その他」の枠が出て一覧が下へずれ、指を動かさずに離すだけで徒歩に入っていた。
       //   つかんだ所から指がほとんど動いていない(12px 未満)ときは、どこにも入れない
@@ -43132,7 +43146,12 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           const before = t.pid;
           const bp = before != null ? (isNaN(Number(before)) ? before : Number(before)) : null;
           const _toDrop = String(dest||'').startsWith('d:');
-          if (String(dest||'').startsWith('ds:')) {
+          if (d.kind === 'abs') {
+            // ★ 2026-12-13 trial742(本部「休みにしたあと振替になることもある。休みで下に並んでいる方もつかめるようにして、動かしたら振替の設定が出るように」)
+            const _seatZ = _toDrop || String(dest||'').startsWith('ds:') || dest === 'dsu';
+            if (ziso === d.iso && zsl === d.slot) { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: '休みの方は、別の日・時間帯へ動かすと振替になります' } })); } catch {} }
+            else if (!_seatZ) setTimeout(() => performFurikaeMove(d.pid, d.iso, d.slot, ziso, zsl, dest, bp), 0);
+          } else if (String(dest||'').startsWith('ds:')) {
             // ★ 2026-10-15: 座席表の席へ(同じ日・時間帯の送りの中だけ)
             if (d.kind === 'drop' && ziso === d.iso && zsl === d.slot) { const _sp = String(dest).split(':'); assignSeat(d.iso, d.slot, d.pid, _sp[1], Number(_sp[2])); }
           } else if (dest === 'dsu') {
@@ -44961,7 +44980,10 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                         {(() => { const _abs = _absentees(iso, sl); return _abs.length ? (
                           <details className="text-[11px] font-bold text-slate-400 border-t border-dashed border-slate-200 pt-0.5">
                             <summary className="cursor-pointer select-none py-1">休み {_abs.length}名</summary>
-                            <div className="pb-1 leading-snug">{_abs.map(a=>a.name).join('、')}</div>
+                            <div className="pb-1 leading-snug flex flex-wrap items-center gap-x-2 gap-y-1" data-testid={`tp-abs-list-${iso}-${sl}`}>{_abs.map(a => _absCanFk(a.pid, iso)
+                              ? <span key={a.pid} data-testid={`tp-abs-${iso}-${sl}-${a.pid}`} {..._dragHandlers(a.pid, iso, sl, 'abs')} title="長押しでつかんで、別の日・時間帯へ動かすと振替になります" className="tsu-tap-s text-slate-600 underline decoration-dotted decoration-slate-300 underline-offset-2 select-none cursor-grab" style={{touchAction:'pan-y', WebkitTouchCallout:'none', WebkitUserSelect:'none'}}>{a.name}</span>
+                              : <span key={a.pid}>{a.name}</span>)}
+                              {_abs.some(a => _absCanFk(a.pid, iso)) && <TsuHint>下線のある名前は、長押しでつかんで別の日・時間帯へ動かすと、振替の登録に進みます。</TsuHint>}</div>
                           </details>
                         ) : null; })()}
                       </div>
@@ -45043,7 +45065,9 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5" onClick={e=>e.stopPropagation()}>
               <div className="font-bold text-slate-800 text-lg mb-1">{pt.name} 様</div>
               {/* ★ 2026-12-09(本部「マンションの方は、マンション名や部屋番号が出ず、何丁目何番何号までしか出ない」): 建物名・部屋番号も出す(スマホの一覧・印刷と同じ tsuBldRoom) */}
-              <div className="text-xs text-slate-500 mb-1" data-testid="tp-editp-addr">住所: {[pt.address, tsuBldRoom(pt.addressBuilding, pt.addressRoom)].map(v => String(v || '').trim()).filter(Boolean).join(' ') || '（未入力・利用者マスタで入力）'}</div>
+              {/* ★ 2026-12-13 trial742(本部「スマホは住所を押すとその方の場所が出る。パソコン版でも、名前の小窓の住所を押したら出るように」): 住所を押すと地図(渡すのは番地まで = スマホの一覧と同じ) */}
+              {(() => { const _ad = [pt.address, tsuBldRoom(pt.addressBuilding, pt.addressRoom)].map(v => String(v || '').trim()).filter(Boolean).join(' '); const _q = String(pt.address || '').trim() ? (_routeAddrOf(pt.id) || tsuMapAddr(pt.address)) : ''; return (
+              <div className="text-xs text-slate-500 mb-1" data-testid="tp-editp-addr">住所: {_ad ? (_q ? <a data-testid="tp-editp-map" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(_q)}`} target="_blank" rel="noopener noreferrer" title="押すと、この方の場所を地図で開きます" className="tsu-tap-s text-[14px] text-slate-800 underline decoration-dotted underline-offset-2">{_ad}</a> : _ad) : '（未入力・利用者マスタで入力）'}</div>); })()}
               {/* ★ 2026-11-18 trial587(ユーザー要望「パソコン版の送迎表で名前を押した小窓に、住所のほかに電話番号も。押して電話をかけて確認したい」):
                   送迎時の連絡先の順(tsumugiPickupCalls: かける相手→本人の携帯→固定)で番号を並べ、押すと tel: で発信(スマホ/iPad)。番号が無ければ「電話未登録」 */}
               {(() => { const _cs = tsumugiPickupCalls(pt); return (
@@ -53767,7 +53791,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                   <SuggestInput value={managerSearch} onChangeText={setManagerSearch}
                     options={cmPersons.map((c,i)=>({key:'m'+i, label:c.name, sub:c.office||'', kana:c.kana||''}))}
                     wrapStyle={{marginBottom:8}}
-                    inputProps={{type:'text', placeholder:'担当者名で検索 (該当者の事業所も左で絞り込み)', className:'w-full px-3 py-2 border border-slate-300 rounded-lg outline-none text-sm font-bold focus:border-blue-400'}}/>
+                    inputProps={{type:'text', placeholder:'担当者名で検索（事業所も絞り込みます）', className:'w-full px-3 py-2 border border-slate-300 rounded-lg outline-none text-sm font-bold focus:border-blue-400'}}/>
                   <div className="text-xs text-slate-500 mb-2 px-1">{sortedPersons.length}件{selOffice?`（${selOffice.name}）`:'（全事業所）'}・あいうえお順{_noKanaN>0 && <span className="text-amber-600">（フリガナ未登録 {_noKanaN}名は姓の一般的な読みで並べています。編集からフリガナを登録すると正確になります）</span>}</div>
                   {sortedPersons.length === 0 ? <div className="text-slate-400 text-sm font-bold bg-slate-50 p-4 rounded-xl border text-center">登録なし</div> : (
                     <div className="space-y-1.5 max-h-[62vh] overflow-y-auto pr-1">{sortedPersons.map((p,i)=>{
@@ -61690,7 +61714,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
             <div className="mt-2 flex items-center gap-2 flex-wrap">
               <span className="text-xs font-bold text-slate-500">被保険者番号</span><span className="text-sm font-bold text-slate-700">{patient?.insuranceNo||'（未設定）'}</span>
               <span className="text-xs font-bold text-slate-500 ml-3">保険者番号(6桁)</span>
-              <ImeSafeInput value={pInsurer} onChange={e=>setPInsurer(e.target.value.normalize('NFKC').replace(/\D/g,'').slice(0,6))} placeholder="この利用者の保険者番号" className="px-2 py-1 bg-white border border-slate-300 rounded text-sm outline-none w-40"/>
+              <ImeSafeInput value={pInsurer} onChange={e=>setPInsurer(e.target.value.normalize('NFKC').replace(/\D/g,'').slice(0,6))} placeholder="6桁の数字" className="px-2 py-1 bg-white border border-slate-300 rounded text-sm outline-none w-40"/>
               <button type="button" onClick={savePInsurer} disabled={pInsurer===(patient?.insurerNo||'')} className={`whitespace-nowrap px-3 py-1 rounded text-xs font-bold ${pInsurer===(patient?.insurerNo||'')?'bg-slate-100 text-slate-400':'bg-blue-600 text-white hover:bg-blue-700'}`}>保存</button>
             </div>
             <div className="text-[10px] text-slate-400 mt-1">※ 被保険者番号(10桁)はフェイスシートで登録。保険者番号は未設定ならLIFE設定の既定を使います。</div>
@@ -67495,8 +67519,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
           {!(isInitialReportTab && (irMode === 'form' || !(appData.initialReports||[]).some(r => r.patientId === patient.id))) && (
           <div onDragOver={(e)=>{ e.preventDefault(); setPfDragOver(true); }} onDragLeave={()=>setPfDragOver(false)} onDrop={handlePfDrop} data-testid="pf-files"
             style={{ ...(pfDragOver ? { outline: '3px dashed #10b981', outlineOffset: 4, borderRadius: 12, background: '#ecfdf5' } : {}), ...(isSpTab ? { order: 9, marginTop: 8 } : {}) }}>{/* ★ 2026-10-29(ユーザー要望「支援経過表はファイルをあまり添付しないので下へ」): 支援経過表の見出しでは表の下に(並び順だけ・pf-content を縦の flex に) */}
-          <div className="mb-1 flex items-center justify-between">
-            <div className="text-sm font-bold text-slate-700">ファイル ({filesInCat.length})</div>
+          <div className="mt-3 mb-1 flex items-center justify-between">
+            <div className="text-sm font-bold text-slate-700" data-testid="pf-files-head">ファイル ({filesInCat.length})</div>
             {/* ★ ボタンは1つに統合(2026-08-30): ブラウザの制約で1つのダイアログでファイルとフォルダの両方は
                 選べないため、フォルダはこの枠へのドラッグ&ドロップで対応(下の案内文) */}
             <label className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1">
@@ -69124,7 +69148,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                   </div>
                 </Field>
                 <div data-fs-sec="address"></div>
-                <Field label="住所"><input value={fs.address} onChange={e=>update('address', e.target.value)} placeholder="郵便番号から検索すると町名まで自動入力" className={inputCls}/></Field>
+                <Field label="住所"><input value={fs.address} onChange={e=>update('address', e.target.value)} placeholder="〒の検索で町名まで入ります" className={inputCls}/></Field>
                 <Field label="建物名・部屋番号"><input value={fs.addressBuilding} onChange={e=>update('addressBuilding', e.target.value)} placeholder="例: 見本ハイツ 101" className={inputCls}/></Field>
                 <Field label="電話（固定）"><ImeSafeInput value={fs.phone} onChange={e=>update('phone', formatJpPhone(e.target.value))} placeholder="03-XXXX-XXXX" className={inputCls}/></Field>
                 <Field label="電話（携帯）"><ImeSafeInput value={fs.phoneMobile} onChange={e=>update('phoneMobile', formatJpPhone(e.target.value))} placeholder="090-XXXX-XXXX" className={inputCls}/></Field>
