@@ -865,7 +865,20 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
   .tsu-tap-abs::after { content: ''; position: absolute; inset: -6px; } /* ★ trial740: もともと absolute で置いているボタン用(position を変えない) */
   .tsu-tap-min { min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
   .tsu-tap-h { min-height: 32px; }
+  .tsu-tap-h40 { min-height: 40px; } /* ★ trial741: 並んだ選ぶ所(ADL の点数・実施 / 一部 / 未実施・興味関心のチェック)。行を高くして押しやすく */
 }
+/* ★ 2026-12-13 trial741(スマホの点検「計画書の編集の上の段が 4 段で、画面の 4 分の 1 を取る」): スマホで編集中は、題名の文字を出さず(画面の上に同じ題名がある)お名前だけにして、ボタンの左右を詰める。
+   通所介護計画書は「保存して閉じる」を先に、ケアプランから下書き・マスキング・ダウンロード・送付セットを後ろに並べる */
+@media (max-width: 639px) {
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) { gap: 8px !important; padding: 8px 12px !important; }
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) > .tsu-kk-ttl { font-size: 0 !important; }
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) > .tsu-kk-ttl > span { font-size: 14px; margin-left: 0 !important; }
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) > button { padding-left: 10px !important; padding-right: 10px !important; }
+  .tsu-kk-bar > [data-testid="tk-ai-open"] { order: 1; }
+  .tsu-kk-bar > [data-testid="tk-save-close"] ~ * { order: 2; }
+}
+/* ★ trial741: クラス在籍表(スマホ)。横に動く枠ごと端まで広げたので、中の白い枠は角と左右の線を外すだけ */
+@media (max-width: 767px) { [data-testid="cr-scroll"] > div { border-radius: 0; border-left-width: 0; border-right-width: 0; } }
 /* モニタリングの選ぶ欄: iPad では高さが 19px ほどで押しにくい(スマホは上の決まりで 34〜40px) */
 @media (pointer: coarse) and (min-width: 768px) {
   .tsu-mon-sel { min-height: 30px; }

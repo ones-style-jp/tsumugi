@@ -36609,7 +36609,7 @@ function ClassRosterView({ appData, onSave, onShowPrintPreview }) {
       </div></TsuPhonePin>
       <div className="flex-1 overflow-auto p-3 tsu-ph-cards">
         {rows > 11 && !_crPhone && <div className="text-[11px] text-slate-500 mb-1">定員が多いため各曜日を2列で表示しています（横にスクロールできます）</div>}
-        <div className="overflow-x-auto" data-testid="cr-scroll" ref={crScrollRef}>{/* ★ 2026-10-04: 午前・午後は同じ横スクロール(曜日の列が連動して動く) */}
+        <div className="overflow-x-auto rounded-none" data-testid="cr-scroll" ref={crScrollRef}>{/* ★ trial741: rounded-none はスマホの決まり(tsu-ph-cards)に「この枠ごと端まで」と伝える目印。中の白い枠を 1 つずつはみ出させると、この枠の中で 12px 横に動いた */}{/* ★ 2026-10-04: 午前・午後は同じ横スクロール(曜日の列が連動して動く) */}
           <div className="bg-white rounded-xl border border-slate-200 p-2 mb-3">{renderBlock('AM', '午前', false)}</div>
           <div className="bg-white rounded-xl border border-slate-200 p-2">{renderBlock('PM', '午後', false)}</div>
         </div>
@@ -44807,7 +44807,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                 <button type="button" data-testid={`tp-carhead-${iso}-${sl}-${c.id}`} aria-expanded={_mo} onClick={(e) => { if (_mo) { setCarMenu(null); return; } const rc = e.currentTarget.getBoundingClientRect(); setCarMenu({ iso, sl, cid: c.id, rect: { top: rc.bottom + 4, left: rc.left, width: Math.max(220, rc.width + 48) } }); }} title="押すと運転者の変更" className="flex-1 min-w-0 flex items-center gap-1.5 text-left">
                                   <span className="font-bold text-[15px] text-slate-800 truncate shrink-0 max-w-[45%]">{c.name}</span>
                                   {(Number(c.cap)>0 && (pl.cars?.[c.id]||[]).length>Number(c.cap)) && <span className="text-[10px] font-extrabold text-white bg-red-600 rounded px-1.5 py-0.5 shrink-0">定員超過</span>}
-                                  <span data-testid={`tp-driver-txt-${iso}-${sl}-${c.id}`} className={`truncate text-[12px] font-bold ${_drv ? 'text-slate-700' : 'text-amber-700'}`}>{_drv ? <><span className="text-[10px] font-normal text-slate-500 mr-1">運転</span>{_drv}</> : '運転者: 未選択'}</span>
+                                  <span data-testid={`tp-driver-txt-${iso}-${sl}-${c.id}`} className={`min-w-0 text-[12px] font-bold leading-tight ${_drv ? 'text-slate-700' : 'text-amber-700'}`} style={{ wordBreak: 'keep-all', overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{_drv ? <><span className="text-[10px] font-normal text-slate-500 mr-1">運転</span>{_drv}</> : '運転者: 未選択'}</span>
                                   <span className="ml-auto text-[10px] text-slate-400 shrink-0">▼</span>
                                 </button>
                                 {/* ★ 2026-11-05 trial522(ユーザー要望「車の名前の横にナビのマーク。押したら経路案内。名前を押したメニューのナビは無くしてよい」) */}
@@ -48784,6 +48784,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 //   終了日を過ぎたら自動で「過去の休止履歴あり」表示に切り替わる。
                 const onPause = getPatientDisplayStatus(localPatient) === '休止';
                 const planned = getPausePlanned(localPatient);
+                // ★ 2026-12-13 trial741(本部「終了日を入れてあるのに、右上に『再開日を設定』がまた出る。出さなくてよい」): いまの休止に終了日が入っているときは、ボタンを出さず、期間を出す(終了日の次の日から、日付で自動に利用中へ戻る)
+                const _tdy = tsuTodayIso(); const _endSet = !!(onPause && l && l.toDate && String(l.fromDate || '') <= _tdy && String(l.toDate) >= _tdy);
                 return (
                   <div className={`rounded-2xl border-2 overflow-hidden ${onPause ? 'border-orange-300 bg-orange-50' : planned ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50'}`}>
                     {planned ? (
@@ -48800,12 +48802,14 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                           <CalendarOff size={20} className="text-orange-500" />
                           <div>
                             <div className="text-sm font-bold text-orange-800">現在休止中{l?.reason ? `: ${l.reason}` : ''}</div>
-                            {l?.fromDate && <div className="text-xs text-orange-600">{fD(l.fromDate)}〜（休止開始）</div>}
+                            {l?.fromDate && (_endSet
+                              ? <div className="text-xs text-orange-600" data-testid="pause-period">{fD(l.fromDate)}〜{fD(l.toDate)}（終了日の次の日から、自動で利用中に戻ります）</div>
+                              : <div className="text-xs text-orange-600" data-testid="pause-period">{fD(l.fromDate)}〜（休止開始）</div>)}
                           </div>
                         </div>
-                        {!isOff && (
+                        {!isOff && !_endSet && (
                           <div className="flex gap-2">
-                            <button onClick={() => handleStatusChange('利用中')} className="px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-bold">再開日を設定</button>
+                            <button data-testid="pause-resume-btn" onClick={() => handleStatusChange('利用中')} className="px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-bold">再開日を設定</button>
                           </div>
                         )}
                       </div>
@@ -53904,13 +53908,13 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                               <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-center gap-2 flex-wrap">
                                 {st==='ok' && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">登録済み{accs[0]?.lastLogin?`（最終ログイン ${String(accs[0].lastLogin).slice(0,10)}）`:''}</span>}
                                 {st==='sent' && <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-300 rounded-full px-2 py-0.5">{_sentVia==='paper'?'紙で招待済み・登録待ち':_sentVia==='code'?'コード発行済み・登録待ち':'招待メール済み・登録待ち'}{_sentAt?`（${String(_sentAt).slice(0,10)} ${_sentVia==='paper'?'印刷':_sentVia==='code'?'発行':'送信'}）`:''}</span>}
-                                {st==='sent' && <button type="button" onClick={cancelCmInvites} className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-red-600 bg-white border border-red-200 hover:bg-red-50 active:scale-95" title="間違えてダウンロード・送信した招待を無効にする">取り消し</button>}
+                                {st==='sent' && <button type="button" onClick={cancelCmInvites} className="tsu-tap-h px-2 py-0.5 rounded-lg text-[10px] font-bold text-red-600 bg-white border border-red-200 hover:bg-red-50 active:scale-95" title="間違えてダウンロード・送信した招待を無効にする">取り消し</button>}
                                 {st==='none' && <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5">閲覧登録なし</span>}
                                 <span className="text-[10px] text-slate-500">担当利用者 {cmPats.length}名{cmPats.length?`（${cmPats.slice(0,3).map(x=>x.name).join('・')}${cmPats.length>3?` 他${cmPats.length-3}名`:''}）`:''}</span>
                                 {st==='ok' && <span className="text-[10px] font-bold text-emerald-600">閲覧は担当割当に自動同期</span>}
                                 {p.email && <span className="text-[10px] text-slate-400 break-all">{p.email}</span>}
-                                {st!=='ok' && <button type="button" onClick={printCmInvite} className="ml-auto px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold shadow active:scale-95" title="QRと招待コード入りの案内用紙のPDFをダウンロード(印刷して手渡し)">紙で招待（ダウンロード）</button>}
-                                {st!=='ok' && <button type="button" onClick={sendCmInviteMail} className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold shadow active:scale-95 shrink-0">{st==='sent'?'招待メールを再送':'招待メール'}</button>}
+                                {st!=='ok' && <button type="button" data-testid="cm-invite-paper" onClick={printCmInvite} className="tsu-tap-h ml-auto px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold shadow active:scale-95" title="QRと招待コード入りの案内用紙のPDFをダウンロード(印刷して手渡し)">紙で招待（ダウンロード）</button>}
+                                {st!=='ok' && <button type="button" data-testid="cm-invite-mail" onClick={sendCmInviteMail} className="tsu-tap-h px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold shadow active:scale-95 shrink-0">{st==='sent'?'招待メールを再送':'招待メール'}</button>}
                               </div>
                             );
                           })()}
@@ -54104,24 +54108,24 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 <table className="w-full text-sm border-collapse mb-4" data-testid="fit-items-table">
                   <thead><tr className="border-b border-slate-200 text-xs text-slate-500">
                     <th className="w-7"></th>
-                    <th className="text-left py-2 px-3 w-2/5">項目名</th>
-                    <th className="text-left py-2 px-3 w-20">単位</th>
+                    <th className="text-left py-2 px-1 sm:px-3 sm:w-2/5">項目名</th>
+                    <th className="text-left py-2 px-1 sm:px-3 w-16 sm:w-20">単位</th>
                     {!(appData.systemSettings?.fitnessItemsSync ?? true) && <th className="text-left py-2 px-3 w-28">対象</th>}
-                    <th className="py-2 px-3 w-16">操作</th>
+                    <th className="py-2 px-1 sm:px-3 w-12 sm:w-16">操作</th>
                   </tr></thead>
                   <tbody>
                     {fitnessItems.map((item, fi) => (
                       <tr key={item.id} {...fitDnd.rowProps(fi)} data-testid={`fit-item-row-${item.id}`} className={`border-b border-slate-100 ${item.pairGroup ? 'bg-sky-50/60' : ''}`}>
                         <td className="py-2 pl-1 text-slate-300 align-middle" title="長押しでドラッグして並べ替え"><GripVertical size={18}/></td>
-                        <td className="py-2 px-3">
+                        <td className="py-2 px-1 sm:px-3">
                           {item.pairGroup && <div className="text-[10px] font-bold text-sky-700 mb-0.5">左右の組「{item.pairName || fitPairBaseName(item.name)}」の{item.side === 'L' ? '左' : '右'}{item.side !== 'L' && <button type="button" data-testid={`fit-unpair-${item.id}`} onClick={() => unlinkFitPair(item.pairGroup)} className="ml-2 text-slate-500 underline font-normal">組を解除</button>}</div>}
                           {!item.fixed && !item.pairGroup && <button type="button" data-testid={`fit-pair-${item.id}`} onClick={() => setFitPairModal({ id: item.id, partner: '', side: /左/.test(item.name) ? 'L' : 'R' })} className="text-[10px] font-bold text-sky-700 mb-0.5 underline">左右の組にする</button>}
                           {item.fixed
                             ? <span className="font-bold text-slate-700">{item.name} <span className="text-xs text-slate-400">（固定）</span></span>
-                            : <input defaultValue={item.name} onBlur={e => updateFitnessItem(item.id, 'name', e.target.value)} className="w-full px-2 py-1 border border-slate-200 rounded-lg text-sm font-bold outline-none focus:border-blue-400" />
+                            : <input defaultValue={item.name} data-testid={`fit-item-name-${item.id}`} onBlur={e => updateFitnessItem(item.id, 'name', e.target.value)} className="w-full px-1.5 sm:px-2 py-1 border border-slate-200 rounded-lg text-sm font-bold outline-none focus:border-blue-400" />
                           }
                         </td>
-                        <td className="py-2 px-3">
+                        <td className="py-2 px-1 sm:px-3">
                           {item.fixed
                             ? <span className="text-slate-500 text-sm">{item.unit}</span>
                             : <input defaultValue={item.unit} onBlur={e => updateFitnessItem(item.id, 'unit', e.target.value)} className="w-full px-2 py-1 border border-slate-200 rounded-lg text-sm outline-none focus:border-blue-400" />
@@ -57426,7 +57430,7 @@ function KinouPatientView({ appData, navigateTo, targetPatientId, onShowPrintPre
   })();
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         <KeikakuPatientSelect patients={patients} pid={pid} onChange={setPid}/>
         <KeikakuTabs current="kinou_patient" navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
       </div>
@@ -57537,7 +57541,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const overdueN = dues.filter(d => d.overdue).length;
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         <KeikakuPatientSelect patients={_yPatients} pid={null} onChange={(id) => navigateTo(family === 'tsusho' ? 'tsusho_keikaku' : 'kinou_patient', id)}/>
         <KeikakuTabs current={family === 'tsusho' ? 'keikaku_yotei' : 'kinou_yotei'} navigateTo={navigateTo} family={family} appData={appData}/>
         <div className="flex-1"/>
@@ -57934,10 +57938,10 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
   const _ymd = (jp) => jp || '—';
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         {editing ? <>
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？（一時保存すれば残せます）')) return; if(dirtyRef) dirtyRef.current=false; setEditing(null); }} data-testid="uk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold"><X size={16}/>閉じる</button>
-          <span className="text-sm font-bold text-slate-700 whitespace-nowrap">{(editing.title || UK_TITLE_DEFAULT)}の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
+          <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">{(editing.title || UK_TITLE_DEFAULT)}の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
           <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>
           <KeikakuTabs current="undouki_keikaku" navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
@@ -58245,10 +58249,10 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   return (
     <div className="flex flex-col h-full">
       {/* ヘッダ */}
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         {editing ? <>
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？（一時保存すれば残せます）')) return; if(dirtyRef) dirtyRef.current=false; setEditing(null); }} data-testid="kk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold">閉じる</button>
-          <span className="text-sm font-bold text-slate-700 whitespace-nowrap">個別機能訓練計画書（様式3-3）の編集{editing.zantei ? '（暫定）' : ''}<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
+          <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">個別機能訓練計画書（様式3-3）の編集{editing.zantei ? '（暫定）' : ''}<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
           <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>
           <KeikakuTabs current="kinou_keikaku" navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
@@ -58820,10 +58824,10 @@ function SeikatsuKinouView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const labB={...cellB,background:'#f3f4f6',fontWeight:'bold'};
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         {editing ? <>
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？（一時保存すれば残せます）')) return; if(dirtyRef)dirtyRef.current=false; setEditing(null); }} data-testid="kk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold">閉じる</button>
-          <span className="text-sm font-bold text-slate-700 whitespace-nowrap">生活機能チェック（様式3-2）の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
+          <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">生活機能チェック（様式3-2）の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
           <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>
           <KeikakuTabs current="seikatsu_kinou" navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
@@ -58956,7 +58960,7 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
       <span className="text-xs text-slate-700 flex-1 min-w-0">{name}</span>
       {COLS.map(([k,l])=>(
         // ★ ラベルは必ず1行(2026-08-13): w-16固定幅では「してみたい」等が折り返していた
-        <label key={k} className="flex items-center gap-1 text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+        <label key={k} data-testid="ki-chk" className="tsu-tap-h40 flex items-center gap-1 text-[10px] text-slate-500 whitespace-nowrap shrink-0">
           <input type="checkbox" checked={!!vals?.[k]} onChange={()=>onTog(k)} className="accent-blue-500"/>{l}
         </label>
       ))}
@@ -58965,10 +58969,10 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const cellB={border:'1px solid #000',padding:'2px 5px',fontSize:'10px',textAlign:'center'};
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         {editing ? <>
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？（一時保存すれば残せます）')) return; if(dirtyRef)dirtyRef.current=false; setEditing(null); }} data-testid="kk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold">閉じる</button>
-          <span className="text-sm font-bold text-slate-700 whitespace-nowrap">興味・関心チェック（様式3-1）の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
+          <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">興味・関心チェック（様式3-1）の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
           <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>
           <KeikakuTabs current="kyomi_kanshin" navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
@@ -59565,10 +59569,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _retRef = useKkReturn(!!editing, navigateTo, pid); // ★ 2026-10-14: 作成予定から開いた編集は閉じたら作成予定へ
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         {editing ? <>
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？（一時保存すれば残せます）')) return; if(dirtyRef) dirtyRef.current=false; setEditing(null); }} data-testid="kk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold">閉じる</button>
-          <span className="text-sm font-bold text-slate-700 whitespace-nowrap">{_shien ? '要支援の計画書の編集' : '通所介護計画書の編集'}{editing.zantei ? '（暫定）' : ''}<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
+          <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">{_shien ? '要支援の計画書の編集' : '通所介護計画書の編集'}{editing.zantei ? '（暫定）' : ''}<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
           <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>
           <KeikakuTabs current="tsusho_keikaku" navigateTo={navigateTo} family="tsusho" pid={pid} appData={appData}/>
@@ -59578,7 +59582,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         {editing && <>
           {_cpAiOn && <button type="button" data-testid="tk-ai-open" onClick={()=>setCpAiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="ケアマネジャーから届いた居宅サービス計画書を AI で読み取り、下書きを作ります">ケアプランから下書き（AI）</button>}
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
-          <button onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
+          <button data-testid="tk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="tsusho"/>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(_docTitle(printRec),'A4','tk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
@@ -59752,13 +59756,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <div>
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">評価：実施</label>
                         <div className="flex gap-1">{TK_JISSHI.map(o=>(
-                          <button key={o} onClick={()=>updSvc(i,{jisshi: sv.jisshi===o?'':o})} className={`px-2 py-1 rounded border text-[11px] font-bold ${sv.jisshi===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{o}</button>
+                          <button key={o} data-testid="tk-jisshi" onClick={()=>updSvc(i,{jisshi: sv.jisshi===o?'':o})} className={`tsu-tap-h40 px-2 py-1 rounded border text-[11px] font-bold ${sv.jisshi===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{o}</button>
                         ))}</div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">評価：達成</label>
                         <div className="flex gap-1">{TK_TASSEI.map(o=>(
-                          <button key={o} onClick={()=>updSvc(i,{tassei: sv.tassei===o?'':o})} className={`px-2 py-1 rounded border text-[11px] font-bold ${sv.tassei===o?'bg-emerald-500 text-white border-emerald-500':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{o}</button>
+                          <button key={o} onClick={()=>updSvc(i,{tassei: sv.tassei===o?'':o})} className={`tsu-tap-h40 px-2 py-1 rounded border text-[11px] font-bold ${sv.tassei===o?'bg-emerald-500 text-white border-emerald-500':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{o}</button>
                         ))}</div>
                       </div>
                       <KKField presets={_kkP.tsEffect} label="効果、満足度など" box={_cap.svcEffect} value={sv.effect} onChange={v=>updSvc(i,{effect:v})} rows={1}/>
@@ -59780,7 +59784,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div key={k} className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-600">{t}</span>
                     {TK_UMU.map(o=>(
-                      <button key={o} onClick={()=>upd({[k]: editing[k]===o?'':o})} className={`px-3 py-1 rounded border text-xs font-bold ${editing[k]===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
+                      <button key={o} onClick={()=>upd({[k]: editing[k]===o?'':o})} className={`tsu-tap-h40 px-3 py-1 rounded border text-xs font-bold ${editing[k]===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
                     ))}
                   </div>
                 ))}
@@ -59793,7 +59797,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div key={i} data-testid="tk-flow-row" className="grid gap-2 items-center" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>
                     <input value={f.time||''} onChange={e=>updFlow(i,{time:e.target.value})} placeholder="9:00" className="min-w-0 px-1 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
                     <input value={f.content||''} onChange={e=>updFlow(i,{content:e.target.value})} placeholder="内容" className="min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <button onClick={()=>delFlow(i)} className="whitespace-nowrap text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
+                    <button data-testid="tk-flow-del" onClick={()=>delFlow(i)} className="tsu-tap-min whitespace-nowrap text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
                   </div>
                 ))}
               </div>
@@ -61277,10 +61281,10 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
 
   return (
     <div className="flex flex-col h-full">
-      <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         {editing ? <>
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？')) return; if(dirtyRef) dirtyRef.current=false; setEditing(null); }} data-testid="kk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold">閉じる</button>
-          <span className="text-sm font-bold text-slate-700 whitespace-nowrap">ADL評価の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
+          <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">ADL評価の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
           {_isSubmit ? <KeikakuPatientSelect patients={patients} pid={null} onChange={(id)=>navigateTo('kinou_patient', id)}/> : <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>}
           <KeikakuTabs current={_isSubmit ? 'life_submit' : 'life_hub'} navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
@@ -61735,7 +61739,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                       <div className="w-40 text-sm font-bold text-slate-700 shrink-0">{it.label}{_unset && <span className="ml-1 text-[9px] font-bold text-white bg-rose-500 rounded px-1 py-0.5 align-middle">必須</span>}</div>
                       <div className="flex gap-1.5 flex-wrap">
                         {it.opts.map(([sc,lb])=>{ const on=Number(editing.items?.[it.key])===sc; return (
-                          <button key={sc} onClick={()=>setItem(it.key,sc)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border ${on?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{sc}点 {lb}</button>
+                          <button key={sc} data-testid="adl-opt" onClick={()=>setItem(it.key,sc)} className={`tsu-tap-h40 px-2.5 py-1.5 rounded-lg text-xs font-bold border ${on?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{sc}点 {lb}</button>
                         ); })}
                       </div>
                     </div>
@@ -61746,7 +61750,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                   const sci = editing.science || {};
                   const setSci = (k,v)=>{ setEditing(x=>({...x, science:{...(x.science||{}), [k]:v}})); markDirty(); };
                   const YN = [['1','あり'],['0','なし']];
-                  const seg = (k, opts, cur) => (<div className="flex gap-1.5 flex-wrap">{opts.map(([val,lb])=>{ const on=String(cur)===String(val); return (<button key={val} type="button" onClick={()=>setSci(k, opts === YN ? Number(val) : val)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border ${on?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{lb}</button>); })}</div>);
+                  const seg = (k, opts, cur) => (<div className="flex gap-1.5 flex-wrap">{opts.map(([val,lb])=>{ const on=String(cur)===String(val); return (<button key={val} type="button" onClick={()=>setSci(k, opts === YN ? Number(val) : val)} className={`tsu-tap-h40 px-2.5 py-1.5 rounded-lg text-xs font-bold border ${on?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{lb}</button>); })}</div>);
                   return (
                   <div className="border-t border-slate-200 pt-3 mt-1 space-y-3">
                     <div className="text-sm font-bold text-purple-700">科学的介護推進体制加算（LIFE提出）固有項目</div>
