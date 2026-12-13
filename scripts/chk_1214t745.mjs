@@ -55,10 +55,10 @@ const seed = (page) => page.evaluate(() => { const d = JSON.parse(localStorage.g
   const ta = page.locator('textarea[data-testid^="rv-tokki-"]').first();
   const lines = async (t) => { await ta.fill(t); await w(page, 250); return ta.evaluate(el => { const cs = getComputedStyle(el); const lh = parseFloat(cs.lineHeight); const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom); const td = el.closest('td'); return { n: Math.round((el.scrollHeight - pad) / lh), fits: el.scrollHeight <= el.clientHeight + 1, w: Math.round(el.getBoundingClientRect().width), tdW: Math.round(td.getBoundingClientRect().width), tdH: Math.round(td.getBoundingClientRect().height), fs: cs.fontSize }; }); };
   // 欄は 2 行ぶんの高さなので、1 行か 2 行かは高さでは見分けられない → 100 字が 2 行・101 字で 3 行・150 字が 3 行・151 字で 4 行 = 1 行ちょうど 50 字
-  const l100 = await lines('あ'.repeat(50) + 'い'.repeat(50)), l101 = await lines('あ'.repeat(101)), l150 = await lines('あ'.repeat(150)), l151 = await lines('あ'.repeat(151));
+  const l100 = await lines('あ'.repeat(50) + 'い'.repeat(50)), l101 = await lines('あ'.repeat(105)), l150 = await lines('あ'.repeat(150)), l151 = await lines('あ'.repeat(151));
   ok(l150.n === 3 && l151.n === 4, `B 欄の 1 行は ちょうど 50 字(150 字 = ${l150.n} 行・151 字 = ${l151.n} 行・欄の幅 ${l100.w}px・列 ${l100.tdW}px)`);
   ok(l100.n === 2 && l100.fits, `B 100 字(上 50・下 50)が 送らずに見える (${l100.n} 行)`);
-  ok(l101.n === 3, `B 101 字から 3 行目 (${l101.n} 行)`);
+  ok(l101.n === 3, `B 105 字で 3 行目(trial746: 紙が 130 字になり 数字の表示が短くなったぶん、送りの棒が出るまでは 1 行 52 字ほど入る) (${l101.n} 行)`);
   ok(l100.tdH <= 60 && l100.fs === '14px', `B 行の高さと字の大きさは変えていない (${l100.tdH}px・${l100.fs})`);
   await ta.scrollIntoViewIfNeeded(); await shot(page, 'tokki_wide.png');
   const half = await lines('ABCDEFGHIJ'.repeat(10)); ok(half.n <= 2, `B 半角 100 字も 2 行に入る (${half.n} 行)`);

@@ -18,9 +18,9 @@ const adm = (page) => page.evaluate(() => sessionStorage.setItem('tsumugiActiveR
 const rv = (page) => page.evaluate(() => { try { return JSON.parse(sessionStorage.getItem('tsumugi_resume_view')) || {}; } catch { return {}; } });
 const open = async (page, o) => { await page.evaluate((o) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ pid: null, ...o, t: Date.now() })), o); await page.reload({ waitUntil: 'networkidle' }); await w(page, 2200); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 400 }).catch(() => {}); };
 const nav = async (page, label) => { const hit = await page.evaluate((label) => { const re = new RegExp('^' + label + '(\\s*\\d+)?$'); const c = [...document.querySelectorAll('button')].filter(b => b.offsetParent && re.test((b.innerText || '').trim())); for (const b of c) { const r = b.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (t && (b === t || b.contains(t))) { b.click(); return true; } } return false; }, label); if (!hit) console.log('NAV 見つからない', label); await w(page, 1300); };
-const nl = (t, c = 50) => { const ls = String(t).split('\n'); let u = 0; ls.forEach((ln, i) => { const n = [...ln].length; u += i < ls.length - 1 ? Math.max(1, Math.ceil(n / c)) * c : n; }); return u; };
+const nl = (t, c = 65) => { const ls = String(t).split('\n'); let u = 0; ls.forEach((ln, i) => { const n = [...ln].length; u += i < ls.length - 1 ? Math.max(1, Math.ceil(n / c)) * c : n; }); return u; };
 const MORE = '…（続きは支援経過表）', NONE = '…（以下略）';
-const T100 = 'あ'.repeat(100), T101 = '見本の特記' + 'い'.repeat(96), T300 = 'ＺＺ長文' + 'う'.repeat(146) + '\n' + 'え'.repeat(150), TABS = '家族より連絡' + 'お'.repeat(144), TPZ = '検査のため' + 'か'.repeat(135), THID = '消した行の日' + 'き'.repeat(120);
+/* ★ 2026-12-14 trial746: 紙に入る量が 100 → 130 字(1 行 65 字)になった。T100 = ちょうど入る 130 字・T101 = 1 字多い 131 字(名前は前のまま)。日誌の紙は 100 字のまま */ const T100 = 'あ'.repeat(130), T101 = '見本の特記' + 'い'.repeat(126), T300 = 'ＺＺ長文' + 'う'.repeat(146) + '\n' + 'え'.repeat(150), TABS = '家族より連絡' + 'お'.repeat(144), TPZ = '検査のため' + 'か'.repeat(135), THID = '消した行の日' + 'き'.repeat(150);
 // 全員が毎日 午前に来る形 + 11 月の記録(100 字 / 101 字 / 300 字と改行 / 欠席 150 字 / 休止 140 字 / 休止の短い字 / 支援経過表で消した行)
 const seed = (page) => page.evaluate(([T100, T101, T300, TABS, TPZ, THID]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3'));
   d.patients.forEach(p => { if (p.status === '利用中' && !p.endDate) { p.scheduleAmPm = ['AM', 'AM', 'AM', 'AM', 'AM', 'AM', 'AM']; p.scheduleChangeHistory = []; p.pauseHistory = []; p.startDate = '2025-01-01'; } });
@@ -40,12 +40,12 @@ const seed = (page) => page.evaluate(([T100, T101, T300, TABS, TPZ, THID]) => { 
   const ta = page.locator('textarea[data-testid^="rv-tokki-"]').first(); const pidA = (await ta.getAttribute('data-testid')).replace('rv-tokki-', '');
   const cnt = page.locator('tr', { has: page.locator(`[data-testid="rv-tokki-${pidA}"]`) }).getByTestId('tokki-count');
   ok((await ta.getAttribute('maxlength')) == null, 'A 特記の欄に 字数の上限(maxLength)が無い');
-  ok(/100 字/.test((await ta.getAttribute('placeholder')) || ''), `A 空のとき「紙には 100 字まで」と薄い字で出る (${await ta.getAttribute('placeholder')})`);
+  ok(/130 字/.test((await ta.getAttribute('placeholder')) || ''), `A 空のとき「紙には 130 字まで」と薄い字で出る (${await ta.getAttribute('placeholder')})`);
   await ta.fill(T100); await w(page, 300);
-  ok((await cnt.innerText()).replace(/\s+/g, ' ').trim() === '100 / 100' && (await cnt.getAttribute('data-over')) === '0', `A 100 字ちょうどは「100 / 100」(${(await cnt.innerText()).trim()})`);
+  ok((await cnt.innerText()).replace(/\s+/g, ' ').trim() === '130 / 130' && (await cnt.getAttribute('data-over')) === '0', `A 130 字ちょうどは「130 / 130」(${(await cnt.innerText()).trim()})`);
   ok((await page.getByTestId('char-full').count()) === 0, 'A 「上限です」は出ない');
   await ta.fill(T101); await w(page, 300);
-  ok((await ta.inputValue()) === T101 && (await cnt.getAttribute('data-over')) === '1' && /101 字/.test(await cnt.innerText()) && /紙は 100 字まで/.test(await cnt.innerText()), `A 101 字も入り「101 字・紙は 100 字まで」(${(await cnt.innerText()).replace(/\s+/g, ' ')})`);
+  ok((await ta.inputValue()) === T101 && (await cnt.getAttribute('data-over')) === '1' && /131 字/.test(await cnt.innerText()) && /紙は 130 字まで/.test(await cnt.innerText()), `A 131 字も入り「131 字・紙は 130 字まで」(${(await cnt.innerText()).replace(/\s+/g, ' ')})`);
   await ta.fill(T300); await w(page, 300);
   ok((await ta.inputValue()) === T300 && /297 字|30\d 字/.test(await cnt.innerText()), `A 300 字・改行つきも そのまま入る (${[...(await ta.inputValue())].length} 字 / ${(await cnt.innerText()).replace(/\s+/g, ' ')})`);
   const bx = await ta.boundingBox(); const rowH = await page.locator('tr', { has: page.locator(`[data-testid="rv-tokki-${pidA}"]`) }).first().evaluate(el => el.offsetHeight);
@@ -54,7 +54,7 @@ const seed = (page) => page.evaluate(([T100, T101, T300, TABS, TPZ, THID]) => { 
   // 一言で足しても切らない
   await ta.fill(T100); await w(page, 200);
   const pick = page.getByTestId(`rv-tokki-pick-${pidA}`);
-  if (await pick.count()) { const opts = await pick.locator('option').allInnerTexts(); const idx = opts.findIndex((t, i) => i > 0 && t.trim()); if (idx > 0) { await pick.selectOption({ index: idx }); await w(page, 300); const v = await ta.inputValue(); ok([...v].length > 100 && v.startsWith(T100), `A 一言を足しても 100 字で切らない (${[...v].length} 字)`); } }
+  if (await pick.count()) { const opts = await pick.locator('option').allInnerTexts(); const idx = opts.findIndex((t, i) => i > 0 && t.trim()); if (idx > 0) { await pick.selectOption({ index: idx }); await w(page, 300); const v = await ta.inputValue(); ok([...v].length > 130 && v.startsWith(T100), `A 一言を足しても 130 字で切らない (${[...v].length} 字)`); } }
   await ta.fill(T300); await w(page, 3500);
   let d = await data(page); let saved = (d.ticketRecords || []).find(r => r.tokki === T300 && String(r.patientId) === String(pidA) && !/^11月/.test(r.date || ''));
   if (!saved) { await page.locator('button:visible', { hasText: /^保存$/ }).first().click().catch(() => {}); await w(page, 2500); d = await data(page); saved = (d.ticketRecords || []).find(r => r.tokki === T300 && !/^11月/.test(r.date || '')); }
@@ -70,11 +70,11 @@ const seed = (page) => page.evaluate(([T100, T101, T300, TABS, TPZ, THID]) => { 
   const ta = page.locator('textarea[data-testid^="rv-ctokki-"]:visible').first();
   ok((await ta.count()) === 1 && (await ta.evaluate(el => el.tagName)) === 'TEXTAREA' && (await ta.getAttribute('maxlength')) == null, 'B スマホの特記も 上限なしの欄');
   const h0 = (await ta.boundingBox()).height;
-  await ta.fill('見本' + 'あ'.repeat(128)); await w(page, 400);
+  await ta.fill('見本' + 'あ'.repeat(148)); await w(page, 400);
   const h1 = (await ta.boundingBox()).height; const bx = await ta.boundingBox();
   ok(h0 >= 43 && h1 > h0 + 20, `B 長い文を入れると 欄が伸びる (${Math.round(h0)} → ${Math.round(h1)}px)`);
   const cnt = page.getByTestId('tokki-count').first();
-  ok(/130 字/.test(await cnt.innerText()) && /紙は 100 字まで/.test(await cnt.innerText()), `B 「130 字・紙は 100 字まで」(${(await cnt.innerText()).replace(/\s+/g, ' ')})`);
+  ok(/150 字/.test(await cnt.innerText()) && /紙は 130 字まで/.test(await cnt.innerText()), `B 「150 字・紙は 130 字まで」(${(await cnt.innerText()).replace(/\s+/g, ' ')})`);
   const sw = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
   ok(sw.sw <= sw.iw + 1 && bx.x + bx.width <= sw.iw + 1, `B 横にはみ出さない (${sw.sw} / ${sw.iw})`);
   await shot(page, 'b_phone.png'); await ctx.close(); }
@@ -87,10 +87,10 @@ const seed = (page) => page.evaluate(([T100, T101, T300, TABS, TPZ, THID]) => { 
   const rows = () => page.evaluate(() => [...document.querySelectorAll('#print-content-ticket tr.tokki-row')].map(tr => { const wrap = tr.querySelector('td:last-child .cell-wrap'); const sp = wrap && wrap.querySelector(':scope > span'); const more = wrap && wrap.querySelector('[data-testid="tk-more"]'); return { h: tr.offsetHeight, text: wrap ? wrap.innerText : '', fs: sp ? parseFloat(getComputedStyle(sp).fontSize) : 0, sh: sp ? sp.scrollHeight : 0, ch: wrap ? wrap.clientHeight : 0, more: more ? more.innerText : '', go: more ? more.getAttribute('data-go') : '', color: more ? getComputedStyle(more).color : '', deco: more ? getComputedStyle(more).textDecorationLine : '' }; }));
   const R = await rows(); const day = (n) => R[n - 1];
   ok(R.length >= 30 && R.every(r => r.h <= 31), `C 特記の行の高さは 30px のまま (${R.length} 行・最大 ${Math.max(...R.map(r => r.h))}px)`);
-  ok(day(2).text === T100 && !day(2).more && day(2).fs >= 9.5, `C 100 字は そのまま全部出る・字の大きさも同じ (${day(2).fs}px)`);
-  ok(day(3).more === MORE && day(3).go === '1' && day(3).text.endsWith(MORE) && nl(day(3).text) <= 100 && T101.startsWith(day(3).text.slice(0, -MORE.length)), `C 101 字は 入る所まで +「…（続きは支援経過表）」(${[...day(3).text].length} 字)`);
+  ok(day(2).text === T100 && !day(2).more && day(2).fs >= 9.5, `C 130 字は そのまま全部出る・字の大きさも同じ (${day(2).fs}px)`);
+  ok(day(3).more === MORE && day(3).go === '1' && day(3).text.endsWith(MORE) && nl(day(3).text) <= 130 && T101.startsWith(day(3).text.slice(0, -MORE.length)), `C 131 字は 入る所まで +「…（続きは支援経過表）」(${[...day(3).text].length} 字)`);
   ok(day(3).fs >= 9.5 && day(3).sh <= day(3).ch + 1, `C 字の大きさは変えない・枠からはみ出さない (${day(3).fs}px・${day(3).sh}/${day(3).ch})`);
-  ok(day(4).more === MORE && nl(day(4).text.replace(/\s+/g, ' ')) <= 100 && day(4).text.startsWith('ＺＺ長文') && day(4).sh <= day(4).ch + 1, `C 300 字・改行つきも 紙に入る量で切る (${[...day(4).text].length} 字)`);
+  ok(day(4).more === MORE && nl(day(4).text.replace(/\s+/g, ' ')) <= 130 && day(4).text.startsWith('ＺＺ長文') && day(4).sh <= day(4).ch + 1, `C 300 字・改行つきも 紙に入る量で切る (${[...day(4).text].length} 字)`);
   ok(day(5).more === MORE && day(5).go === '1' && day(5).text.startsWith('家族より連絡'), 'C 欠席の理由が長いときも 同じ出し方');
   ok(day(6).more === MORE && day(6).go === '1', 'C 休止の日の長い特記も「続きは支援経過表」');
   ok(day(7).text === '入院中' && !day(7).more, 'C 短い特記は そのまま');
@@ -184,7 +184,7 @@ for (const [nm, vp, label] of [['ph', devices['iPhone 13'], '戻る'], ['ipad', 
 { const { ctx, page } = await mk({ width: 1366, height: 900 }); await adm(page); const S0 = await seed(page);
   await open(page, { view: 'diary', date: '2026-11-04', ampm: 'AM' });
   const g = await page.evaluate(() => { const tds = [...document.querySelectorAll('#appMainArea td')].filter(td => /^ＺＺ長文/.test(td.innerText || '')); const td = tds[0]; if (!td) return null; const tr = td.closest('tr'); const sib = tr.nextElementSibling || tr.previousElementSibling; return { text: td.innerText, h: tr.offsetHeight, h2: sib ? sib.offsetHeight : 0 }; });
-  ok(!!g && g.text.endsWith(MORE) && nl(g.text.replace(/\s+/g, ' ')) <= 100, `G 日誌の「様子・欠席理由」も 入る所まで +「…（続きは支援経過表）」(${g ? [...g.text].length : 0} 字)`);
+  ok(!!g && g.text.endsWith(MORE) && nl(g.text.replace(/\s+/g, ' '), 50) <= 100, `G 日誌の(紙は 100 字のまま)「様子・欠席理由」も 入る所まで +「…（続きは支援経過表）」(${g ? [...g.text].length : 0} 字)`);
   ok(!!g && Math.abs(g.h - g.h2) <= 1, `G 日誌の行の高さは ほかの行と同じ (${g ? g.h : 0} / ${g ? g.h2 : 0})`);
   await shot(page, 'g_diary.png'); await ctx.close(); }
 

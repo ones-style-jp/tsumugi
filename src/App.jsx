@@ -112,7 +112,8 @@ import {
 } from './lib/syncOps';
 import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
-import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
+import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
+import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE, TOKKI_PAPER_MAX, TOKKI_PAPER_COLS, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
@@ -2479,9 +2480,9 @@ const tsuNlCompEnd = (e, c, max) => { const el = e.currentTarget; const v = el.v
 const CharCount = ({ value, max, style, c }) => { const n = tsuNlLen(value, c); return <span className="no-print" style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: n >= max ? '#dc2626' : n >= max * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', ...(style || {}) }} title={c ? `改行すると、その行の残り（1行${c}字）も使います` : undefined}>{n} / {max}{n >= max ? <b data-testid="char-full" style={{ marginLeft: 4 }}>上限です</b> : null}</span>; }; // ★ 2026-12-12 trial734(総点検の残り「上限を超えた分が知らせなしに切れる」): 上限に達したら数字の横に「上限です」
 // ★ 2026-12-13 trial743(本部「特記の欄は文字数の制限なしに。サービス提供記録には 100 文字まで入る、と書いておけばいい」):
 //   特記の欄の字数。上限ではなく「サービス提供記録の紙に入る量(100 字)」を出す。超えたら 字数と「紙は 100 字まで」(続きは支援経過表に全文)
-const TOKKI_PAPER_TIP = 'サービス提供記録の紙に入るのは 100 字までです（改行すると、その行の残りも使います）。それより長いときは、紙には入る所までと「続きは支援経過表」が出て、全文は支援経過表に出ます';
-const TokkiCount = ({ value, style, wide }) => { const t = String(value ?? ''); const n = tsuNlLen(t.replace(/[\s\u3000]+$/, ''), TOKKI_NL_C); const over = n > TOKKI_MAX; const _ch = [...t.replace(/[\s\u3000]+$/, '')].length;
-  return <span className="no-print" data-testid="tokki-count" data-over={over ? '1' : '0'} title={TOKKI_PAPER_TIP} style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: over ? '#b45309' : n >= TOKKI_MAX * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', lineHeight: 1.3, textAlign: 'right', ...(style || {}) }}>{over ? <>{_ch > TOKKI_MAX ? `${_ch} 字` : `${n} 字ぶん`}{wide ? '・' : <br/>}<b>紙は 100 字まで</b></> : <>{n} / {TOKKI_MAX}</>}</span>; }; // 改行で 100 を超えたとき(字の数は 100 以下)は、紙で使う量を「◯ 字ぶん」で出す
+const TOKKI_PAPER_TIP = 'サービス提供記録の紙に入るのは 130 字までです（改行すると、その行の残りも使います）。それより長いときは、紙には入る所までと「続きは支援経過表」が出て、全文は支援経過表に出ます';
+const TokkiCount = ({ value, style, wide }) => { const t = String(value ?? ''); const n = tsuNlLen(t.replace(/[\s\u3000]+$/, ''), TOKKI_PAPER_COLS); const over = n > TOKKI_PAPER_MAX; const _ch = [...t.replace(/[\s\u3000]+$/, '')].length;
+  return <span className="no-print" data-testid="tokki-count" data-over={over ? '1' : '0'} title={TOKKI_PAPER_TIP} style={{ fontSize: tsuFz(10), fontVariantNumeric: 'tabular-nums', color: over ? '#b45309' : n >= TOKKI_PAPER_MAX * 0.9 ? '#d97706' : '#94a3b8', whiteSpace: 'nowrap', lineHeight: 1.3, textAlign: 'right', ...(style || {}) }}>{over ? <>{_ch > TOKKI_PAPER_MAX ? `${_ch} 字` : `${n} 字ぶん`}{wide ? '・' : <br/>}<b>紙は {TOKKI_PAPER_MAX} 字まで</b></> : <>{n} / {TOKKI_PAPER_MAX}</>}</span>; }; // 改行で 100 を超えたとき(字の数は 100 以下)は、紙で使う量を「◯ 字ぶん」で出す
 // ★ 2026-12-13 trial744(本部「カレンダーで URL を設定したら、そのままクリックできるように」): 文の中の URL(http / https)だけ押せる文字にする。
 //   行ごと押せる所の中でも、URL を押したときは その行の動きを起こさない(stopPropagation)。新しい画面(タブ)で開く
 const TsuLinkText = ({ text }) => { const ps = tsuLinkParts(text); if (!ps.some(x => x.url)) return <>{text}</>;
@@ -31798,7 +31799,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   {!isReadOnly && !isAbsent && !isPause && !appData.systemSettings?.tokkiVoiceOff && <TsuMicButton testid={`rv-ctokki-mic-${p.id}`} getBase={() => p.tokki || ''} onLive={(t, base) => updateRecord(p.id, 'tokki', tsuTokkiAppend(base, t))} onText={(t, base) => updateRecord(p.id, 'tokki', tsuTokkiAppend(base, t))} className="w-11 h-11" size={20}/>}
                   {!!(p.tokki||'').trim() && _famHideBtn(p, { testid: `rv-ctokki-fam-${p.id}` })}
                   {/* ★ 2026-12-13 trial743(本部「特記は文字数の制限なしに」): 上限を外した。長い文も見えるように、量に合わせて 5 行まで伸びる欄にした */}
-                  <textarea data-testid={`rv-ctokki-${p.id}`} disabled={isReadOnly} value={p.tokki||''} title={TOKKI_PAPER_TIP} rows={Math.min(5, Math.max(1, Math.ceil([...(p.tokki||'')].length / 12) + (String(p.tokki||'').match(/\n/g) || []).length))} onChange={e=>updateRecord(p.id,'tokki',e.target.value)} placeholder={isReadOnly?'':((isPause||p.status==='休止')?'休止中の特記...':(isAbsent?'欠席理由...':'特記（紙は100字まで）'))} className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-50 resize-none" style={{minHeight:44,lineHeight:1.5}}/>
+                  <textarea data-testid={`rv-ctokki-${p.id}`} disabled={isReadOnly} value={p.tokki||''} title={TOKKI_PAPER_TIP} rows={Math.min(5, Math.max(1, Math.ceil([...(p.tokki||'')].length / 12) + (String(p.tokki||'').match(/\n/g) || []).length))} onChange={e=>updateRecord(p.id,'tokki',e.target.value)} placeholder={isReadOnly?'':((isPause||p.status==='休止')?'休止中の特記...':(isAbsent?'欠席理由...':'特記（紙は130字まで）'))} className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-50 resize-none" style={{minHeight:44,lineHeight:1.5}}/>
                 </div>{!isReadOnly && <div className="text-right mt-0.5"><TokkiCount value={p.tokki} wide/></div>}
                 {/* ★ trial538: たたむ / 次の方へ(次の人を広げてそこまで送る) */}
                 {recCardMode !== 'all' && <div className="tsu-rv-foot">
@@ -32230,7 +32231,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                           <textarea data-testid={`rv-tokki-${p.id}`} disabled={isReadOnly} value={p.tokki || ""} title={TOKKI_PAPER_TIP} onChange={(e) => updateRecord(p.id, 'tokki', e.target.value)} rows={2}
                             className={`flex-1 px-2 border rounded-lg text-xs bg-transparent outline-none disabled:opacity-80 resize-none ${isReadOnly ? 'border-transparent' : 'border-slate-300 shadow-inner bg-white'}`}
                             style={{fontSize:tsuFz(14),lineHeight:1.4,padding:'2px 6px',height:'100%'}}
-                            placeholder={isReadOnly ? "" : (isAbsent ? "欠席理由等..." : "特記事項...（サービス提供記録の紙には 100 字まで入ります）")} />
+                            placeholder={isReadOnly ? "" : (isAbsent ? "欠席理由等..." : "特記事項...（サービス提供記録の紙には 130 字まで入ります）")} />
                           {!isReadOnly && <TokkiCount value={p.tokki} style={{alignSelf:'flex-end'}}/>}
                         </div>
                       );
@@ -38523,14 +38524,173 @@ function computeServiceChangeBikou(patient, y, m, appData) {
   return changes.map(c => { const d = new Date(c.date); return `${d.getMonth()+1}/${d.getDate()} ${c.text||''}`.trim(); }).join('　/　');
 }
 // === TicketView (サービス提供記録) ===
-function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientChange, dirtyRef, onShowPrintPreview, onBack }) {
+// ★ 2026-12-14 trial746(本部「12 月に来た利用者の提供記録を まとめて印刷・ダウンロードできるように。休止中の方も特記に書いてあったりするので 基本 入れておく。
+//   利用者ごとに枚数が違うので、両面印刷だと 3 枚の方の次の方が裏に刷られてしまう → 奇数枚の方に白紙を足すか、利用者ごとの ZIP か」):
+//   全員ぶんを 1 回で出す。紙は 1 名ずつ 画面の外で いつもの紙(TicketView)を描いて PDF にし(PDF を作るサーバーは 1 回 3MB まで)、最後に 1 つにつなぐ(または ZIP)。
+//   どちらも選べる: 「1 つの PDF」(両面印刷用の白紙を足す・既定)と「利用者ごと(ZIP)」。PDF をつなぐ部品(pdf-lib)・ZIP の部品(JSZip)は 使うときだけ読み込む(版は固定)
+const tsuLoadScriptOnce = (src, get, msg) => new Promise((resolve, reject) => { try { const g = get(); if (g) return resolve(g); } catch {} const s = document.createElement('script'); s.src = src; s.onload = () => { let g = null; try { g = get(); } catch {} g ? resolve(g) : reject(new Error(msg)); }; s.onerror = () => { try { s.remove(); } catch {} reject(new Error(msg)); }; document.head.appendChild(s); });
+const tsuLoadPdfLib = () => tsuLoadScriptOnce('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js', () => window.PDFLib, 'PDF をつなぐ部品を読み込めませんでした（電波をご確認ください）');
+const tsuLoadZipLib = () => tsuLoadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', () => window.JSZip, 'ZIP の部品を読み込めませんでした（電波をご確認ください）');
+const tsuPdfBlobOf = (html, title) => new Promise((resolve, reject) => { tsumugiServerPdf({ html, pageSize: 'A4 portrait', title, onReady: (url, fname, blob) => { try { URL.revokeObjectURL(url); } catch {} resolve(blob); } }).catch(reject); });
+const tsuPdfBlobRetry = async (html, title) => { try { return await tsuPdfBlobOf(html, title); } catch (e) { if (/too large|forbidden/.test(String((e && e.message) || ''))) throw e; await new Promise(r => setTimeout(r, 1200)); return await tsuPdfBlobOf(html, title); } };
+// 利用者ごとの PDF を 1 つにつなぐ。pad=true なら 奇数枚の方のあとに白紙を 1 枚(いちばん後ろの方には足さない)
+const tsuPdfJoin = async (blobs, pad, title) => { const L = await tsuLoadPdfLib(); const out = await L.PDFDocument.create(); try { out.setTitle(String(title || '')); } catch {} const counts = [];
+  for (let i = 0; i < blobs.length; i++) { const src = await L.PDFDocument.load(await blobs[i].arrayBuffer()); const pgs = await out.copyPages(src, src.getPageIndices()); let last = null; pgs.forEach(p => { out.addPage(p); last = p; }); counts.push(pgs.length);
+    if (pad && pgs.length % 2 === 1 && i < blobs.length - 1) { const sz = last ? last.getSize() : { width: 595.28, height: 841.89 }; out.addPage([sz.width, sz.height]); } }
+  const plan = tsuTkPadPlan(counts, pad); const bytes = await out.save(); return { blob: new Blob([bytes], { type: 'application/pdf' }), counts, blanks: plan.blanks, total: out.getPageCount() }; };
+const tsuBlobSave = (url, fname) => { try { const a = document.createElement('a'); a.href = url; a.download = fname; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch {} };
+function TkBatchDialog({ appData, month, onClose }) {
+  const [from, setFrom] = useState(month); const [to, setTo] = useState(month);
+  const [all, setAll] = useState(true);
+  const [form, setForm] = useState(() => { try { return localStorage.getItem('tsumugiTkBatchForm') === 'zip' ? 'zip' : 'one'; } catch { return 'one'; } });
+  const [pad, setPad] = useState(() => { try { return localStorage.getItem('tsumugiTkBatchPad') !== '0'; } catch { return true; } });
+  const [run, setRun] = useState(null); // null | { i, n, join } | { done, ... } | { error }
+  const [job, setJob] = useState(null); // いま 画面の外で紙を描いている方 { k, patientId }
+  const jobCb = useRef(null); const stopRef = useRef(false);
+  useEffect(() => { try { fetch('/api/pdf?warm=1', { cache: 'no-store' }).catch(() => {}); } catch {} return () => { stopRef.current = true; }; }, []);
+  const months = useMemo(() => tsuTkMonths(from, to), [from, to]);
+  const capped = useMemo(() => tsuTkMonths(from, to, 0).length > months.length, [from, to, months]);
+  const label = tsuTkPeriodLabel(months);
+  const targets = useMemo(() => { try {
+    const pts = (appData.patients || []).filter(p => p && p.id != null);
+    const closed = appData.systemSettings?.facilityInfo?.closedDays || [0];
+    const recsAll = appData.ticketRecords || [];
+    const ms = months.map(({ y, m }) => {
+      const recs = recsAll.filter(r => r && String(r.date || '').startsWith(`${m}月`));
+      const rows = generateMonthlySchedule(pts, y, m, appData.monthlyShifts, recs, appData.holidays, closed, { includeFuture: true });
+      const exn = (getExerciseItemsForDate(appData.systemSettings, `${y}-${String(m).padStart(2, '0')}-01`, y) || effExerciseItems(appData.systemSettings) || []).length;
+      return { rows, perPage: tsuTkPerPage(exn) };
+    });
+    // 退所済みの方は、その期間に来た日があるときだけ(終了日が入っていない方が 先の月まで並ばないように)
+    const gone = new Set(pts.filter(p => { try { return getPatientDisplayStatus(p) === '退所済み'; } catch { return false; } }).map(p => String(p.id)));
+    return tsuTkBatchPick(pts, ms, { all }).filter(t => t.came || !gone.has(String(t.id)));
+  } catch { return []; } }, [appData, months, all]);
+  const plan = useMemo(() => tsuTkPadPlan(targets.map(t => t.pages), form === 'one' && pad), [targets, form, pad]);
+  const busy = !!run && !run.done && !run.error;
+  const isIOS = tsumugiIsIOS();
+  const start = async () => {
+    if (busy || !targets.length || !months.length) return;
+    stopRef.current = false;
+    try { localStorage.setItem('tsumugiTkBatchForm', form); localStorage.setItem('tsumugiTkBatchPad', pad ? '1' : '0'); } catch {}
+    const list = targets.slice(); const n = list.length; const f = months[0].key, t = months[months.length - 1].key;
+    const title = `サービス提供記録_${label}_${all ? '全員' : '来た方'}`;
+    setRun({ i: 0, n });
+    const blobs = new Array(n); let fin = 0; let failed = null; const flying = new Set();
+    try {
+      for (let i = 0; i < n; i++) {
+        if (stopRef.current || failed) break;
+        const html = await new Promise(res => { jobCb.current = res; setJob({ k: i, patientId: list[i].id, from: f, to: t }); });
+        if (stopRef.current) break;
+        if (!html) throw new Error('紙を作れませんでした');
+        const doc = tsumugiBuildPrintSrcDoc(html);
+        const p = tsuPdfBlobRetry(doc, `tk_${i + 1}`).then(b => { blobs[i] = b; fin++; if (!stopRef.current) setRun(r => (r && !r.done && !r.error && !r.join) ? { ...r, i: fin } : r); }).catch(e => { failed = e || new Error('PDF を作れませんでした'); }).finally(() => { flying.delete(p); });
+        flying.add(p);
+        if (flying.size >= 2) await Promise.race([...flying]);
+      }
+      await Promise.all([...flying]);
+      setJob(null);
+      if (stopRef.current) { setRun(null); return; }
+      if (failed) throw failed;
+      setRun({ i: n, n, join: true });
+      let blob, fname, sum;
+      if (form === 'zip') {
+        const JSZip = await tsuLoadZipLib(); const zip = new JSZip(); const names = tsuTkZipNames(list, label);
+        blobs.forEach((b, i) => zip.file(names[i], b));
+        blob = await zip.generateAsync({ type: 'blob' }); fname = `${tsuTkSafeName(title)}.zip`; sum = { files: n };
+      } else {
+        const j = await tsuPdfJoin(blobs, pad, title); blob = j.blob; fname = `${tsuTkSafeName(title)}.pdf`; sum = { pages: j.total, blanks: j.blanks, counts: j.counts };
+      }
+      if (stopRef.current) { setRun(null); return; }
+      const url = URL.createObjectURL(blob); setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 600000);
+      try { window.__tsuTkBatchLast = { form, n, ...sum, size: blob.size }; } catch {} // 検査で読む数字だけ(名前は入れない)
+      if (!isIOS) tsuBlobSave(url, fname);
+      else if (form === 'one' && window.__tsuPdfJobHost) { tsumugiPdfJobEmit({ status: 'ready', title, url, fname, blob }); onClose(); return; } // iPad・iPhone の PDF は いつもの「PDFができました」の小窓へ(共有・印刷)
+      setRun({ done: true, n, url, fname, blob, form, ...sum });
+    } catch (e) {
+      setJob(null);
+      const m = String((e && e.message) || e || '');
+      setRun({ error: /too large/.test(m) ? '1 名ぶんの紙が大きすぎて PDF にできませんでした。期間を短くして お試しください。' : (m || 'PDF を作れませんでした') });
+    }
+  };
+  const stop = () => { stopRef.current = true; const f = jobCb.current; jobCb.current = null; if (f) f(''); setJob(null); setRun(null); };
+  const close = () => { if (busy) return; onClose(); };
+  const seg = (on) => ({ flex: 1, minHeight: 44, padding: '8px 10px', borderRadius: 10, border: on ? '2px solid #059669' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#334155', fontWeight: 'bold', fontSize: 14, cursor: 'pointer', lineHeight: 1.3 });
+  const lab = { fontSize: 12, fontWeight: 'bold', color: '#475569', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 4 };
+  const mi = { flex: 1, minWidth: 0, minHeight: 44, boxSizing: 'border-box', padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, fontWeight: 'bold', color: '#334155', background: '#f8fafc', outline: 'none' };
+  const share = async () => { try { const f = new File([run.blob], run.fname, { type: run.form === 'zip' ? 'application/zip' : 'application/pdf' }); if (navigator.share && navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: run.fname }); return; } } catch (e) { if (e && e.name === 'AbortError') return; } tsuBlobSave(run.url, run.fname); };
+  return (
+    <div data-testid="tkb" style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.45)',zIndex:10060,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={close}>
+      <div onClick={e=>e.stopPropagation()} style={{background:'white',borderRadius:16,width:480,maxWidth:'100%',maxHeight:'92vh',overflowY:'auto',padding:'20px 22px',boxShadow:'0 20px 60px rgba(0,0,0,0.35)'}}>
+        <div style={{fontSize:17,fontWeight:'bold',color:'#1e293b',marginBottom:14}}>全員ぶんをまとめて出す</div>
+        {!run && (<>
+          <div style={lab}>期間</div>
+          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:14}}>
+            <input type="month" data-testid="tkb-from" value={from} onChange={e=>setFrom(e.target.value || to)} style={mi}/>
+            <span style={{fontSize:13,color:'#64748b'}}>〜</span>
+            <input type="month" data-testid="tkb-to" value={to} onChange={e=>setTo(e.target.value || from)} style={mi}/>
+          </div>
+          {capped && <div data-testid="tkb-capped" style={{fontSize:12,color:'#b45309',fontWeight:'bold',margin:'-8px 0 12px'}}>1 回で出せるのは 12 か月ぶんです（{label} を出します）</div>}
+          <div style={lab}>入れる方<TsuHint>「予定のあった方 全員」は、休止中・欠席だけの方も入ります（特記が書いてあることがあるため）。「来た方だけ」は、その期間に 1 日でも来た方です。</TsuHint></div>
+          <div style={{display:'flex',gap:8,marginBottom:14}}>
+            <button type="button" data-testid="tkb-all" data-on={all ? '1' : '0'} onClick={()=>setAll(true)} style={seg(all)}>予定のあった方 全員</button>
+            <button type="button" data-testid="tkb-came" data-on={!all ? '1' : '0'} onClick={()=>setAll(false)} style={seg(!all)}>来た方だけ</button>
+          </div>
+          <div style={lab}>出し方<TsuHint>「1 つの PDF」は、全員ぶんが ふりがな順に 1 つのファイルになります（そのまま まとめて印刷できます）。「利用者ごと」は、1 名 1 ファイルの PDF を ZIP にまとめます。</TsuHint></div>
+          <div style={{display:'flex',gap:8,marginBottom:10}}>
+            <button type="button" data-testid="tkb-one" data-on={form === 'one' ? '1' : '0'} onClick={()=>setForm('one')} style={seg(form === 'one')}>1 つの PDF</button>
+            <button type="button" data-testid="tkb-zip" data-on={form === 'zip' ? '1' : '0'} onClick={()=>setForm('zip')} style={seg(form === 'zip')}>利用者ごと（ZIP）</button>
+          </div>
+          {form === 'one' && <div data-testid="tkb-pad-row" style={{display:'flex',alignItems:'center',gap:6,marginBottom:6}}>
+            <label style={{display:'flex',alignItems:'center',gap:8,minHeight:44,fontSize:14,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>
+              <input type="checkbox" data-testid="tkb-pad" checked={pad} onChange={e=>setPad(e.target.checked)} style={{width:20,height:20,accentColor:'#059669'}}/>両面印刷用に白紙を足す
+            </label>
+            <TsuHint>枚数が奇数の方のあとに、白紙を 1 枚入れます。両面で刷っても、次の方が前の方の紙の裏に刷られません。片面で刷るときは外してください。</TsuHint>
+          </div>}
+          <div data-testid="tkb-sum" data-n={targets.length} data-pages={plan.total} data-blanks={plan.blanks} style={{background:'#f1f5f9',borderRadius:10,padding:'10px 12px',fontSize:14,fontWeight:'bold',color:'#1e293b',margin:'8px 0 16px'}}>
+            {targets.length ? <>{targets.length} 名・およそ {plan.total} 枚{plan.blanks ? `（白紙 ${plan.blanks} 枚を含む）` : ''}</> : 'この期間に 出す方がいません'}
+            {targets.length > 0 && <div style={{fontSize:12,fontWeight:'normal',color:'#64748b',marginTop:2}}>1 名あたり数秒かかります</div>}
+          </div>
+          <div style={{display:'flex',gap:8}}>
+            <button type="button" data-testid="tkb-go" disabled={!targets.length} onClick={start} style={{flex:1,minHeight:46,background:targets.length ? '#059669' : '#cbd5e1',border:'none',color:'white',borderRadius:10,fontWeight:'bold',fontSize:15,cursor:targets.length ? 'pointer' : 'default'}}>ダウンロード</button>
+            <button type="button" data-testid="tkb-close" onClick={onClose} style={{minHeight:46,whiteSpace:'nowrap',background:'#f1f5f9',border:'1px solid #cbd5e1',color:'#334155',borderRadius:10,padding:'0 18px',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>やめる</button>
+          </div>
+        </>)}
+        {busy && (<>
+          <div data-testid="tkb-prog" data-i={run.i} data-n={run.n} style={{fontSize:16,fontWeight:'bold',color:'#1e293b',display:'flex',alignItems:'center',gap:8,marginBottom:10}}><BusySpin/>{run.join ? (form === 'zip' ? 'ZIP にまとめています…' : '1 つにつないでいます…') : <>作っています　{run.i} / {run.n} 名</>}</div>
+          <div style={{height:8,background:'#e2e8f0',borderRadius:4,overflow:'hidden',marginBottom:10}}><div style={{height:'100%',width:`${Math.round((run.i / Math.max(1, run.n)) * 100)}%`,background:'#059669',transition:'width .3s'}}/></div>
+          <div style={{fontSize:13,color:'#64748b',marginBottom:16}}>この画面を開いたまま お待ちください。</div>
+          <button type="button" data-testid="tkb-stop" onClick={stop} style={{minHeight:44,background:'#f1f5f9',border:'1px solid #cbd5e1',color:'#334155',borderRadius:10,padding:'0 18px',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>中止</button>
+        </>)}
+        {run && run.done && (<>
+          <div data-testid="tkb-done" style={{fontSize:16,fontWeight:'bold',color:'#065f46',marginBottom:6}}>できました</div>
+          <div style={{fontSize:14,color:'#334155',marginBottom:16}}>{run.n} 名{run.form === 'zip' ? `・${run.files} ファイル（ZIP）` : `・${run.pages} 枚${run.blanks ? `（白紙 ${run.blanks} 枚を含む）` : ''}`}</div>
+          <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+            {isIOS ? <button type="button" data-testid="tkb-share" onClick={share} style={{flex:1,minHeight:46,background:'#059669',border:'none',color:'white',borderRadius:10,fontWeight:'bold',fontSize:15,cursor:'pointer'}}>保存する（共有メニュー）</button>
+                   : <button type="button" data-testid="tkb-again" onClick={()=>tsuBlobSave(run.url, run.fname)} style={{flex:1,minHeight:46,background:'white',border:'1px solid #059669',color:'#065f46',borderRadius:10,fontWeight:'bold',fontSize:14,cursor:'pointer'}}>もう一度ダウンロード</button>}
+            <button type="button" data-testid="tkb-close" onClick={onClose} style={{minHeight:46,whiteSpace:'nowrap',background:'#f1f5f9',border:'1px solid #cbd5e1',color:'#334155',borderRadius:10,padding:'0 18px',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>閉じる</button>
+          </div>
+        </>)}
+        {run && run.error && (<>
+          <div data-testid="tkb-error" style={{fontSize:14,fontWeight:'bold',color:'#b45309',marginBottom:14,whiteSpace:'pre-wrap'}}>作れませんでした{'\n'}{run.error}</div>
+          <div style={{display:'flex',gap:8}}>
+            <button type="button" data-testid="tkb-retry" onClick={()=>setRun(null)} style={{flex:1,minHeight:46,background:'white',border:'1px solid #059669',color:'#065f46',borderRadius:10,fontWeight:'bold',fontSize:14,cursor:'pointer'}}>もどる</button>
+            <button type="button" data-testid="tkb-close" onClick={onClose} style={{minHeight:46,whiteSpace:'nowrap',background:'#f1f5f9',border:'1px solid #cbd5e1',color:'#334155',borderRadius:10,padding:'0 18px',fontWeight:'bold',fontSize:14,cursor:'pointer'}}>閉じる</button>
+          </div>
+        </>)}
+      </div>
+      {job && <TicketView key={job.k} appData={appData} paper={{ patientId: job.patientId, from: job.from, to: job.to, onReady: (html) => { const f = jobCb.current; jobCb.current = null; if (f) f(html); } }} />}
+    </div>
+  );
+}
+function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientChange, dirtyRef, onShowPrintPreview, onBack, paper }) { // ★ trial746: paper={patientId, from, to, onReady} のときは 画面の外に その方の紙だけを描いて HTML を返す(全員ぶんの出力用)
   const markDirty = React.useCallback(()=>{ if(dirtyRef) dirtyRef.current=true; },[dirtyRef]);
   const markClean = React.useCallback(()=>{ if(dirtyRef) dirtyRef.current=false; },[dirtyRef]);
-  const [selId, setSelId] = useState(targetPatientId || (((appData.patients||[]).length) > 0 ? (appData.patients||[])[0].id : null));
-  const [curMonth, setCurMonth] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
-  const [periodMode, setPeriodMode] = useState(false); // 期間出力モード: 選んだ開始月〜終了月を、画面と同じ形式で並べて表示→一括PDF
-  const [periodFrom, setPeriodFrom] = useState(''); // YYYY-MM
-  const [periodTo, setPeriodTo] = useState('');     // YYYY-MM
+  const [selId, setSelId] = useState(paper ? paper.patientId : (targetPatientId || (((appData.patients||[]).length) > 0 ? (appData.patients||[])[0].id : null)));
+  const [curMonth, setCurMonth] = useState(() => { if (paper) return paper.to; const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
+  const [periodMode, setPeriodMode] = useState(!!(paper && paper.from !== paper.to)); // 期間出力モード: 選んだ開始月〜終了月を、画面と同じ形式で並べて表示→一括PDF
+  const [periodFrom, setPeriodFrom] = useState(paper ? paper.from : ''); // YYYY-MM
+  const [periodTo, setPeriodTo] = useState(paper ? paper.to : '');     // YYYY-MM
+  const [batOpen, setBatOpen] = useState(false); // ★ trial746: 全員ぶんをまとめて出す小窓
   const [patDropOpen, setPatDropOpen] = useState(false);
   const [patSearch, setPatSearch] = useState('');
   const [showFaxHist, setShowFaxHist] = useState(false);
@@ -38540,6 +38700,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
   const openedPatientRef = React.useRef(null);
   // ★ 個人ファイルから「年月を選んで開く」ディープリンク (sessionStorage 経由でその月を表示)
   React.useEffect(() => {
+    if (paper) return;
     try {
       const raw = sessionStorage.getItem('tsumugiOpenTicket');
       if (raw) {
@@ -38552,22 +38713,11 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
     } catch {}
   }, []);
   // ★ trial743: 「戻る」でこの画面へ戻ったときは、前に見ていた月と利用者に。いま見ている月と利用者は「戻る先」として覚えておく
-  React.useEffect(() => { try { const o = (_tsuNavRestore && _tsuNavRestore.view === 'ticket') ? _tsuNavRestore.ticket : null; if (o) { if (o.month) setCurMonth(o.month); if (o.patientId != null) { setSelId(o.patientId); openedPatientRef.current = o.patientId; } if (o.fromPF) cameFromPFRef.current = true; } } catch {} }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { _tsuTicketNow = { month: curMonth, patientId: selId, fromPF: !!cameFromPFRef.current }; }, [curMonth, selId]);
+  React.useEffect(() => { if (paper) return; try { const o = (_tsuNavRestore && _tsuNavRestore.view === 'ticket') ? _tsuNavRestore.ticket : null; if (o) { if (o.month) setCurMonth(o.month); if (o.patientId != null) { setSelId(o.patientId); openedPatientRef.current = o.patientId; } if (o.fromPF) cameFromPFRef.current = true; } } catch {} }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (paper) return; _tsuTicketNow = { month: curMonth, patientId: selId, fromPF: !!cameFromPFRef.current }; }, [curMonth, selId]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 2026-12-13 trial743(本部「続きは支援経過表 を押したら、すぐ支援経過表に飛ぶように」): その方の個人ファイルの支援経過表を開き、その日の行を見える所へ出す
   const goSupportRow = (key, iso) => { try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: sp && sp.id, tab: 'cat_9', spFocus: { key, date: iso } })); } catch {} navigateTo && navigateTo('master'); };
-  // ★ 「戻る」: 個人ファイルから来たなら、その利用者の個人ファイル(サービス提供記録タブ)に戻る。それ以外は利用者マスタへ。
-  const goBackFromTicket = () => {
-    if (cameFromPFRef.current) {
-      try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: openedPatientRef.current != null ? openedPatientRef.current : selId, tab: 'cat_6' })); } catch {}
-    }
-    if (cameFromPFRef.current) {
-      let origin = ''; try { origin = sessionStorage.getItem('tsumugiPFOrigin') || ''; sessionStorage.removeItem('tsumugiPFOrigin'); } catch {}
-      if (origin === 'record') { try { sessionStorage.removeItem('tsumugiReopenPF'); } catch {} navigateTo && navigateTo('record'); return; } // ★ 提供記録入力 → 個人ファイル → 提供記録 と来た場合は提供記録入力へ
-      navigateTo && navigateTo('master'); return;
-    }
-    if (onBack) onBack(); else navigateTo && navigateTo('master'); // ★ 2026-09-29: 1つ前の画面へ戻る
-  };
+  // ★ 2026-12-14 trial746(本部「名前の左の『戻る』と 上の帯の『〇〇に戻る』がダブっている。名前の左は不要」): 名前の左の「戻る」を外した(戻るのは 上の帯の「〇〇に戻る」1 つ。個人ファイルから来たときも そこから戻れる)
   const ticketHistory = tsumugiFaxLog(appData).filter(h => h.type === 'ticket');
   const deleteFaxHist = (id) => onSave({...appData, faxHistory: (appData.faxHistory||[]).filter(h => h.id !== id), deletedIds: addTombstone(appData,'faxHistory',id)});
   const sp = (appData.patients||[]).find(p => p.id === selId) || (appData.patients||[])[0];
@@ -38600,6 +38750,8 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
     const fit = () => { try { el.querySelectorAll('.tp').forEach(tp => { tp.style.setProperty('--tpShrink', '0px'); tp.style.setProperty('--tpZoom', '0.92'); let over = tp.scrollHeight - tp.clientHeight; if (over > 1) { const nRows = Number(tp.getAttribute('data-rows') || 10); const per = Math.min(5, Math.ceil(over / nRows)); tp.style.setProperty('--tpShrink', per + 'px'); } for (let i = 0; i < 3; i++) { over = tp.scrollHeight - tp.clientHeight; if (over <= 1) break; const cur = parseFloat(tp.style.getPropertyValue('--tpZoom')) || 0.92; const z = Math.max(0.6, Math.floor(cur * (tp.clientHeight / tp.scrollHeight) * 0.995 * 1000) / 1000); if (z >= cur) break; tp.style.setProperty('--tpZoom', String(z)); } }); } catch {} };
     const t = setTimeout(fit, 50); return () => clearTimeout(t);
   });
+  // ★ trial746: 全員ぶんの出力用(paper)。描いて 行の高さを合わせ終わったら(fit は 50ms 後)、紙の HTML を 1 回だけ返す
+  React.useEffect(() => { if (!paper) return; let dead = false; const t = setTimeout(() => { if (dead) return; let html = ''; try { const el = _fitRef.current && _fitRef.current.querySelector('#print-content-ticket'); html = (el && el.querySelector('.tp')) ? el.outerHTML : ''; } catch {} try { paper.onReady(html); } catch {} }, 320); return () => { dead = true; clearTimeout(t); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const pages = []; for (let i = 0; i < records.length; i += PER_PAGE) pages.push(records.slice(i, i + PER_PAGE));
   if (pages.length === 0) pages.push([]);
   const getDefTime = (p) => { if (!p?.scheduleAmPm) return fi.serviceTimeAM||""; const h=tsuSchedMonthEnd(p, tY, tM); if(h.some(s=>s==='1日')||(h.some(s=>s==='AM')&&h.some(s=>s==='PM'))) return fi.serviceTimeFullDay||""; if(h.some(s=>s==='PM')) return fi.serviceTimePM||""; return fi.serviceTimeAM||""; };
@@ -38625,51 +38777,21 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
     let cy=fy, cm=fm;
     while ((cy<ty2 || (cy===ty2 && cm<=tm2)) && months.length<120) { months.push({y:cy,m:cm}); cm++; if(cm>12){cm=1;cy++;} }
     if (months.length === 0) months.push({ y: tY, m: tM });
-    return months.map(({y,m}) => {
+    const _keep = (list) => { if (!paper) return list; const f = list.filter(x => x.n > 0); return f.length ? f : list.slice(0, 1); }; // ★ trial746: 全員ぶんの出力では、その方の行が無い月(利用開始の前・終了のあと)の紙は出さない
+    return _keep(months.map(({y,m}) => {
       const mRecords = generateMonthlySchedule([sp], y, m, appData.monthlyShifts, appData.ticketRecords || [], appData.holidays, closedDaysTV, { includeFuture: true }).sort((a,b)=>a.dayNum-b.dayNum);
       const mEx = getExerciseItemsForDate(appData.systemSettings, `${y}-${String(m).padStart(2,'0')}-01`, y) || effExerciseItems(appData.systemSettings);
       const mPlanned = getPlannedExercisesForMonth(sp, y, m);
       const _pp = _perPage((mEx||[]).length);
       const mPages = []; for (let i=0;i<mRecords.length;i+=_pp) mPages.push(mRecords.slice(i, i+_pp));
       if (mPages.length===0) mPages.push([]);
-      return { mY:y, mM:m, ex:mEx, plannedM:mPlanned, tc: 6 + mEx.length + 1, pages: mPages, pp: _pp };
-    });
+      return { mY:y, mM:m, ex:mEx, plannedM:mPlanned, tc: 6 + mEx.length + 1, pages: mPages, pp: _pp, n: mRecords.length };
+    }));
   })();
 
 
-  return (
-    <div style={{height:'100%',display:'flex',flexDirection:'column',minWidth:0}}>
-      <style>{`@media print{body,html,#root{margin:0!important;padding:0!important;background:white!important;overflow:hidden!important;}.thp{display:none!important;}.ticket-outer{padding:0!important;margin:0!important;zoom:1!important;}.ticket-outer>*+*{margin-top:0!important;}#print-content-ticket{margin:0!important;padding:0!important;}#print-content-ticket>*+*{margin-top:0!important;}.tp{box-shadow:none!important;border:none!important;border-radius:0!important;margin:0!important;padding:7mm 9mm 6mm 9mm!important;page-break-inside:avoid!important;break-inside:avoid!important;overflow:hidden!important;}.tp>*{zoom:var(--tpZoom,0.92);}.tp:not(:last-child){page-break-after:always!important;break-after:page!important;}.tp:last-child{page-break-after:avoid!important;break-after:avoid!important;}@page{size:A4 portrait;margin:0;}}.tp{width:210mm;height:297mm;box-sizing:border-box;overflow:hidden;}`}</style>
-      {/* ヘッダー：スクロールコンテナの外 */}
-      <div className="thp bg-white px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0 sticky top-0 z-30" style={{minWidth:0}}>
-        <div className="flex flex-wrap items-center gap-3">
-          {navigateTo && <button onClick={goBackFromTicket} className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-3 py-2 rounded-xl font-bold text-sm flex items-center gap-1 shrink-0" title="戻る">戻る</button>}
-          <div>
-            <TsuSearchPick testid="ticket-patient" title="利用者を選ぶ" unit="名" value={sp?.id ?? ''} options={tsuPatientPickOpts((appData.patients||[]).filter(p=>getPatientDisplayStatus(p)==='利用中'), p => p.careLevel ? { sub: p.careLevel } : null)} onChange={v=>{ setSelId(v); onPatientChange && onPatientChange(v); }}
-              className="bg-slate-50 border border-slate-300 hover:border-blue-400 px-4 py-2 rounded-xl font-bold text-sm min-w-[160px] max-w-[240px]"/>
-          </div>
-          <input type="month" value={curMonth} onChange={e=>setCurMonth(e.target.value)} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
-        </div>
-        <div data-testid="tk-tools" className="flex flex-wrap items-center justify-end gap-2 md:shrink-0 min-w-0 max-w-full ml-auto">{/* ★ 2026-12-11(総点検・スマホの幅): 縮まない指定のせいで、期間出力を押すと段が 768px になり左へはみ出していた(期間の月の欄が画面の外) */}
-          <button onClick={()=>{ setPeriodMode(p=>{ const np=!p; if(np && (!periodFrom||!periodTo)){ // 既定: 最古の記録月〜当月
-            const set=new Set(); (appData.ticketRecords||[]).forEach(r=>{ if(r.patientId!==sp.id) return; const m=(r.date||'').match(/(\d+)月/); if(!m) return; let y=r.year; if(!y){ y=(typeof r.id==='number'&&r.id>1e12)?new Date(r.id).getFullYear():new Date().getFullYear(); } set.add(`${y}-${String(+m[1]).padStart(2,'0')}`); });
-            const arr=[...set].sort(); setPeriodFrom(arr[0]||curMonth); setPeriodTo(curMonth); } return np; }); }} className={`px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap active:scale-95 ${periodMode?'bg-violet-700 text-white':'bg-violet-100 text-violet-700 border border-violet-300 hover:bg-violet-200'}`} title="選んだ期間の提供記録を並べて表示し、まとめてPDFにできます">{periodMode?'期間出力 中':'期間出力'}</button>
-          {periodMode && (
-            <div data-testid="tk-period" className="flex items-center gap-1 bg-white border border-violet-300 rounded-xl px-2 py-1 md:shrink-0 min-w-0 max-w-full">
-              <input type="month" value={periodFrom} max={periodTo||undefined} onChange={e=>setPeriodFrom(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
-              <span className="text-xs text-slate-400">〜</span>
-              <input type="month" value={periodTo} min={periodFrom||undefined} onChange={e=>setPeriodTo(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
-            </div>
-          )}
-          <button onClick={()=>{ const mk=`${tY}-${String(tM).padStart(2,'0')}`; const cur = (sp.bikouOverrides && sp.bikouOverrides[mk] != null) ? sp.bikouOverrides[mk] : computeServiceChangeBikou(sp, tY, tM, appData); setBikouEdit({ text: cur }); }} className="bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap" title="この月の備考欄を手動で編集します">備考編集</button>
-          <button onClick={()=>{if(onShowPrintPreview){onShowPrintPreview(periodMode?`サービス提供記録_${periodFrom}〜${periodTo}_${sp?.name||''}`:`サービス提供記録_${tY}年${tM}月_${sp?.name||''}`, 'A4 portrait', 'print-content-ticket')}else{window.print();}}} className="bg-slate-900 text-white px-5 py-2 rounded-xl font-bold flex items-center text-sm">ダウンロード</button>
-        </div>
-      </div>
-      {/* コンテンツ：横スクロール可能 */}
-      <div className="flex-1 overflow-auto bg-slate-200" style={{minWidth:0}} ref={_fitRef}>
-      {/* ★ 2026-10-02(店舗報告: 運動メニューが多いと提供記録が横にスクロールする): 画面では用紙(A4横=1123px)を画面の幅に合わせて縮小して表示(印刷は等倍のまま) */}
-      {/* ★ 2026-10-15(ユーザー要望「スマホで提供記録の格子が無い」): 用紙を大きく縮小しているときは、線の太さを縮小ぶん補う(画面だけ・印刷は等倍) */}
-      <div className="space-y-6 pb-32 pt-6 px-4 ticket-outer" data-thin={_fitZoom < 0.8 ? '1' : undefined} style={{minWidth:0, zoom: _fitZoom, '--tkBw': `${(1 / Math.max(0.2, _fitZoom * 0.92)).toFixed(2)}px`}}>
+  // ★ trial746: 紙(1 名ぶん)。画面にも、全員ぶんの出力(paper・画面の外)にも 同じものを使う
+  const _paperEl = (
         <div id="print-content-ticket">
 
         {renderList.flatMap(({ mY: tY, mM: tM, ex, plannedM, tc, pages, pp }) => pages.map((pr, pi) => {
@@ -38949,10 +39071,51 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
           );
         }))}
       </div>
+  );
+  if (paper) return (
+    <div ref={_fitRef} aria-hidden="true" data-testid="tk-paper-host" style={{position:'fixed',left:-99999,top:0,width:900,opacity:0,pointerEvents:'none'}}>
+      <div className="ticket-outer" style={{minWidth:0}}>{_paperEl}</div>
+    </div>
+  );
+  return (
+    <div style={{height:'100%',display:'flex',flexDirection:'column',minWidth:0}}>
+      <style>{`@media print{body,html,#root{margin:0!important;padding:0!important;background:white!important;overflow:hidden!important;}.thp{display:none!important;}.ticket-outer{padding:0!important;margin:0!important;zoom:1!important;}.ticket-outer>*+*{margin-top:0!important;}#print-content-ticket{margin:0!important;padding:0!important;}#print-content-ticket>*+*{margin-top:0!important;}.tp{box-shadow:none!important;border:none!important;border-radius:0!important;margin:0!important;padding:7mm 9mm 6mm 9mm!important;page-break-inside:avoid!important;break-inside:avoid!important;overflow:hidden!important;}.tp>*{zoom:var(--tpZoom,0.92);}.tp:not(:last-child){page-break-after:always!important;break-after:page!important;}.tp:last-child{page-break-after:avoid!important;break-after:avoid!important;}@page{size:A4 portrait;margin:0;}}.tp{width:210mm;height:297mm;box-sizing:border-box;overflow:hidden;}`}</style>
+      {/* ヘッダー：スクロールコンテナの外 */}
+      <div className="thp bg-white px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0 sticky top-0 z-30" style={{minWidth:0}}>
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <TsuSearchPick testid="ticket-patient" title="利用者を選ぶ" unit="名" value={sp?.id ?? ''} options={tsuPatientPickOpts((appData.patients||[]).filter(p=>getPatientDisplayStatus(p)==='利用中'), p => p.careLevel ? { sub: p.careLevel } : null)} onChange={v=>{ setSelId(v); onPatientChange && onPatientChange(v); }}
+              className="bg-slate-50 border border-slate-300 hover:border-blue-400 px-4 py-2 rounded-xl font-bold text-sm min-w-[160px] max-w-[240px]"/>
+          </div>
+          <input type="month" value={curMonth} onChange={e=>setCurMonth(e.target.value)} className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold outline-none cursor-pointer text-slate-700"/>
+        </div>
+        <div data-testid="tk-tools" className="flex flex-wrap items-center justify-end gap-2 md:shrink-0 min-w-0 max-w-full ml-auto">{/* ★ 2026-12-11(総点検・スマホの幅): 縮まない指定のせいで、期間出力を押すと段が 768px になり左へはみ出していた(期間の月の欄が画面の外) */}
+          <button onClick={()=>{ setPeriodMode(p=>{ const np=!p; if(np && (!periodFrom||!periodTo)){ // 既定: 最古の記録月〜当月
+            const set=new Set(); (appData.ticketRecords||[]).forEach(r=>{ if(r.patientId!==sp.id) return; const m=(r.date||'').match(/(\d+)月/); if(!m) return; let y=r.year; if(!y){ y=(typeof r.id==='number'&&r.id>1e12)?new Date(r.id).getFullYear():new Date().getFullYear(); } set.add(`${y}-${String(+m[1]).padStart(2,'0')}`); });
+            const arr=[...set].sort(); setPeriodFrom(arr[0]||curMonth); setPeriodTo(curMonth); } return np; }); }} className={`px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap active:scale-95 ${periodMode?'bg-violet-700 text-white':'bg-violet-100 text-violet-700 border border-violet-300 hover:bg-violet-200'}`} title="選んだ期間の提供記録を並べて表示し、まとめてPDFにできます">{periodMode?'期間出力 中':'期間出力'}</button>
+          <button type="button" data-testid="tk-batch" onClick={()=>setBatOpen(true)} className="bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap active:scale-95" title="その月（期間）の全員ぶんを まとめて PDF にします">全員まとめて</button>
+          {periodMode && (
+            <div data-testid="tk-period" className="flex items-center gap-1 bg-white border border-violet-300 rounded-xl px-2 py-1 md:shrink-0 min-w-0 max-w-full">
+              <input type="month" value={periodFrom} max={periodTo||undefined} onChange={e=>setPeriodFrom(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
+              <span className="text-xs text-slate-400">〜</span>
+              <input type="month" value={periodTo} min={periodFrom||undefined} onChange={e=>setPeriodTo(e.target.value)} className="text-xs font-bold text-slate-700 outline-none min-w-0"/>
+            </div>
+          )}
+          <button onClick={()=>{ const mk=`${tY}-${String(tM).padStart(2,'0')}`; const cur = (sp.bikouOverrides && sp.bikouOverrides[mk] != null) ? sp.bikouOverrides[mk] : computeServiceChangeBikou(sp, tY, tM, appData); setBikouEdit({ text: cur }); }} className="bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 px-4 py-2 rounded-xl font-bold flex items-center text-sm whitespace-nowrap" title="この月の備考欄を手動で編集します">備考編集</button>
+          <button onClick={()=>{if(onShowPrintPreview){onShowPrintPreview(periodMode?`サービス提供記録_${periodFrom}〜${periodTo}_${sp?.name||''}`:`サービス提供記録_${tY}年${tM}月_${sp?.name||''}`, 'A4 portrait', 'print-content-ticket')}else{window.print();}}} className="bg-slate-900 text-white px-5 py-2 rounded-xl font-bold flex items-center text-sm">ダウンロード</button>
+        </div>
+      </div>
+      {/* コンテンツ：横スクロール可能 */}
+      <div className="flex-1 overflow-auto bg-slate-200" style={{minWidth:0}} ref={_fitRef}>
+      {/* ★ 2026-10-02(店舗報告: 運動メニューが多いと提供記録が横にスクロールする): 画面では用紙(A4横=1123px)を画面の幅に合わせて縮小して表示(印刷は等倍のまま) */}
+      {/* ★ 2026-10-15(ユーザー要望「スマホで提供記録の格子が無い」): 用紙を大きく縮小しているときは、線の太さを縮小ぶん補う(画面だけ・印刷は等倍) */}
+      <div className="space-y-6 pb-32 pt-6 px-4 ticket-outer" data-thin={_fitZoom < 0.8 ? '1' : undefined} style={{minWidth:0, zoom: _fitZoom, '--tkBw': `${(1 / Math.max(0.2, _fitZoom * 0.92)).toFixed(2)}px`}}>
+        {_paperEl}
       </div>{/* end print-content-ticket */}
 
 
       </div>{/* end scroll container */}
+      {batOpen && <TkBatchDialog appData={appData} month={curMonth} onClose={()=>setBatOpen(false)} />}
       {showFaxHist && <FaxHistoryListModal history={ticketHistory} typeLabel="サービス提供記録" patients={appData.patients} onDelete={deleteFaxHist} onClose={()=>setShowFaxHist(false)}/>}
       {bikouEdit && (
         <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.5)',zIndex:100,display:'flex',alignItems:'center',justifyContent:'center',padding:20}} onClick={()=>setBikouEdit(null)}>
@@ -56219,7 +56382,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
                   // 様子・欠席理由 cell: 1行に収まる短文はしっかり大きく(名前と同等)。 2行→3行と長くなるほど段階的に縮小し、折り返して全体が収まるように
                   // ★ 2026-12-13 trial743: 紙に入る量(100 字)を超える特記は、入る所までと「…（続きは支援経過表）」(日誌の行の高さは変えない)
                   const _tk0 = (pt?.tokki) || '';
-                  const tk = !tsuTokkiOver(_tk0) ? _tk0 : (() => { const _tp = tsuTokkiPaper(_tk0, tsuSpKeyForRec(appData, (appData.patients||[]).find(pp => pp.id === pt.patientId), { id: pt.id }, selectedDate) ? TOKKI_MORE : TOKKI_MORE_NONE); return _tp.head + _tp.more; })();
+                  const tk = !tsuTokkiOver(_tk0, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS) ? _tk0 : (() => { const _tp = tsuTokkiPaper(_tk0, tsuSpKeyForRec(appData, (appData.patients||[]).find(pp => pp.id === pt.patientId), { id: pt.id }, selectedDate) ? TOKKI_MORE : TOKKI_MORE_NONE, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS); return _tp.head + _tp.more; })();
                   const len = tk.length;
                   const bigFs = _patientRowH >= 34 ? 13 : _patientRowH >= 30 ? 12 : _patientRowH >= 26 ? 11 : 10;
                   const fs = len > 52 ? Math.min(8, bigFs)   // ~3行超: 最小
@@ -66218,7 +66381,7 @@ const tsuSpAutoEvents = (appData, patient) => {
           if (_faxAbsDates.has(iso)) return; // 休み連絡の行があるので重複させない
           push(`st_${r.id}`, iso, (tsuAbsFromOf(appData, iso, patient.id) || 'ご家族/ご本人'), `欠席${_tk?`　理由: ${_tk}`:''}`, r.recorder);
         } else if (r.status==='休止' || r.status==='休業') {
-          const _long = tsuTokkiOver(r.tokki); // ★ 2026-12-13 trial743: 紙(サービス提供記録)に入りきらない特記は、休止・休業の日でも その日の行を出す(紙の「続きは支援経過表」の行き先。100 字までの記録は今までどおり)
+          const _long = tsuTokkiOver(r.tokki, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS); // ★ trial746: 日誌の紙(100 字)に入りきらないものから(サービス提供記録の紙は 130 字) ★ 2026-12-13 trial743: 紙(サービス提供記録)に入りきらない特記は、休止・休業の日でも その日の行を出す(紙の「続きは支援経過表」の行き先。100 字までの記録は今までどおり)
           if (r.status==='休止' && _inPause(iso) && !_long) return; // ★ 1119h: 休止の履歴にある期間は履歴の行だけ(重複させない)
           const prev = _prevByStatus[r.status]; _prevByStatus[r.status] = iso;
           // 8日以内に同じ状態が続く場合は同じ期間とみなし開始日のみ記載(週1利用でも繋がるように)
