@@ -28488,10 +28488,12 @@ export default function App() {
                   )}
                 </SidebarGroup>
               )}
-              {['roster','jisseki','class_roster','monitoring'].some(k => tsumugiSideShown(appData, k)) && (
-              <SidebarGroup icon={<ClipboardList size={18} />} label="実績・モニタリング" activeChild={['roster','jisseki','monitoring','class_roster'].includes(currentView)}>
+              {['roster','jisseki','ticket','class_roster','monitoring'].some(k => tsumugiSideShown(appData, k)) && (
+              <SidebarGroup icon={<ClipboardList size={18} />} label="実績・モニタリング" activeChild={['roster','jisseki','ticket','monitoring','class_roster'].includes(currentView)}>
                 {tsumugiSideShown(appData, 'roster') && <SidebarItem icon={<Users size={16} />} label="勤務表" active={currentView === 'roster'} onClick={() => _sideNav('roster')} />}
                 {tsumugiSideShown(appData, 'jisseki') && <SidebarItem icon={<ClipboardList size={16} />} label="利用者実績" active={currentView === 'jisseki'} onClick={() => _sideNav('jisseki')} />}
+                {/* ★ 2026-12-14 trial745(本部「サイドバーの 実績・モニタリング に サービス提供記録 があってもいい」): 今までは 利用者マスタ → 個人ファイル などからしか開けなかった。利用者は画面の上で選ぶ(はじめは先頭の方) */}
+                {tsumugiSideShown(appData, 'ticket') && <SidebarItem icon={<FileText size={16} />} label="サービス提供記録" active={currentView === 'ticket'} onClick={() => _sideNav('ticket')} />}
                 {tsumugiSideShown(appData, 'class_roster') && <SidebarItem icon={<Users size={16} />} label="クラス在籍表" active={currentView === 'class_roster'} onClick={() => _sideNav('class_roster')} />}
                 {tsumugiSideShown(appData, 'monitoring') && <SidebarItem icon={<ClipboardList size={16} />} label="モニタリング" active={currentView === 'monitoring'} onClick={() => _sideNav('monitoring')} />}
               </SidebarGroup>)}
@@ -28739,10 +28741,11 @@ export default function App() {
             tsumugiSideShown(appData, 'monitoring') && item('monitoring', 'モニタリング', <ClipboardList size={22} />),
             tsumugiSideShown(appData, 'roster') && item('roster', '勤務表', <Users size={22} />),
             tsumugiSideShown(appData, 'jisseki') && item('jisseki', '利用者実績', <ClipboardList size={22} />),
+            tsumugiSideShown(appData, 'ticket') && item('ticket', 'サービス提供記録', <FileText size={22} />), // ★ trial745
             tsumugiSideShown(appData, 'class_roster') && item('class_roster', 'クラス在籍表', <Users size={22} />),
           ].filter(Boolean) },
           { key: 'manage', label: '管理', items: [
-            item('master', '利用者', <Users size={22} />, { views: ['master', 'ticket'] }),
+            item('master', '利用者', <Users size={22} />, { views: tsumugiSideShown(appData, 'ticket') ? ['master'] : ['master', 'ticket'] }),
             item('cmmaster', 'ケアマネ', <Briefcase size={22} />),
             tsumugiSideShown(appData, 'dash_personal') && item('dash_personal', '分析（個人）', <BarChart3 size={22} />),
             tsumugiSideShown(appData, 'dash_operation') && item('dash_operation', '分析（稼働）', <TrendingUp size={22} />),
@@ -31826,7 +31829,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               <col key={item.id} style={{width:`${_colWOf(item)}px`}} />/* 運動列は同じ幅(最大84px・名前が短い店舗は全列そろって細く 2026-10-05)。個別運動は種目名に合わせて少しだけ広い(2026-10-08) */
             ))}
             <col style={{width:'60px'}} />
-            <col style={{width:'500px'}} />
+            <col data-testid="rv-col-tokki" style={{width:'calc(204px + 716px * var(--tsu-fz, 1))'}} />{/* ★ 2026-12-14 trial745(本部「特記の欄は 2 行分しか入らない。上 50 字・下 50 字で入るように、もっと長くしていい」): 500px → 920px(100 字を超えて 欄の中に送りの棒が出ても 1 行 50 字のまま になるぶんの余りを含む)。欄の中の 1 行が ちょうど 50 字(字 14px × 50 + 余白)= サービス提供記録の紙の 1 行と同じ。iPad の全画面で字を大きくするとき(--tsu-fz)は 幅も一緒に広げる */}
             <col style={{width:'110px'}} />
           </colgroup>
           <thead className="bg-slate-800 text-white">
@@ -41719,6 +41722,7 @@ const SIDEBAR_OPTIONAL = [
   { key: 'general_fax', label: '各種連絡', group: '連絡（FAX）' },
   { key: 'roster', label: '勤務表', group: '実績・モニタリング' },
   { key: 'jisseki', label: '利用者実績', group: '実績・モニタリング' },
+  { key: 'ticket', label: 'サービス提供記録', group: '実績・モニタリング' }, // ★ trial745
   { key: 'class_roster', label: 'クラス在籍表', group: '実績・モニタリング' },
   { key: 'monitoring', label: 'モニタリング', group: '実績・モニタリング' },
   { key: 'dash_personal', label: '個人（バイタル・記録）', group: '分析' },
