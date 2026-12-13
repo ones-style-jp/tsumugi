@@ -20,7 +20,7 @@
 // ★ 2026-12-11 試験版: ケアプラン(居宅サービス計画書)の読み取り body.kind === 'careplan'
 //   PDF・写真を渡すので 1 回が大きい → 職員の証(x-tsu-token)が要る・使える店舗をサーバーでも絞る(CAREPLAN_STORES)。
 //   モデルはサーバーで決める(claude-opus-5-5)。返事は決まった形(output_config.format)。出力の上限は 16000。
-//   ケアプランには病名などが載る。同意書の一文と AI の会社との確認(学習に使わない)がそろうまでは、テスト店舗の架空のケアプランだけ。
+//   ケアプランには病名などが載る。12/14 から扇橋店は実際のケアプランで使う(本部の指示)。ほかの店舗はまだ。
 import crypto from 'crypto';
 
 const SB_URL = process.env.VITE_SUPABASE_URL;
@@ -30,7 +30,8 @@ const SB_SRV = process.env.SUPABASE_SERVICE_ROLE_KEY;
 // 管理局でキーを差し替えたとき、最大1分で全店に反映される。
 let _cache = { key: null, source: null, at: 0 };
 
-const CAREPLAN_STORES = ['store_test'];
+// 2026-12-14 本部の指示で扇橋店も(実際のケアプラン)。画面側 TSU_CPAI_STORES(src/App.jsx)と同じ一覧にする
+const CAREPLAN_STORES = ['store_test', 'store_ogibashi'];
 const CAREPLAN_MODEL = 'claude-opus-5-5';
 const CAREPLAN_MAX_TOKENS = 16000;
 const unb64u = (x) => Buffer.from(String(x).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
