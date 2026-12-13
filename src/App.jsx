@@ -59400,7 +59400,9 @@ function TsuUkSeparateSetting({ ss, saveSS }) {
 //   - まだテスト店舗だけ(架空のケアプランで試す段)。同意書の一文と AI の会社との確認がそろってから店舗へ。サーバー(api/ai-draft.js)でも絞っている
 //   - AI の案は下書き。欄ごとに「ケアプランの文・今の文・入れる文」を並べ、チェックした欄だけ入れる。入力済みで違う欄は初めはチェックなし
 //   - 入れたあと「確かめました」を押すまで、保存して閉じる・ダウンロード・ケアマネ送付セットに進めない
-const TSU_CPAI_STORES = ['store_test'];
+// ★ 2026-12-14 trial747(本部の指示): 扇橋店でも使う(実際のケアプラン)。サーバー api/ai-draft.js の CAREPLAN_STORES と同じ一覧にする
+const TSU_CPAI_STORES = ['store_test', 'store_ogibashi'];
+const tsuCpAiTestOnly = (appData) => String((appData && appData._sbStoreId) || '') === 'store_test' || String(import.meta.env.VITE_E2E_DEMO || '') === '1';
 const tsuCpAiAllowed = (appData) => String(import.meta.env.VITE_E2E_DEMO || '') === '1' || TSU_CPAI_STORES.includes(String((appData && appData._sbStoreId) || ''));
 const tsuCpIsPdf = (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(String(f.name || '')));
 const tsuCpFileToB64 = (file) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || '').split(',')[1] || ''); fr.onerror = () => rej(new Error('ファイルを読めませんでした。')); fr.readAsDataURL(file); });
@@ -59462,14 +59464,14 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
       <div className="bg-white rounded-2xl shadow-2xl w-full my-4" style={{ maxWidth: step === 'result' ? 980 : 560 }} onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-200">
           <div className="text-base font-bold text-slate-800">ケアプランから下書きを作る（AI）</div>
-          <span className="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 text-orange-700 text-[11px] font-bold">試験中・テスト店舗だけ</span>
+          <span className="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 text-orange-700 text-[11px] font-bold">{tsuCpAiTestOnly(appData) ? '試験中・テスト店舗だけ' : '試験中'}</span>
           <div className="flex-1" />
           <button type="button" data-testid="tk-ai-close" onClick={onClose} disabled={step === 'reading'} className="px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-bold disabled:opacity-40" style={h44}>閉じる</button>
         </div>
         {step !== 'result' && (
           <div className="p-5 space-y-3">
             <div className="text-sm text-slate-700 leading-relaxed">ケアマネジャーから届いた居宅サービス計画書（第1表・第2表・第3表）の PDF か写真を選ぶと、AI が読み取って、計画書の欄に入れる案を出します。入れる前に、欄ごとに確かめて直せます。</div>
-            <div className="rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-[13px] text-orange-800 leading-relaxed" data-testid="tk-ai-note">いまは試す段階です。<b>架空のケアプラン</b>で試してください。実際の利用者のケアプランは、同意書の準備がそろってから使えるようにします。</div>
+            <div className="rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-[13px] text-orange-800 leading-relaxed" data-testid="tk-ai-note">{tsuCpAiTestOnly(appData) ? <>いまは試す段階です。<b>架空のケアプラン</b>で試してください。</> : <>AI の案は下書きです。<b>元のケアプランと見比べて</b>から入れてください。読み取りのため、ケアプランは AI の会社（Anthropic）に送ります（学習には使われません）。</>}</div>
             <label className={`block rounded-xl border-2 border-dashed px-4 py-5 text-center cursor-pointer ${step === 'reading' ? 'opacity-50 pointer-events-none' : ''} border-emerald-400 bg-emerald-50`}>
               <input type="file" accept="application/pdf,image/jpeg,image/png" multiple data-testid="tk-ai-file" className="hidden" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
               <span className="text-sm font-bold text-emerald-800">PDF か写真を選ぶ</span>
