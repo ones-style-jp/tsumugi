@@ -16476,7 +16476,7 @@ function EmergencyNoticeView({ appData, onSave, staffSession, safety: safetyProp
                   <div className="grid grid-cols-1 gap-1 mb-3">
                     {[['now', `今の時間帯（${_slot === 'AM' ? '午前' : '午後'}）に通所中の方`, attendingNow.size], ['others', '通所していない方（在宅）', activePid.size - attendingNow.size], ['all', '利用中の方 全員', activePid.size]].map(([k, lb, n]) => (
                       <label key={k} className={`flex items-center gap-2 text-sm px-2 py-1.5 rounded-lg border cursor-pointer ${scope === k ? 'bg-red-50 border-red-300 font-bold text-red-800' : 'border-slate-200 text-slate-700'}`}>
-                        <input type="radio" name="emg-scope" checked={scope === k} onChange={() => setScope(k)} className="accent-red-600" />{lb}<span className="ml-auto text-xs text-slate-500">{n}名</span>
+                        <input type="radio" name="emg-scope" checked={scope === k} onChange={() => setScope(k)} className="accent-red-600" />{lb}<span className="ml-auto text-xs text-slate-500 whitespace-nowrap shrink-0">{n}名</span>
                       </label>
                     ))}
                   </div>
@@ -44770,7 +44770,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
         <div className="grid" ref={tpGridRef} data-testid="tp-edit-grid" onScroll={() => _tpSyncHdr()} style={{gridTemplateColumns:_tpCols, gridAutoFlow:'column', gridTemplateRows:'auto auto', columnGap:8, rowGap:12, alignItems:'stretch', overflowX:'auto'}}>
           {/* ★ 2026-09-30: 午前/午後は左端に縦にまとめて1回だけ表示 */}
           {['AM','PM'].map(sl => (
-            <div key={`lbl-${sl}`} className={`rounded-lg flex items-center justify-start font-bold text-[13px] ${sl==='AM'?'bg-amber-100 text-amber-800':'bg-indigo-100 text-indigo-800'}`} style={{writingMode:'vertical-rl', letterSpacing:4, paddingTop:10}}>{sl==='AM'?'午前':'午後'}</div>
+            <div key={`lbl-${sl}`} data-testid={`tp-week-lbl-${sl}`} className={`rounded-lg flex items-center justify-start font-bold text-[13px] ${sl==='AM'?'bg-amber-100 text-amber-800':'bg-indigo-100 text-indigo-800'}`} style={{writingMode:'vertical-rl', letterSpacing:4, paddingTop:10, position:'sticky', left:0, zIndex:3}}>{/* ★ trial740: 横へ送っても 午前 / 午後 が左に残る(スマホ・iPad 縦で どちらの段か分からなくなった) */}{sl==='AM'?'午前':'午後'}</div>
           ))}
           {_tpViewDays.map(d => {
             const iso = _iso(d);
@@ -45128,7 +45128,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
               {/* ★ 2026-10-21(店舗要望): 送りで家に着く時間。押すとテンキー */}
               {_dropShown && <button type="button" data-testid={`tp-seat-at-${b.m.pid}`} onClick={() => setSeatAtKp({ iso, sl, cid: c.id, pid: b.m.pid })} title="家に着く時間"
                 className={`mt-0.5 ml-8 self-start max-w-full px-1 py-0.5 rounded border text-[11px] font-bold tabular-nums whitespace-nowrap overflow-hidden ${_dropAtOf(pl, b.m.pid) ? (_dropAtAutoOf(pl, b.m.pid) ? 'border-slate-300 text-slate-500 bg-white' : 'border-indigo-300 text-indigo-700 bg-indigo-50') : 'border-dashed border-slate-300 text-slate-400 bg-white'}`}>{/* ★ 2026-10-23(ユーザー: 小さい車の席では「着 12:22 目安」がはみ出す): 「着12:22頃」(目安)／「着12:22」(決めた時間) の短い形に */}着{_dropAtOf(pl, b.m.pid) || '--:--'}{_dropAtOf(pl, b.m.pid) && _dropAtAutoOf(pl, b.m.pid) ? '頃' : ''}</button>}{/* ★ 2026-10-26(ユーザー): 送りの時間を非表示の店舗は「着」も出さない */}
-              <button type="button" onClick={() => unseatDrop(iso, sl, b.m.pid)} className="absolute top-0 right-0 w-6 h-6 text-[13px] leading-none text-slate-400 hover:text-red-600" aria-label="席から外す" title="席から外す（席未定へ）">×</button>
+              <button type="button" onClick={() => unseatDrop(iso, sl, b.m.pid)} data-testid={`tp-unseat-${b.m.pid}`} className="tsu-tap-abs absolute top-0 right-0 w-6 h-6 text-[13px] leading-none text-slate-400 hover:text-red-600" aria-label="席から外す" title="席から外す（席未定へ）">×</button>
             </> : <span className="text-center text-[11px] text-slate-400 pt-1">{_dragging ? 'ここへ' : '空き'}</span>}
           </div>); };
         const carBlock = (c) => {
@@ -54058,7 +54058,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                         <select value={fitnessCycle.unit} onChange={e => saveCycle({...fitnessCycle, unit: e.target.value})} className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none">{fitnessCycle.unit && !['週','ヶ月','年'].includes(fitnessCycle.unit) && <option value={fitnessCycle.unit}>{fitnessCycle.unit}</option>}
                           {['週','ヶ月','年'].map(u => <option key={u} value={u}>{u}</option>)}
                         </select>
-                        <span className="text-sm text-slate-500">ごと</span>
+                        <span className="text-sm text-slate-500 whitespace-nowrap shrink-0">ごと</span>
                       </div>
                     </div>
                     {!fitnessCycle.sameForAll && (
@@ -54075,7 +54075,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                           <select value={fitnessCycle.unit} onChange={e => saveCycle({...fitnessCycle, unit: e.target.value})} className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none">{fitnessCycle.unit && !['週','ヶ月','年'].includes(fitnessCycle.unit) && <option value={fitnessCycle.unit}>{fitnessCycle.unit}</option>}
                             {['週','ヶ月','年'].map(u => <option key={u} value={u}>{u}</option>)}
                           </select>
-                          <span className="text-sm text-slate-500">ごと</span>
+                          <span className="text-sm text-slate-500 whitespace-nowrap shrink-0">ごと</span>
                         </div>
                       </div>
                     )}

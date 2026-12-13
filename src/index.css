@@ -862,6 +862,7 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
   .tsu-tap, .tsu-tap-s { position: relative; }
   .tsu-tap::after { content: ''; position: absolute; inset: -9px; }
   .tsu-tap-s::after { content: ''; position: absolute; inset: -6px; }
+  .tsu-tap-abs::after { content: ''; position: absolute; inset: -6px; } /* ★ trial740: もともと absolute で置いているボタン用(position を変えない) */
   .tsu-tap-min { min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
   .tsu-tap-h { min-height: 32px; }
 }
