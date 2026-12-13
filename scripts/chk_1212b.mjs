@@ -5,6 +5,7 @@
 //   D 休み連絡: 担当を選び直して保存 → 開き直しても その担当のまま(送付状ごと)。ほかの送付状は今までどおり
 //   E メールアドレス: 全角で打って欄を離れると半角になる(事業所情報)
 //   F 利用者の新規登録: 同じ名前の方がいると確かめが出る・キャンセルで登録しない
+//   G 新規登録: 打ちかけてキャンセル → 確かめ(trial734)
 //   実行: node chk/chk_1212b.mjs [port]
 import { chromium } from 'playwright';
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175';
@@ -45,7 +46,8 @@ try {
   await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800);
   await page.evaluate((pid) => window.dispatchEvent(new CustomEvent('tsumugi-meet-prep', { detail: { pid } })), S.pid); await page.getByTestId('meet-prep-modal').waitFor({ timeout: 5000 });
   const kl = await page.evaluate(() => [0, 1, 3, 7].map(d => (document.querySelector(`[data-testid="meet-prep-keep-${d}"]`) || {}).innerText || ''));
-  ok(kl.join('|') === '会議の当日中|翌日いっぱい|3日後いっぱい|1週間後いっぱい', `A 残す期間の言い方 (${kl.join(' / ')})`);
+  ok(kl.join('|') === '当日|翌日|3日後|1週間後', `A 残す期間の言い方(短く) (${kl.join(' / ')})`);
+  ok(/控えをいつまで残すか/.test(await page.getByTestId('meet-prep-modal').innerText()), 'A 見出しは「控えをいつまで残すか」');
   ok(!/会議の日まで/.test(await page.getByTestId('meet-prep-modal').innerText()), 'A 「会議の日まで」は無い');
   await page.getByTestId('meet-prep-keep-0').click(); await page.waitForTimeout(200);
   { const t = new Date(); ok((await page.getByTestId('meet-prep-keep-until').innerText()).startsWith(`${t.getMonth() + 1}/${t.getDate()}`) || (await page.getByTestId('meet-prep-keep-until').innerText()).includes(`${t.getMonth() + 1}月${t.getDate()}日`), `A 「会議の当日中」= 会議の日の終わりに消える (${await page.getByTestId('meet-prep-keep-until').innerText()})`); }
@@ -94,6 +96,13 @@ try {
     ok(dlg.length > n0 && /同じ名前の方が、すでに登録されています/.test(String(dlg[dlg.length - 1] || '')), `F 同じ名前で登録しようとすると確かめが出る (${dlg.length - n0} 回)`);
     d = await data(page); ok(d.patients.length === S.np, `F キャンセルすると登録されない (${d.patients.length} / ${S.np})`);
     ok(!String(dlg[dlg.length - 1] || '').includes(S.name), 'F 確かめの文に名前は書かない');
+    // G 打ちかけてキャンセル(trial734)
+    if (await page.getByTestId('newpt-cancel').count()) { await page.getByTestId('newpt-cancel').click(); await page.waitForTimeout(400);
+      ok(await page.getByTestId('tsu-guard-ask').isVisible().catch(() => false), 'G 新規登録: 打ちかけてキャンセルすると確かめが出る');
+      await page.getByTestId('tsu-guard-back').click(); await page.waitForTimeout(300); ok(await page.getByTestId('newpt-modal').isVisible() && (await ins.nth(iL.i).inputValue()) === ln, 'G 「編集に戻る」で打った内容が残っている');
+      await page.getByTestId('newpt-cancel').click(); await page.waitForTimeout(300); await page.getByTestId('tsu-guard-discard').click(); await page.waitForTimeout(400); ok((await page.getByTestId('newpt-modal').count()) === 0, 'G 「保存せずに閉じる」で閉じる');
+      await page.locator('button:visible', { hasText: /^新規$/ }).first().click(); await page.waitForTimeout(400); await page.getByTestId('newpt-cancel').click(); await page.waitForTimeout(400); ok((await page.getByTestId('tsu-guard-ask').count()) === 0 && (await page.getByTestId('newpt-modal').count()) === 0, 'G 何も打っていなければ、聞かずに閉じる'); }
+    else ok(true, 'G (安定版には無い)');
   } else ok(false, `F 新規登録の欄が見つからない (${JSON.stringify(idx).slice(0, 200)})`);
   // ===== E メール =====
   await go(page, 'settings');

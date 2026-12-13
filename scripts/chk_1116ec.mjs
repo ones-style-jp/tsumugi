@@ -30,14 +30,14 @@ await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(3500)
 // ① A: 長女が「追加の緊急連絡先」に出る(本人・ケアマネ・代表と同じ花子は出ない)
 const txtA = (await page.locator('body').innerText()).replace(/\s/g, '');
 r.a_daughter_shown = /検家一子/.test(txtA) && !/検家ケア/.test(txtA) && !/追加の緊急連絡先なし/.test(txtA);
-const ecNames = await page.locator('input[placeholder="氏名"]').evaluateAll(els => els.map(e => e.value));
+const ecNames = await page.locator('[data-testid^="pm-ec-name-"]:not([data-testid$="-sei"]):not([data-testid$="-mei"])').evaluateAll(els => els.map(e => [...e.querySelectorAll('input')].map(i => i.value).filter(Boolean).join(' '))) /* trial716: 姓 / 名 の 2 欄 */;
 r.a_only_daughter = ecNames.filter(v => /検家/.test(v)).join('|') === '検家 一子';
 // ★ 1116e: 開いた時点で保存される(保存を押す前に端末の控えに入っている・フェイスシートを開いても出る)
 await page.waitForTimeout(2000);
 const d0 = await page.evaluate(() => JSON.parse(localStorage.getItem('daycareAppData_v3'))); const A0 = d0.patients.find(p => p.id === S.aId);
 r.a_auto_saved = (A0.emergencyContacts || []).some(c => c.name === '検家 一子' && c._famAt) && !!(A0._fieldTs && A0._fieldTs.emergencyContacts);
 await page.locator('button:visible', { hasText: /フェイスシートで編集/ }).last().click(); await page.waitForTimeout(1500);
-const fsNames = await page.locator('input:visible').evaluateAll(els => els.map(e => e.value));
+const fsNames = await page.locator('[data-testid^="fs-contact-name-"]:not([data-testid$="-sei"]):not([data-testid$="-mei"])').evaluateAll(els => els.map(e => [...e.querySelectorAll('input')].map(i => i.value).filter(Boolean).join(' '))); /* trial716: 姓 / 名 の 2 欄 */
 r.a_facesheet_shows = fsNames.some(v => v === '検家 一子');
 await page.keyboard.press('Escape').catch(() => {}); await page.locator('button:visible', { hasText: /^(閉じる|×|✕)$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(600);
 // 保存 → 端末の控えに _famAt 付きで入り、項目時刻が刻まれる
@@ -59,7 +59,7 @@ await page2.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareA
   sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'master', pid: B.id, t: Date.now() })); });
 await page2.reload({ waitUntil: 'networkidle' }); await page2.waitForTimeout(3000); await page2.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
 const txtB = (await page2.locator('body').innerText()).replace(/\s/g, '');
-const ecNamesB = await page2.locator('input[placeholder="氏名"]').evaluateAll(els => els.map(e => e.value));
+const ecNamesB = await page2.locator('[data-testid^="pm-ec-name-"]:not([data-testid$="-sei"]):not([data-testid$="-mei"])').evaluateAll(els => els.map(e => [...e.querySelectorAll('input')].map(i => i.value).filter(Boolean).join(' '))) /* trial716: 姓 / 名 の 2 欄 */;
 r.b_tomb_not_restored = /検家次郎/.test(txtB) && /検家梅子/.test(txtB) && !/検家二子/.test(txtB) && !ecNamesB.some(v => /二子/.test(v)); // 画面の緊急連絡先は代表の梅子だけ(編集用の欄にも二子は無い)
 await b.close();
 // ④ 計算部品(店舗の端末の保存=push と同じ計算): 取り込み前の端末(時刻なし・一覧は登録前)が土台でも、クラウドの登録分は残る

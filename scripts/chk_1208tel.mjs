@@ -41,7 +41,7 @@ r.extra_contact = (await typeBlur(page.getByTestId('fs-extra-contact').first(), 
 { const box = page.getByTestId('fs-extra-doctor').first(); const xi = box.locator('input[placeholder*="眼科"]'), xd = box.locator('input[placeholder="例: △△ 医師"]'); if (ORD) r.extra_inst_first = (await xi.boundingBox()).x < (await xd.boundingBox()).x; await xi.fill('（見本）検査眼科'); await xd.fill('検査 二郎'); }
 // その他関係者
 await page.locator('button:visible', { hasText: /^＋\s*関係者を追加$/ }).first().click(); await page.waitForTimeout(300);
-await page.locator('input[placeholder^="関係者名"]:visible').first().fill('検査 花子');
+await page.locator('input[placeholder^="関係者の姓"]:visible').first().fill('検査'); await page.locator('input[placeholder^="名 (例"]:visible').first().fill('花子'); /* trial716: 姓 / 名 の 2 欄 */
 r.rp_phone = (await typeBlur(page.getByTestId('fs-rp-phone').first(), '０８０１１１１２２２２')) === '080-1111-2222';
 r.rp_fax = (await typeBlur(page.getByTestId('fs-rp-fax').first(), '0311112222')) === '03-1111-2222';
 await saveFs();

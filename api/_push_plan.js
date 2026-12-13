@@ -20,7 +20,7 @@
 export const JST_OFF = 9 * 60 * 60 * 1000;
 export const PUSH_DEFAULTS = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7 }; // ★ 2026-11-02: atStart=開始の時刻ちょうどにも1通 ★ 2026-11-27 trial645: detail=中身を出す・detailDays=何日開いていない端末は伏せるか
 // 画面(カレンダー)の既定のラベル。店舗が変えていれば systemSettings.scheduleColorLabels を使う
-const DEFAULT_LABELS = [
+export const DEFAULT_LABELS = [
   { color: '#3b82f6', label: '担当者会議' }, { color: '#ef4444', label: '契約' }, { color: '#10b981', label: '見学' },
   { color: '#f59e0b', label: '避難訓練' }, { color: '#8b5cf6', label: '行事' }, { color: '#0ea5e9', label: 'その他' },
 ];

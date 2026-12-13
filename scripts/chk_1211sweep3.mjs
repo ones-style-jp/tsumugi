@@ -50,6 +50,7 @@ try {
   // 打ちかけて閉じ、別のタスクを新しく作る → 前の文字を持ちこさない
   await nw.click(); await page.keyboard.type('閉じる前の打ちかけ', { delay: 10 });
   await page.locator('[data-testid="sch-modal-close"]').first().click(); await page.waitForTimeout(500);
+  await page.locator('[data-testid="tsu-guard-discard"]').click({ timeout: 1500 }).catch(() => {}); await page.waitForTimeout(400); // trial727 から: 打ちかけがあると「保存していません」と聞く → 保存せずに閉じる
   await page.locator('[data-testid="sch-task-add"]').first().click(); await page.locator(M).waitFor({ timeout: 8000 });
   ok(await nw.inputValue() === '', `② 打ちかけて閉じたあと、新しく開いた入力画面の欄は空 (${JSON.stringify(await nw.inputValue())})`);
 } catch (e) { ok(false, `② 台本が止まった: ${String(e.message).split('\n')[0].slice(0, 160)}`); }

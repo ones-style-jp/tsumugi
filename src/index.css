@@ -245,7 +245,7 @@ button, a, input, select, textarea, label, [role="button"] { touch-action: manip
   .tsu-dash-hdr .tsu-ph-contents { display: contents !important; }
   .tsu-dash-hdr .tsu-o-back { order: 1; padding-left: 10px !important; padding-right: 10px !important; }
   .tsu-dash-hdr .tsu-back-short { display: inline; } /* ★ 2026-10-30: 「←」をなくしたので、スマホは「一覧」の2文字 */
-  .tsu-dash-hdr .tsu-o-pt { order: 2; flex: 1 1 124px; min-width: 124px; } /* ★ 2026-12-11(スマホの点検): 利用者を選ぶ欄が「架…」までしか読めなかった → 名前が読める幅(124px)は取り、入らない分は次の行へ */
+  .tsu-dash-hdr .tsu-o-pt { order: 2; flex: 1 1 124px; min-width: 124px; } /* ★ 2026-12-11 trial730(スマホの点検): 利用者を選ぶ欄が「架…」までしか読めなかった → 名前が読める幅(124px)は取り、入らない分は次の行へ */
   .tsu-dash-hdr .tsu-o-period { order: 3; }
   .tsu-dash-hdr .tsu-o-ops { display: inline-flex; align-items: center; order: 4; padding: 0 8px !important; }
   .tsu-dash-hdr .tsu-o-dl { order: 11; }
@@ -320,8 +320,8 @@ input.tsu-fit[type="time"], input.tsu-fit[type="date"], input.tsu-fit[type="mont
   .tsu-staffrow .tsu-st-q:nth-of-type(2) { grid-column: 3 / 5; }
 }
 @media (max-width: 767px) {
-  .tsu-exrow input[list] { width: 76px !important; } /* ★ 2026-12-12: スマホの入力欄の字は 16px。62px では「往復」「任意」が欠けた */
-  .tsu-exrow > select { width: 116px !important; } /* ★ 2026-12-12: 88px では「自動判定」が欠けた */
+  .tsu-exrow input[list] { width: 76px !important; } /* ★ trial731: スマホの入力欄の字は 16px。62px では「往復」「任意」が欠けた */
+  .tsu-exrow > select { width: 116px !important; } /* ★ trial731: 88px では「自動判定」が欠けた */
 }
 
 /* ★ 2026-10-08(ユーザー要望: スマホの日誌の「操作」は 担当者追加・送迎表取込・迎え・送り・ダウンロード を1行に) */
@@ -853,3 +853,37 @@ html.tsu-tabbar-on .tsu-cb-sheet > .foot { padding-bottom: 8px; }
 
 /* ★ 2026-12-11(総点検・スマホの幅): 計画書の欄の見出しは、スマホでは折り返す(長い見出しが右へはみ出して、画面ごと横に動いていた) */
 @media (max-width: 767px) { .tsu-kk-lbl { white-space: normal !important; } }
+
+/* ★ 2026-12-12 trial731(iPad・スマホの点検「小さい押す所」): 指で押す端末だけ、小さいボタンの押せる範囲を広げる。
+   .tsu-tap / .tsu-tap-s = 見た目と並びは変えず、見えない押せる範囲だけを外へ 9px / 6px 広げる(となりに別のボタンがある所は -s)
+   .tsu-tap-min = ボタンそのものを 36px 以上にする(となりに「削除」がある所。見えない範囲を重ねない)
+   .tsu-tap-h = 高さだけ 32px 以上にする(小さい選ぶ欄・小さいボタン) */
+@media (pointer: coarse) {
+  .tsu-tap, .tsu-tap-s { position: relative; }
+  .tsu-tap::after { content: ''; position: absolute; inset: -9px; }
+  .tsu-tap-s::after { content: ''; position: absolute; inset: -6px; }
+  .tsu-tap-abs::after { content: ''; position: absolute; inset: -6px; } /* ★ trial740: もともと absolute で置いているボタン用(position を変えない) */
+  .tsu-tap-min { min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
+  .tsu-tap-h { min-height: 32px; }
+  .tsu-tap-h40 { min-height: 40px; } /* ★ trial741: 並んだ選ぶ所(ADL の点数・実施 / 一部 / 未実施・興味関心のチェック)。行を高くして押しやすく */
+}
+/* ★ 2026-12-13 trial741(スマホの点検「計画書の編集の上の段が 4 段で、画面の 4 分の 1 を取る」): スマホで編集中は、題名の文字を出さず(画面の上に同じ題名がある)お名前だけにして、ボタンの左右を詰める。
+   通所介護計画書は「保存して閉じる」を先に、ケアプランから下書き・マスキング・ダウンロード・送付セットを後ろに並べる */
+@media (max-width: 639px) {
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) { gap: 8px !important; padding: 8px 12px !important; }
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) > .tsu-kk-ttl { font-size: 0 !important; }
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) > .tsu-kk-ttl > span { font-size: 14px; margin-left: 0 !important; }
+  .tsu-kk-bar:has(> [data-testid="kk-close"]) > button { padding-left: 10px !important; padding-right: 10px !important; }
+  .tsu-kk-bar > [data-testid="tk-ai-open"] { order: 1; }
+  .tsu-kk-bar > [data-testid="tk-save-close"] ~ * { order: 2; }
+}
+/* ★ trial741: クラス在籍表(スマホ)。横に動く枠ごと端まで広げたので、中の白い枠は角と左右の線を外すだけ */
+@media (max-width: 767px) { [data-testid="cr-scroll"] > div { border-radius: 0; border-left-width: 0; border-right-width: 0; } }
+/* モニタリングの選ぶ欄: iPad では高さが 19px ほどで押しにくい(スマホは上の決まりで 34〜40px) */
+@media (pointer: coarse) and (min-width: 768px) {
+  .tsu-mon-sel { min-height: 30px; }
+}
+
+/* ★ 2026-12-13 trial743: サービス提供記録の「続きは支援経過表」から開いた行を しばらく目立たせる(支援経過表) */
+[data-sp-flash] { outline: 2px solid #f59e0b; outline-offset: -2px; background-color: #fef3c7 !important; }
+tr[data-sp-flash] > td, tr[data-sp-flash] textarea, tr[data-sp-flash] input { background-color: #fef3c7 !important; }

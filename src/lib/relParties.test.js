@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS } from './relParties.js';
+import { relKindOf, relKey, relCleanCards, relAggregate, relGroupByKind, relSearchHit, relCopyFor, relApplyEdit, relAttendeeLabel, REL_KINDS, relFindSame, relAddTo, relRemove } from './relParties.js';
 
 const P = () => [
   { id: 1, name: '見本 一郎', relatedParties: [
@@ -76,4 +76,55 @@ describe('relApplyEdit', () => {
     expect(r.patients[0].relatedParties).toHaveLength(1);
     expect(r.patients[0].relatedParties[0].phone).toBe('2'); // 直した行が残る
   });
+});
+
+// ★ 2026-12-10 trial716
+describe('relFindSame 同じ方かもしれない関係者', () => {
+  const pts = [
+    { id: 1, relatedParties: [{ name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '' }] },
+    { id: 2, relatedParties: [{ name: '検査 次郎', relation: '福祉用具', office: '見本福祉用具', phone: '', fax: '' }] },
+  ];
+  const all = relAggregate(pts);
+  it('名前が同じなら知らせる(空白のあり・なし、全角の空白は見ない)', () => {
+    expect(relFindSame(all, { name: '検査花子' }).map(e => e.name)).toEqual(['検査 花子']);
+    expect(relFindSame(all, { name: '検査　花子', office: '別の事業所' }).length).toBe(1);
+  });
+  it('名前がちがえば知らせない', () => { expect(relFindSame(all, { name: '検査 三郎', office: '見本ヘルパーステーション' })).toEqual([]); });
+  it('名前が空で事業所だけなら、その事業所の方', () => { expect(relFindSame(all, { name: '', office: '見本福祉用具' }).map(e => e.name)).toEqual(['検査 次郎']); });
+  it('中身がまったく同じなら知らせない(もう そろっている)', () => {
+    expect(relFindSame(all, { name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '' })).toEqual([]);
+  });
+  it('何も入っていなければ空', () => { expect(relFindSame(all, { name: '', office: '' })).toEqual([]); expect(relFindSame(null, null)).toEqual([]); });
+});
+describe('relAddTo 一覧から新しく登録', () => {
+  const pts = [{ id: 1, name: 'A' }, { id: 2, name: 'B', relatedParties: [{ name: '検査 花子', office: '見本ヘルパーステーション' }] }, { id: 3, name: 'C' }];
+  const e = { name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '', cards: [{ id: 'c1', storagePath: 'misc/rel/x.jpg' }], isNew: true, pids: [1, 2] };
+  it('選んだ利用者にだけ足す・もう入っている利用者はそのまま・ほかの利用者は同じ物', () => {
+    const r = relAddTo(pts, [1, 2], e);
+    expect(r.changed).toBe(1);
+    expect(r.patients[0].relatedParties).toEqual([{ name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001', fax: '', cards: [{ id: 'c1', storagePath: 'misc/rel/x.jpg' }] }]);
+    expect(r.patients[1]).toBe(pts[1]); expect(r.patients[2]).toBe(pts[2]);
+  });
+  it('名前も事業所も無ければ何もしない', () => { const r = relAddTo(pts, [1], { name: '', office: '' }); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
+  it('だれも変わらなければ元の並びを返す', () => { const r = relAddTo(pts, [2], e); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
+});
+describe('relRemove 一覧から外す', () => {
+  const pts = [{ id: 1, relatedParties: [{ name: '検査 花子', office: 'A' }, { name: '検査 次郎', office: 'B' }] }, { id: 2, relatedParties: [{ name: '検査 花子', office: 'A' }] }, { id: 3, relatedParties: [{ name: '検査 花子', office: 'べつ' }] }, { id: 4 }];
+  it('名前と事業所が同じ方だけを、入っている利用者ぜんぶから外す', () => {
+    const r = relRemove(pts, '検査 花子|A');
+    expect(r.changed).toBe(2);
+    expect(r.patients[0].relatedParties).toEqual([{ name: '検査 次郎', office: 'B' }]); expect(r.patients[1].relatedParties).toEqual([]);
+    expect(r.patients[2]).toBe(pts[2]); expect(r.patients[3]).toBe(pts[3]);
+  });
+  it('当てはまる方がいなければ元の並び', () => { const r = relRemove(pts, 'いない|X'); expect(r.changed).toBe(0); expect(r.patients).toBe(pts); });
+});
+describe('relFindSame の prefix(名前を打っているあいだの候補)', () => {
+  const pts = [
+    { id: 1, endDate: '2026-01-31', relatedParties: [{ name: '検査 花子', relation: 'ヘルパー（訪問介護）', office: '見本ヘルパーステーション', phone: '03-0000-0001' }] },
+    { id: 2, relatedParties: [{ name: '検査 花代', office: '見本デイ' }, { name: '見本 太郎', office: '見本福祉用具' }] },
+  ];
+  const all = relAggregate(pts);
+  it('姓だけ打っても、その姓で始まる方が候補に出る(利用が終わった利用者に入っていた方も)', () => { expect(relFindSame(all, { name: '検査' }, { prefix: true }).map(e => e.name).sort()).toEqual(['検査 花代', '検査 花子']); });
+  it('prefix なしでは、同じ名前のときだけ', () => { expect(relFindSame(all, { name: '検査' })).toEqual([]); });
+  it('同じ名前の方が先に並ぶ', () => { const p2 = [...pts, { id: 3, relatedParties: [{ name: '検査 花', office: 'X' }] }]; expect(relFindSame(relAggregate(p2), { name: '検査花' }, { prefix: true })[0].name).toBe('検査 花'); });
 });

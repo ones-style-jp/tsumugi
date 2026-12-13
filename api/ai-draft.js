@@ -16,6 +16,12 @@
 // POST /api/ai-draft → Anthropic Messages APIへ転送し、応答をそのまま返す
 //   body: { model, max_tokens, messages, system?, storeId? }
 //   storeId は将来の「料金プランごとのAI利用可否・上限」判定用(現状は全店許可)。
+//
+// ★ 2026-12-11 試験版: ケアプラン(居宅サービス計画書)の読み取り body.kind === 'careplan'
+//   PDF・写真を渡すので 1 回が大きい → 職員の証(x-tsu-token)が要る・使える店舗をサーバーでも絞る(CAREPLAN_STORES)。
+//   モデルはサーバーで決める(claude-opus-5-5)。返事は決まった形(output_config.format)。出力の上限は 16000。
+//   ケアプランには病名などが載る。同意書の一文と AI の会社との確認(学習に使わない)がそろうまでは、テスト店舗の架空のケアプランだけ。
+import crypto from 'crypto';
 
 const SB_URL = process.env.VITE_SUPABASE_URL;
 const SB_SRV = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -23,6 +29,22 @@ const SB_SRV = process.env.SUPABASE_SERVICE_ROLE_KEY;
 // サーバーレスの実行環境が使い回される間だけ保持する短期キャッシュ(60秒)。
 // 管理局でキーを差し替えたとき、最大1分で全店に反映される。
 let _cache = { key: null, source: null, at: 0 };
+
+const CAREPLAN_STORES = ['store_test'];
+const CAREPLAN_MODEL = 'claude-opus-5-5';
+const CAREPLAN_MAX_TOKENS = 16000;
+const unb64u = (x) => Buffer.from(String(x).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+const sigStaff = (payload) => crypto.createHmac('sha256', 'tsumugi-staff-token|' + SB_SRV).update(payload).digest('hex'); // staff-auth.js と同じ
+function readStaff(token) {
+  try {
+    if (!SB_SRV) return null;
+    const [payload, sig] = String(token || '').split('.'); if (!payload || !sig) return null;
+    const expect = sigStaff(payload);
+    if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+    const t = JSON.parse(unb64u(payload)); if (!t || !t.exp || Date.now() > Number(t.exp) || !t.sid) return null;
+    return t;
+  } catch { return null; }
+}
 
 async function loadKey() {
   const envKey = String(process.env.ANTHROPIC_API_KEY || '').trim();
@@ -47,7 +69,7 @@ async function loadKey() {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-tsu-token');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   const { key, source } = await loadKey();
@@ -58,17 +80,29 @@ export default async function handler(req, res) {
   let body = req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = {}; } }
   body = body || {};
-  const { model, max_tokens, messages, system } = body;
+  const { max_tokens, messages, system } = body;
+  let { model } = body;
   if (!model || !Array.isArray(messages) || !messages.length) {
     return res.status(400).json({ error: 'model と messages は必須です' });
   }
+  // ★ 2026-12-11: ケアプランの読み取りは、職員の証と店舗を確かめてから(大きい・病名を含む資料を扱うため)
+  const _careplan = body.kind === 'careplan';
+  let _cpStore = '';
+  if (_careplan) {
+    const st = readStaff(req.headers['x-tsu-token']);
+    if (!st) return res.status(401).json({ error: '職員の確認ができませんでした。ログインし直してからお試しください。' });
+    _cpStore = String(st.store_id || '');
+    if (st.role !== 'super_admin' && !CAREPLAN_STORES.includes(_cpStore)) return res.status(403).json({ error: 'この店舗では、ケアプランの読み取りはまだ使えません。' });
+    model = CAREPLAN_MODEL;
+  }
   // 安全上限: 1回のリクエストの出力トークンを制限(コスト暴走防止)
-  const _maxTok = Math.min(Number(max_tokens) || 1000, 4000);
+  const _maxTok = _careplan ? Math.min(Number(max_tokens) || CAREPLAN_MAX_TOKENS, CAREPLAN_MAX_TOKENS) : Math.min(Number(max_tokens) || 1000, 4000);
   try {
     const resp = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model, max_tokens: _maxTok, messages, ...(system ? { system } : {}) }),
+      // ★ ケアプランの読み取りだけ: 安全の仕組みに断られたとき、別のモデルで同じ依頼をやり直してもらう(fallbacks・ベータ)
+      headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(_careplan ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {}) },
+      body: JSON.stringify({ model, max_tokens: _maxTok, messages, ...(system ? { system } : {}), ...(_careplan ? { fallbacks: 'default', ...(body.output_config && typeof body.output_config === 'object' ? { output_config: body.output_config } : {}) } : {}) }),
     });
     const data = await resp.json().catch(() => ({}));
     // ★ 2026-11-24 trial622(ユーザー「AI の件数と文字数を記録して」): 使った量を AWS S3 に 1 回 1 件で残す(usage/anthropic/<年月>/…)。鍵の名前に数字を入れ、一覧だけで集計できるようにする。
@@ -79,7 +113,7 @@ export default async function handler(req, res) {
         if (cfg.configured) {
           const s3 = await s3FromSecrets(); const now = new Date(); const jst = new Date(now.getTime() + 9 * 3600e3); const ym = jst.toISOString().slice(0, 7);
           const fam = /haiku/i.test(String(model)) ? 'haiku' : /sonnet/i.test(String(model)) ? 'sonnet' : /opus/i.test(String(model)) ? 'opus' : 'other';
-          const sid = String(body.storeId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'unknown';
+          const sid = String(_cpStore || body.storeId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'unknown';
           const key = `usage/anthropic/${ym}/${jst.toISOString().replace(/[-:]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}-${fam}-i${Number(u.input_tokens) || 0}-o${Number(u.output_tokens) || 0}-s${sid}.json`;
           await s3.putJson(key, { at: now.toISOString(), model: String(model), storeId: sid, input: Number(u.input_tokens) || 0, output: Number(u.output_tokens) || 0 });
         }

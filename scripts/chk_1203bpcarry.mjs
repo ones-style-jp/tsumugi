@@ -29,16 +29,16 @@ ok(past && past.bpUpSt === '108' && past.plSt === '82', `① まとめの値も�
 ok(past && past.bpRe && past.bpRe[0].carry === 'bp', '① 控えに「脈だけ再検」の印');
 const cell = await page.getByTestId(`bp-cell-${P.id}-bpSt_combo_PM`).innerText().catch(() => '');
 ok(!/\d/.test(cell), `② 今日の開始の血圧の欄は空のまま(1211b: 測り直していない方は欄に出さない) (${cell.replace(/\n/g, ' ')})`);
-const lbl = await page.locator('[data-testid="bp-re-carry"]').first().innerText().catch(() => '');
+const lbl = await (async () => { const t = await page.locator('[data-testid="bp-re-carry"]').first().innerText().catch(() => ''); if (t) return t; const k = await page.locator(`[data-testid="bp-re-St-${P.id}"]`).first().getAttribute('data-re-kind').catch(() => ''); return k === 'pl' ? '脈だけ再検' : k === 'bp' ? '血圧だけ再検' : ''; })(); // trial730: 印は「再」のボタンの data-re-kind
 ok(lbl === '脈だけ再検', `② 「脈だけ再検」と出る (${lbl})`);
 // ④ 入力の流れ: 今日の記録を 120/70 脈80 にして「再検」→ 脈だけ 79 を打つ → 血圧は 120/70 のまま・「脈だけ再検」
 await page.evaluate((pid) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.systemSettings.keypadDisabled = true; const r = d.ticketRecords.find(x => x.id === 'tr_bpc_today'); Object.assign(r, { bpUpSt_PM: '120', bpDnSt_PM: '70', plSt_PM: '80', bpUpSt: '120', bpDnSt: '70', plSt: '80', bpRe: [], _savedAt: Date.now() }); localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'record', pid: null, t: Date.now(), ampm: 'PM' })); }, P.id);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
-await page.locator(`[data-testid="bp-re-St-${P.id}"]:visible`).first().click(); await page.waitForTimeout(500);
+await page.locator(`[data-testid="bp-re-St-${P.id}"]:visible`).first().click(); await page.waitForTimeout(500); { const g = page.locator('[data-testid="bp-re-go"]'); if (await g.count()) { await g.click(); await page.waitForTimeout(500); } } /* trial730: 「再」は小窓 → 「再検する」 */
 const plIn = page.locator(`tr[data-rv-pid="${P.id}"] input[inputmode="numeric"]`).first();
 await plIn.fill('79'); await page.waitForTimeout(600);
 const cell2 = await page.locator(`tr[data-rv-pid="${P.id}"]`).first().evaluate(tr => { const c = tr.querySelector('[data-testid$="bpSt_combo_PM"]'); return c ? (c.innerText + ' ' + [...c.querySelectorAll('input')].map(i => i.value).join('/')) : [...tr.querySelectorAll('input')].map(i => i.value).join(' '); }).catch(() => '');
-const lbl2 = await page.locator(`tr[data-rv-pid="${P.id}"] [data-testid="bp-re-carry"]`).first().innerText().catch(() => '');
+const lbl2 = await (async () => { const t = await page.locator('[data-testid="bp-re-carry"]').first().innerText().catch(() => ''); if (t) return t; const k = await page.locator(`[data-testid="bp-re-St-${P.id}"]`).first().getAttribute('data-re-kind').catch(() => ''); return k === 'pl' ? '脈だけ再検' : k === 'bp' ? '血圧だけ再検' : ''; })();
 ok(!/120/.test(cell2) && /79/.test(cell2) && lbl2 === '脈だけ再検', `④ 再検のあと脈だけ打つと、血圧の欄は空のまま・「脈だけ再検」(1211b) (${cell2.replace(/\n/g, ' ')} / ${lbl2})`);
 // ③ 提供票
 await page.evaluate((pid) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'ticket', pid, t: Date.now() })), P.id);

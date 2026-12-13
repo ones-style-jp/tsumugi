@@ -20,13 +20,18 @@ for (const [k, vp] of [['phone', { width: 393, height: 820 }], ['ipad', { width:
     sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'record', pid: null, ampm: 'AM', t: Date.now() })); return { name: P.name, id: P.id }; });
   await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
   const ids = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="bp-re-St-"]')].map(e => e.getAttribute('data-testid'))); console.log(k, 'buttons', ids.slice(0, 6), 'want', info.id);
+  if (vp.width < 768) { await page.locator(`[data-testid="rv-crow-${info.id}"]`).first().click().catch(() => {}); await page.waitForTimeout(700); } // 1110a から スマホは 1 人 1 行 → 行を押して札を開く
   const btn = page.locator(`[data-testid="bp-re-St-${info.id}"]:visible`).first();
   if (!(await btn.count())) { console.log(k, 'no re button'); r[`${k}_btn`] = false; await ctx.close(); continue; }
-  let msg = ''; page.once('dialog', d => { msg = d.message(); d.dismiss(); }); await btn.click(); await page.waitForTimeout(600);
+  // trial730: 「再」は小窓(bp-re-pop)。安定版は今までどおり確かめの知らせ → どちらでも通るように見る
+  const pop = page.locator('[data-testid="bp-re-pop"]');
+  let msg = ''; const onDlg = d => { msg = d.message(); d.dismiss(); }; page.once('dialog', onDlg); await btn.click(); await page.waitForTimeout(600);
+  if (await pop.count()) { page.off('dialog', onDlg); msg = (await pop.innerText()).replace(/[ \u3000]+\/[ \u3000]+/g, '/'); await page.locator('[data-testid="bp-re-close"]').click(); await page.waitForTimeout(300); }
   console.log(k, '確認:', JSON.stringify(msg));
-  r[`${k}_confirm`] = /再測定しますか/.test(msg) && msg.includes('141/65') && msg.includes('1回目');
+  r[`${k}_confirm`] = /再測定しますか|再検する/.test(msg) && msg.includes('141/65') && msg.includes('1回目');
   r[`${k}_cancelKeeps`] = !/bg-amber-100/.test(await btn.getAttribute('class') || '');
   page.once('dialog', d => d.accept()); await btn.click(); await page.waitForTimeout(600);
+  if (await pop.count()) { await page.locator('[data-testid="bp-re-go"]').click(); await page.waitForTimeout(500); }
   r[`${k}_okLogs`] = /bg-amber-100/.test(await btn.getAttribute('class') || '');
   await ctx.close();
 }

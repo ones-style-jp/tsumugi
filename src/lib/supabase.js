@@ -2542,6 +2542,8 @@ export const PF_BUCKET = 'personal-files';
 //   バケットを非公開にしたあとも、直接の署名(authenticated)→ サーバー → 公開 URL の順で必ずどれかが通る
 let _filesCtx = { storeId: null, staffToken: null };
 export function setFilesContext(ctx) { _filesCtx = { storeId: (ctx && ctx.storeId) || null, staffToken: (ctx && ctx.staffToken) || null }; }
+// ★ 2026-12-11 trial721: サーバーに職員の証を添える画面用(ケアプランの読み取り)
+export function tsuFilesCtx() { return { storeId: (_filesCtx && _filesCtx.storeId) || null, staffToken: (_filesCtx && _filesCtx.staffToken) || null }; }
 async function filesApi(action, path) {
   const storeId = _filesCtx.storeId || (() => { try { return sessionStorage.getItem('familyAuthStoreId') || null; } catch { return null; } })();
   if (!storeId || !path) return null;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried } from './bpCarry.js';
+import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCarried, tsuBpCbTiers } from './bpCarry.js';
 
 // 見本(架空)の記録: 午後の開始時に 1 回目 101/62 脈93 を控えて、欄を空にしたところ
 const base = () => ({ id: 'r1', bpUpSt_PM: '', bpDnSt_PM: '', plSt_PM: '', bpRe: [{ phase: 'St', ampm: 'PM', n: 1, up: '101', dn: '62', pl: '93', time: '13:46', at: 'a1' }] });
@@ -127,5 +127,82 @@ describe('tsuBpShown(提供記録入力の欄に出す値・1211b)', () => {
   it('再測定の無い記録・別の時間帯はそのまま', () => {
     expect(tsuBpShown({ bpUpSt_AM: '120' }, 'bpUpSt_AM')).toBe('120'); expect(tsuBpShown(null, 'plSt_AM')).toBe('');
     const r = tsuBpCarry({ ...b(), plSt_PM: '72', bpUpEn_PM: '118' }); expect(tsuBpShown(r, 'bpUpEn_PM')).toBe('118');
+  });
+});
+
+import { tsuBpReRows } from './bpCarry.js';
+describe('tsuBpReRows(再検の小窓の行)', () => {
+  it('控えが無いとき: 今の欄の 1 行だけ', () => {
+    const r = tsuBpReRows([], { up: '150', dn: '90', pl: '88', time: '10:15' });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ n: 1, up: '150', dn: '90', pl: '88', time: '10:15', kind: 'both', cur: true, empty: false });
+  });
+  it('脈だけ測り直した: 今の行は脈だけ(血圧は出さない)', () => {
+    const r = tsuBpReRows([{ n: 1, up: '150', dn: '90', pl: '88', time: '10:15', carry: 'bp', at: 'a1' }], { up: '150', dn: '90', pl: '72', time: '10:30' });
+    expect(r).toHaveLength(2);
+    expect(r[0]).toMatchObject({ n: 1, up: '150', dn: '90', pl: '88', kind: 'both', at: 'a1', cur: false });
+    expect(r[1]).toMatchObject({ n: 2, up: '', dn: '', pl: '72', kind: 'pl', cur: true, empty: false });
+  });
+  it('血圧だけ測り直した: 今の行は血圧だけ', () => {
+    const r = tsuBpReRows([{ n: 1, up: '150', dn: '90', pl: '88', time: '10:15', carry: 'pl', at: 'a1' }], { up: '128', dn: '76', pl: '88' });
+    expect(r[1]).toMatchObject({ up: '128', dn: '76', pl: '', kind: 'bp', cur: true });
+  });
+  it('2 回測り直した: 途中の行も測り直した方だけ', () => {
+    const r = tsuBpReRows([
+      { n: 1, up: '150', dn: '90', pl: '88', time: '10:15', carry: 'bp', at: 'a1' },
+      { n: 2, up: '150', dn: '90', pl: '72', time: '10:30', at: 'a2' },
+    ], { up: '130', dn: '80', pl: '66', time: '10:45' });
+    expect(r.map(x => x.kind)).toEqual(['both', 'pl', 'both']);
+    expect(r[1]).toMatchObject({ n: 2, up: '', dn: '', pl: '72', at: 'a2' });
+    expect(r[2]).toMatchObject({ n: 3, up: '130', dn: '80', pl: '66', cur: true });
+  });
+  it('再検を押したあと まだ入れていない: 今の行は empty', () => {
+    const r = tsuBpReRows([{ n: 1, up: '150', dn: '90', pl: '88', at: 'a1' }], { up: '', dn: '', pl: '' });
+    expect(r[1]).toMatchObject({ n: 2, cur: true, empty: true });
+  });
+});
+
+describe('tsuBpCbTiers(連絡帳の 2 段)', () => {
+  it('控えが無ければ null(1 段のまま)', () => {
+    expect(tsuBpCbTiers([], { up: '150', dn: '90', pl: '88' })).toBe(null);
+    expect(tsuBpCbTiers(null, null)).toBe(null);
+  });
+  it('両方測り直した: 上 = 1 回目・下 = 測り直した値・印は両方', () => {
+    const t = tsuBpCbTiers([{ n: 1, up: '152', dn: '92', pl: '88' }], { up: '138', dn: '84', pl: '80' });
+    expect(t.first).toEqual({ up: '152', dn: '92', pl: '88' });
+    expect(t.re).toEqual({ up: '138', dn: '84', pl: '80' });
+    expect([t.reBp, t.rePl, t.n]).toEqual([true, true, 1]);
+  });
+  it('脈だけ測り直した: 下の段は脈だけ・印も脈だけ', () => {
+    const t = tsuBpCbTiers([{ n: 1, up: '152', dn: '92', pl: '88', carry: 'bp' }], { up: '152', dn: '92', pl: '72' });
+    expect(t.re).toEqual({ up: '', dn: '', pl: '72' });
+    expect([t.reBp, t.rePl]).toEqual([false, true]);
+  });
+  it('血圧だけ測り直した: 下の段は血圧だけ', () => {
+    const t = tsuBpCbTiers([{ n: 1, up: '152', dn: '92', pl: '88', carry: 'pl' }], { up: '128', dn: '76', pl: '88' });
+    expect(t.re).toEqual({ up: '128', dn: '76', pl: '' });
+    expect([t.reBp, t.rePl]).toEqual([true, false]);
+  });
+  it('2 回測り直した(順がばらばらでも): 上は 1 回目・下はいちばん新しい値', () => {
+    const t = tsuBpCbTiers([
+      { n: 2, up: '148', dn: '90', pl: '84' },
+      { n: 1, up: '152', dn: '92', pl: '88' },
+    ], { up: '136', dn: '82', pl: '78' });
+    expect(t.first).toEqual({ up: '152', dn: '92', pl: '88' });
+    expect(t.re).toEqual({ up: '136', dn: '82', pl: '78' });
+    expect(t.n).toBe(2);
+  });
+  it('1 回目は脈だけ・2 回目は血圧だけ測り直した: 下の段に両方(それぞれいちばん新しい値)', () => {
+    const t = tsuBpCbTiers([
+      { n: 1, up: '152', dn: '92', pl: '88', carry: 'bp' },
+      { n: 2, up: '152', dn: '92', pl: '72', carry: 'pl' },
+    ], { up: '130', dn: '80', pl: '72' });
+    expect(t.re).toEqual({ up: '130', dn: '80', pl: '72' });
+    expect([t.reBp, t.rePl]).toEqual([true, true]);
+  });
+  it('再検を押して まだ入れていない: 下の段は空・印は両方', () => {
+    const t = tsuBpCbTiers([{ n: 1, up: '152', dn: '92', pl: '88' }], { up: '', dn: '', pl: '' });
+    expect(t.re).toEqual({ up: '', dn: '', pl: '' });
+    expect([t.reBp, t.rePl]).toEqual([true, true]);
   });
 });

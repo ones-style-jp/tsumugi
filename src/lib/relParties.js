@@ -100,5 +100,52 @@ export function relApplyEdit(patients, key, next) {
   });
   return { patients: changed ? out : patients, changed };
 }
+// ★ 2026-12-10 trial716(本部「名前を入れたとき、すでにいる方なら重複していますと出るように」):
+//   list(relAggregate の結果)から、rp と同じ方かもしれない関係者を返す。
+//   ・名前が入っていれば 名前が同じ方(空白のあり・なし、全角・半角のちがいは見ない。事業所がちがっても知らせる)
+//   ・名前が空で事業所だけなら、その事業所の方
+//   ・中身(名前・事業所・種別・電話・FAX)がまったく同じなら返さない(もう そろっている)
+const _nk = (v) => _s(v).replace(/[\s　]/g, '');
+//   opts.prefix = true のとき(名前を打っているあいだ): 打った文字で始まる名前の方も返す(姓だけ打っても候補に出る)。同じ名前の方を先に
+export function relFindSame(list, rp, opts = {}) {
+  const n = _nk(rp && rp.name), o = _nk(rp && rp.office);
+  if (!n && !o) return [];
+  const out = (Array.isArray(list) ? list : []).filter(e => {
+    if (!e) return false;
+    const en = _nk(e.name);
+    const hit = n ? (opts.prefix ? (!!en && en.startsWith(n)) : en === n) : _nk(e.office) === o;
+    if (!hit) return false;
+    const same = ['name', 'office', 'relation', 'phone', 'fax'].every(f => _s(e[f]) === _s(rp && rp[f]));
+    return !same;
+  });
+  return opts.prefix && n ? out.slice().sort((x, y) => (_nk(y.name) === n) - (_nk(x.name) === n)) : out;
+}
+// 一覧から新しく登録: 選んだ利用者の その他関係者 に足す(同じ名前・事業所の方がもう入っている利用者は そのまま)
+//   返り値 = { patients, changed }(変わった利用者だけ新しい物に)
+export function relAddTo(patients, pids, entry) {
+  const c = relCopyFor(entry);
+  if (!c.name && !c.office) return { patients, changed: 0 };
+  const ids = new Set((Array.isArray(pids) ? pids : []).map(String));
+  let changed = 0;
+  const out = (Array.isArray(patients) ? patients : []).map(p => {
+    if (!p || !ids.has(String(p.id))) return p;
+    const arr = Array.isArray(p.relatedParties) ? p.relatedParties : [];
+    if (arr.some(rp => relHasName(rp) && relKey(rp) === relKey(c))) return p;
+    changed++;
+    return { ...p, relatedParties: [...arr, { ...c, ...(c.cards ? { cards: c.cards.map(x => ({ ...x })) } : {}) }] };
+  });
+  return { patients: changed ? out : patients, changed };
+}
+// 一覧から外す: その関係者(名前と事業所が同じ)を、入っている利用者ぜんぶの その他関係者 から外す
+//   返り値 = { patients, changed }(変わった利用者だけ新しい物に)
+export function relRemove(patients, key) {
+  let changed = 0;
+  const out = (Array.isArray(patients) ? patients : []).map(p => {
+    if (!p || !Array.isArray(p.relatedParties) || !p.relatedParties.some(rp => relHasName(rp) && relKey(rp) === key)) return p;
+    changed++;
+    return { ...p, relatedParties: p.relatedParties.filter(rp => !(relHasName(rp) && relKey(rp) === key)) };
+  });
+  return { patients: changed ? out : patients, changed };
+}
 // 担当者会議の出席者の「その他」に足す言葉(事業所 名前様)
 export const relAttendeeLabel = (rp) => { const o = _s(rp && rp.office), n = _s(rp && rp.name); return [o, n ? `${n}様` : ''].filter(Boolean).join(' '); };

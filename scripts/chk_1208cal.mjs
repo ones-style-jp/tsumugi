@@ -4,7 +4,7 @@
 //   ② ほかの色(行事)を押すと、内容の枠は消える
 //   ③ 契約の予定に「担当者会議も一緒に行う」→ 入れると内容の枠・開催理由は「初回（契約・通所開始前）」。保存 → 予定の一覧に「担当者会議も行います・場所・開催理由」
 //   ④ 予定の小窓(押して開く)にも出る・「担当者会議を記録」で、開催日・時間・開催理由が入った記録が開く
-//   ⑤ 題名が担当者会議の予定は、印を持たない(前と同じ)・場所を押していなければ「事業所」で残る
+//   ⑤ 題名が担当者会議の予定は、印を持たない(前と同じ)・場所を押していなければ「自宅」で残る(12/12 trial733: 最初の場所は自宅)
 //   ⑥ 色ラベルの上の 3 つ(担当者会議・契約・見学)は名前を変えられない
 //   ⑦ trial706: 開催理由に「短期目標の更新」「長期目標の更新」(区分変更のすぐあと)・選んで保存すると予定に出る
 //   実行: node scripts/chk_1208cal.mjs [port]
@@ -57,20 +57,20 @@ r.b_card_after_toggle = (await vis('sch-meet-card')) && !(await vis('sch-meet-ne
 r.b_reason_default = (await page.locator('[data-testid="sch-meet-reason"] select').first().inputValue().catch(() => '')) === '初回（契約・通所開始前）';
 await page.getByTestId('sch-modal-save').click(); await page.waitForTimeout(1200);
 const bb = await evOf('ev_chk_b');
-r.b_saved = !!(bb && bb.title === '契約' && bb.meetWith === true && bb.meet && bb.meet.reasonType === '初回（契約・通所開始前）' && bb.meet.locationType === '事業所');
+r.b_saved = !!(bb && bb.title === '契約' && bb.meetWith === true && bb.meet && bb.meet.reasonType === '初回（契約・通所開始前）' && bb.meet.locationType === '自宅');
 if (!r.b_saved) console.log('B', JSON.stringify(bb));
 const bLine = await page.getByTestId('sch-meet-lines-ev_chk_b').innerText().catch(() => '');
-r.b_lines_in_list = /担当者会議も行います/.test(bLine) && /場所：事業所/.test(bLine) && /開催理由：初回（契約・通所開始前）/.test(bLine);
+r.b_lines_in_list = /担当者会議も行います/.test(bLine) && /場所：自宅/.test(bLine) && /開催理由：初回（契約・通所開始前）/.test(bLine);
 // ⑤ 題名が担当者会議の予定
 await page.getByTestId('sch-edit-ev_chk_c').click(); await page.getByTestId('sch-modal').waitFor({ timeout: 6000 }); await page.waitForTimeout(400);
 r.c_card_no_toggle = (await vis('sch-meet-card')) && !(await vis('sch-meetwith-card'));
 await page.locator('[data-testid="sch-meet-reason"] select').first().selectOption('長期目標の更新'); await page.waitForTimeout(200);
 await page.getByTestId('sch-modal-save').click(); await page.waitForTimeout(1200);
 const c = await evOf('ev_chk_c');
-r.c_saved_no_flag = !!(c && c.meetWith === undefined && c.meet && c.meet.reasonType === '長期目標の更新' && c.meet.locationType === '事業所');
+r.c_saved_no_flag = !!(c && c.meetWith === undefined && c.meet && c.meet.reasonType === '長期目標の更新' && c.meet.locationType === '自宅');
 if (!r.c_saved_no_flag) console.log('C', JSON.stringify(c));
 const cLine = await page.getByTestId('sch-meet-lines-ev_chk_c').innerText().catch(() => '');
-r.c_lines_in_list = !/担当者会議も行います/.test(cLine) && /場所：事業所/.test(cLine) && /開催理由：長期目標の更新/.test(cLine);
+r.c_lines_in_list = !/担当者会議も行います/.test(cLine) && /場所：自宅/.test(cLine) && /開催理由：長期目標の更新/.test(cLine);
 // 印を外して保存 → 内容も持たない
 await page.getByTestId('sch-edit-ev_chk_a').click(); await page.getByTestId('sch-modal').waitFor({ timeout: 6000 }); await page.waitForTimeout(400);
 r.a_toggle_on_reopen = (await vis('sch-meetwith-card')) && (await vis('sch-meet-card'));

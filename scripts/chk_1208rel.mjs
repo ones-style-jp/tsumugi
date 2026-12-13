@@ -23,13 +23,14 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAGCAYAAAD68A/GAAAAFElEQVR
 await openMaster(S.p1); await openFs();
 await page.getByTestId('fs-rel-add').click(); await page.waitForTimeout(300);
 const row = page.getByTestId('fs-rel-row-0'); const box = row.locator('xpath=..');
-await box.locator('input[placeholder^="関係者名"]').fill('検査 花子'); await box.locator('input[placeholder="事業所名"]').fill('見本ヘルパーステーション'); await box.locator('input[placeholder="電話"]').fill('03-0000-0001');
+await page.getByTestId('fs-rp-name-0-sei').fill('検査'); await page.getByTestId('fs-rp-name-0-mei').fill('花子'); /* trial716: 姓 / 名 の 2 欄 */ await box.locator('input[placeholder="事業所名"]').fill('見本ヘルパーステーション'); await box.locator('input[placeholder="電話"]').fill('03-0000-0001');
 await page.getByTestId('fs-rel-kind-0-helper').click(); await page.waitForTimeout(200);
 r.kind_fills_relation = (await box.locator('input[placeholder^="関係・種別"]').inputValue()) === 'ヘルパー（訪問介護）';
 r.kind_pressed = (await page.getByTestId('fs-rel-kind-0-helper').getAttribute('aria-pressed')) === 'true';
 await page.getByTestId('fs-rel-cards-0-file').setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PNG }); await page.waitForTimeout(800);
 // 向きの確認の小窓 → そのまま進む
 await page.getByTestId('tsu-rotate-ok').click({ timeout: 8000 }).catch(() => {});
+await page.getByTestId('fs-rel-cards-0-side-front').click({ timeout: 8000 }).catch(() => {}); // trial717: 「裏も撮りますか？」→ 表だけで登録
 await page.waitForTimeout(1500);
 r.card_added = (await page.getByTestId('fs-rel-cards-0-item').count()) === 1;
 if (!r.card_added) { console.log('BUTTONS', JSON.stringify(await page.locator('button:visible').allInnerTexts().then(a => a.filter(x => x && x.length < 14).slice(-25)))); }
