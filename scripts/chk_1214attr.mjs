@@ -35,6 +35,15 @@ for (const [w, h, name, want] of [[1440, 900, 'PC', 3], [820, 1180, 'iPad', 2]])
   const sum = (k) => age.bins.reduce((a, x) => a + x[k], 0);
   R(age.bins.length > 0 && age.bins.length <= 12 && sum('n') === hh[0].n && sum('m') === hh[1].n && sum('f') === hh[2].n && age.bins.every(x => x.m + x.f <= x.n), `${name} 5 歳きざみの人数(合計 / 男性 / 女性)が平均の枠の人数と合う`, [age.bins.length, sum('n'), sum('m'), sum('f')]);
   R(/^多いのは .+歳/.test(age.top) && /男性 /.test(age.top) && /女性 /.test(age.top), `${name} 「多いのは 〇〜〇歳」と男女それぞれ`);
+  // trial753: グラフの下に 男 / 女 の人数の行(棒の真下にそろう)・一番多い年代の枠は細い
+  const rows = await page.locator('[data-print-id="age-stats"]').evaluate(el => {
+    const bars = [...el.querySelectorAll('[data-age-bin]')].map(x => { const r = x.getBoundingClientRect(); return Math.round(r.left + r.width / 2); });
+    const rd = (k) => { const R = el.querySelector(`[data-testid="age-row-${k}"]`); if (!R) return null; return [...R.querySelectorAll('[data-age-cnt]')].map(x => { const r = x.getBoundingClientRect(); return { n: +x.getAttribute('data-age-cnt'), c: Math.round(r.left + r.width / 2), t: x.innerText.trim() }; }); };
+    const ol = [...el.querySelectorAll('[data-age-bin] > div')].filter(d => getComputedStyle(d).outlineStyle !== 'none').map(d => getComputedStyle(d).outlineWidth);
+    return { bars, m: rd('m'), f: rd('f'), ol }; });
+  const rowOk = (r, k) => r && r.length === age.bins.length && r.every((x, i) => x.n === age.bins[i][k] && String(x.n) === x.t && Math.abs(x.c - rows.bars[i]) <= 2);
+  R(rowOk(rows.m, 'm') && rowOk(rows.f, 'f'), `${name} グラフの下に 男 / 女 の人数(棒の真下)`, { m: rows.m && rows.m.map(x => x.t).join(','), f: rows.f && rows.f.map(x => x.t).join(',') });
+  R(rows.ol.length >= 1 && rows.ol.every(w => parseFloat(w) <= 1), `${name} 一番多い年代の枠は細い(1px)`, rows.ol);
   // 3 つの列の高さが大きくずれない(年齢統計だけ縦に長くならない)
   const hs = await g.evaluate(el => [...el.children].map(c => Math.round(c.getBoundingClientRect().height)));
   if (want === 3) R(hs[2] <= Math.max(hs[0], hs[1]) + 10, `${name} 年齢統計の列がほかの列より長くない`, hs);
