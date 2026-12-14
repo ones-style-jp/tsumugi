@@ -81,6 +81,7 @@ import {
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
   cloudUndoPush, cloudUndoList, cloudUndoDelete,
   storeItemsList, storeItemsPut, // ★ 2026-12-03 段 2: 新しい表 store_items
+  tsuSyncOnPeer, // ★ 2026-12-14: 同じブラウザのほかの窓の保存
   supabaseLoadDiseaseMaster,
   supabaseSaveDiseaseMaster,
 } from './lib/supabase';
@@ -23414,6 +23415,7 @@ function StaffLoginGate({ onLogin }) {
     {
       const session = tsuBuildStaffSession(staff); // ★ 2026-10-19 段階4: kind(store/person)・memberId・hasPin も持つ
       sessionStorage.setItem('tsumugiStaffSession', JSON.stringify(session));
+      try { sessionStorage.removeItem('tsumugiIdleAt'); sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} // ★ 2026-12-14: 前のログインの「最後にさわった時刻」・鍵を持ち越さない
       // ★ 2026-10-08(店舗報告: iPhoneでIDとパスワードを入力してログインした直後、画面の一部が白いまま。スクロールしても戻らず、押すと反応する):
       //   キーボードが出て表示域が狭いままアプリの画面が作られると、その狭い範囲しか描かれずに残る(iPhoneのブラウザの不具合)と見ている。
       //   iPhone/iPad は ①キーボードを閉じる ②閉じ終わる(表示域が元の高さに戻る)のを最大1.2秒待つ ③画面の位置を戻して読み込み直す
@@ -23600,6 +23602,7 @@ export default function App() {
   });
   const handleStaffLogout = () => {
     sessionStorage.removeItem('tsumugiStaffSession');
+    try { sessionStorage.removeItem('tsumugiIdleAt'); sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} // ★ 2026-12-14
     sessionStorage.removeItem('tsumugiActiveRecorder');
     try { setSbAccessToken(null); } catch {} // ★ 2026-10-17: Supabase の証も消す
     setStaffSession(null);
@@ -25075,10 +25078,12 @@ export default function App() {
     });
     // ★ スリープ端末を開いた/タブに戻った瞬間に即クラウド受信 (「開いたら古いまま」を解消)。
     //   タイマーはスリープ中に止まるため、復帰時に必ず最新化してから操作できるようにする。
-    const onWakePull = () => { if (document.visibilityState !== 'hidden') { try { checkAndPull(); } catch {} } };
+    // ★ 2026-12-14(本部「Chrome で入れた予定が アプリには再起動しないと出ない」): 戻ったとき Realtime が切れていれば つなぎ直す・同じブラウザのほかの窓が保存したら すぐ取り込む
+    const onWakePull = () => { if (document.visibilityState !== 'hidden') { try { stopRealtime && stopRealtime.revive && stopRealtime.revive(); } catch {} try { checkAndPull(); } catch {} } };
+    const stopPeer = tsuSyncOnPeer((m) => { if (!m || m.key !== newStoreId) return; try { syncLog('peer-save', { v: m.v }); } catch {} try { checkAndPull(); } catch {} });
     document.addEventListener('visibilitychange', onWakePull);
     window.addEventListener('focus', onWakePull);
-    return () => { clearInterval(timer); clearInterval(heartbeat); try { stopRealtime && stopRealtime(); } catch {} document.removeEventListener('visibilitychange', onWakePull); window.removeEventListener('focus', onWakePull); };
+    return () => { clearInterval(timer); clearInterval(heartbeat); try { stopRealtime && stopRealtime(); } catch {} try { stopPeer(); } catch {} document.removeEventListener('visibilitychange', onWakePull); window.removeEventListener('focus', onWakePull); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffSession?.storeId]);
 
@@ -25862,6 +25867,7 @@ export default function App() {
   const handleLogout = () => {
     // ★ 2026-10-31(ユーザー決定): ログアウト後の「○○さんとして続ける」(10/26)はやめた(控えを残さない)。代わりに無操作ログアウトを40分に
     sessionStorage.removeItem('tsumugiStaffSession');
+    try { sessionStorage.removeItem('tsumugiIdleAt'); sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} // ★ 2026-12-14
     sessionStorage.removeItem('tsumugiActiveRecorder');
     // ★ 2026-10-26(ユーザー報告「ログアウトしてログインするとホームでなく事業所情報になる」): 見ていた画面の控え(今すぐ更新用)はログアウトでは使わない
     try { sessionStorage.removeItem('tsumugi_resume_view'); sessionStorage.removeItem('tsumugiSettingsOrigin'); sessionStorage.removeItem('tsumugiReopenPF'); sessionStorage.removeItem('tsumugiPFOrigin'); sessionStorage.setItem('tsumugiNoResume', '1'); } catch {}
@@ -26320,7 +26326,11 @@ export default function App() {
   const _sec = tsuSecurity(appData);
   // (ロックは既存の「無操作で自動ログアウト」の effect の中で PIN の壁に置き換える。下の完全ログアウトは PIN の壁があるときの ID・パスワードの再要求)
   // ★ 本人ログインの PIN ロック(無操作後・自分の PIN で再開)
-  const [personLocked, setPersonLocked] = useState(false);
+  // ★ 2026-12-14(本部「PIN の画面で 再読み込みすると PIN を入れずに入れた気がする」): 鍵は画面の中(state)だけで持っていた → 再読み込みで外れていた。
+  //   この窓の sessionStorage に控え、読み込み直しても PIN の画面から始める(ログアウト・PIN が合ったら外す)
+  const [personLocked, setPersonLocked] = useState(() => { try { return sessionStorage.getItem('tsumugiPersonLocked') === '1'; } catch { return false; } });
+  useEffect(() => { try { if (personLocked) sessionStorage.setItem('tsumugiPersonLocked', '1'); else sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} }, [personLocked]);
+  useEffect(() => { if (!staffSession && personLocked) setPersonLocked(false); }, [staffSession, personLocked]);
   // 完全ログアウト: 最後の操作から logoutHours 経ったら(端末を閉じていた時間も含む)ログアウト。「なし」なら何もしない
   useEffect(() => {
     if (!isSupabaseEnabled || !staffSession?.token || staffSession.role === 'super_admin') return;
@@ -26394,14 +26404,19 @@ export default function App() {
     };
     _flushAllRef.current = flushAll; // ★ trial715: 「交代」でも同じ保存をする
     let loggingOut = false;
-    let lastActive = Date.now();
-    const markActive = () => { lastActive = Date.now(); };
+    // ★ 2026-12-14: 最後にさわった時刻をこの窓の sessionStorage にも控える(tsumugiIdleAt)。これまでは読み込み直すたびに「今さわった」扱いになり、
+    //   しばらく使っていなかった画面を再読み込みすると PIN の画面を飛ばして入れた。読み込み直した時点で時間が過ぎていれば すぐ PIN の画面にする
+    const _IDLE_KEY = 'tsumugiIdleAt'; let _idleSavedAt = 0;
+    const _saveIdle = (t) => { _idleSavedAt = Date.now(); try { sessionStorage.setItem(_IDLE_KEY, String(t)); } catch {} };
+    let lastActive = (() => { try { const v = Number(sessionStorage.getItem(_IDLE_KEY)) || 0; return (v > 0 && v <= Date.now()) ? v : Date.now(); } catch { return Date.now(); } })();
+    _saveIdle(lastActive);
+    const markActive = () => { lastActive = Date.now(); if (lastActive - _idleSavedAt > 5000) _saveIdle(lastActive); };
     const doIdleLogout = () => {
       if (loggingOut) return; loggingOut = true;
       flushAll(); // ★ 未保存を全部保存してからログアウト
       if (_pinWall && staffSession.role !== 'super_admin') {
         // PIN の壁: 本人ログインは PIN の画面、店舗共通は「どなたですか」へ(利用者情報は画面から消える)。ID・パスワードは消えない
-        setTimeout(() => { try { sessionStorage.removeItem('tsumugiActiveRecorder'); } catch {} if (staffSession.kind === 'person') setPersonLocked(true); else setActiveRecorder(null); loggingOut = false; lastActive = Date.now(); }, 700);
+        setTimeout(() => { try { sessionStorage.removeItem('tsumugiActiveRecorder'); } catch {} if (staffSession.kind === 'person') setPersonLocked(true); else setActiveRecorder(null); loggingOut = false; lastActive = Date.now(); _saveIdle(lastActive); }, 700);
         return;
       }
       try { sessionStorage.setItem('tsumugiIdleLogout', '1'); } catch {}
@@ -26411,6 +26426,7 @@ export default function App() {
     const events = ['mousemove','mousedown','keydown','touchstart','scroll','wheel'];
     events.forEach(ev => window.addEventListener(ev, markActive, { passive: true }));
     const iv = setInterval(check, 30 * 1000); // 30秒ごとに経過時間をチェック
+    check(); // ★ 2026-12-14: 読み込み直した直後にも確かめる
     const onWake = () => { if (document.visibilityState === 'visible') check(); }; // スリープ/タブ復帰時に即チェック
     document.addEventListener('visibilitychange', onWake);
     window.addEventListener('focus', onWake);
@@ -27786,7 +27802,7 @@ export default function App() {
       {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
       {photoPin && staffSession && <TsuPhotoPinPrompt info={photoPin} storeId={staffSession.storeId} onSend={async (pn) => { const f = _photoRunRef.current; return f ? f(pn) : null; }} onLater={() => { _photoLaterRef.current = true; setPhotoPin(null); }} />}
       {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} day0={meetPrep.day} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
-      {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); setPersonLocked(false); }} />}
+      {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); try { sessionStorage.setItem('tsumugiIdleAt', String(Date.now())); } catch {} setPersonLocked(false); }} />}
       {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {}
         // ★ 2026-12-08 trial703: 決めた名前をすぐ端末の控えへ(次の定時の知らせは 5 分後。そのあいだに同じスマホの別のブラウザで開くと、前の仮の名前を拾ってしまうため)
         try { if (staffSession?.storeId && staffSession.role !== 'super_admin') supabaseUploadSyncDiag(staffSession.storeId, nm, __builtUpdateNotes?.version || '-', tsuUseRead(), tsuDeviceWho(staffSession.username)); } catch {} }} />}
@@ -36362,6 +36378,15 @@ function OpsCard({title, accent='#3b82f6', children}) {
   );
 }
 
+// ★ 2026-12-14 trial751: 年齢の 5 歳きざみ(分析の年齢統計)。全体の年齢から目盛りを決め(総合・男性・女性で同じ目盛り)、多くても 12 本(下は「〜」にまとめる)
+const tsuAgeBins = (ages) => { const A = (ages || []).filter(a => Number.isFinite(a)); if (!A.length) return [];
+  const hi = Math.floor(Math.max(...A) / 5) * 5; let lo = Math.floor(Math.min(...A) / 5) * 5; let open = false; if (hi - lo > 55) { lo = hi - 55; open = true; }
+  const out = []; for (let x = lo; x <= hi; x += 5) out.push({ lo: x, open: open && x === lo }); return out; };
+const tsuAgeHist = (arr, bins) => { const A = (arr || []).filter(a => Number.isFinite(a)); const B = bins || [];
+  const counts = B.map((b, i) => A.filter(a => (b.open || i === 0 ? true : a >= b.lo) && (i === B.length - 1 ? true : a < b.lo + 5)).length);
+  const labels = B.map(b => b.open ? `${b.lo + 4}歳以下` : `${b.lo}〜${b.lo + 4}歳`);
+  const max = counts.length ? Math.max(...counts) : 0; const tops = counts.map((c, i) => (c === max && max > 0) ? i : -1).filter(i => i >= 0);
+  return { counts, labels, max, topLabel: tops.map(i => labels[i]).join('・') }; };
 function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, periodLabel, period}) {
   const Card = OpsCard;
   // ★ 期間セレクタ(1ヶ月/3ヶ月/半年/1年)に応じて表示する月を絞る。過去で記録が無い月は非表示。当月は常に表示。
@@ -36487,11 +36512,14 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
         </div>
         <div data-print-id="age-stats" style={{background:'#f8fafc',borderRadius:12,padding:'12px'}}>
           <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8}}>■ 年齢統計</div>
+          {/* ★ 2026-12-14 trial751(本部「総合 84.3 歳 → 総合平均と書いて」「何歳くらいが多いかがパッと見て分かるグラフ・5 歳きざみ」):
+               見出しを 総合平均 / 男性平均 / 女性平均 に。各枠に 5 歳きざみの縦棒(3 つの枠で同じ目盛り・いちばん多い所を濃く)と「多いのは 〇〜〇歳」 */}
+          {(() => { const _bins = tsuAgeBins(ages); return (
           <div style={{display:'flex',flexDirection:'column',gap:8}}>
-            {[{label:'総合',arr:ages,color:'#8b5cf6'},{label:'男性',arr:maleAges,color:'#3b82f6'},{label:'女性',arr:femaleAges,color:'#f472b6'}].map(({label,arr,color})=>(
+            {[{label:'総合平均',arr:ages,color:'#8b5cf6'},{label:'男性平均',arr:maleAges,color:'#3b82f6'},{label:'女性平均',arr:femaleAges,color:'#f472b6'}].map(({label,arr,color})=>{ const H = tsuAgeHist(arr, _bins); return (
               <div key={label} data-print-id="age-stat-box" style={{background:'white',border:`2px solid ${color}30`,borderRadius:10,padding:'6px 10px'}}>
                 <div style={{display:'flex',alignItems:'baseline',gap:6}}>
-                  <span style={{fontSize:12,fontWeight:'bold',color,minWidth:30}}>{label}</span>
+                  <span style={{fontSize:12,fontWeight:'bold',color,whiteSpace:'nowrap'}}>{label}</span>
                   <span style={{fontSize:20,fontWeight:'bold',color:'#1e293b'}}>{avg(arr)}<span style={{fontSize:10,color:'#64748b',marginLeft:2}}>歳</span></span>
                   <span style={{fontSize:11,color:'#64748b',marginLeft:'auto'}}>{arr.length}名</span>
                 </div>
@@ -36499,9 +36527,21 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
                   <span style={{color:'#3b82f6'}}>最低 {arr.length?Math.min(...arr):'-'}歳</span>
                   <span style={{color:'#ef4444'}}>最高 {arr.length?Math.max(...arr):'-'}歳</span>
                 </div>
+                {H.max > 0 && (<div data-testid="age-hist" style={{marginTop:6}}>
+                  <div style={{display:'flex',alignItems:'flex-end',gap:2,height:40}}>
+                    {H.counts.map((c,i)=>(<div key={i} title={`${H.labels[i]} ${c}名`} data-age-bin={H.labels[i]} data-age-n={c} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'flex-end',height:'100%'}}>
+                      {c > 0 && <span style={{fontSize:9,lineHeight:1,fontWeight:c===H.max?'bold':'normal',color:c===H.max?color:'#94a3b8',marginBottom:1}}>{c}</span>}
+                      <div style={{width:'100%',height:c?Math.max(3,Math.round(c/H.max*28)):1,background:c===H.max?color:(c?color+'59':'#e2e8f0'),borderRadius:'2px 2px 0 0'}}/>
+                    </div>))}
+                  </div>
+                  <div style={{display:'flex',gap:2,borderTop:'1px solid #e2e8f0',paddingTop:1}}>
+                    {_bins.map((b,i)=>(<span key={i} style={{flex:1,minWidth:0,textAlign:'center',fontSize:9,color:'#94a3b8',whiteSpace:'nowrap',overflow:'visible'}}>{(_bins.length <= 8 || b.lo % 10 === 0 || i === 0) ? (b.open ? `〜${b.lo + 4}` : b.lo) : ''}</span>))}
+                  </div>
+                  <div data-testid="age-top" style={{fontSize:11,color:'#475569',marginTop:2}}>多いのは <b style={{color}}>{H.topLabel}</b>（{H.max}名・{Math.round(H.max / arr.length * 100)}%）</div>
+                </div>)}
               </div>
-            ))}
-          </div>
+            ); })}
+          </div>); })()}
         </div>
       </div>
     </Card>

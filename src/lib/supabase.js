@@ -893,24 +893,43 @@ export function supabaseSubscribeState(onChange, intervalMs = 15000, storeId = A
 //   Supabase 管理画面で app_state テーブルの Realtime を有効化すると動作する
 //   (未有効でもエラーにはならず、 ポーリングが保険として働く)。
 //   戻り値は購読停止関数。
+// ★ 2026-12-14(本部「Chrome で入れた予定が、インストールしたアプリには 再起動しないと出ない」): Realtime が切れたまま(長い放置・スリープ・証の切り替え)だと、
+//   ほかの端末の保存が 20 秒おきの確認まで届かない。画面に戻ったとき(revive)に つながっていなければ つなぎ直す。
+//   同じ名前の購読はクライアントが前のもの(切れたもの)を返すので、つなぎ直すときは名前に番号を付ける
+let _rtSeq = 0;
 export function supabaseSubscribeStoreRealtime(storeId, onChange) {
   if (!supabase || !storeId) return () => {};
-  let channel;
-  try {
-    channel = supabase
-      .channel(`app_state_${storeId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'app_state', filter: `key=eq.${storeId}` },
-        (payload) => { try { onChange && onChange(payload); } catch {} }
-      )
-      .subscribe();
-  } catch (e) {
-    console.warn('[supabase] realtime subscribe failed', e);
-    return () => {};
-  }
-  return () => { try { if (channel) supabase.removeChannel(channel); } catch {} };
+  let channel = null, stopped = false;
+  const sub = () => {
+    try {
+      channel = supabase
+        .channel(`app_state_${storeId}_${++_rtSeq}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'app_state', filter: `key=eq.${storeId}` },
+          (payload) => { try { onChange && onChange(payload); } catch {} }
+        )
+        .subscribe((st) => { try { if (st !== 'SUBSCRIBED') syncLog('rt-state', { st: String(st) }); } catch {} });
+    } catch (e) {
+      console.warn('[supabase] realtime subscribe failed', e); channel = null;
+    }
+  };
+  sub();
+  const stop = () => { stopped = true; try { if (channel) supabase.removeChannel(channel); } catch {} };
+  stop.revive = () => { try {
+    if (stopped) return false; const st = channel && channel.state;
+    if (st === 'joined' || st === 'joining') return false;
+    const old = channel; channel = null; try { if (old) supabase.removeChannel(old).catch(() => {}); } catch {}
+    syncLog('rt-revive', { st: String(st || 'none') }); sub(); return true;
+  } catch { return false; } };
+  return stop;
 }
+
+// ★ 2026-12-14: 同じブラウザのほかの窓(Chrome のタブ ⇔ インストールしたアプリ・タブどうし)へ「店舗データを保存した」を知らせる。
+//   受けた窓はすぐ取り込む(版を見て変わっていれば)。Realtime が切れていても 同じパソコンの中は すぐそろう。送った窓自身には届かない
+let _tsuBc = null; try { if (typeof BroadcastChannel !== 'undefined') _tsuBc = new BroadcastChannel('tsumugi-sync'); } catch {}
+export function tsuSyncBroadcast(key, v) { try { if (_tsuBc && key) _tsuBc.postMessage({ key: String(key), v: Number(v) || 0, at: Date.now() }); } catch {} }
+export function tsuSyncOnPeer(fn) { if (!_tsuBc) return () => {}; const h = (e) => { try { fn(e && e.data); } catch {} }; _tsuBc.addEventListener('message', h); return () => { try { _tsuBc.removeEventListener('message', h); } catch {} }; }
 
 // =========================================================
 // 店舗ごとの app_state 保存・読込 (マルチテナント用)
@@ -991,6 +1010,7 @@ async function supabaseCasUpdate(key, mutate, opts = {}) {
   // 鎖として保持(未処理rejectを出さない)。呼び出し側へは next をそのまま返す。
   // ★ 2026-10-07: 鎖には「終わったこと」だけを残す(結果のデータ=店舗データ全体を鎖が持ち続けないように)
   _casChain.set(key, next.then(() => {}, () => {}));
+  next.then((r) => { if (r && r.ok && !r.noop) tsuSyncBroadcast(key, r.version); }, () => {}); // ★ 2026-12-14: ほかの窓へ知らせる
   return next;
 }
 async function _casUpdateInner(key, mutate, opts = {}) {
