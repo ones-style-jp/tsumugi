@@ -73,7 +73,8 @@ import { tkChunks, tkSplitPlan, tkPaperPages, tkPickLabel, TK_CHUNK_MAX_N } from
 describe('まとめて送る組と 切り分け(trial748)', () => {
   it('組: 並び順のまま・5 名まで・大きさの上限まで・1 名で超える方は その方だけ', () => {
     const it5 = Array.from({ length: 12 }, () => ({ bytes: 100 }));
-    expect(tkChunks(it5).map(c => c.length)).toEqual([TK_CHUNK_MAX_N, TK_CHUNK_MAX_N, 2]);
+    expect(tkChunks(it5).map(c => c.length)).toEqual(Array.from({ length: Math.ceil(12 / TK_CHUNK_MAX_N) }, (_, k) => Math.min(TK_CHUNK_MAX_N, 12 - k * TK_CHUNK_MAX_N)));
+    expect(tkChunks(it5, { maxN: 5 }).map(c => c.length)).toEqual([5, 5, 2]);
     expect(tkChunks(it5).flat()).toEqual(it5.map((_, i) => i));
     expect(tkChunks([{ bytes: 600 }, { bytes: 600 }, { bytes: 600 }], { maxBytes: 1000 })).toEqual([[0], [1], [2]]);
     expect(tkChunks([{ bytes: 300 }, { bytes: 2000 }, { bytes: 300 }, { bytes: 300 }], { maxBytes: 1000 })).toEqual([[0], [1], [2, 3]]);

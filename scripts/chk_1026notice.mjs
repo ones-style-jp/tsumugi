@@ -23,7 +23,7 @@ async function start(view, prep, route) {
   const row = page.getByTestId('home-dev-row-upd-day-2026-10-26'); if (!(await row.count())) { await page.locator('button', { hasText: /つむぎ運営からのお知らせ/ }).first().click().catch(() => {}); await page.waitForTimeout(400); }
   await page.getByTestId('home-dev-row-upd-day-2026-10-26').click(); await page.waitForTimeout(400);
   const det = page.getByTestId('notice-detail'); r.navShown = (await page.getByTestId('notice-nav').count()) === 1 && /10月26日/.test(await det.innerText());
-  r.itemsShown = (await page.getByTestId('notice-items').count()) === 1 && /変更点 2件/.test(await det.innerText()) && /原因/.test(await det.innerText()) && /不具合の修正 1件/.test(await det.innerText()) && /新機能 1件/.test(await det.innerText());
+  r.itemsShown = (await page.getByTestId('notice-items').count()) === 1 && /変更点 2件/.test(await det.innerText()) && /原因/.test(await det.innerText()) && /不具合の修正/.test(await det.innerText()) && /新機能/.test(await det.innerText()) && (await page.getByTestId('notice-item').count()) === 2 /* trial749: 項目ごとに並べる(種類は各行の印) */;
   await page.getByTestId('notice-next').click(); await page.waitForTimeout(300); r.nextWorks = /10月25日/.test(await det.innerText()) && /2 \/ /.test(await det.innerText());
   await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300); r.keyWorks = /10月24日/.test(await det.innerText());
   await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(300); r.prevWorks = /10月25日/.test(await det.innerText());

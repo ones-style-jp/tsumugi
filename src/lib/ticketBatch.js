@@ -74,7 +74,7 @@ export const tkZipNames = (targets, label) => {
 
 // ★ 2026-12-14 trial748(本部「PDF にするのをもう少し早く」): 1 名ずつ送ると 1 回 2〜4 秒かかる → 何名ぶんかを 1 回にまとめて送る(5 名で 7 秒ほど)・同時に何回か送る
 // 送る組を決める。items = [{ bytes }](並び順のまま)。1 組は maxN 名まで・合わせて maxBytes まで(1 名で超える方は その方だけの組)
-export const TK_CHUNK_MAX_N = 5;
+export const TK_CHUNK_MAX_N = 3; // 本番で測った: 20 名で 5 名ずつ・同時 6 組 = 16〜19 秒 / 3 名ずつ・同時 8 組 = 14 秒
 export const TK_CHUNK_MAX_BYTES = 2.3 * 1024 * 1024; // PDF を作るサーバーは 1 回 3MB まで(送るときの包みのぶんを空ける)
 export const tkChunks = (items, opts) => {
   const maxN = Math.max(1, Number(opts && opts.maxN) || TK_CHUNK_MAX_N);

@@ -116,7 +116,7 @@ const rowsOf = (page) => page.$$eval('[data-testid="tkb-row"]', els => els.map(e
   await page.getByTestId('tk-batch').click(); await w(page, 600); const s = await sum(page);
   const d = await runDl(page); const inf = await pdfInfo(page, d.bytes);
   ok(inf.n === s.pages, `I まとめた PDF の枚数が合わないときは 1 名ずつ作り直して 正しい枚数 (${inf.n} / ${s.pages} 枚)`);
-  ok(log.reqs === 1 + s.n, `I そのとき送ったのは まとめて 1 回 + 1 名ずつ ${s.n} 回 (${log.reqs} 回)`);
+  ok(log.reqs === Math.ceil(s.n / 3) + s.n, `I そのとき送ったのは まとめて ${Math.ceil(s.n / 3)} 回 + 1 名ずつ ${s.n} 回 (${log.reqs} 回)`);
   await ctx.close(); }
 // 8 名をこえると さがす欄
 { const { ctx, page } = await mk({ width: 1366, height: 900 }); await adm(page); await seed(page); await mock(page);

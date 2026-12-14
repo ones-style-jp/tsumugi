@@ -158,7 +158,7 @@ let INFO = null, PP = 7;
   await page.getByTestId('tk-batch').click(); await w(page, 500); await page.getByTestId('tkb-go').click();
   await page.getByTestId('tkb-error').waitFor({ timeout: 30000 }).catch(() => {});
   ok((await page.getByTestId('tkb-error').count()) === 1 && /作れませんでした/.test(await page.getByTestId('tkb-error').innerText()), 'F サーバーが失敗したら「作れませんでした」(ダウンロードはしない)');
-  ok(log.reqs >= 2 && log.reqs <= 6, `F 失敗は やり直し(組で 1 回・1 名ずつで 1 回)のあと止まる(送った回数 ${log.reqs})`);
+  ok(log.reqs >= 2 && log.reqs <= 10, `F 失敗は やり直し(組で 1 回・1 名ずつで 1 回)のあと止まる(送った回数 ${log.reqs})`);
   await page.getByTestId('tkb-retry').click(); await w(page, 300);
   ok((await page.getByTestId('tkb-go').count()) === 1 && (await page.locator('[data-testid="tk-paper-host"]').count()) === 0, 'F 「もどる」で 入れる方を選ぶ所に戻る');
   await ctx.close(); }

@@ -14562,21 +14562,32 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             </div>
             <div style={{fontSize:16,fontWeight:'bold',color:'#1e293b',marginBottom:10,lineHeight:1.4}}>{noticeDetail.title}</div>
             {Array.isArray(noticeDetail.items) && noticeDetail.items.length > 0 ? (() => { // ★ 2026-10-26(ユーザー要望): 変更点を「場所・原因→変更」で分かりやすく。文でだらだら書かない
-              const KINDS = [['bug','不具合の修正','#c2410c','#fff7ed'],['feat','新機能','#2f7a3d','#f1f8ee'],['change','変更','#0f766e','#ecfdf5']];
+              // ★ 2026-12-14 trial749(本部「70 件がバーっと 1 段落・カレンダー/特記/… がバラバラ。項目ごとにまとめて」): 種類ごと → 項目(画面)ごとに並べる。
+              //   項目 = topic(無ければ where の「→」の前)。上に項目の札(押すとそこへ)・各項目の中で 新機能 / 変更 / 不具合の修正 の小さな印。探すための言葉(body)は出さない
+              const KM = { bug: ['不具合の修正', '#c2410c', '#fff7ed'], fix: ['不具合の修正', '#c2410c', '#fff7ed'], feat: ['新機能', '#2f7a3d', '#f1f8ee'], feature: ['新機能', '#2f7a3d', '#f1f8ee'], new: ['新機能', '#2f7a3d', '#f1f8ee'], change: ['変更', '#0f766e', '#ecfdf5'] }; // ★ 前は bug/feat/change だけ数えていて、new・fix・feature の項目が出ていなかった(1214a で 70 件中 30 件)
               const its = noticeDetail.items.filter(x => x && (x.change || x.what));
-              const places = Array.from(new Set(its.map(x => x.where).filter(Boolean)));
+              const topicOf = (x) => String(x.topic || String(x.where || '').split(/\s*→\s*/)[0] || '').trim() || 'そのほか';
+              const restOf = (x) => { const w = String(x.where || ''); if (x.topic) return w === x.topic ? '' : w.replace(new RegExp('^' + String(x.topic).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*→\\s*'), ''); const k = w.indexOf('→'); return k >= 0 ? w.slice(k + 1).trim() : ''; };
+              const groups = []; const gi = new Map(); its.forEach(x => { const t = topicOf(x); if (!gi.has(t)) { gi.set(t, groups.length); groups.push({ t, L: [] }); } groups[gi.get(t)].L.push(x); });
+              const goTopic = (i) => { try { const el = document.querySelector(`[data-testid="notice-topic-${i}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {} };
               return (<div data-testid="notice-items">
-                <div style={{fontSize:12,color:'#475569',marginBottom:8}}>変更点 <b>{its.length}件</b>{places.length ? `（${places.join('・')}）` : ''}{noticeDetail.body ? ` ― ${noticeDetail.body}` : ''}</div>
-                {KINDS.map(([k, lb, c, bg]) => { const L = its.filter(x => (x.kind || 'change') === k); if (!L.length) return null; return (
-                  <div key={k} style={{marginBottom:10}}>
-                    <div style={{fontSize:12,fontWeight:'bold',color:c,marginBottom:4}}>{lb} {L.length}件</div>
-                    <div style={{display:'flex',flexDirection:'column',gap:5}}>{L.map((x, i) => (
-                      <div key={i} style={{border:`1px solid ${c}33`,background:bg,borderRadius:8,padding:'6px 10px',fontSize:13,color:'#1e293b',lineHeight:1.55}}>
-                        {x.where && <span style={{display:'inline-block',fontSize:10,fontWeight:'bold',color:'white',background:c,borderRadius:4,padding:'1px 6px',marginRight:6,verticalAlign:'middle'}}>{x.where}</span>}
-                        {x.cause && <span><span style={{fontSize:11,fontWeight:'bold',color:'#64748b'}}>原因</span> {x.cause} <span style={{color:'#94a3b8'}}>→</span> </span>}
-                        <span>{x.change || x.what}</span>
-                      </div>))}</div>
-                  </div>); })}
+                <div data-testid="notice-count" style={{fontSize:13,color:'#475569',marginBottom:8}}>変更点 <b>{its.length}件</b>{groups.length > 1 ? `・${groups.length} の項目` : ''}</div>
+                {groups.length > 1 && <div data-testid="notice-topics" style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start',marginBottom:12}}>
+                  {groups.map((g, i) => <button key={g.t} type="button" data-testid="notice-topic-chip" className="tsu-tap-s" onClick={() => goTopic(i)} style={{minHeight:32,padding:'2px 10px',borderRadius:999,border:'1px solid #a7d3b0',background:'#f1f8ee',color:'#1f5f2c',fontSize:12,fontWeight:'bold',cursor:'pointer'}}>{g.t} {g.L.length}</button>)}
+                </div>}
+                {groups.map((g, i) => (
+                  <div key={g.t} data-testid={`notice-topic-${i}`} style={{marginBottom:14,scrollMarginTop:8}}>
+                    <div data-testid="notice-topic-head" style={{fontSize:14,fontWeight:'bold',color:'#1e293b',borderBottom:'2px solid #a7d3b0',paddingBottom:3,marginBottom:6}}>{g.t}<span style={{fontSize:12,color:'#64748b',fontWeight:'normal',marginLeft:6}}>{g.L.length}件</span></div>
+                    <div style={{display:'flex',flexDirection:'column',gap:6}}>{g.L.map((x, j) => { const km = KM[x.kind] || KM.change; const rest = restOf(x); return (
+                      <div key={j} data-testid="notice-item" style={{borderLeft:`3px solid ${km[1]}`,background:km[2],borderRadius:6,padding:'6px 10px',fontSize:13,color:'#1e293b',lineHeight:1.6}}>
+                        <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap',marginBottom:2}}>
+                          <span style={{fontSize:10,fontWeight:'bold',color:'white',background:km[1],borderRadius:4,padding:'1px 6px'}}>{km[0]}</span>
+                          {rest && <span style={{fontSize:11,fontWeight:'bold',color:'#475569'}}>{rest}</span>}
+                        </div>
+                        {x.cause && <div><span style={{fontSize:11,fontWeight:'bold',color:'#64748b'}}>原因</span> {x.cause}</div>}
+                        <div>{x.change || x.what}</div>
+                      </div>); })}</div>
+                  </div>))}
               </div>); })() : (noticeDetail.body && <div data-testid="notice-detail-body" style={{fontSize:13,color:'#334155',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.75}}><TsuLinkText text={noticeDetail.body}/></div>)}{/* ★ trial744 */}
             {Array.isArray(noticeDetail.photos) && noticeDetail.photos.length > 0 && (
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:12}}>
@@ -38541,10 +38552,10 @@ const tsuPdfBlobOf = (html, title) => new Promise((resolve, reject) => { tsumugi
 const tsuPdfBlobRetry = async (html, title) => { try { return await tsuPdfBlobOf(html, title); } catch (e) { if (/too large|forbidden/.test(String((e && e.message) || ''))) throw e; await new Promise(r => setTimeout(r, 1200)); return await tsuPdfBlobOf(html, title); } };
 const tsuBlobSave = (url, fname) => { try { const a = document.createElement('a'); a.href = url; a.download = fname; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch {} };
 // ★ 2026-12-14 trial748(本部「PDF にするのを 5 秒ぐらいに・ZIP の言葉・ほかの画面のように利用者を選んで」):
-//   - 1 名ずつ送ると 1 回 2〜4 秒(本番で測った)→ 何名ぶんかを 1 回にまとめて送り(5 名で 7 秒ほど)、同時に何回か送る。紙は画面の外で同時に 3 名まで描く
+//   - 1 名ずつ送ると 1 回 2〜4 秒(本番で測った)→ 3 名ずつ 1 回にまとめて縮めて送り、同時に 8 組まで(見本 20 名で 42 秒 → 14〜16 秒)。紙は画面の外で同時に 3 名まで描く
 //   - まとめて作った PDF は、紙の枚数(class="tp" の箱の数)で 利用者ごとに切り分ける。枚数が合わないときや 失敗したときは その組を 1 名ずつ作り直す
 //   - 入れる方は 一覧のチェックで選ぶ(はじめは全員にチェック・「全員」「来た方だけ」「すべて外す」)
-const TKB_RENDER = 3, TKB_SEND = 6;
+const TKB_RENDER = 3, TKB_SEND = 8;
 function TkBatchDialog({ appData, month, onClose }) {
   const [from, setFrom] = useState(month); const [to, setTo] = useState(month);
   const [off, setOff] = useState(() => new Set()); // チェックを外した方の番号(はじめは 全員にチェック)
@@ -38581,7 +38592,7 @@ function TkBatchDialog({ appData, month, onClose }) {
   const toggle = (id) => setOff(s => { const n = new Set(s); const k = String(id); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const plan = useMemo(() => tsuTkPadPlan(targets.map(t => t.pages), form === 'one' && pad), [targets, form, pad]);
   const nChunks = Math.ceil(targets.length / TK_CHUNK_MAX_N);
-  const estSec = Math.max(5, Math.round(3 + targets.length * 0.12 + Math.ceil(nChunks / TKB_SEND) * 7)); // 本番で測った値から(5 名 1 組で 7 秒ほど・同時に 6 組)
+  const estSec = Math.max(5, Math.round(4 + targets.length * 0.3 + Math.ceil(nChunks / TKB_SEND) * 7)); // 本番で測った値から(20 名で 14〜16 秒・1 組 7 秒ほど・同時に 8 組)
   const busy = !!run && !run.done && !run.error;
   const isIOS = tsumugiIsIOS();
   const start = async () => {
