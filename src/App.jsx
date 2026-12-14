@@ -21185,7 +21185,7 @@ function TsuPinChangeModal({ name, needOld, onSubmit, onClose }) {
   );
 }
 // ★ 2026-10-19 段階4: 共有 iPad で本人に切り替えるときの PIN 入力(4桁)
-// ★ 2026-12-14 1214c / trial750(本部「キーボードの上の段の 1〜0 を押しても PIN が反応しない」): 押されたキーを数字に読む。
+// ★ 2026-12-14 1214b / trial750(本部「キーボードの上の段の 1〜0 を押しても PIN が反応しない」): 押されたキーを数字に読む。
 //   e.key が「1」のときだけ読んでいた → 日本語入力・かな入力だと上の段は「ぬ」「ふ」や全角「１」・入力中(Process)で届き、反応しなかった。
 //   キーの場所(e.code: Digit0〜9・Numpad0〜9)で読み、全角の数字も読む。Shift(記号)・Ctrl・⌘・Alt のときは読まない
 const tsuKeyDigit = (e) => { try {
@@ -21199,7 +21199,7 @@ function TsuPinPrompt({ member, onVerify, onCancel }) {
   const [pin, setPin] = React.useState(''); const [err, setErr] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const go = async (v) => { if (busy) return; setBusy(true); setErr(''); try { await onVerify(v); } catch (e) { setErr(e?.message || 'PIN が違います'); setPin(''); setBusy(false); } };
   const press = (d) => { if (busy) return; const n = (pin + d).slice(0, 4); setPin(n); if (n.length === 4) go(n); };
-  // ★ 1214c / trial750: PC はキーボードの数字でも入れられる(上の段・テンキーとも)。Backspace で 1 つ消す・Esc でやめる
+  // ★ 1214b / trial750: PC はキーボードの数字でも入れられる(上の段・テンキーとも)。Backspace で 1 つ消す・Esc でやめる
   const _pressRef = React.useRef(press); _pressRef.current = press; const _cancelRef = React.useRef(onCancel); _cancelRef.current = onCancel;
   React.useEffect(() => { const onKey = (e) => { try {
     const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
@@ -21340,7 +21340,7 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
   React.useEffect(() => {
     if (isSuperAdmin || !onPinLogin || !pinMembers || !(pinMembers.size > 0)) return undefined;
     const onKey = (e) => { try {
-      if (e.ctrlKey || e.metaKey || e.altKey) return; // ★ 1214c: 日本語入力中(isComposing・Process)でも キーの場所で数字を読む
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // ★ 1214b: 日本語入力中(isComposing・Process)でも キーの場所で数字を読む
       const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
       if (!document.querySelector('[data-testid="quick-pin"]') || document.querySelector('[role="dialog"]')) return;
       const _d = tsuKeyDigit(e); if (_d != null) { e.preventDefault(); if (_quickRef.current) _quickRef.current(_d); }
