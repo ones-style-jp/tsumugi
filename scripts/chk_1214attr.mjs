@@ -23,15 +23,21 @@ for (const [w, h, name, want] of [[1440, 900, 'PC', 3], [820, 1180, 'iPad', 2]])
   R(info.bars.every(x => x.gap >= 0 && x.gap <= 12), `${name} 人数が棒のすぐ右`, { max: Math.max(...info.bars.map(x => x.gap)) });
   const leg = await page.evaluate(() => { const L = document.querySelector('[data-testid="cl-legend"]'); if (!L) return null; let mx = 0; for (const row of L.querySelectorAll(':scope > div[style*="padding-left"]')) { const sp = [...row.children].filter(c => c.tagName === 'SPAN'); if (sp.length < 3) continue; const a = sp[1].getBoundingClientRect(), z = sp[2].getBoundingClientRect(); if (a.width && z.width) mx = Math.max(mx, z.left - a.right); } return Math.round(mx); });
   R(leg !== null && leg <= 40, `${name} 介護度内訳の名前のすぐ横に人数`, { span: leg });
-  // trial751: 年齢統計 = 総合平均 / 男性平均 / 女性平均・5 歳きざみの棒(人数の合計が枠の人数と同じ)・多いのは
-  const age = await page.locator('[data-print-id="age-stats"]').evaluate(el => [...el.querySelectorAll('[data-print-id="age-stat-box"]')].map(bx => {
-    const head = bx.innerText.split('\n')[0]; const n = Number((bx.innerText.match(/(\d+)名/) || [])[1] || 0);
-    const bins = [...bx.querySelectorAll('[data-age-bin]')].map(x => ({ l: x.getAttribute('data-age-bin'), n: Number(x.getAttribute('data-age-n')) }));
-    const top = (bx.querySelector('[data-testid="age-top"]') || {}).innerText || ''; return { head, n, sum: bins.reduce((s, x) => s + x.n, 0), k: bins.length, five: bins.every(x => /^(\d+)〜(\d+)歳$/.test(x.l) ? (Number(RegExp.$2) - Number(RegExp.$1) === 4) : /歳以下$/.test(x.l)), top }; }));
-  R(age.length === 3 && /総合平均/.test(age[0].head) && /男性平均/.test(age[1].head) && /女性平均/.test(age[2].head), `${name} 見出しが 総合平均 / 男性平均 / 女性平均`, age.map(x => x.head.slice(0, 5)));
-  R(age.every(x => x.k > 0 && x.k <= 12 && x.five && x.sum === x.n), `${name} 5 歳きざみの棒の人数の合計 = 枠の人数`, age.map(x => [x.k, x.sum, x.n]));
-  R(age.every(x => /^多いのは .+歳/.test(x.top)), `${name} 「多いのは 〇〜〇歳」`);
-  R(new Set(age.map(x => x.k)).size === 1, `${name} 3 つの枠で同じ目盛り`);
+  // trial751/752: 年齢統計 = 総合平均 / 男性平均 / 女性平均(横に 3 つ)・グラフは 1 つ(5 歳きざみ・男女を積み上げ)・多いのは
+  const age = await page.locator('[data-print-id="age-stats"]').evaluate(el => {
+    const heads = [...el.querySelectorAll('[data-print-id="age-stat-box"]')].map(bx => ({ h: bx.innerText.split('\n')[0].replace(/\s*\d+名$/, ''), n: Number((bx.innerText.match(/(\d+)名/) || [])[1] || 0), top: Math.round(bx.getBoundingClientRect().top) }));
+    const bins = [...el.querySelectorAll('[data-age-bin]')].map(x => ({ l: x.getAttribute('data-age-bin'), n: +x.getAttribute('data-age-n'), m: +x.getAttribute('data-age-m'), f: +x.getAttribute('data-age-f') }));
+    return { heads, hists: el.querySelectorAll('[data-testid="age-hist"]').length, bins, top: (el.querySelector('[data-testid="age-top"]') || {}).innerText || '' }; });
+  const hh = age.heads;
+  R(hh.length === 3 && /総合平均/.test(hh[0].h) && /男性平均/.test(hh[1].h) && /女性平均/.test(hh[2].h), `${name} 見出しが 総合平均 / 男性平均 / 女性平均`, hh.map(x => x.h));
+  R(new Set(hh.map(x => x.top)).size === 1, `${name} 平均の 3 つは横に並ぶ`);
+  R(age.hists === 1, `${name} グラフは 1 つ`, { n: age.hists });
+  const sum = (k) => age.bins.reduce((a, x) => a + x[k], 0);
+  R(age.bins.length > 0 && age.bins.length <= 12 && sum('n') === hh[0].n && sum('m') === hh[1].n && sum('f') === hh[2].n && age.bins.every(x => x.m + x.f <= x.n), `${name} 5 歳きざみの人数(合計 / 男性 / 女性)が平均の枠の人数と合う`, [age.bins.length, sum('n'), sum('m'), sum('f')]);
+  R(/^多いのは .+歳/.test(age.top) && /男性 /.test(age.top) && /女性 /.test(age.top), `${name} 「多いのは 〇〜〇歳」と男女それぞれ`);
+  // 3 つの列の高さが大きくずれない(年齢統計だけ縦に長くならない)
+  const hs = await g.evaluate(el => [...el.children].map(c => Math.round(c.getBoundingClientRect().height)));
+  if (want === 3) R(hs[2] <= Math.max(hs[0], hs[1]) + 10, `${name} 年齢統計の列がほかの列より長くない`, hs);
   await ctx.close();
 }
 await b.close();

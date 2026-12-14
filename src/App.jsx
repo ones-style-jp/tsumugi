@@ -36512,36 +36512,50 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
         </div>
         <div data-print-id="age-stats" style={{background:'#f8fafc',borderRadius:12,padding:'12px'}}>
           <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8}}>■ 年齢統計</div>
-          {/* ★ 2026-12-14 trial751(本部「総合 84.3 歳 → 総合平均と書いて」「何歳くらいが多いかがパッと見て分かるグラフ・5 歳きざみ」):
-               見出しを 総合平均 / 男性平均 / 女性平均 に。各枠に 5 歳きざみの縦棒(3 つの枠で同じ目盛り・いちばん多い所を濃く)と「多いのは 〇〜〇歳」 */}
-          {(() => { const _bins = tsuAgeBins(ages); return (
-          <div style={{display:'flex',flexDirection:'column',gap:8}}>
-            {[{label:'総合平均',arr:ages,color:'#8b5cf6'},{label:'男性平均',arr:maleAges,color:'#3b82f6'},{label:'女性平均',arr:femaleAges,color:'#f472b6'}].map(({label,arr,color})=>{ const H = tsuAgeHist(arr, _bins); return (
-              <div key={label} data-print-id="age-stat-box" style={{background:'white',border:`2px solid ${color}30`,borderRadius:10,padding:'6px 10px'}}>
-                <div style={{display:'flex',alignItems:'baseline',gap:6}}>
-                  <span style={{fontSize:12,fontWeight:'bold',color,whiteSpace:'nowrap'}}>{label}</span>
-                  <span style={{fontSize:20,fontWeight:'bold',color:'#1e293b'}}>{avg(arr)}<span style={{fontSize:10,color:'#64748b',marginLeft:2}}>歳</span></span>
-                  <span style={{fontSize:11,color:'#64748b',marginLeft:'auto'}}>{arr.length}名</span>
+          {/* ★ 2026-12-14 trial751(本部「総合 84.3 歳 → 総合平均と書いて」「何歳くらいが多いかがパッと見て分かるグラフ・5 歳きざみ」)
+               ★ trial752(本部「年齢統計が縦に長く、男女比・介護度内訳の下が空いて見栄えが良くない。男女を合わせて色分けした 1 つのグラフでも」):
+               平均は 総合平均 / 男性平均 / 女性平均 を横に 3 つ。グラフは 1 つ(5 歳きざみ・男女を積み上げて色分け・上に合計・いちばん多い所の数を太く) */}
+          {(() => { const _bins = tsuAgeBins(ages); const HT = tsuAgeHist(ages, _bins), HM = tsuAgeHist(maleAges, _bins), HF = tsuAgeHist(femaleAges, _bins); const BH = 72; return (<>
+          <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:6}}>
+            {[{label:'総合平均',arr:ages,color:'#8b5cf6'},{label:'男性平均',arr:maleAges,color:'#3b82f6'},{label:'女性平均',arr:femaleAges,color:'#f472b6'}].map(({label,arr,color})=>(
+              <div key={label} data-print-id="age-stat-box" style={{background:'white',border:`2px solid ${color}30`,borderRadius:10,padding:'5px 8px',minWidth:0}}>
+                <div style={{display:'flex',alignItems:'baseline',gap:4}}>
+                  <span style={{fontSize:11,fontWeight:'bold',color,whiteSpace:'nowrap'}}>{label}</span>
+                  <span style={{fontSize:10,color:'#64748b',marginLeft:'auto',whiteSpace:'nowrap'}}>{arr.length}名</span>
                 </div>
-                <div style={{fontSize:11,color:'#64748b',display:'flex',gap:10,flexWrap:'wrap'}}>
-                  <span style={{color:'#3b82f6'}}>最低 {arr.length?Math.min(...arr):'-'}歳</span>
-                  <span style={{color:'#ef4444'}}>最高 {arr.length?Math.max(...arr):'-'}歳</span>
-                </div>
-                {H.max > 0 && (<div data-testid="age-hist" style={{marginTop:6}}>
-                  <div style={{display:'flex',alignItems:'flex-end',gap:2,height:40}}>
-                    {H.counts.map((c,i)=>(<div key={i} title={`${H.labels[i]} ${c}名`} data-age-bin={H.labels[i]} data-age-n={c} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'flex-end',height:'100%'}}>
-                      {c > 0 && <span style={{fontSize:9,lineHeight:1,fontWeight:c===H.max?'bold':'normal',color:c===H.max?color:'#94a3b8',marginBottom:1}}>{c}</span>}
-                      <div style={{width:'100%',height:c?Math.max(3,Math.round(c/H.max*28)):1,background:c===H.max?color:(c?color+'59':'#e2e8f0'),borderRadius:'2px 2px 0 0'}}/>
-                    </div>))}
-                  </div>
-                  <div style={{display:'flex',gap:2,borderTop:'1px solid #e2e8f0',paddingTop:1}}>
-                    {_bins.map((b,i)=>(<span key={i} style={{flex:1,minWidth:0,textAlign:'center',fontSize:9,color:'#94a3b8',whiteSpace:'nowrap',overflow:'visible'}}>{(_bins.length <= 8 || b.lo % 10 === 0 || i === 0) ? (b.open ? `〜${b.lo + 4}` : b.lo) : ''}</span>))}
-                  </div>
-                  <div data-testid="age-top" style={{fontSize:11,color:'#475569',marginTop:2}}>多いのは <b style={{color}}>{H.topLabel}</b>（{H.max}名・{Math.round(H.max / arr.length * 100)}%）</div>
-                </div>)}
+                <div style={{fontSize:19,fontWeight:'bold',color:'#1e293b',lineHeight:1.15}}>{avg(arr)}<span style={{fontSize:10,color:'#64748b',marginLeft:1}}>歳</span></div>
+                <div style={{fontSize:10,color:'#64748b',whiteSpace:'nowrap'}}>{arr.length ? `${Math.min(...arr)}〜${Math.max(...arr)}歳` : '-'}</div>
               </div>
-            ); })}
-          </div>); })()}
+            ))}
+          </div>
+          {HT.max > 0 && (<div data-testid="age-hist" style={{background:'white',borderRadius:10,border:'1px solid #e2e8f0',padding:'8px 10px 6px',marginTop:8}}>
+            <div style={{display:'flex',alignItems:'center',gap:10,fontSize:11,color:'#475569',marginBottom:4}}>
+              <span style={{fontWeight:'bold'}}>5 歳ごとの人数</span>
+              <span style={{display:'inline-flex',alignItems:'center',gap:3}}><span style={{width:9,height:9,borderRadius:2,background:'#3b82f6'}}/>男性</span>
+              <span style={{display:'inline-flex',alignItems:'center',gap:3}}><span style={{width:9,height:9,borderRadius:2,background:'#f472b6'}}/>女性</span>
+            </div>
+            <div style={{display:'flex',alignItems:'flex-end',gap:3,height:BH+14}}>
+              {HT.counts.map((c,i)=>{ const top = c === HT.max; const hm = HM.counts[i] || 0, hf = HF.counts[i] || 0; const h = c ? Math.max(3, Math.round(c / HT.max * BH)) : 1; return (
+                <div key={i} title={`${HT.labels[i]} ${c}名(男性 ${hm}名・女性 ${hf}名)`} data-age-bin={HT.labels[i]} data-age-n={c} data-age-m={hm} data-age-f={hf} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'flex-end',height:'100%'}}>
+                  {c > 0 && <span style={{fontSize:top?11:9,lineHeight:1,fontWeight:top?'bold':'normal',color:top?'#6d28d9':'#64748b',marginBottom:2}}>{c}</span>}
+                  <div style={{width:'100%',height:h,display:'flex',flexDirection:'column',borderRadius:'2px 2px 0 0',overflow:'hidden',background:c?undefined:'#e2e8f0',outline:top?'2px solid #8b5cf6':'none',outlineOffset:1}}>
+                    {hf > 0 && <div style={{flex:hf,background:'#f472b6'}}/>}
+                    {hm > 0 && <div style={{flex:hm,background:'#3b82f6'}}/>}
+                  </div>
+                </div>); })}
+            </div>
+            <div style={{display:'flex',gap:3,borderTop:'1px solid #e2e8f0',paddingTop:1}}>
+              {_bins.map((b,i)=>(<span key={i} style={{flex:1,minWidth:0,textAlign:'center',fontSize:9,color:'#94a3b8',whiteSpace:'nowrap'}}>{(_bins.length <= 8 || b.lo % 10 === 0 || i === 0) ? (b.open ? `〜${b.lo + 4}` : b.lo) : ''}</span>))}
+            </div>
+            <div data-testid="age-top" style={{fontSize:11,color:'#475569',marginTop:4,lineHeight:1.6}}>
+              <div>多いのは <b style={{color:'#6d28d9'}}>{HT.topLabel}</b>（{HT.max}名・{Math.round(HT.max / ages.length * 100)}%）</div>
+              <div style={{display:'flex',flexWrap:'wrap',columnGap:10,fontSize:10.5}}>
+                {HM.max > 0 && <span>男性 <b style={{color:'#3b82f6'}}>{HM.topLabel}</b></span>}
+                {HF.max > 0 && <span>女性 <b style={{color:'#f472b6'}}>{HF.topLabel}</b></span>}
+              </div>
+            </div>
+          </div>)}
+          </>); })()}
         </div>
       </div>
     </Card>
