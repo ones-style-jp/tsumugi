@@ -21185,11 +21185,28 @@ function TsuPinChangeModal({ name, needOld, onSubmit, onClose }) {
   );
 }
 // ★ 2026-10-19 段階4: 共有 iPad で本人に切り替えるときの PIN 入力(4桁)
+// ★ 2026-12-14 1214c / trial750(本部「キーボードの上の段の 1〜0 を押しても PIN が反応しない」): 押されたキーを数字に読む。
+//   e.key が「1」のときだけ読んでいた → 日本語入力・かな入力だと上の段は「ぬ」「ふ」や全角「１」・入力中(Process)で届き、反応しなかった。
+//   キーの場所(e.code: Digit0〜9・Numpad0〜9)で読み、全角の数字も読む。Shift(記号)・Ctrl・⌘・Alt のときは読まない
+const tsuKeyDigit = (e) => { try {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return null;
+  const c = String(e.code || ''); let m = c.match(/^Numpad([0-9])$/); if (m) return m[1];
+  m = c.match(/^Digit([0-9])$/); if (m && !e.shiftKey) return m[1];
+  const k = String(e.key || ''); if (/^[0-9]$/.test(k)) return k; if (/^[０-９]$/.test(k)) return String(k.charCodeAt(0) - 0xFF10);
+  return null; } catch { return null; } };
 function TsuPinPrompt({ member, onVerify, onCancel }) {
   useTsuBackLock(true);
   const [pin, setPin] = React.useState(''); const [err, setErr] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const go = async (v) => { if (busy) return; setBusy(true); setErr(''); try { await onVerify(v); } catch (e) { setErr(e?.message || 'PIN が違います'); setPin(''); setBusy(false); } };
   const press = (d) => { if (busy) return; const n = (pin + d).slice(0, 4); setPin(n); if (n.length === 4) go(n); };
+  // ★ 1214c / trial750: PC はキーボードの数字でも入れられる(上の段・テンキーとも)。Backspace で 1 つ消す・Esc でやめる
+  const _pressRef = React.useRef(press); _pressRef.current = press; const _cancelRef = React.useRef(onCancel); _cancelRef.current = onCancel;
+  React.useEffect(() => { const onKey = (e) => { try {
+    const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+    const d = tsuKeyDigit(e); if (d != null) { e.preventDefault(); e.stopPropagation(); _pressRef.current(d); return; }
+    if (e.key === 'Backspace') { e.preventDefault(); setPin(p => p.slice(0, -1)); }
+    else if (e.key === 'Escape' && _cancelRef.current) { e.preventDefault(); _cancelRef.current(); }
+  } catch {} }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true); }, []);
   const K = ({ v, children, onClick }) => <button type="button" onClick={onClick || (() => press(v))} style={{minHeight:52,fontSize:22,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b'}}>{children ?? v}</button>;
   return (
     <div role="dialog" aria-modal="true" data-testid="pin-prompt" style={{position:'fixed',inset:0,zIndex:2000020,background:'rgba(15,23,42,0.55)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
@@ -21323,10 +21340,10 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
   React.useEffect(() => {
     if (isSuperAdmin || !onPinLogin || !pinMembers || !(pinMembers.size > 0)) return undefined;
     const onKey = (e) => { try {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // ★ 1214c: 日本語入力中(isComposing・Process)でも キーの場所で数字を読む
       const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
       if (!document.querySelector('[data-testid="quick-pin"]') || document.querySelector('[role="dialog"]')) return;
-      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); if (_quickRef.current) _quickRef.current(e.key); }
+      const _d = tsuKeyDigit(e); if (_d != null) { e.preventDefault(); if (_quickRef.current) _quickRef.current(_d); }
       else if (e.key === 'Backspace') { e.preventDefault(); setQuickPin(p => p.slice(0, -1)); setQuickErr(''); }
     } catch {} };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -36436,17 +36453,19 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
       <div data-print-strip="attr-months" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:14}}>
         {monthOptions.map(m=>{const [my,mm]=m.split('-').map(Number);return <button key={m} onClick={()=>setAttrMonth(m)} style={{padding:'3px 10px',borderRadius:20,fontSize:11,fontWeight:'bold',border:`1.5px solid ${m===_effMonth?'#ec4899':'#e2e8f0'}`,background:m===_effMonth?'#fce7f3':'white',color:m===_effMonth?'#be185d':'#64748b',cursor:'pointer'}}>{mm}月</button>;})}
       </div>
-      <div className="tsu-ph-1col" style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)',gap:16,marginBottom:14}}>{/* ★ 2026-10-20(不具合修正): スマホは1列(2列だと介護度内訳の凡例が画面の外に見切れた) */}
+      <div className="tsu-ph-1col" data-testid="attr-grid" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(270px,1fr))',gap:12,marginBottom:4,alignItems:'start'}}>{/* ★ 2026-10-20(不具合修正): スマホは1列(2列だと介護度内訳の凡例が画面の外に見切れた)
+        ★ 2026-12-14 trial750(本部「男女比と介護度内訳の 2 列に年齢統計を入れて 3 列に。棒が長くて 要支援1 から 2:8 まで、要支援1 から 10名 までが遠い」): 3 列(入らない幅では 2 列・スマホは 1 列)。
+          介護度別男女比の棒は長さに上限・数字は棒のすぐ右。介護度内訳の一覧は 名前のすぐ横に人数と %。年齢統計は 3 列目に縦に 3 つ */}
         <div style={{background:'#f8fafc',borderRadius:12,padding:'12px'}}>
           <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8}}>■ 男女比</div>
-          <div style={{height:18,borderRadius:9,overflow:'hidden',display:'flex',marginBottom:6}}><div style={{flex:malePct,background:'#3b82f6'}}/><div style={{flex:femalePct,background:'#f472b6'}}/></div>
+          <div style={{height:18,maxWidth:280,borderRadius:9,overflow:'hidden',display:'flex',marginBottom:6}}><div style={{flex:malePct,background:'#3b82f6'}}/><div style={{flex:femalePct,background:'#f472b6'}}/></div>
           <div style={{display:'flex',gap:8,fontSize:12,marginBottom:10}}><span style={{color:'#3b82f6',fontWeight:'bold'}}>男 {males.length}名 {malePct}%</span><span style={{color:'#f472b6',fontWeight:'bold'}}>女 {females.length}名 {femalePct}%</span></div>
           <div style={{fontSize:11,color:'#64748b',fontWeight:'bold',marginBottom:4}}>介護度別男女比</div>
-          {clCounts.map(c=>{const t=c.count||1;const mp=Math.round(c.males/t*100);const lbl=c.label==='事業対象者・要支援1'?'事業対象者\n要支援1':c.label;return(<div key={c.label} style={{display:'flex',alignItems:'center',gap:4,marginBottom:3}}><span style={{fontSize:9,fontWeight:'bold',color:'#475569',width:64,flexShrink:0,whiteSpace:'pre-line',lineHeight:1.15}}>{lbl}</span><div style={{flex:1,height:10,borderRadius:5,overflow:'hidden',display:'flex'}}><div style={{flex:mp,background:'#3b82f6'}}/><div style={{flex:100-mp,background:'#f472b6'}}/></div><span style={{fontSize:9,color:'#3b82f6',fontWeight:'bold',width:16,textAlign:'right'}}>{c.males}</span><span style={{fontSize:9,color:'#cbd5e1'}}>:</span><span style={{fontSize:9,color:'#f472b6',fontWeight:'bold',width:16}}>{c.females}</span></div>);})}
+          {clCounts.map(c=>{const t=c.count||1;const mp=Math.round(c.males/t*100);const lbl=c.label==='事業対象者・要支援1'?'事業対象者\n要支援1':c.label;return(<div key={c.label} style={{display:'flex',alignItems:'center',gap:4,marginBottom:3}}><span style={{fontSize:10,fontWeight:'bold',color:'#475569',width:58,flexShrink:0,whiteSpace:'pre-line',lineHeight:1.15}}>{lbl}</span><div data-testid="attr-sex-bar" style={{flex:'1 1 auto',maxWidth:170,height:10,borderRadius:5,overflow:'hidden',display:'flex'}}><div style={{flex:mp,background:'#3b82f6'}}/><div style={{flex:100-mp,background:'#f472b6'}}/></div><span style={{fontSize:11,color:'#3b82f6',fontWeight:'bold',minWidth:18,textAlign:'right',marginLeft:4}}>{c.males}</span><span style={{fontSize:11,color:'#cbd5e1'}}>:</span><span style={{fontSize:11,color:'#f472b6',fontWeight:'bold',minWidth:18}}>{c.females}</span></div>);})}
         </div>
         <div style={{background:'#f8fafc',borderRadius:12,padding:'12px'}}>
           <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8}}>■ 介護度内訳</div>
-          <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',rowGap:52}}>{/* ★ 2026-12-11(総点検・iPad の縦): 凡例が 1 文字ずつ折り返していた → 入らない幅では円の下に出す */}
+          <div style={{display:'flex',alignItems:'center',justifyContent:'center',columnGap:36,flexWrap:'wrap',rowGap:22}}>{/* ★ 2026-12-11(総点検・iPad の縦): 凡例が 1 文字ずつ折り返していた → 入らない幅では円の下に出す。★ trial750: 円の下の空きを詰めて真ん中にそろえる */}
             <svg width={PIE+90} height={PIE+90} style={{flexShrink:0,overflow:'visible',margin:'-45px -45px -45px 0',marginLeft:3}} viewBox={`-45 -45 ${PIE+90} ${PIE+90}`}>
               {makeArc(supportSlices,pr+10,'#818cf8')}
               {makeArc(careSlices,pr+10,'#ef4444')}
@@ -36455,34 +36474,34 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
               {piePaths}
               {(()=>{let ca=0;return clCountsAll.map((c,i)=>{const pct=c.count/total;const midA=(ca+pct/2)*2*Math.PI-Math.PI/2;ca+=pct;if(pct<0.05)return null;const tr=pr*0.65;const tx=pcx+tr*Math.cos(midA),ty=pcy+tr*Math.sin(midA)+3;return <text key={i} x={tx} y={ty} textAnchor="middle" fontSize={9} fontWeight="bold" fill="white" style={{pointerEvents:'none'}}>{clPct[c.label]}%</text>;});})()}
             </svg>
-            <div data-testid="cl-legend" style={{minWidth:0,marginLeft:28,flex:'1 1 170px'}}>
+            <div data-testid="cl-legend" style={{minWidth:0,flex:'0 1 auto'}}>
               {clCounts.some(c=>c.label==='事業対象者'||c.label.includes('要支援'))&&<div style={{fontSize:11,fontWeight:'bold',color:'#818cf8',marginBottom:3,display:'flex',alignItems:'center',gap:4}}><span style={{width:20,borderTop:'2px dashed #818cf8',display:'inline-block'}}/> 事業対象者・要支援</div>}
-              {clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',flex:1,whiteSpace:'nowrap'}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct[c.label]}%</span></div>))}
+              {clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',minWidth:58,whiteSpace:'nowrap'}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b',minWidth:34,textAlign:'right'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569',minWidth:36,textAlign:'right'}}>{clPct[c.label]}%</span></div>))}
               {(()=>{const sC=clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).reduce((s,c)=>s+c.count,0);return sC>0&&<div style={{display:'flex',justifyContent:'flex-end',gap:8,paddingRight:4,marginBottom:3,borderTop:'1px solid #e0d9f7',paddingTop:2}}><span style={{fontSize:11,fontWeight:'bold',color:'#6d28d9'}}>計 {sC}名 {_pctSum(clCounts.filter(c=>c.label==='事業対象者'||c.label.includes('要支援')).map(c=>c.label))}%</span></div>;})()}
               {clCounts.some(c=>c.label.includes('要介護'))&&<div style={{fontSize:11,fontWeight:'bold',color:'#ef4444',marginBottom:3,marginTop:5,display:'flex',alignItems:'center',gap:4}}><span style={{width:20,borderTop:'2px dashed #ef4444',display:'inline-block'}}/> 要介護</div>}
-              {clCounts.filter(c=>c.label.includes('要介護')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',flex:1,whiteSpace:'nowrap'}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct[c.label]}%</span></div>))}
+              {clCounts.filter(c=>c.label.includes('要介護')).map(c=>(<div key={c.label} style={{display:'flex',alignItems:'center',gap:3,marginBottom:4,paddingLeft:4}}><span style={{width:9,height:9,borderRadius:'50%',background:c.color,flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#334155',minWidth:58,whiteSpace:'nowrap'}}>{c.label}</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b',minWidth:34,textAlign:'right'}}>{c.count}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569',minWidth:36,textAlign:'right'}}>{clPct[c.label]}%</span></div>))}
               {(()=>{const cC=clCounts.filter(c=>c.label.includes('要介護')).reduce((s,c)=>s+c.count,0);return cC>0&&<div style={{display:'flex',justifyContent:'flex-end',gap:8,paddingRight:4,marginTop:2,borderTop:'1px solid #fecaca',paddingTop:2}}><span style={{fontSize:11,fontWeight:'bold',color:'#dc2626'}}>計 {cC}名 {_pctSum(clCounts.filter(c=>c.label.includes('要介護')).map(c=>c.label))}%</span></div>;})()}
               {_clOther>0 && (<div style={{display:'flex',alignItems:'center',gap:3,marginTop:6,paddingLeft:4,borderTop:'1px dashed #cbd5e1',paddingTop:4}}><span style={{width:9,height:9,borderRadius:'50%',background:'#94a3b8',flexShrink:0}}/><span style={{fontSize:11,fontWeight:'bold',color:'#64748b',flex:1}}>未設定（介護度が未入力）</span><span style={{fontSize:12,fontWeight:'bold',color:'#1e293b'}}>{_clOther}名</span><span style={{fontSize:12,fontWeight:'bold',color:'#475569'}}>{clPct['未設定']}%</span></div>)}
             </div>
           </div>
         </div>
-      </div>
-      <div data-print-id="age-stats">
-        <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:6}}>■ 年齢統計</div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
-          {[{label:'総合',arr:ages,color:'#8b5cf6'},{label:'男性',arr:maleAges,color:'#3b82f6'},{label:'女性',arr:femaleAges,color:'#f472b6'}].map(({label,arr,color})=>(
-            <div key={label} data-print-id="age-stat-box" style={{background:'#f8fafc',border:`2px solid ${color}30`,borderRadius:10,padding:'6px 10px',display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
-              <div style={{display:'flex',alignItems:'baseline',gap:6}}>
-                <span style={{fontSize:12,fontWeight:'bold',color}}>{label}</span>
-                <span style={{fontSize:20,fontWeight:'bold',color:'#1e293b'}}>{avg(arr)}<span style={{fontSize:10,color:'#64748b',marginLeft:2}}>歳</span></span>
+        <div data-print-id="age-stats" style={{background:'#f8fafc',borderRadius:12,padding:'12px'}}>
+          <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8}}>■ 年齢統計</div>
+          <div style={{display:'flex',flexDirection:'column',gap:8}}>
+            {[{label:'総合',arr:ages,color:'#8b5cf6'},{label:'男性',arr:maleAges,color:'#3b82f6'},{label:'女性',arr:femaleAges,color:'#f472b6'}].map(({label,arr,color})=>(
+              <div key={label} data-print-id="age-stat-box" style={{background:'white',border:`2px solid ${color}30`,borderRadius:10,padding:'6px 10px'}}>
+                <div style={{display:'flex',alignItems:'baseline',gap:6}}>
+                  <span style={{fontSize:12,fontWeight:'bold',color,minWidth:30}}>{label}</span>
+                  <span style={{fontSize:20,fontWeight:'bold',color:'#1e293b'}}>{avg(arr)}<span style={{fontSize:10,color:'#64748b',marginLeft:2}}>歳</span></span>
+                  <span style={{fontSize:11,color:'#64748b',marginLeft:'auto'}}>{arr.length}名</span>
+                </div>
+                <div style={{fontSize:11,color:'#64748b',display:'flex',gap:10,flexWrap:'wrap'}}>
+                  <span style={{color:'#3b82f6'}}>最低 {arr.length?Math.min(...arr):'-'}歳</span>
+                  <span style={{color:'#ef4444'}}>最高 {arr.length?Math.max(...arr):'-'}歳</span>
+                </div>
               </div>
-              <div style={{fontSize:10,color:'#64748b',display:'flex',gap:6,flexWrap:'wrap'}}>
-                <span style={{color:'#3b82f6'}}>最低 {arr.length?Math.min(...arr):'-'}歳</span>
-                <span style={{color:'#ef4444'}}>最高 {arr.length?Math.max(...arr):'-'}歳</span>
-                <span>{arr.length}名</span>
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
     </Card>
