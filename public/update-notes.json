@@ -1,7 +1,22 @@
 {
-  "version": "upd-2026-1215-trial757",
+  "version": "upd-2026-1215-trial758",
   "updatedAt": "2026-12-15",
   "notes": [
+    {
+      "id": "upd-2026-1215-trial758",
+      "type": "update",
+      "date": "2026-12-15",
+      "title": "計画書の AI 下書き: 読み取りの AI を費用の安い種類に(試験版)",
+      "body": "通所介護計画書 AI 下書き 読み取り 費用",
+      "items": [
+        {
+          "topic": "通所介護計画書",
+          "kind": "change",
+          "where": "計画書 → 通所介護計画書 → 計画案から下書きを作る（AI）",
+          "change": "ケアプランを読み取る AI を、費用が約半分の種類に替えました。使い方は変わりません。"
+        }
+      ]
+    },
     {
       "id": "upd-2026-1215-trial757",
       "type": "update",
