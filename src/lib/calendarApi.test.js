@@ -107,6 +107,29 @@ describe('カレンダーを外に出すサーバー', () => {
     expect(await n(m[3].replace(/\.ics$/, '.rest.ics'), { s: m[1], k: m[2] })).toBe(1); // 管理者用 + ラベルに無い色(面談)
     expect(await n(m[3].replace(/\.ics$/, '.c3b82f6.ics'), { s: m[1], k: m[2] })).toBe(1);
   });
+  it('構成プロファイル(trial755): 色分けの照会カレンダーをまとめて・中の URL はそのまま読める・予定の中身は入れない・鍵が違えば 404', async () => {
+    const t = token({ store_id: 'store_a' }); const r = await post({ action: 'issue', token: t, member_id: 'm_adm' }); const qs = qOf(r.body.url); const k = qs.k.replace(/\.ics$/, '');
+    const g = await call({ method: 'GET', query: { s: qs.s, k: k + '.mobileconfig' } });
+    expect(g.code).toBe(200); expect(g.headers['content-type']).toBe('application/x-apple-aspen-config');
+    const hosts = [...g.body.matchAll(/<key>SubCalAccountHostName<\/key><string>([^<]+)<\/string>/g)].map(m => m[1].replace(/&amp;/g, '&'));
+    expect(hosts.length).toBe(7); // 既定のラベル 6 + タスク(ラベルに無い色の予定は「管理者だけ」しか無いので 全員用には無い)
+    expect((g.body.match(/com\.apple\.subscribedcalendar\.account/g) || []).length).toBe(7);
+    expect(g.body).not.toContain('ご自宅で'); expect(g.body).not.toContain('面談'); expect(g.body).toContain('（けんさ店）');
+    expect(hosts[0]).toBe(r.body.url.replace(/\.ics$/, '/c3b82f6.ics'));
+    const h0 = hosts[0].match(/\/cal\/([^/]+)\/([^/]+)\/([^/]+)$/); const g0 = await call({ method: 'GET', query: { s: h0[1], k: h0[2], o: h0[3] } });
+    expect(g0.code).toBe(200); expect((g0.body.match(/BEGIN:VEVENT/g) || []).length).toBe(1);
+    const again = await call({ method: 'GET', query: { s: qs.s, k: k + '.mobileconfig' } }); expect(again.body).toBe(g.body); // 入れ直しても同じ識別子・UUID
+    // 管理者用: ラベルに無い色の予定(面談)があるので「ほかの予定」も入る
+    const m = r.body.adminUrl.match(/\/cal\/([^/]+)\/([^/]+)\/([^/]+)$/);
+    const ga = await call({ method: 'GET', query: { s: m[1], k: m[2], o: m[3].replace(/\.ics$/, '.mobileconfig') } });
+    expect(ga.code).toBe(200); const ha = [...ga.body.matchAll(/<key>SubCalAccountHostName<\/key><string>([^<]+)<\/string>/g)].map(x => x[1]);
+    expect(ha.length).toBe(8); expect(ha.at(-1)).toBe(r.body.adminUrl.replace(/\.ics$/, '.rest.ics')); expect(ga.body).toContain('（管理者用）');
+    expect(ga.body).toMatch(/<key>PayloadIdentifier<\/key><string>jp\.co\.ones-style\.tsumugi\.cal\.store_a\.adm<\/string>/);
+    // 鍵が違う・色の指定と組み合わせる・ほかの店舗 は 404
+    expect((await call({ method: 'GET', query: { s: qs.s, k: 'x'.repeat(43) + '.mobileconfig' } })).code).toBe(404);
+    expect((await call({ method: 'GET', query: { s: qs.s, k, o: 'c3b82f6.mobileconfig' } })).code).toBe(404);
+    expect((await call({ method: 'GET', query: { s: 'store_b', k: k + '.mobileconfig' } })).code).toBe(404);
+  });
   it('本部は店舗を指定して出せる・店舗の職員はほかの店舗を指定しても自分の店舗になる', async () => {
     const hq = token({ role: 'super_admin' }); const r = await post({ action: 'issue', token: hq, store_id: 'store_b' });
     expect(r.code).toBe(200); expect(r.body.url).toContain('/cal/store_b/');

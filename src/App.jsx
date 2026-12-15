@@ -51914,6 +51914,7 @@ const tsuCalGoogle = (url) => 'https://calendar.google.com/calendar/render?cid='
 // ★ 2026-12-12 trial737(本部「管理者は管理者のタスクも出てほしい」「つむぎの色分けに合わせたい」「反映を早く」):
 //   ・管理者用の URL(その方だけの鍵・「管理者だけ」も出る・管理者でなくなると全員用と同じ中身)。今 管理者の方にだけ見せる
 //   ・色を分けて入れる: iPhone・Google は 1 つのカレンダーに 1 色 → ラベルごと(とタスク)を別のカレンダーとして入れる。URL は元の URL の後ろに指定を足す(サーバー parseOpt)
+const tsuCalProfile = (url) => String(url || '').replace(/\.ics$/, '.mobileconfig'); // ★ trial755: iPhone・iPad・Mac の構成プロファイル(色分けを 1 回でまとめて・api/calendar.js)
 const tsuCalPart = (url, tok) => { const u = String(url || ''); return /\/cal\/[^/]+\/[^/]+\/[^/]+$/.test(u) ? u.replace(/\.ics$/, '.' + tok + '.ics') : u.replace(/\.ics$/, '/' + tok + '.ics'); };
 function TsuCalFeedLinks({ url, tid, onMsg }) {
   const btn = 'px-4 py-2 min-h-[44px] rounded-lg text-sm font-bold inline-flex items-center justify-center'; // 指で押す大きさ(44px)
@@ -51956,6 +51957,7 @@ function TsuCalFeedCard({ appData }) {
   const rows = parts.map(pt => ({ ...pt, url: tsuCalPart(base, pt.tok) }));
   const kOf = (u) => `${target}:${tsuCalHash(u)}`;
   const mark = (u) => setAdded(prev => { const nx = { ...prev, [kOf(u)]: 1 }; tsuCalAddedSave(nx); return nx; });
+  const markAll = () => setAdded(prev => { const nx = { ...prev }; rows.forEach(r => { nx[kOf(r.url)] = 1; }); tsuCalAddedSave(nx); return nx; });
   const unmarkAll = () => setAdded(prev => { const nx = { ...prev }; rows.forEach(r => { delete nx[kOf(r.url)]; }); tsuCalAddedSave(nx); return nx; });
   const copyUrl = async (u) => { try { await navigator.clipboard.writeText(u); setMsg('✓ URL をコピーしました'); } catch { setMsg('⚠ コピーできませんでした。下の「ほかの入れ方」の URL を長押しして、コピーしてください'); } };
   const doneN = rows.filter(r => added[kOf(r.url)]).length; const nextTok = (rows.find(r => !added[kOf(r.url)]) || {}).tok;
@@ -51978,6 +51980,16 @@ function TsuCalFeedCard({ appData }) {
                 {[['apple', 'iPhone・iPad・Mac'], ['google', 'Google・Android']].map(([v, l]) => <button key={v} type="button" data-testid={`calfeed-target-${v}`} aria-pressed={target === v} onClick={() => setTarget(v)} className={`px-3 py-2 min-h-[44px] rounded-lg text-sm font-bold border ${target === v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300'}`}>{l}</button>)}
                 <TsuHint>iPhone・iPad・Mac は、入れたい端末でつむぎを開いて「入れる」を押します（「照会」を選びます）。Google はパソコンで押すのが確実です。Android は、Google カレンダーに入れると、同じ Google アカウントのスマホにも出ます（出ないときは、スマホの Google カレンダー → 設定 → 入れたカレンダー →「同期」をオンにしてください）。うまく入らないときは「コピー」して、iPhone は 設定 → アプリ → カレンダー → カレンダーアカウント → アカウントを追加 → その他 → 照会するカレンダーを追加、Google はパソコンの Google カレンダー → 他のカレンダーの「＋」→「URL で追加」に貼ってください。</TsuHint>
               </div>
+              {/* ★ 2026-12-15 trial755(12/13 の案に本部「お願いします」): iPhone・iPad・Mac は 構成プロファイルで 色分けを 1 回でまとめて入れられる */}
+              {target === 'apple' && (
+                <div data-testid="calfeed-profile" className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}>
+                    <a data-testid="calfeed-profile-add" href={tsuCalProfile(base)} onClick={markAll} className="px-4 py-2 min-h-[44px] rounded-lg text-sm font-bold inline-flex items-center justify-center bg-emerald-600 text-white border border-emerald-600" style={{ textDecoration: 'none' }}>まとめて入れる（{rows.length} 個）</a>
+                    <TsuHint>押すと「構成プロファイル」が端末に届きます。iPhone・iPad は、設定のアプリを開き、いちばん上の「ダウンロード済みのプロファイル」→「インストール」を押します（「未署名」と出ますが、つむぎが作ったものなので そのまま進んでください）。Mac は、システム設定 → 一般 → デバイス管理 から入れます。色は、入れたあとにカレンダーのアプリで選びます。やめるときは、設定 → 一般 → VPN とデバイス管理 から削除します。下の「入れる」と両方入れると、同じ予定が 2 つ出ます。うまくいかないときは、Safari でつむぎを開いて押すか、下の「入れる」を 1 つずつ押してください。</TsuHint>
+                  </div>
+                  <div className="text-xs text-emerald-900">1 回で、下の色分けのカレンダーが全部入ります。</div>
+                </div>
+              )}
               <div data-testid="calfeed-parts" data-target={target} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-2">
                 <div className="text-sm text-slate-700 flex items-center gap-1 flex-wrap" style={{ justifyContent: 'flex-start' }}><span><b>上から順に「入れる」を押してください</b>（{rows.length} 個のうち 済み <span data-testid="calfeed-done-n">{doneN}</span> 個）</span>
                   <TsuHint>iPhone・Google のカレンダーは、1 つのカレンダーに 1 色です。つむぎと同じ色分けにするために、ラベルごと（とタスク）を別のカレンダーとして入れます。1 回で全部入れる方法が iPhone・Google の側に無いため、順に押す形にしています。色は、入れたあとに それぞれのアプリで選べます。いらないラベルは、入れなくてかまいません。押すと「済み」の印が付きます（この端末だけの印です。カレンダーに入ったかどうかは、つむぎからは分かりません）。</TsuHint></div>

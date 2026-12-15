@@ -1,7 +1,22 @@
 {
-  "version": "upd-2026-1215-trial754",
+  "version": "upd-2026-1215-trial755",
   "updatedAt": "2026-12-14",
   "notes": [
+    {
+      "id": "upd-2026-1215-trial755",
+      "type": "update",
+      "date": "2026-12-15",
+      "title": "端末のカレンダーに 色分けを まとめて 1 回で入れる(iPhone・iPad・Mac・試験版)",
+      "body": "カレンダー 端末 iPhone iPad Mac まとめて 構成プロファイル 色分け",
+      "items": [
+        {
+          "topic": "カレンダー",
+          "kind": "feat",
+          "where": "カレンダー → 端末に出す → 入れ先「iPhone・iPad・Mac」",
+          "change": "「まとめて入れる」を押すと、色分けのカレンダーを全部まとめて 1 回で入れられます。iPhone・iPad は、そのあと設定のアプリの「ダウンロード済みのプロファイル」→「インストール」を押します。色は、入れたあとにカレンダーのアプリで選びます。"
+        }
+      ]
+    },
     {
       "id": "upd-2026-1215-trial754",
       "type": "update",
