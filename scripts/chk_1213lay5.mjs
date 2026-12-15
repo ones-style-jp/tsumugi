@@ -54,6 +54,7 @@ const barH = (page) => page.evaluate(() => { const c = document.querySelector('[
   ok(sv && later.every(x => x.top > sv.top || (x.top === sv.top && x.l > sv.l)), `C 「保存して閉じる」が ダウンロード・送付セット より先 (${JSON.stringify(bh && bh.btn.map(x => x.t))})`);
   ok(bh && bh.btn.every(x => x.l >= 0 && x.r <= 390) && bh.doc[0] <= bh.doc[1], 'C ボタンは画面の中');
   await shot(page, 'c_tk.png');
+  { const tg = page.getByTestId('tk-eval-toggle'); if (await tg.count() && (await tg.getAttribute('aria-pressed')) !== 'true') { await tg.click(); await w(page, 300); } } // ★ trial762: 評価の欄はふだん隠す
   const m = await page.evaluate(() => { const j = [...document.querySelectorAll('[data-testid="tk-jisshi"]')].filter(x => x.offsetParent).map(x => Math.round(x.getBoundingClientRect().height)); const d = [...document.querySelectorAll('[data-testid="tk-flow-del"]')].filter(x => x.offsetParent).map(x => { const r = x.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.right)]; }); return { j, d }; });
   ok(m.j.length >= 3 && m.j.every(h => h >= 40), `C 実施 / 一部 / 未実施 は 指で押せる高さ (${m.j.slice(0, 3)})`);
   ok(m.d.length > 0 && m.d.every(q => q[0] >= 36 && q[1] >= 36 && q[2] <= 390), `C 1 日の流れの「削除」は 36px 以上・画面の中 (${JSON.stringify(m.d[0])})`);

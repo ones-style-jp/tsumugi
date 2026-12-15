@@ -66,9 +66,13 @@ r.rows = (await page.locator('[data-testid^="tk-ai-row-"]').count()) === 11;
 r.ref_shown = /近所のスーパーまで歩いて行ける/.test(await page.getByTestId('tk-ai-ref-longGoal').innerText());
 r.empty_checked = await on('longGoal') && await on('longSetDate') && await on('services.0') && await on('iryoRisk');
 // ④ 目標の候補: 2 つ目の案・ケアプランの文のまま(そのまま入れた知らせ)
-await page.getByTestId('tk-ai-opt-longGoal-1').click(); await page.waitForTimeout(150);
+// ★ trial762: 目標の候補は押すたびに 1 行ずつ足す / 外す → ほかの行を外してから選ぶ
+const pickOnly = async (key, idx) => { const bs = page.locator(`[data-testid^="tk-ai-opt-${key}-"]`); const n = await bs.count();
+  for (let j = 0; j < n; j++) { if (j === idx) continue; if ((await bs.nth(j).getAttribute('aria-pressed')) === 'true') { await bs.nth(j).click(); await page.waitForTimeout(120); } }
+  const b = page.getByTestId(`tk-ai-opt-${key}-${idx}`); if ((await b.getAttribute('aria-pressed')) !== 'true') await b.click(); };
+await pickOnly('longGoal', 1); await page.waitForTimeout(150);
 r.opt_pick = (await page.getByTestId('tk-ai-text-longGoal').inputValue()) === '下肢の運動を続け、買い物に行ける力を保つ';
-await page.getByTestId('tk-ai-opt-shortGoal-1').click(); await page.waitForTimeout(150);
+await pickOnly('shortGoal', 1); await page.waitForTimeout(150);
 r.asis_note = (await page.getByTestId('tk-ai-asis-shortGoal').count()) === 1 && (await page.getByTestId('tk-ai-text-shortGoal').inputValue()) === '杖で 100m 歩ける';
 // ⑤ 枠に入らない文はチェックできない(切らない)
 await page.getByTestId('tk-ai-text-iryoRisk').fill('あ'.repeat(200)); await page.waitForTimeout(200);

@@ -32,7 +32,9 @@ for (const kind of Object.keys(SHEETS)) {
   const mode = SHEETS[kind][4]; const base = await measure(kind, null);
   for (const [vn, fn] of [['wrap', wrap], ['lines', lines]]) {
     const full = await measure(kind, fn); const bad = [];
-    if (mode === 'fixed') { if (full.H > base.H + 0.5) bad.push(`sheet ${base.H}->${full.H}`); Object.keys(base.cells).forEach(k => { if (full.cells[k] > base.cells[k] + 0.5) bad.push(`${k} ${Math.round(base.cells[k])}->${Math.round(full.cells[k])}`); }); }
+    // ★ trial762(12/15 本部「長期目標などは全然入る量なので PDF を確かめて作り直して」): 目標と ①〜⑤ の枠を 3 行に広げた。
+    //   表の中で数 px だけ行の取り分が動く(空いている行から借りる)のは良しとし、紙(H・中身の高さ)が伸びないこと・1 つの欄が 5px を超えて伸びないことを見る
+    if (mode === 'fixed') { if (full.H > base.H + 0.5) bad.push(`sheet ${base.H}->${full.H}`); if (full.sh > base.sh + 0.5) bad.push(`sh ${base.sh}->${full.sh}`); Object.keys(base.cells).forEach(k => { if (full.cells[k] > base.cells[k] + 5) bad.push(`${k} ${Math.round(base.cells[k])}->${Math.round(full.cells[k])}`); }); }
     else if (full.H > 1123.5) bad.push(`page ${Math.round(full.H)}`);
     r[`${kind}_${vn}`] = bad.length === 0; if (bad.length) console.log(kind, vn, bad.slice(0, 6).join(' | '));
   }
@@ -42,12 +44,12 @@ await page.evaluate(([K, pid]) => { const d = JSON.parse(localStorage.getItem(K)
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800);
 await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(500);
 const box = (label) => page.locator('label', { hasText: new RegExp('^' + label) }).first().locator('xpath=../..'); const fld = (label) => box(label).locator('textarea, input').first();
-await fld('通所介護利用までの経緯').fill('あ\nい\nう\nえ\nお\nか\nき'); await page.waitForTimeout(150); // ★ trial757: 経緯は 5 行まで(前は 3 行)
-r.uiLinesCut = (await fld('通所介護利用までの経緯').inputValue()) === 'あ\nい\nう\nえ\nお';
+await fld('通所介護利用までの経緯').fill('あ\nい\nう\nえ\nお\nか\nき'); await page.waitForTimeout(150); // ★ trial757: 経緯は 5 行 → trial762 で 4 行
+r.uiLinesCut = (await fld('通所介護利用までの経緯').inputValue()) === 'あ\nい\nう\nえ'; // ★ trial762: 経緯は 4 行(縦を詰めた)
 await fld('通所介護利用までの経緯').fill('あ'.repeat(10)); await page.waitForTimeout(150);
 r.uiLeft = (await box('通所介護利用までの経緯').getByTestId('box-count').innerText()).includes(`あと${CAP.tk.keii.c * CAP.tk.keii.l - 10}字`);
 const sv = page.getByText('目的とケアの提供方針・内容', { exact: true }).first().locator('xpath=../..').locator('textarea').first();
-await sv.fill('あ'.repeat(60)); await page.waitForTimeout(150); r.uiOneLine = (await sv.inputValue()).length === CAP.tk.svcContent.c;
+await sv.fill('あ'.repeat(CAP.tk.svcContent.c * CAP.tk.svcContent.l + 20)); await page.waitForTimeout(150); r.uiOneLine = (await sv.inputValue()).length === CAP.tk.svcContent.c * CAP.tk.svcContent.l; // ★ trial762: ①〜⑤ は 2 行
 await page.evaluate(([K, pid]) => { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'kinou_keikaku', pid, t: Date.now() })); }, [K, ids.A]);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(500);
 const kf = page.getByText('（機能）', { exact: true }).first().locator('xpath=../..').locator('textarea').first();
