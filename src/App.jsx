@@ -81,6 +81,7 @@ import {
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
   cloudUndoPush, cloudUndoList, cloudUndoDelete,
   storeItemsList, storeItemsPut, // ★ 2026-12-03 段 2: 新しい表 store_items
+  tsuSyncOnPeer, // ★ 2026-12-14: 同じブラウザのほかの窓の保存
   supabaseLoadDiseaseMaster,
   supabaseSaveDiseaseMaster,
 } from './lib/supabase';
@@ -14556,21 +14557,32 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             </div>
             <div style={{fontSize:16,fontWeight:'bold',color:'#1e293b',marginBottom:10,lineHeight:1.4}}>{noticeDetail.title}</div>
             {Array.isArray(noticeDetail.items) && noticeDetail.items.length > 0 ? (() => { // ★ 2026-10-26(ユーザー要望): 変更点を「場所・原因→変更」で分かりやすく。文でだらだら書かない
-              const KINDS = [['bug','不具合の修正','#c2410c','#fff7ed'],['feat','新機能','#2f7a3d','#f1f8ee'],['change','変更','#0f766e','#ecfdf5']];
+              // ★ 2026-12-14 trial749(本部「70 件がバーっと 1 段落・カレンダー/特記/… がバラバラ。項目ごとにまとめて」): 種類ごと → 項目(画面)ごとに並べる。
+              //   項目 = topic(無ければ where の「→」の前)。上に項目の札(押すとそこへ)・各項目の中で 新機能 / 変更 / 不具合の修正 の小さな印。探すための言葉(body)は出さない
+              const KM = { bug: ['不具合の修正', '#c2410c', '#fff7ed'], fix: ['不具合の修正', '#c2410c', '#fff7ed'], feat: ['新機能', '#2f7a3d', '#f1f8ee'], feature: ['新機能', '#2f7a3d', '#f1f8ee'], new: ['新機能', '#2f7a3d', '#f1f8ee'], change: ['変更', '#0f766e', '#ecfdf5'] }; // ★ 前は bug/feat/change だけ数えていて、new・fix・feature の項目が出ていなかった(1214a で 70 件中 30 件)
               const its = noticeDetail.items.filter(x => x && (x.change || x.what));
-              const places = Array.from(new Set(its.map(x => x.where).filter(Boolean)));
+              const topicOf = (x) => String(x.topic || String(x.where || '').split(/\s*→\s*/)[0] || '').trim() || 'そのほか';
+              const restOf = (x) => { const w = String(x.where || ''); if (x.topic) return w === x.topic ? '' : w.replace(new RegExp('^' + String(x.topic).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*→\\s*'), ''); const k = w.indexOf('→'); return k >= 0 ? w.slice(k + 1).trim() : ''; };
+              const groups = []; const gi = new Map(); its.forEach(x => { const t = topicOf(x); if (!gi.has(t)) { gi.set(t, groups.length); groups.push({ t, L: [] }); } groups[gi.get(t)].L.push(x); });
+              const goTopic = (i) => { try { const el = document.querySelector(`[data-testid="notice-topic-${i}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch {} };
               return (<div data-testid="notice-items">
-                <div style={{fontSize:12,color:'#475569',marginBottom:8}}>変更点 <b>{its.length}件</b>{places.length ? `（${places.join('・')}）` : ''}{noticeDetail.body ? ` ― ${noticeDetail.body}` : ''}</div>
-                {KINDS.map(([k, lb, c, bg]) => { const L = its.filter(x => (x.kind || 'change') === k); if (!L.length) return null; return (
-                  <div key={k} style={{marginBottom:10}}>
-                    <div style={{fontSize:12,fontWeight:'bold',color:c,marginBottom:4}}>{lb} {L.length}件</div>
-                    <div style={{display:'flex',flexDirection:'column',gap:5}}>{L.map((x, i) => (
-                      <div key={i} style={{border:`1px solid ${c}33`,background:bg,borderRadius:8,padding:'6px 10px',fontSize:13,color:'#1e293b',lineHeight:1.55}}>
-                        {x.where && <span style={{display:'inline-block',fontSize:10,fontWeight:'bold',color:'white',background:c,borderRadius:4,padding:'1px 6px',marginRight:6,verticalAlign:'middle'}}>{x.where}</span>}
-                        {x.cause && <span><span style={{fontSize:11,fontWeight:'bold',color:'#64748b'}}>原因</span> {x.cause} <span style={{color:'#94a3b8'}}>→</span> </span>}
-                        <span>{x.change || x.what}</span>
-                      </div>))}</div>
-                  </div>); })}
+                <div data-testid="notice-count" style={{fontSize:13,color:'#475569',marginBottom:8}}>変更点 <b>{its.length}件</b>{groups.length > 1 ? `・${groups.length} の項目` : ''}</div>
+                {groups.length > 1 && <div data-testid="notice-topics" style={{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'flex-start',marginBottom:12}}>
+                  {groups.map((g, i) => <button key={g.t} type="button" data-testid="notice-topic-chip" className="tsu-tap-s" onClick={() => goTopic(i)} style={{minHeight:32,padding:'2px 10px',borderRadius:999,border:'1px solid #a7d3b0',background:'#f1f8ee',color:'#1f5f2c',fontSize:12,fontWeight:'bold',cursor:'pointer'}}>{g.t} {g.L.length}</button>)}
+                </div>}
+                {groups.map((g, i) => (
+                  <div key={g.t} data-testid={`notice-topic-${i}`} style={{marginBottom:14,scrollMarginTop:8}}>
+                    <div data-testid="notice-topic-head" style={{fontSize:14,fontWeight:'bold',color:'#1e293b',borderBottom:'2px solid #a7d3b0',paddingBottom:3,marginBottom:6}}>{g.t}<span style={{fontSize:12,color:'#64748b',fontWeight:'normal',marginLeft:6}}>{g.L.length}件</span></div>
+                    <div style={{display:'flex',flexDirection:'column',gap:6}}>{g.L.map((x, j) => { const km = KM[x.kind] || KM.change; const rest = restOf(x); return (
+                      <div key={j} data-testid="notice-item" style={{borderLeft:`3px solid ${km[1]}`,background:km[2],borderRadius:6,padding:'6px 10px',fontSize:13,color:'#1e293b',lineHeight:1.6}}>
+                        <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap',marginBottom:2}}>
+                          <span style={{fontSize:10,fontWeight:'bold',color:'white',background:km[1],borderRadius:4,padding:'1px 6px'}}>{km[0]}</span>
+                          {rest && <span style={{fontSize:11,fontWeight:'bold',color:'#475569'}}>{rest}</span>}
+                        </div>
+                        {x.cause && <div><span style={{fontSize:11,fontWeight:'bold',color:'#64748b'}}>原因</span> {x.cause}</div>}
+                        <div>{x.change || x.what}</div>
+                      </div>); })}</div>
+                  </div>))}
               </div>); })() : (noticeDetail.body && <div data-testid="notice-detail-body" style={{fontSize:13,color:'#334155',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.75}}><TsuLinkText text={noticeDetail.body}/></div>)}{/* ★ trial744 */}
             {Array.isArray(noticeDetail.photos) && noticeDetail.photos.length > 0 && (
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:12}}>
@@ -21168,11 +21180,28 @@ function TsuPinChangeModal({ name, needOld, onSubmit, onClose }) {
   );
 }
 // ★ 2026-10-19 段階4: 共有 iPad で本人に切り替えるときの PIN 入力(4桁)
+// ★ 2026-12-14 1214b / trial750(本部「キーボードの上の段の 1〜0 を押しても PIN が反応しない」): 押されたキーを数字に読む。
+//   e.key が「1」のときだけ読んでいた → 日本語入力・かな入力だと上の段は「ぬ」「ふ」や全角「１」・入力中(Process)で届き、反応しなかった。
+//   キーの場所(e.code: Digit0〜9・Numpad0〜9)で読み、全角の数字も読む。Shift(記号)・Ctrl・⌘・Alt のときは読まない
+const tsuKeyDigit = (e) => { try {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return null;
+  const c = String(e.code || ''); let m = c.match(/^Numpad([0-9])$/); if (m) return m[1];
+  m = c.match(/^Digit([0-9])$/); if (m && !e.shiftKey) return m[1];
+  const k = String(e.key || ''); if (/^[0-9]$/.test(k)) return k; if (/^[０-９]$/.test(k)) return String(k.charCodeAt(0) - 0xFF10);
+  return null; } catch { return null; } };
 function TsuPinPrompt({ member, onVerify, onCancel }) {
   useTsuBackLock(true);
   const [pin, setPin] = React.useState(''); const [err, setErr] = React.useState(''); const [busy, setBusy] = React.useState(false);
   const go = async (v) => { if (busy) return; setBusy(true); setErr(''); try { await onVerify(v); } catch (e) { setErr(e?.message || 'PIN が違います'); setPin(''); setBusy(false); } };
   const press = (d) => { if (busy) return; const n = (pin + d).slice(0, 4); setPin(n); if (n.length === 4) go(n); };
+  // ★ 1214b / trial750: PC はキーボードの数字でも入れられる(上の段・テンキーとも)。Backspace で 1 つ消す・Esc でやめる
+  const _pressRef = React.useRef(press); _pressRef.current = press; const _cancelRef = React.useRef(onCancel); _cancelRef.current = onCancel;
+  React.useEffect(() => { const onKey = (e) => { try {
+    const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+    const d = tsuKeyDigit(e); if (d != null) { e.preventDefault(); e.stopPropagation(); _pressRef.current(d); return; }
+    if (e.key === 'Backspace') { e.preventDefault(); setPin(p => p.slice(0, -1)); }
+    else if (e.key === 'Escape' && _cancelRef.current) { e.preventDefault(); _cancelRef.current(); }
+  } catch {} }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true); }, []);
   const K = ({ v, children, onClick }) => <button type="button" onClick={onClick || (() => press(v))} style={{minHeight:52,fontSize:22,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b'}}>{children ?? v}</button>;
   return (
     <div role="dialog" aria-modal="true" data-testid="pin-prompt" style={{position:'fixed',inset:0,zIndex:2000020,background:'rgba(15,23,42,0.55)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
@@ -21306,10 +21335,10 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
   React.useEffect(() => {
     if (isSuperAdmin || !onPinLogin || !pinMembers || !(pinMembers.size > 0)) return undefined;
     const onKey = (e) => { try {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // ★ 1214b: 日本語入力中(isComposing・Process)でも キーの場所で数字を読む
       const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
       if (!document.querySelector('[data-testid="quick-pin"]') || document.querySelector('[role="dialog"]')) return;
-      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); if (_quickRef.current) _quickRef.current(e.key); }
+      const _d = tsuKeyDigit(e); if (_d != null) { e.preventDefault(); if (_quickRef.current) _quickRef.current(_d); }
       else if (e.key === 'Backspace') { e.preventDefault(); setQuickPin(p => p.slice(0, -1)); setQuickErr(''); }
     } catch {} };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -23380,6 +23409,7 @@ function StaffLoginGate({ onLogin }) {
     {
       const session = tsuBuildStaffSession(staff); // ★ 2026-10-19 段階4: kind(store/person)・memberId・hasPin も持つ
       sessionStorage.setItem('tsumugiStaffSession', JSON.stringify(session));
+      try { sessionStorage.removeItem('tsumugiIdleAt'); sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} // ★ 2026-12-14: 前のログインの「最後にさわった時刻」・鍵を持ち越さない
       // ★ 2026-10-08(店舗報告: iPhoneでIDとパスワードを入力してログインした直後、画面の一部が白いまま。スクロールしても戻らず、押すと反応する):
       //   キーボードが出て表示域が狭いままアプリの画面が作られると、その狭い範囲しか描かれずに残る(iPhoneのブラウザの不具合)と見ている。
       //   iPhone/iPad は ①キーボードを閉じる ②閉じ終わる(表示域が元の高さに戻る)のを最大1.2秒待つ ③画面の位置を戻して読み込み直す
@@ -23566,6 +23596,7 @@ export default function App() {
   });
   const handleStaffLogout = () => {
     sessionStorage.removeItem('tsumugiStaffSession');
+    try { sessionStorage.removeItem('tsumugiIdleAt'); sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} // ★ 2026-12-14
     sessionStorage.removeItem('tsumugiActiveRecorder');
     try { setSbAccessToken(null); } catch {} // ★ 2026-10-17: Supabase の証も消す
     setStaffSession(null);
@@ -25041,10 +25072,12 @@ export default function App() {
     });
     // ★ スリープ端末を開いた/タブに戻った瞬間に即クラウド受信 (「開いたら古いまま」を解消)。
     //   タイマーはスリープ中に止まるため、復帰時に必ず最新化してから操作できるようにする。
-    const onWakePull = () => { if (document.visibilityState !== 'hidden') { try { checkAndPull(); } catch {} } };
+    // ★ 2026-12-14(本部「Chrome で入れた予定が アプリには再起動しないと出ない」): 戻ったとき Realtime が切れていれば つなぎ直す・同じブラウザのほかの窓が保存したら すぐ取り込む
+    const onWakePull = () => { if (document.visibilityState !== 'hidden') { try { stopRealtime && stopRealtime.revive && stopRealtime.revive(); } catch {} try { checkAndPull(); } catch {} } };
+    const stopPeer = tsuSyncOnPeer((m) => { if (!m || m.key !== newStoreId) return; try { syncLog('peer-save', { v: m.v }); } catch {} try { checkAndPull(); } catch {} });
     document.addEventListener('visibilitychange', onWakePull);
     window.addEventListener('focus', onWakePull);
-    return () => { clearInterval(timer); clearInterval(heartbeat); try { stopRealtime && stopRealtime(); } catch {} document.removeEventListener('visibilitychange', onWakePull); window.removeEventListener('focus', onWakePull); };
+    return () => { clearInterval(timer); clearInterval(heartbeat); try { stopRealtime && stopRealtime(); } catch {} try { stopPeer(); } catch {} document.removeEventListener('visibilitychange', onWakePull); window.removeEventListener('focus', onWakePull); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffSession?.storeId]);
 
@@ -25828,6 +25861,7 @@ export default function App() {
   const handleLogout = () => {
     // ★ 2026-10-31(ユーザー決定): ログアウト後の「○○さんとして続ける」(10/26)はやめた(控えを残さない)。代わりに無操作ログアウトを40分に
     sessionStorage.removeItem('tsumugiStaffSession');
+    try { sessionStorage.removeItem('tsumugiIdleAt'); sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} // ★ 2026-12-14
     sessionStorage.removeItem('tsumugiActiveRecorder');
     // ★ 2026-10-26(ユーザー報告「ログアウトしてログインするとホームでなく事業所情報になる」): 見ていた画面の控え(今すぐ更新用)はログアウトでは使わない
     try { sessionStorage.removeItem('tsumugi_resume_view'); sessionStorage.removeItem('tsumugiSettingsOrigin'); sessionStorage.removeItem('tsumugiReopenPF'); sessionStorage.removeItem('tsumugiPFOrigin'); sessionStorage.setItem('tsumugiNoResume', '1'); } catch {}
@@ -26286,7 +26320,11 @@ export default function App() {
   const _sec = tsuSecurity(appData);
   // (ロックは既存の「無操作で自動ログアウト」の effect の中で PIN の壁に置き換える。下の完全ログアウトは PIN の壁があるときの ID・パスワードの再要求)
   // ★ 本人ログインの PIN ロック(無操作後・自分の PIN で再開)
-  const [personLocked, setPersonLocked] = useState(false);
+  // ★ 2026-12-14(本部「PIN の画面で 再読み込みすると PIN を入れずに入れた気がする」): 鍵は画面の中(state)だけで持っていた → 再読み込みで外れていた。
+  //   この窓の sessionStorage に控え、読み込み直しても PIN の画面から始める(ログアウト・PIN が合ったら外す)
+  const [personLocked, setPersonLocked] = useState(() => { try { return sessionStorage.getItem('tsumugiPersonLocked') === '1'; } catch { return false; } });
+  useEffect(() => { try { if (personLocked) sessionStorage.setItem('tsumugiPersonLocked', '1'); else sessionStorage.removeItem('tsumugiPersonLocked'); } catch {} }, [personLocked]);
+  useEffect(() => { if (!staffSession && personLocked) setPersonLocked(false); }, [staffSession, personLocked]);
   // 完全ログアウト: 最後の操作から logoutHours 経ったら(端末を閉じていた時間も含む)ログアウト。「なし」なら何もしない
   useEffect(() => {
     if (!isSupabaseEnabled || !staffSession?.token || staffSession.role === 'super_admin') return;
@@ -26360,14 +26398,19 @@ export default function App() {
     };
     _flushAllRef.current = flushAll; // ★ trial715: 「交代」でも同じ保存をする
     let loggingOut = false;
-    let lastActive = Date.now();
-    const markActive = () => { lastActive = Date.now(); };
+    // ★ 2026-12-14: 最後にさわった時刻をこの窓の sessionStorage にも控える(tsumugiIdleAt)。これまでは読み込み直すたびに「今さわった」扱いになり、
+    //   しばらく使っていなかった画面を再読み込みすると PIN の画面を飛ばして入れた。読み込み直した時点で時間が過ぎていれば すぐ PIN の画面にする
+    const _IDLE_KEY = 'tsumugiIdleAt'; let _idleSavedAt = 0;
+    const _saveIdle = (t) => { _idleSavedAt = Date.now(); try { sessionStorage.setItem(_IDLE_KEY, String(t)); } catch {} };
+    let lastActive = (() => { try { const v = Number(sessionStorage.getItem(_IDLE_KEY)) || 0; return (v > 0 && v <= Date.now()) ? v : Date.now(); } catch { return Date.now(); } })();
+    _saveIdle(lastActive);
+    const markActive = () => { lastActive = Date.now(); if (lastActive - _idleSavedAt > 5000) _saveIdle(lastActive); };
     const doIdleLogout = () => {
       if (loggingOut) return; loggingOut = true;
       flushAll(); // ★ 未保存を全部保存してからログアウト
       if (_pinWall && staffSession.role !== 'super_admin') {
         // PIN の壁: 本人ログインは PIN の画面、店舗共通は「どなたですか」へ(利用者情報は画面から消える)。ID・パスワードは消えない
-        setTimeout(() => { try { sessionStorage.removeItem('tsumugiActiveRecorder'); } catch {} if (staffSession.kind === 'person') setPersonLocked(true); else setActiveRecorder(null); loggingOut = false; lastActive = Date.now(); }, 700);
+        setTimeout(() => { try { sessionStorage.removeItem('tsumugiActiveRecorder'); } catch {} if (staffSession.kind === 'person') setPersonLocked(true); else setActiveRecorder(null); loggingOut = false; lastActive = Date.now(); _saveIdle(lastActive); }, 700);
         return;
       }
       try { sessionStorage.setItem('tsumugiIdleLogout', '1'); } catch {}
@@ -26377,6 +26420,7 @@ export default function App() {
     const events = ['mousemove','mousedown','keydown','touchstart','scroll','wheel'];
     events.forEach(ev => window.addEventListener(ev, markActive, { passive: true }));
     const iv = setInterval(check, 30 * 1000); // 30秒ごとに経過時間をチェック
+    check(); // ★ 2026-12-14: 読み込み直した直後にも確かめる
     const onWake = () => { if (document.visibilityState === 'visible') check(); }; // スリープ/タブ復帰時に即チェック
     document.addEventListener('visibilitychange', onWake);
     window.addEventListener('focus', onWake);
@@ -27752,7 +27796,7 @@ export default function App() {
       {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
       {photoPin && staffSession && <TsuPhotoPinPrompt info={photoPin} storeId={staffSession.storeId} onSend={async (pn) => { const f = _photoRunRef.current; return f ? f(pn) : null; }} onLater={() => { _photoLaterRef.current = true; setPhotoPin(null); }} />}
       {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} day0={meetPrep.day} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
-      {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); setPersonLocked(false); }} />}
+      {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); try { sessionStorage.setItem('tsumugiIdleAt', String(Date.now())); } catch {} setPersonLocked(false); }} />}
       {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {}
         // ★ 2026-12-08 trial703: 決めた名前をすぐ端末の控えへ(次の定時の知らせは 5 分後。そのあいだに同じスマホの別のブラウザで開くと、前の仮の名前を拾ってしまうため)
         try { if (staffSession?.storeId && staffSession.role !== 'super_admin') supabaseUploadSyncDiag(staffSession.storeId, nm, __builtUpdateNotes?.version || '-', tsuUseRead(), tsuDeviceWho(staffSession.username)); } catch {} }} />}

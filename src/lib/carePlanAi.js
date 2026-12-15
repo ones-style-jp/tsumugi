@@ -1,7 +1,7 @@
 // ケアプラン(居宅サービス計画書 第1表〜第3表)を AI で読み取り、通所介護計画書の下書きにする(2026-12-11 試験版・テスト店舗だけ)
 //   - 読み取りは下書き。職員が原本と見比べて確かめてから使う(確かめるまで印刷に進めない = 画面側)
 //   - ここは通信しない: 送る内容の組み立て・返事の読み取り・計画書の欄への当てはめ・違いの一覧だけ(テストできる形)
-export const CP_MODEL = 'claude-opus-5-5';
+export const CP_MODEL = 'claude-sonnet-5-5'; // ★ 1214b(12/15 本部「Sonnet を使ってほしい」): Opus → Sonnet(費用 約 3 分の 1・速さ 約 2.5 倍)
 export const CP_MAX_TOKENS = 16000;
 export const CP_MAX_PDF_BYTES = 3 * 1024 * 1024;   // 送るときに約 1.33 倍になる。サーバーの受け取りは 4.5MB まで
 export const CP_MAX_IMAGES = 6;
