@@ -42,8 +42,8 @@ await page.evaluate(([K, pid]) => { const d = JSON.parse(localStorage.getItem(K)
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800);
 await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(500);
 const box = (label) => page.locator('label', { hasText: new RegExp('^' + label) }).first().locator('xpath=../..'); const fld = (label) => box(label).locator('textarea, input').first();
-await fld('通所介護利用までの経緯').fill('あ\nい\nう\nえ\nお'); await page.waitForTimeout(150);
-r.uiLinesCut = (await fld('通所介護利用までの経緯').inputValue()) === 'あ\nい\nう';
+await fld('通所介護利用までの経緯').fill('あ\nい\nう\nえ\nお\nか\nき'); await page.waitForTimeout(150); // ★ trial757: 経緯は 5 行まで(前は 3 行)
+r.uiLinesCut = (await fld('通所介護利用までの経緯').inputValue()) === 'あ\nい\nう\nえ\nお';
 await fld('通所介護利用までの経緯').fill('あ'.repeat(10)); await page.waitForTimeout(150);
 r.uiLeft = (await box('通所介護利用までの経緯').getByTestId('box-count').innerText()).includes(`あと${CAP.tk.keii.c * CAP.tk.keii.l - 10}字`);
 const sv = page.getByText('目的とケアの提供方針・内容', { exact: true }).first().locator('xpath=../..').locator('textarea').first();

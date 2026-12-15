@@ -57669,8 +57669,9 @@ function KKStaffSelect({ staff, value, role, onPick, placeholder, className }) {
 //   (行頭の禁則で1字送られることがあるので c は測った値から1字引いてある)。全角=1字・半角=0.6字。改行はその行を使い切る。
 //   p=1行目の前に印刷される字数(「（機能）」「備考：」)。3-2 の3つの欄はページの余り(31行)を3つで分ける。印刷の形を変えたら測り直す
 const TSU_BOXCAP = {
-  tk:  { keii:{c:81,l:3}, honninKibou:{c:39,l:2}, kazokuKibou:{c:39,l:2}, shakaiSanka:{c:81,l:1}, kyotakuKankyo:{c:81,l:2}, kenkoJotai:{c:39,l:2}, iryoRisk:{c:39,l:2},
-         longGoal:{c:52,l:1}, shortGoal:{c:52,l:1}, svcContent:{c:31,l:1}, svcEffect:{c:15,l:2}, tokki:{c:42,l:3}, soukatsu:{c:42,l:5} },
+  // ★ trial757(12/15): 社会参加 2 行・①〜⑤を詰めた分を上の段と特記・総括へ(測り直した値)
+  tk:  { keii:{c:81,l:5}, honninKibou:{c:39,l:4}, kazokuKibou:{c:39,l:4}, shakaiSanka:{c:81,l:2}, kyotakuKankyo:{c:81,l:3}, kenkoJotai:{c:39,l:4}, iryoRisk:{c:39,l:4},
+         longGoal:{c:52,l:1}, shortGoal:{c:52,l:1}, svcContent:{c:31,l:1}, svcEffect:{c:15,l:2}, tokki:{c:42,l:4}, soukatsu:{c:42,l:6} },
   tkS: { cpGaiyou:{c:81,l:2}, honninKibou:{c:39,l:3}, kazokuKibou:{c:39,l:3}, kenkoJotai:{c:39,l:3}, iryoRisk:{c:39,l:3}, longGoal:{c:52,l:1}, shortGoal:{c:52,l:1},
          svcContent:{c:31,l:1}, svcEffect:{c:15,l:2}, tokki:{c:81,l:3}, soukatsu:{c:42,l:4}, exContent:{c:28,l:1}, exAmount:{c:12,l:1}, exFreq:{c:12,l:1}, exNote:{c:29,l:1} },
   kk:  { honninKibou:{c:22,l:3}, kazokuKibou:{c:18,l:3}, shakaiSanka:{c:22,l:3}, kyotakuKankyo:{c:18,l:3}, byomei:{c:12,l:1}, chiryoKeika:{c:54,l:1}, gappei:{c:54,l:1}, ryuiPoint:{c:54,l:1},
@@ -57688,6 +57689,20 @@ const tsuBoxOk = (text, box) => !box || tsuBoxLines(text, box) <= box.l;
 const tsuBoxFit = (text, box) => { if (!box) return String(text ?? ''); let a = Array.from(String(text ?? '')); while (a.length && !tsuBoxOk(a.join(''), box)) a.pop(); return a.join(''); };
 // あと何字入るか(今の行の続きに書く場合)
 const tsuBoxLeft = (text, box) => { const ls = String(text ?? '').split('\n'); let used = 0; ls.forEach((ln, i) => { const w = tsuStrW(ln) + (i === 0 ? (box.p || 0) : 0); used += (i < ls.length - 1) ? Math.max(1, Math.ceil(w / box.c - 1e-9)) * box.c : w; }); return Math.floor(box.l * box.c - used + 1e-9); };
+// ★ trial757(12/15 本部「計画書の形は変えずに、文字数が増えたらその分縮小・枠が縦に伸びない・見切れない」):
+//   印刷の枠(c 字 × l 行)に入りきらない文は、入るところまで文字を小さくする(行の高さも同じ割合で小さくなるので、入る行数は l / s)
+const tsuBoxScale = (text, box, min = 0.5) => { const t = String(text ?? '').replace(/\s+$/, ''); if (!box || !t) return 1;
+  for (let s = 1; s >= min - 1e-9; s = Math.round((s - 0.04) * 100) / 100) { const c = Math.max(1, Math.floor((box.c + 1) / s) - 1); const p = (box.p || 0); const l = Math.floor(box.l / s + 1e-9); if (tsuBoxLines(t, { c, p, l }) <= l) return s; }
+  return min; };
+// 計画書の印刷の HTML の中の [data-cap] の欄に当てる(欄の中の文字だけ。見出しや日付の行はそのまま)
+const tsuFitCapsHtml = (html, caps) => { try {
+  if (!caps || typeof DOMParser === 'undefined' || !String(html).includes('data-cap')) return html;
+  const doc = new DOMParser().parseFromString(`<div id="tsu-fit-root">${html}</div>`, 'text/html'); const root = doc.getElementById('tsu-fit-root'); let n = 0;
+  root.querySelectorAll('[data-cap]').forEach(td => { const box = caps[td.getAttribute('data-cap')]; if (!box) return;
+    const txt = [...td.childNodes].filter(x => x.nodeType === 3).map(x => x.nodeValue).join('');
+    const s = tsuBoxScale(txt, box); if (s >= 1) return;
+    const fs = parseFloat(td.style.fontSize) || 9; td.style.fontSize = `${Math.round(fs * s * 10) / 10}px`; td.setAttribute('data-fit', String(s)); n++; });
+  return n ? root.innerHTML : html; } catch { return html; } };
 function TsuBoxCount({ value, box }) {
   const over = !tsuBoxOk(value, box); const left = tsuBoxLeft(value, box);
   return <span data-testid="box-count" data-over={over ? '1' : '0'} title={`印刷の枠: 1行${box.c}字・${box.l}行まで（改行するとその行を使います）`} className={`text-[11px] font-bold whitespace-nowrap ${over ? 'text-red-600' : left <= 5 ? 'text-amber-700' : 'text-slate-400'}`}>{over ? '印刷に入りきりません' : `あと${Math.max(0, left)}字`}</span>;
@@ -59074,11 +59089,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           </tbody></table>
           <table style={{width:'100%',borderCollapse:'collapse',marginTop:'-1px'}}><tbody>
             <tr>
-              <td style={{...cell,width:'26%'}}><div style={{fontSize:'8px'}}>ふりがな　{patient?.kana||''}</div><div style={{fontSize:'12px',fontWeight:'bold'}}>{patient?.name||''}</div></td>
-              <td style={{...cell,width:'7%'}}>性別<br/>{patient?.gender||''}</td>
-              <td style={{...cell,width:'23%'}}>{bd?`${bd.getFullYear()}年${bd.getMonth()+1}月${bd.getDate()}日生（${_age(patient?.birthDate)}歳）`:'　年　月　日生（　歳）'}</td>
-              <td style={{...cell,width:'10%'}}>要介護度<br/>{patient?.careLevel||''}</td>
-              <td data-testid="kk-author-cell" style={cell}>計画作成者：{pr.author||''}<br/>職種：{pr.authorJob||''}<br/>共同作成者：{pr.coAuthors||''}</td>{/* ★ 1210b: この欄を広く(名前・性別・生年月日・要介護度を狭めた) */}
+              <td style={{...cell,width:'19%'}}><div style={{fontSize:'8px'}}>ふりがな　{patient?.kana||''}</div><div style={{fontSize:'12px',fontWeight:'bold'}}>{patient?.name||''}</div></td>
+              <td style={{...cell,width:'6%'}}>性別<br/>{patient?.gender||''}</td>
+              <td style={{...cell,width:'18%'}}>{bd?`${bd.getFullYear()}年${bd.getMonth()+1}月${bd.getDate()}日生（${_age(patient?.birthDate)}歳）`:'　年　月　日生（　歳）'}</td>
+              <td style={{...cell,width:'9%'}}>要介護度<br/>{patient?.careLevel||''}</td>
+              <td data-testid="kk-author-cell" style={cell}>計画作成者：{pr.author||''}<span style={{display:'inline-block',marginLeft:'1.5em'}}>職種：{pr.authorJob||''}</span><br/><span style={{fontSize:'9px'}}>共同作成者：{pr.coAuthors||''}</span></td>{/* ★ trial757(12/15 本部): 職種は名前の右・氏名/生年月日を短く */}{/* ★ 1210b: この欄を広く(名前・性別・生年月日・要介護度を狭めた) */}
             </tr>
           </tbody></table>
           <table style={{width:'100%',borderCollapse:'collapse',marginTop:'-1px'}}><tbody>
@@ -59618,6 +59633,29 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
   React.useEffect(() => () => { try { abortRef.current && abortRef.current.abort(); } catch { /* 閉じるときに止める */ } }, []);
   const boxOf = (key) => { if (!caps) return null; if (key.startsWith('services.')) return caps.svcContent || null; return caps[key] || null; };
   const fits = (key, text) => tsuBoxOk(text, boxOf(key));
+  // ★ trial757(12/15 本部「個人ファイルにある計画書も PDF などを選べるように」): 個人ファイルの PDF・写真から選ぶ(ケアプラン・担当者会議 → 計画書 → ほか の順・新しい順)
+  const [pfOpen, setPfOpen] = useState(false); const [pfAll, setPfAll] = useState(false); const [pfBusy, setPfBusy] = useState('');
+  const _pfCatName = (id) => { const c = [...DEFAULT_PF_CATEGORIES, ...((patient?.personalFile?.categories) || [])].find(x => x && x.id === id); return c ? c.name : ''; };
+  const _pfRank = (f) => f.categoryId === 'cat_3' ? 0 : f.categoryId === 'cat_5' ? 1 : 2;
+  const pfDocs = ((patient?.personalFile?.files) || []).filter(f => f && (f.storagePath || f.data || f.url) && (f.type === 'pdf' || f.type === 'image' || /pdf|image\//.test(String(f.mimeType || ''))))
+    .sort((a, b) => _pfRank(a) - _pfRank(b) || String(b.fileDate || b.uploadedAt || '').localeCompare(String(a.fileDate || a.uploadedAt || '')));
+  const pfShown = pfAll ? pfDocs : pfDocs.filter(f => _pfRank(f) < 2);
+  const pfPicked = (f) => files.some(x => x && x._pfId === f.id);
+  const addPf = async (f) => {
+    if (pfBusy || pfPicked(f)) return; setPfBusy(f.id); setErr('');
+    try {
+      let src = f.data || f.url || '';
+      if (f.storagePath && isSupabaseEnabled) src = (await supabaseGetSignedUrl(f.storagePath)) || supabaseGetPublicUrl(f.storagePath) || src;
+      if (!src) throw new Error('nosrc');
+      const blob = await (await fetch(src)).blob();
+      const isPdf = f.type === 'pdf' || /pdf/.test(String(f.mimeType || blob.type || ''));
+      const name = (f.name || f.title || '書類') + (isPdf && !/\.pdf$/i.test(f.name || '') ? '.pdf' : '');
+      const file = new File([blob], name, { type: isPdf ? 'application/pdf' : (blob.type || f.mimeType || 'image/jpeg') });
+      try { file._pfId = f.id; } catch { /* 印が付けられなくても選べる */ }
+      addFiles([file]);
+    } catch { setErr('個人ファイルの書類を読み込めませんでした。電波を確かめて、もう一度押してください。'); }
+    finally { setPfBusy(''); }
+  };
   const addFiles = (list) => {
     const inc = Array.from(list || []); if (!inc.length) return;
     const next = [...files, ...inc]; const pdfs = next.filter(tsuCpIsPdf); const imgs = next.filter(f => !tsuCpIsPdf(f));
@@ -59674,6 +59712,18 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
               <span className="text-sm font-bold text-emerald-800">PDF か写真を選ぶ</span>
               <span className="block text-[12px] text-slate-600 mt-1">PDF は合わせて 3MB まで・写真は {CP_MAX_IMAGES} 枚まで（第2表だけでも読めます）</span>
             </label>
+            {!!pfDocs.length && <div data-testid="tk-ai-pf" className={step === 'reading' ? 'opacity-50 pointer-events-none' : ''}>
+              <button type="button" data-testid="tk-ai-pf-open" onClick={() => setPfOpen(o => !o)} className="w-full rounded-xl border border-emerald-400 bg-white px-4 text-sm font-bold text-emerald-800" style={h44}>{pfOpen ? '個人ファイルの一覧を閉じる' : `個人ファイルから選ぶ（${pfDocs.length} 件）`}</button>
+              {pfOpen && <div className="mt-1.5 space-y-1" data-testid="tk-ai-pf-list">
+                {!pfShown.length && <div className="text-[13px] text-slate-600 px-1">ケアプラン・担当者会議と計画書には PDF・写真がありません。</div>}
+                {pfShown.slice(0, 40).map(f => { const on = pfPicked(f); return (
+                  <div key={f.id} data-pf-id={f.id} className="flex items-center gap-2 text-[13px] text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5">
+                    <span className="min-w-0 flex-1"><span className="block truncate font-bold">{f.title || f.name || '書類'}</span><span className="block text-[12px] text-slate-500">{[_pfCatName(f.categoryId), String(f.fileDate || f.uploadedAt || '').slice(0, 10), (f.type === 'pdf' || /pdf/.test(String(f.mimeType || ''))) ? 'PDF' : '写真'].filter(Boolean).join('・')}</span></span>
+                    <button type="button" data-testid="tk-ai-pf-add" disabled={on || !!pfBusy} onClick={() => addPf(f)} className={`shrink-0 px-3 rounded-lg border text-[13px] font-bold ${on ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-emerald-500 bg-white text-emerald-800'} disabled:opacity-60`} style={{minHeight:40}}>{on ? '選びました' : pfBusy === f.id ? '読み込み中…' : '選ぶ'}</button>
+                  </div>); })}
+                {pfDocs.length > pfShown.length && !pfAll && <button type="button" data-testid="tk-ai-pf-all" onClick={() => setPfAll(true)} className="text-[13px] font-bold text-emerald-800 underline px-1">ほかの書類も出す（{pfDocs.length - pfShown.length} 件）</button>}
+              </div>}
+            </div>}
             {!!files.length && <div className="space-y-1" data-testid="tk-ai-files">{files.map((f, i) => (
               <div key={i} className="flex items-center gap-2 text-[13px] text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5"><span className="min-w-0 flex-1 truncate">{f.name}</span><span className="shrink-0 text-slate-500 tabular-nums">{Math.max(1, Math.round((f.size || 0) / 1024))} KB</span>
                 <button type="button" disabled={step === 'reading'} onClick={() => setFiles(fs => fs.filter((_, k) => k !== i))} className="shrink-0 px-2 py-1 rounded border border-slate-300 bg-white text-[12px] font-bold text-slate-600 disabled:opacity-40">外す</button></div>))}</div>}
@@ -60378,7 +60428,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         // ★ 別紙様式３－４ 準拠のA4 1枚。flex比率で縦を配分し、下部に余白が残らないようにする。
         // 一覧から直接印刷する旧レコードも様式3-4の構造へ引き上げてから描画する
         // ★ 2026-08-13: シートHTML生成を関数化し、通常印刷とケアマネ送付セットで共用する
-        const buildSheetHtml = (rec0) => {
+        const _buildSheetRaw = (rec0) => {
         const rec = _migrate(rec0);
         // ★ 要支援・事業対象者は総合事業の個別サービス計画書として表題・種別を自動切替(2026-08-19)
         // ★ 2026-10-27: 計画書ごとの種類で切り替える(要支援=総合事業の計画書・江東区の様式の欄＋個別の運動)
@@ -60406,12 +60456,12 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         const _bdOk=_bd&&!isNaN(_bd.getTime());
         const _era=_bdOk?(_bd.getFullYear()<1926?'大正':'昭和'):'';
         const _eraY=_bdOk?(_era==='大正'?_bd.getFullYear()-1911:_bd.getFullYear()-1925):'';
-        const hdr2=`<table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;">${cg(26,6,26,10,32)}<tr>`
+        const hdr2=`<table data-tk-hdr2="1" style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;">${cg(19,6,16,9,50)}<tr>`/* ★ trial757(12/15 本部): 氏名・生年月日を短く・計画作成者を広く(職種は名前の右) */
           +`<td style="${csm}padding:0;vertical-align:middle;"><div style="font-size:7px;padding:0 4px;border-bottom:1px dotted #999;line-height:1.5;">ふりがな　${esc(patient?.kana||'')}</div><div style="font-size:11px;font-weight:bold;padding:1px 4px;line-height:1.5;">氏　名　${esc(patient?.name||'')}</div></td>`
           +`<td style="${csm}text-align:center;vertical-align:middle;line-height:1.3;"><div style="font-size:7px;">性別</div><div style="font-size:10px;font-weight:bold;">${esc(patient?.gender||'')}</div></td>`
-          +`<td style="${csm}text-align:center;vertical-align:middle;font-size:9px;line-height:1.4;"><div>${circ('大正',_era)}　/　${circ('昭和',_era)}</div><div>${_eraY||'　　'}年　${_bdOk?_bd.getMonth()+1:'　　'}月　${_bdOk?_bd.getDate():'　　'}日生　${_age(patient?.birthDate)!==''?_age(patient?.birthDate):'　　'}歳</div></td>`
+          +`<td style="${csm}text-align:center;vertical-align:middle;font-size:9px;line-height:1.4;"><div style="white-space:nowrap;">${circ('大正',_era)} / ${circ('昭和',_era)}</div><div style="white-space:nowrap;">${_eraY||'　　'}年${_bdOk?_bd.getMonth()+1:'　　'}月${_bdOk?_bd.getDate():'　　'}日生　${_age(patient?.birthDate)!==''?_age(patient?.birthDate):'　　'}歳</div></td>`
           +(rec.zantei ? `<td style="${csm}text-align:center;vertical-align:middle;line-height:1.25;"><div style="font-size:7px;">${_yoshien?'要支援度':'要介護度'}</div><div style="font-size:8.5px;font-weight:bold;">申請中</div><div style="font-size:7px;">${rec.zanteiLevel?`見込み ${esc(rec.zanteiLevel)}`:''}</div></td>` : `<td style="${csm}text-align:center;vertical-align:middle;line-height:1.3;"><div style="font-size:7px;">${_yoshien?'要支援度':'要介護度'}</div><div style="font-size:10px;font-weight:bold;">${esc(patient?.careLevel||'')}</div></td>`)
-          +`<td style="${csm}font-size:9px;vertical-align:middle;line-height:${rec.coAuthors?1.35:1.6};"><div>計画作成者：${esc(rec.author)}</div><div>職種：${esc(rec.authorJob)}</div>${rec.coAuthors?`<div style="font-size:7.5px;">共同作成者：${esc(rec.coAuthors)}</div>`:''}</td>`
+          +`<td data-tk-author="1" style="${csm}font-size:9px;vertical-align:middle;line-height:${rec.coAuthors?1.4:1.6};"><div>計画作成者：${esc(rec.author)}<span style="display:inline-block;margin-left:1.5em;">職種：${esc(rec.authorJob)}</span></div>${rec.coAuthors?`<div style="font-size:8px;">共同作成者：${esc(rec.coAuthors)}</div>`:''}</td>`
           +`</tr></table>`;
         const hdr3=`<table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;">${cg(50,50)}<tr>`
           +`<td style="${csm}font-size:8.5px;text-align:center;">障害高齢者の日常生活自立度:　${TK_ADL_OPTS.map(o=>circ(o,rec.adlLevel)).join(' ')}</td>`
@@ -60419,11 +60469,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           +`</tr></table>`;
         // --- Ⅰ 利用者の基本情報 ---
         const sec1=`<table style="width:100%;height:100%;border-collapse:collapse;table-layout:fixed;">${cg(50,50)}`
-          +`<tr style="height:23%"><td data-cap="keii" style="${cs}" colspan="2"><span style="${cap}">通所介護利用までの経緯(活動歴や病歴)</span>${esc(rec.keii)}</td></tr>`
-          +`<tr style="height:22%"><td data-cap="honninKibou" style="${cs}"><span style="${cap}">利用者本人の希望</span>${esc(rec.honninKibou)}</td><td data-cap="kazokuKibou" style="${cs}"><span style="${cap}">家族の希望</span>${esc(rec.kazokuKibou)}</td></tr>`
-          +`<tr style="height:16%"><td data-cap="shakaiSanka" style="${cs}" colspan="2"><span style="${cap}">利用者本人の社会参加の状況</span>${esc(rec.shakaiSanka)}</td></tr>`
-          +`<tr style="height:17%"><td data-cap="kyotakuKankyo" style="${cs}" colspan="2"><span style="${cap}">利用者の居宅の環境（利用者の居宅での生活状況をふまえ、特によく使用する場所・使用したいと考えている場所の環境を記入）★</span>${esc(rec.kyotakuKankyo)}</td></tr>`
-          +`<tr style="height:22%"><td data-cap="kenkoJotai" style="${cs}"><span style="${cap}">健康状態(病名､合併症(心疾患､呼吸器疾患等)､服薬状況等)★</span>${esc(rec.kenkoJotai)}</td><td data-cap="iryoRisk" style="${cs}"><span style="${cap}">ケアの上での医学的リスク(血圧､転倒､嚥下障害等)･留意事項★</span>${esc(rec.iryoRisk)}</td></tr>`
+          +`<tr style="height:26%"><td data-cap="keii" style="${cs}" colspan="2"><span style="${cap}">通所介護利用までの経緯(活動歴や病歴)</span>${esc(rec.keii)}</td></tr>`
+          +`<tr style="height:21.5%"><td data-cap="honninKibou" style="${cs}"><span style="${cap}">利用者本人の希望</span>${esc(rec.honninKibou)}</td><td data-cap="kazokuKibou" style="${cs}"><span style="${cap}">家族の希望</span>${esc(rec.kazokuKibou)}</td></tr>`
+          +`<tr style="height:13.5%"><td data-cap="shakaiSanka" style="${cs}" colspan="2"><span style="${cap}">利用者本人の社会参加の状況</span>${esc(rec.shakaiSanka)}</td></tr>`
+          +`<tr style="height:17.5%"><td data-cap="kyotakuKankyo" style="${cs}" colspan="2"><span style="${cap}">利用者の居宅の環境（利用者の居宅での生活状況をふまえ、特によく使用する場所・使用したいと考えている場所の環境を記入）★</span>${esc(rec.kyotakuKankyo)}</td></tr>`
+          +`<tr style="height:21.5%"><td data-cap="kenkoJotai" style="${cs}"><span style="${cap}">健康状態(病名､合併症(心疾患､呼吸器疾患等)､服薬状況等)★</span>${esc(rec.kenkoJotai)}</td><td data-cap="iryoRisk" style="${cs}"><span style="${cap}">ケアの上での医学的リスク(血圧､転倒､嚥下障害等)･留意事項★</span>${esc(rec.iryoRisk)}</td></tr>`
           +`</table>`;
         // --- Ⅱ 利用目標 (固定ラベル列は細く、入力欄=利用目標を最大化) ---
         const goalRow=(t,setD,dueD,goal,ach)=>`<tr>`
@@ -60552,15 +60602,17 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           +`<div style="flex:0 0 auto;text-align:center;font-size:13px;font-weight:bold;letter-spacing:1px;margin:0.8mm 0 1.5mm;">【（地域密着型）通所介護計画書】${rec.zantei?'（暫定）':''}</div>`
           +`<div style="flex:0 0 auto;">${hdr1}${hdr2}${hdr3}</div>`
           +`<div style="flex:0 0 auto;font-size:9.5px;font-weight:bold;margin:1.6mm 0 0.6mm;border-bottom:1px solid #000;">Ⅰ　利用者の基本情報</div>`
-          +`<div style="flex:88 1 0;min-height:0;">${sec1}</div>`
+          +`<div style="flex:117 1 0;min-height:0;">${sec1}</div>`/* ★ trial757(12/15 本部): 社会参加を 2 行・①〜⑤の行を詰める(88/38/146/52 → 117/38/105/64) */
           +`<div style="flex:0 0 auto;font-size:9.5px;font-weight:bold;margin:1.6mm 0 0.6mm;border-bottom:1px solid #000;">Ⅱ　サービス利用目標・サービス提供内容の設定</div>`
           +`<div style="flex:38 1 0;min-height:0;">${goalTbl}</div>`
-          +`<div style="flex:146 1 0;min-height:0;margin-top:1.2mm;">${svcTbl}</div>`
-          +`<div style="flex:52 1 0;min-height:0;margin-top:1.2mm;">${bottom}</div>`
+          +`<div style="flex:105 1 0;min-height:0;margin-top:1.2mm;">${svcTbl}</div>`
+          +`<div style="flex:64 1 0;min-height:0;margin-top:1.2mm;">${bottom}</div>`
           +footer
           +`</div>`;
         return html;
         };
+        // ★ trial757(12/15 本部「形は変えずに、文字が増えたらその分縮小・枠が縦に伸びない・見切れない」): 枠に入りきらない欄だけ文字を小さくする
+        const buildSheetHtml = (rec0) => tsuFitCapsHtml(_buildSheetRaw(rec0), tkPlanTypeOf(rec0, patient) === 'shien' ? TSU_BOXCAP.tkS : TSU_BOXCAP.tk);
         // ★ ケアマネ送付セット: 送付状(変更点一覧つき)+今回の計画書+前回の計画書(評価入り)
         const esc2=(s)=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
         const _pi = records.findIndex(r=>r.id===printRec.id);
