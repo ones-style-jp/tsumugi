@@ -51,7 +51,7 @@ const barH = (page) => page.evaluate(() => { const c = document.querySelector('[
   const bh = await barH(page);
   ok(bh && bh.h <= 160, `C 編集の上の段は 3 段まで (${bh && bh.h}px・前は 207px)`);
   const iSave = bh ? bh.btn.findIndex(x => /保存して閉じる/.test(x.t)) : -1; const sv = bh && bh.btn[iSave]; const later = bh ? bh.btn.filter(x => /ダウンロード|送付セット|下書き/.test(x.t)) : [];
-  ok(sv && later.every(x => x.top > sv.top || (x.top === sv.top && x.l > sv.l)), `C 「保存して閉じる」が ダウンロード・送付セット より先 (${JSON.stringify(bh && bh.btn.map(x => x.t))})`);
+  ok(sv && later.every(x => x.top > sv.top + 3 || (Math.abs(x.top - sv.top) <= 3 && x.l > sv.l)) /* ★ trial763: 同じ段は ±3px(ボタンの高さが 1px 違う) */, `C 「保存して閉じる」が ダウンロード・送付セット より先 (${JSON.stringify(bh && bh.btn.map(x => x.t))})`);
   ok(bh && bh.btn.every(x => x.l >= 0 && x.r <= 390) && bh.doc[0] <= bh.doc[1], 'C ボタンは画面の中');
   await shot(page, 'c_tk.png');
   { const tg = page.getByTestId('tk-eval-toggle'); if (await tg.count() && (await tg.getAttribute('aria-pressed')) !== 'true') { await tg.click(); await w(page, 300); } } // ★ trial762: 評価の欄はふだん隠す

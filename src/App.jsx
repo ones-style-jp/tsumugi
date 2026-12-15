@@ -116,6 +116,7 @@ import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpPro
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
 import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
 import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE, TOKKI_PAPER_MAX, TOKKI_PAPER_COLS, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
+import { tkSvcFromGoals } from './lib/tkSvcSuggest.js'; // ★ 2026-12-15 trial763: ①〜⑤ の案を目標から
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
@@ -21803,10 +21804,10 @@ function GlobalPinDeadlinePanel() {
 }
 function GlobalKkPresetsPanel() {
   const [open, setOpen] = React.useState(false); const [vals, setVals] = React.useState(null); const [msg, setMsg] = React.useState(''); const [busy, setBusy] = React.useState(false);
-  React.useEffect(() => { let alive = true; (async () => { try { const gp = await supabaseLoadGlobalPolicies(); if (!alive) return; const g = (gp && gp.kkPresets && typeof gp.kkPresets === 'object') ? gp.kkPresets : {}; const v = {}; KK_PRESET_LABELS.forEach(([k]) => { v[k] = (Array.isArray(g[k]) && g[k].length ? g[k] : KK_PRESETS_DEFAULT[k]).join('\n'); }); setVals(v); } catch { const v = {}; KK_PRESET_LABELS.forEach(([k]) => { v[k] = KK_PRESETS_DEFAULT[k].join('\n'); }); setVals(v); } })(); return () => { alive = false; }; }, []);
+  React.useEffect(() => { let alive = true; (async () => { try { const gp = await supabaseLoadGlobalPolicies(); if (!alive) return; const g = (gp && gp.kkPresets && typeof gp.kkPresets === 'object') ? gp.kkPresets : {}; const v = {}; KK_PRESET_LABELS.forEach(([k]) => { v[k] = (Array.isArray(g[k]) && g[k].length && !kkPresetIsOldDefault(k, g[k]) ? g[k] : KK_PRESETS_DEFAULT[k]).join('\n'); }); setVals(v); } catch { const v = {}; KK_PRESET_LABELS.forEach(([k]) => { v[k] = KK_PRESETS_DEFAULT[k].join('\n'); }); setVals(v); } })(); return () => { alive = false; }; }, []);
   const save = async () => {
     setBusy(true); setMsg('');
-    try { const cur = (await supabaseLoadGlobalPoliciesStrict()) || {}; /* ★ 1205: 読めなかったら保存しない */ const kk = {}; KK_PRESET_LABELS.forEach(([k]) => { const lines = String((vals || {})[k] || '').split('\n').map(x => x.trim()).filter(Boolean); if (lines.length) kk[k] = lines; });
+    try { const cur = (await supabaseLoadGlobalPoliciesStrict()) || {}; /* ★ 1205: 読めなかったら保存しない */ const kk = {}; KK_PRESET_LABELS.forEach(([k]) => { const lines = String((vals || {})[k] || '').split('\n').map(x => x.trim()).filter(Boolean); if (lines.length && !kkPresetIsOldDefault(k, lines)) kk[k] = lines; }); /* ★ trial763: 既定のままの欄は保存しない(既定を直したら全店に届く) */
       const policies = { ...cur, kkPresets: kk }; const ok = await supabaseSaveGlobalPolicies(policies); if (!ok) { alert('保存に失敗しました(通信エラー)'); setBusy(false); return; }
       setGlobalPolicyCache(policies); setMsg('✓ 保存しました（全店の計画書に反映されます）'); }
     catch (e) { alert('保存に失敗: ' + ((e && e.message) || '')); }
@@ -42323,7 +42324,7 @@ const tsuVoiceSupported = () => { try { return typeof window !== 'undefined' && 
 //   ホーム画面のアプリでは押したらその欄を開いてキーボードを出し、キーボードのマイクで話すよう案内する(キーボードは押した瞬間でないと出せない)
 const tsuIosHomeApp = () => { try { return document.documentElement.classList.contains('tsu-ios-app') || (/iP(hone|ad|od)/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && (navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)); } catch { return false; } };
 const tsuFocusNearField = (btn) => { let el = btn; for (let i = 0; i < 6 && el; i++) { el = el.parentElement; const f = el && el.querySelector('textarea:not([readonly]):not([disabled]), input[type="text"]:not([readonly]):not([disabled])'); if (f) { try { f.focus(); const n = String(f.value || '').length; f.setSelectionRange(n, n); } catch {} return true; } } return false; };
-function TsuMicButton({ onText, onLive, getBase, disabled, testid, className, style, size = 15 }) {
+function TsuMicButton({ onText, onLive, getBase, disabled, testid, className, style, size = 15, hint }) {
   const [on, setOn] = React.useState(false); const [msg, setMsg] = React.useState(''); const [live, setLive] = React.useState('');
   const recRef = React.useRef(null); const txtRef = React.useRef(''); const doneRef = React.useRef(true); const errRef = React.useRef(false); const timerRef = React.useRef(null);
   const onTextRef = React.useRef(onText); onTextRef.current = onText;
@@ -42354,7 +42355,7 @@ function TsuMicButton({ onText, onLive, getBase, disabled, testid, className, st
   return (
     <span className="relative inline-flex" style={{ flexShrink: 0, ...(style && style.flex ? { flex: style.flex, display: 'flex', flexDirection: 'column', minHeight: style.minHeight } : {}) }}>{/* ★ 2026-10-26: 欄いっぱい(flex)の指定は外側にも効かせる */}
       <button type="button" data-testid={testid} disabled={disabled} onClick={toggle} aria-label={on ? '音声入力を止める' : '声で入力'} aria-pressed={on}
-        title={on ? '聞き取り中… もう一度押すと止めます' : '声で入力（押してから話すと、言葉が特記に入ります）'}
+        title={on ? '聞き取り中… もう一度押すと止めます' : (hint || '声で入力（押してから話すと、言葉が特記に入ります）')}
         className={`${className || ''} ${on ? 'bg-red-600 border-red-600 text-white animate-pulse' : 'bg-white border-slate-300 text-slate-600'} border rounded-lg inline-flex items-center justify-center disabled:opacity-40`} style={style}>
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/></svg>
       </button>
@@ -57654,14 +57655,24 @@ const KK_PRESETS_DEFAULT = {
   // ★ trial762(12/15 本部「半日型・リハビリ型なので入浴・食事・排泄の介助は入れない。運動やコミュニケーションの定型文に」): 通所介護計画書の定型文を書き直した
   //   サービス提供内容は「何の運動を・何のために」を書く(様式の注「目標を達成するために必要なプログラムとなるよう具体的に」)。印刷の枠は 1 つ 31 字 × 2 行
   tsGoal: ['転ばずに自宅の中を安全に歩ける','杖を使って近所のスーパーまで歩いて買い物に行ける','椅子から手を使わずに立ち上がれる','手すりを使って階段の昇り降りを続けられる','週2回の通所を続け、今の体力と歩く力を保つ','膝・腰の痛みを増やさずに運動を続けられる','屋外を休まずに15分歩ける','運動や会話を楽しみ、外出の機会を保つ','自宅でできる運動を覚え、毎日続けられる'],
-  tsContent: ['マシンを使った下肢の筋力運動で、立ち上がりと歩行の安定を図る','個別機能訓練計画書に沿った運動で、生活に必要な動作の力を保つ','平行棒・歩行路での歩行練習で、屋外を安全に歩く力をつける','バランス運動（片足立ち・踏み台）で、転びにくい体をつくる','ストレッチと集団体操で、関節の動きと柔軟性を保つ','上肢・体幹の運動で、姿勢と家事に必要な力を保つ','有酸素運動（自転車こぎ等）で、長く歩ける持久力を保つ','運動前後に血圧・脈拍を測り、体調に合わせて運動量を調整する','体操や会話を通じて他の利用者と交流し、外出の意欲を保つ','口腔体操・発声練習で、飲み込みと会話の力を保つ','自宅でできる運動を伝え、通所のない日も体を動かす習慣をつける','送迎時に家族と様子を伝え合い、自宅での生活に生かす'],
+  tsContent: ['マシンを使った下肢の筋力運動で、立ち上がりと歩行の安定を図る','個別機能訓練計画書に沿った運動で、生活に必要な動作の力を保つ','平行棒・歩行路での歩行練習で、屋外を安全に歩く力をつける','バランス運動（片足立ち・踏み台）で、転びにくい体をつくる','ストレッチと集団体操で、関節の動きと柔軟性を保つ','上肢の筋力運動（重り・ゴムバンド等）で、物を持つ・手を伸ばす力をつける','体幹とバランスの運動で、ふらつかずに歩ける体をつくる','有酸素運動（自転車こぎ等）で、長く歩ける持久力を保つ','運動前後に血圧・脈拍を測り、体調に合わせて運動量を調整する','体操や会話を通じて他の利用者と交流し、外出の意欲を保つ','口腔体操・発声練習で、飲み込みと会話の力を保つ','集団体操で全身を動かし、体力と活動の意欲を保つ'],
   tsEffect: ['休まず通所できている','表情が明るくなった','歩行が安定してきた','立ち上がりが楽になった','他の利用者との会話が増えた','運動を楽しみにしている','自宅でも運動を続けている','体調の変動があり欠席がみられた'],
   tsRisk: ['高血圧のため運動前に血圧を確認する','転倒の危険があり移動時は見守る','嚥下機能の低下があり、水分をとるときはむせに注意する','糖尿病のため低血糖の症状に注意する','心疾患があり息切れ・胸の痛みに注意する','膝の痛みがあり負荷を調整する'],
 };
 // ★ 2026-10-26(ユーザー決定「計画書の定型文は本部で管理」): 定型文の種類(キー・見出し)。管理局の全店共通パネルと各種設定の案内で共用
+// ★ trial763(12/15 本部「管理局の定型文も直して、とのことだが、ここでは直せないのか」): 管理局で保存した全店の定型文が、前の既定の文のまま(手を入れていない)なら、
+//   新しい既定を使う(管理局で保存すると、開いたときに出ていた既定の文もそのまま保存されるため、既定を直しても店舗に届かなかった)。中身を変えて保存した欄はそのまま
+const KK_PRESETS_PREV = {
+  tsGoal: [['転倒せずに安全に生活できる','自宅内を一人で移動できる','週に1回は外出できる','入浴を一部介助で続けられる','他の利用者と交流して楽しく過ごせる','現在の身体機能を維持できる']],
+  tsContent: [['バイタルチェックで体調を確認し、安全にサービスを提供する','集団体操・個別運動で下肢筋力の維持を図る','入浴の介助を行い清潔を保つ','レクリエーションで他者との交流を図る','送迎時に家族へ様子を伝える','口腔体操で嚥下機能の維持を図る'], ['マシンを使った下肢の筋力運動で、立ち上がりと歩行の安定を図る','個別機能訓練計画書に沿った運動で、生活に必要な動作の力を保つ','平行棒・歩行路での歩行練習で、屋外を安全に歩く力をつける','バランス運動（片足立ち・踏み台）で、転びにくい体をつくる','ストレッチと集団体操で、関節の動きと柔軟性を保つ','上肢・体幹の運動で、姿勢と家事に必要な力を保つ','有酸素運動（自転車こぎ等）で、長く歩ける持久力を保つ','運動前後に血圧・脈拍を測り、体調に合わせて運動量を調整する','体操や会話を通じて他の利用者と交流し、外出の意欲を保つ','口腔体操・発声練習で、飲み込みと会話の力を保つ','自宅でできる運動を伝え、通所のない日も体を動かす習慣をつける','送迎時に家族と様子を伝え合い、自宅での生活に生かす']],
+  tsEffect: [['休まず通所できている','表情が明るくなった','歩行が安定してきた','他の利用者との会話が増えた','入浴を楽しみにしている','体調の変動があり欠席がみられた']],
+  tsRisk: [['高血圧のため運動前に血圧を確認する','転倒の危険があり移動時は見守る','嚥下機能の低下があり食事・水分はとろみを付ける','糖尿病のため低血糖の症状に注意する','心疾患があり息切れ・胸の痛みに注意する','膝の痛みがあり負荷を調整する']],
+};
+const _kkLinesKey = (a) => JSON.stringify((Array.isArray(a) ? a : []).map(x => String(x || '').trim()).filter(Boolean));
+const kkPresetIsOldDefault = (k, arr) => { const key = _kkLinesKey(arr); if (!key || key === '[]') return false; return (KK_PRESETS_PREV[k] || []).some(o => _kkLinesKey(o) === key) || _kkLinesKey(KK_PRESETS_DEFAULT[k]) === key; };
 const KK_PRESET_LABELS = [['ryui','【3-3】機能訓練実施上の留意事項（チェックで複数選択）'],['goalKinou','【3-3】目標（機能）'],['goalKatsudo','【3-3】目標（活動）'],['goalSanka','【3-3】目標（参加）'],['progContent','【3-3】プログラム内容'],['progPoint','【3-3】プログラムの留意点'],['henka','【3-3】実施による変化'],['kadai','【3-3】課題とその要因'],['skNinchi','【3-2】認知機能・コミュニケーション'],['skKadai','【3-2】生活上の課題・背景因子'],['kyBikou','【3-1】備考（希望・エピソード）'],['tsGoal','【通所介護計画書】目標'],['tsContent','【通所介護計画書】目的とケアの提供方針・内容'],['tsEffect','【通所介護計画書】効果・満足度'],['tsRisk','【通所介護計画書】医学的リスク・留意事項'],['ukLong','【運動器機能向上計画書】長期目標'],['ukShort','【運動器機能向上計画書】短期目標'],['ukEval','【運動器機能向上計画書】評価'],['ukIkou','【運動器機能向上計画書】本人・家族の意向']];
 // ★ 2026-10-26: 優先順 = ①全店共通(管理局が保存・_globalPolicyCache.kkPresets) → ②店舗に残っている旧設定(systemSettings.kkPresets) → ③既定
-const kkPresetsOf = (ss) => { const o = (ss && ss.kkPresets && typeof ss.kkPresets === 'object') ? ss.kkPresets : {}; const g = (_globalPolicyCache && _globalPolicyCache.kkPresets && typeof _globalPolicyCache.kkPresets === 'object') ? _globalPolicyCache.kkPresets : {}; const out = {}; Object.keys(KK_PRESETS_DEFAULT).forEach(k => { const gv = Array.isArray(g[k]) ? g[k].filter(x => String(x||'').trim()) : []; out[k] = gv.length ? gv : (Array.isArray(o[k]) ? o[k].filter(x => String(x||'').trim()) : KK_PRESETS_DEFAULT[k]); }); return out; };
+const kkPresetsOf = (ss) => { const o = (ss && ss.kkPresets && typeof ss.kkPresets === 'object') ? ss.kkPresets : {}; const g = (_globalPolicyCache && _globalPolicyCache.kkPresets && typeof _globalPolicyCache.kkPresets === 'object') ? _globalPolicyCache.kkPresets : {}; const out = {}; Object.keys(KK_PRESETS_DEFAULT).forEach(k => { const gv = (Array.isArray(g[k]) && !kkPresetIsOldDefault(k, g[k])) ? g[k].filter(x => String(x||'').trim()) : []; out[k] = gv.length ? gv : ((Array.isArray(o[k]) && !kkPresetIsOldDefault(k, o[k])) ? o[k].filter(x => String(x||'').trim()) : KK_PRESETS_DEFAULT[k]); }); return out; };
 // 職員の一覧(storeMembers + 日誌の職員)を 役職つきで重複なしに
 // ★ 2026-11-19 trial604(ユーザー「送付状などの担当者名は各種設定の日誌の従業員のみ。重複している。いちばん下に名前と職種を自由に入力できるように」):
 //   各種設定→日誌の職員のうち今日在籍している人(tsuStaffAsOf)・「この日だけ(ヘルプ)」は除く・同じ名前+役職は1つ(storeMembers から写した ds_sync_ と手で足した行が重なるため)
@@ -57750,6 +57761,9 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
   // ★ trial762(12/15 本部「目標は 2 つ・3 つのこともあるので複数選べるように」): presetMode='lines' = チェックで 1 行ずつ足す / 外す
   const _hasL = (t) => String(value||'').split('\n').map(x=>x.trim()).includes(t);
   const _toggleL = (t) => { const parts = String(value||'').split('\n').map(x=>x.trim()).filter(Boolean); const adding = !parts.includes(t); const next = (adding ? [...parts, t] : parts.filter(x=>x!==t)).join('\n'); if (adding && _tooLong(next)) return; onChange(_fit(next)); };
+  // ★ trial763(12/15 本部「計画書も音声入力に。ケアプランを見ながら話せばタイピングより早い」): 欄の右上のマイクで、話した言葉を今の文の後ろに足す(枠に入る分まで)
+  const _valRef = React.useRef(value); _valRef.current = value;
+  const _voiceJoin = (base, t) => { const b = String(base || '').replace(/\s+$/, ''); const w = String(t || '').trim(); if (!w) return b; return !b ? w : b + (/[。、・\n]$/.test(b) ? '' : '、') + w; };
   const _pick = (t) => { if (!t) return; const cur = String(value||'').trim(); let next = (!rows || !cur) ? t : `${cur}\n${t}`; if (box && !tsuBoxOk(next, box) && cur && rows) next = `${cur}、${t}`; if (_tooLong(next)) return; onChange(_fit(next)); };
   return (
     <div data-tsu-need={need && !String(value ?? '').trim() ? '1' : undefined}>
@@ -57759,6 +57773,7 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
         <span style={{display:'flex',alignItems:'center',gap:6,marginLeft:'auto',minWidth:0,flex:'0 1 auto'}}>
           {presets && presets.length && presetMode !== 'check' && presetMode !== 'lines' ? <select data-tsu-noneed="1" value="" onChange={e=>_pick(e.target.value)} className="tsu-tap-h text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
           {_full ? <span className="text-[11px] font-bold text-red-600 whitespace-nowrap">印刷に入りきらないので入れられません</span> : box ? <TsuBoxCount value={value} box={box}/> : <CharCount value={value} max={lim}/>}
+          <TsuMicButton testid="kk-mic" hint="声で入力（押してから話すと、言葉がこの欄の後ろに入ります）" getBase={() => _valRef.current || ''} onLive={(t, base) => onChange(_fit(_voiceJoin(base, t)))} onText={(t, base) => onChange(_fit(_voiceJoin(base, t)))} className="tsu-tap-min" style={{ width: 32, height: 28 }} size={15}/>
         </span>
       </div>
       {presets && presets.length && presetMode === 'lines' ? <div className="flex flex-wrap gap-1.5 mb-1.5" data-testid="kk-preset-lines">{presets.map((t,i)=><label key={i} className={`tsu-tap text-[12px] font-bold rounded-full border px-2.5 py-1 cursor-pointer select-none ${_hasL(t)?'bg-emerald-600 border-emerald-600 text-white':'bg-white border-slate-300 text-slate-600'}`}><input type="checkbox" className="hidden" checked={_hasL(t)} onChange={()=>_toggleL(t)}/>{t}</label>)}</div> : null}
@@ -60122,6 +60137,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const delProg = (i)=>{ setEditing(e=>({...e, programs:(e.programs||[]).filter((_,idx)=>idx!==i)})); markDirty(); };
   // ★ 様式3-4: サービス提供内容①〜⑤ / 1日の流れ
   const updSvc = (i,patch)=>{ setEditing(e=>({...e, services:(e.services||[]).map((s,idx)=>idx===i?{...s,...patch}:s)})); markDirty(); };
+  // ★ trial763(12/15 本部「①〜⑤ はその人が何を目的にしているかで、徒歩なら下肢筋力、棚・買い物なら上肢も、歩行の安定なら体幹」): 目標と本人の希望から ①〜⑤ の案を入れる(期間・評価はそのまま)
+  const fillSvcFromGoals = (n) => { const txt = [editing.longGoal, editing.shortGoal, editing.honninKibou].map(x => String(x || '')).join('\n'); const lines = tkSvcFromGoals(txt, n);
+    const has = (editing.services || []).slice(0, n).some(x => x && String(x.content || '').trim());
+    if (has && !window.confirm('①〜' + '①②③④⑤'[n - 1] + ' に入っている内容を、目標に合わせた案に入れかえます。よろしいですか？\n（期間と評価はそのまま残ります）')) return;
+    setEditing(e => { const sv = [...(e.services || [])]; while (sv.length < n) sv.push(blankSvc()); return { ...e, services: sv.map((x, i) => i < n ? { ...x, content: lines[i] || '' } : x) }; }); markDirty(); };
   const updFlow = (i,patch)=>{ setEditing(e=>({...e, flow:(e.flow||[]).map((s,idx)=>idx===i?{...s,...patch}:s)})); markDirty(); };
   const addFlow = ()=>{ setEditing(e=>({...e, flow:[...(e.flow||[]), {time:'',content:''}]})); markDirty(); };
   const delFlow = (i)=>{ setEditing(e=>({...e, flow:(e.flow||[]).filter((_,idx)=>idx!==i)})); markDirty(); };
@@ -60234,15 +60254,15 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         <div className="flex-1"/>
         {!editing && <button onClick={()=>setEditing(newRecord())} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">＋ 新規作成</button>}
         {editing && <>
-          {_needL.length > 0 ? <button type="button" data-testid="tk-need-chip" onClick={_needJump} title={_needL.map(x => x.label).join('・')} className="tsu-tap-h px-3 py-2 rounded-lg text-sm font-bold border border-orange-400 bg-orange-50 text-orange-800 active:scale-95 whitespace-nowrap">未入力 {_needL.length} か所</button>
-            : <span data-testid="tk-need-done" className="text-xs font-bold text-emerald-700 whitespace-nowrap">必要な欄はすべて入力済み</span>}
-          {_cpAiOn && <button type="button" data-testid="tk-ai-open" onClick={()=>setCpAiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="ケアマネジャーから届いた居宅サービス計画書を AI で読み取り、下書きを作ります">ケアプランから下書き（AI）</button>}
+          {_needL.length > 0 ? <button type="button" data-testid="tk-need-chip" onClick={_needJump} title={_needL.map(x => x.label).join('・')} className="tsu-tap-h px-3 py-2 rounded-lg text-sm font-bold border border-orange-400 bg-orange-50 text-orange-800 active:scale-95 whitespace-nowrap">未入力 {_needL.length}<span className="hidden sm:inline"> か所</span></button>
+            : <span data-testid="tk-need-done" className="text-xs font-bold text-emerald-700 whitespace-nowrap"><span className="hidden sm:inline">必要な欄はすべて</span>入力済み</span>}
+          {_cpAiOn && <button type="button" data-testid="tk-ai-open" onClick={()=>setCpAiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="ケアマネジャーから届いた居宅サービス計画書を AI で読み取り、下書きを作ります"><span className="sm:hidden">AI 下書き</span><span className="hidden sm:inline">ケアプランから下書き（AI）</span></button>}{/* ★ trial763: スマホは短い名前(上の段を詰める) */}
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
           <button data-testid="tk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="tsusho"/>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(_docTitle(printRec), patient),'A4','tk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
-        {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(`ケアマネ送付セット（${_docTitle(printRec)}）`, patient),'A4','tk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
+        {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(`ケアマネ送付セット（${_docTitle(printRec)}）`, patient),'A4','tk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95"><span className="hidden sm:inline">ケアマネ</span>送付セット</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
@@ -60397,9 +60417,12 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               {(() => { const _hasEv = (editing.services||[]).some(x => x && (x.jisshi || x.tassei || String(x.effect||'').trim())); const _evOn = tkEvalShow[editing.id || '_new'] ?? _hasEv; return (
               <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
                 <div className="text-sm font-bold text-blue-700">{_shien ? 'Ⅲ　サービス提供内容（①〜④）' : 'Ⅱ　サービス提供内容（①〜⑤）'}</div>
+                <div className="flex items-center gap-2 flex-wrap">
+                <button type="button" data-testid="tk-svc-from-goals" onClick={() => fillSvcFromGoals(_shien ? 4 : 5)} title="長期・短期目標と本人の希望の言葉から、①〜⑤ の案を入れます（① 体調の確認 ② 集団体操 は全員共通、③ から目標に合う運動）" className="tsu-tap-h40 px-3 py-1 rounded-lg border border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50 text-xs font-bold">目標から案を入れる</button>
                 <button type="button" data-testid="tk-eval-toggle" aria-pressed={_evOn} onClick={() => setTkEvalShow(m => ({ ...m, [editing.id || '_new']: !_evOn }))} className={`tsu-tap-h40 px-3 py-1 rounded-lg border text-xs font-bold ${_evOn ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}>{_evOn ? '評価の欄を隠す' : '評価の欄を出す'}</button>
+                </div>
               </div>); })()}
-              <div className="tsu-hint-row mb-3"><TsuHint>長期・短期目標を達成するために必要なプログラムを具体的に設定してください。</TsuHint></div>
+              <div className="tsu-hint-row mb-3"><TsuHint>長期・短期目標を達成するために必要なプログラムを、デイサービスの中で行うこととして具体的に設定してください。「目標から案を入れる」で、① 体調の確認 ② 集団体操 と、目標に合う運動（歩く → 下肢、物を持つ・買い物 → 上肢も、歩行の安定 → 体幹とバランス など）が入ります。</TsuHint></div>
               <div className="space-y-3">
                 {(editing.services||[]).slice(0, _shien ? 4 : 5).map((sv,i)=>(
                   <div key={i} className="bg-slate-50 rounded-lg p-3 border border-slate-200">
