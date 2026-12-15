@@ -21,7 +21,7 @@ export const CP_SCHEMA = obj({
     honninKibou: S, kazokuKibou: S,
     longGoalOptions: { type: 'array', items: S }, shortGoalOptions: { type: 'array', items: S },
     services: { type: 'array', items: obj({ content: S, from: S, to: S }) },
-    tokki: S,
+    ryuiten: S,
   }),
   unsure: { type: 'array', items: obj({ field: S, reason: S }) },
 });
@@ -45,7 +45,8 @@ export function cpSystemPrompt() {
     '- honninKibou・kazokuKibou は、本人・家族の意向の文。上限の字数に収まるならそのまま、収まらないときだけ意味を変えずに短くする。',
     '- longGoalOptions・shortGoalOptions は、dayRows の長期目標・短期目標をふまえ、「この事業所に通う場面で、何をどこまでできるようになるか」を具体的にした文を 2〜3 個ずつ。ケアプランの文の丸写しにはしない。ケアプランに無い事実(数値・病名・本人の言葉・回数)は足さない。dayRows が空なら空の配列にする。',
     '- services は、dayRows のサービス内容に書かれていること(入浴・機能訓練・口腔ケアなど)を漏らさず、1 つずつ分けて最大 5 つ。content は通所で行うことが分かる短い文。ケアプランに無い手順や判断(「可否を確認する」など)は足さない。from・to はその行の期間。',
-    '- tokki は、総合的な援助の方針・認定審査会の意見のうち、通所で気をつけること(緊急時の連絡先・医療上の注意など)。無ければ空文字。',
+    '- ryuiten は、計画書の「ケアの上での医学的リスク・留意事項」に入れる文。総合的な援助の方針・認定審査会の意見・第2表のうち、通所の場面でケアの上で気をつけること(持病・体調の不安定さ・体力の低下・転倒の心配・血圧・嚥下など)を短くまとめる。主治医・医療機関・緊急時の連絡先(名前・電話番号)は入れない(フェイスシートにある)。書かれていないことは足さない。無ければ空文字。',
+    '- 計画書の「特記事項」は、職員が期間の途中の変化(手すりを付けた・目標は継続 など)を書く欄なので、案は作らない。',
   ].join('\n');
 }
 
@@ -56,13 +57,13 @@ export function cpBuildRequest({ files, facilityName, planType, careLevel, caps 
     if (f.kind === 'pdf') content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data } });
     else content.push({ type: 'image', source: { type: 'base64', media_type: f.mediaType || 'image/jpeg', data: f.data } });
   });
-  const lim = { honnin: capOf(caps, 'honninKibou', 78), kazoku: capOf(caps, 'kazokuKibou', 78), goal: capOf(caps, 'longGoal', 52), svc: capOf(caps, 'svcContent', 31), tokki: capOf(caps, 'tokki', 126) };
+  const lim = { honnin: capOf(caps, 'honninKibou', 78), kazoku: capOf(caps, 'kazokuKibou', 78), goal: capOf(caps, 'longGoal', 52), svc: capOf(caps, 'svcContent', 31), ryuiten: capOf(caps, 'iryoRisk', 78) };
   content.push({ type: 'text', text: [
     'このケアプランを読み取ってください。',
     `この事業所: ${String(facilityName || '').trim() || '（名前の登録なし。通所介護の行はすべて dayRows に入れる）'}`,
     `計画書の種類: ${planType === 'shien' ? '要支援・事業対象者(個別サービス計画書)' : '要介護(通所介護計画書)'}`,
     careLevel ? `利用者マスタの介護度(照らし合わせ用。ケアプランに書かれた介護度はそのまま careLevel に入れる): ${careLevel}` : '',
-    `字数の上限(全角で数える): honninKibou ${lim.honnin} 字 / kazokuKibou ${lim.kazoku} 字 / 目標の候補 1 つ ${lim.goal} 字 / services の content ${lim.svc} 字 / tokki ${lim.tokki} 字`,
+    `字数の上限(全角で数える): honninKibou ${lim.honnin} 字 / kazokuKibou ${lim.kazoku} 字 / 目標の候補 1 つ ${lim.goal} 字 / services の content ${lim.svc} 字 / ryuiten ${lim.ryuiten} 字`,
   ].filter(Boolean).join('\n') });
   return {
     kind: 'careplan', model: CP_MODEL, max_tokens: CP_MAX_TOKENS,
@@ -86,7 +87,7 @@ export function cpNormalize(r) {
     otherServices: arr(o.otherServices).map(str).filter(Boolean),
     weekly: { days: arr(w.days).map(str).filter((x) => DAYS.includes(x)), timeFrom: str(w.timeFrom), timeTo: str(w.timeTo) },
     draft: { honninKibou: str(d.honninKibou), kazokuKibou: str(d.kazokuKibou), longGoalOptions: arr(d.longGoalOptions).map(str).filter(Boolean), shortGoalOptions: arr(d.shortGoalOptions).map(str).filter(Boolean),
-      services: arr(d.services).map((x) => ({ content: str(x && x.content), from: str(x && x.from), to: str(x && x.to) })).filter((x) => x.content).slice(0, 5), tokki: str(d.tokki) },
+      services: arr(d.services).map((x) => ({ content: str(x && x.content), from: str(x && x.from), to: str(x && x.to) })).filter((x) => x.content).slice(0, 5), ryuiten: str(d.ryuiten) },
     unsure: arr(o.unsure).map((x) => ({ field: str(x && x.field), reason: str(x && x.reason) })).filter((x) => x.field || x.reason),
   };
 }
@@ -139,7 +140,9 @@ export function cpProposals(result, cur, o = {}) {
     out.push({ key: `services.${i}`, label: `サービス提供内容 ${'①②③④⑤'[i]}`, src: '第2表 サービス内容（通所介護の行）', ref: svcRef, cur: [curTxt, [str(c.from), str(c.to)].filter(Boolean).join('〜')].filter(Boolean).join('　'), next: [nextTxt, per.filter(Boolean).join('〜')].filter(Boolean).join('　'),
       options: null, cap: capOf(caps, 'svcContent', 0), over: capOf(caps, 'svcContent', 0) > 0 && lenOf(nextTxt) > capOf(caps, 'svcContent', 0), same: curTxt === nextTxt && str(c.from) === per[0] && str(c.to) === per[1], pick: !curTxt, svc: { i, content: nextTxt, from: per[0], to: per[1] } });
   });
-  add('tokki', '特記事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), r.draft.tokki, { cap: capOf(caps, 'tokki', 0) });
+  // ★ trial754(12/15 本部): 方針・審査会の意見から通所で気をつけることは「留意事項」へ(今の文の後ろに足す)。特記事項は職員が途中の変化を書く欄なので案を出さない
+  const ry = r.draft.ryuiten; const ryCur = str(e.iryoRisk);
+  if (ry && !ryCur.includes(ry)) add('iryoRisk', 'ケアの上での医学的リスク・留意事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), ryCur ? `${ryCur}\n${ry}` : ry, { cap: capOf(caps, 'iryoRisk', 0), more: { pick: true } });
   return out;
 }
 

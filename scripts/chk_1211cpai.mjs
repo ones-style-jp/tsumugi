@@ -11,7 +11,7 @@ const SAMPLE = {
   dayRows: [{ needs: '歩行が不安定', longGoal: '近所のスーパーまで歩いて行ける', longFrom: '2026-12-01', longTo: '2027-05-31', shortGoal: '杖で 100m 歩ける', shortFrom: '2026-12-01', shortTo: '2027-02-28', serviceContent: '機能訓練・入浴', serviceType: '地域密着型通所介護', provider: '', frequency: '週2回', periodFrom: '2026-12-01', periodTo: '2027-05-31' }],
   otherServices: ['福祉用具貸与（見本用具）'], weekly: { days: ['月', '木'], timeFrom: '09:00', timeTo: '12:15' },
   draft: { honninKibou: '自分の足で買い物に行きたい。', kazokuKibou: '転ばずに過ごしてほしい。', longGoalOptions: ['デイで歩く練習を続け、屋外を杖で安定して歩ける', '下肢の運動を続け、買い物に行ける力を保つ'], shortGoalOptions: ['歩行練習で杖を使い 100m を休まず歩ける'],
-    services: [{ content: '下肢の筋力運動と歩行練習', from: '2026-12-01', to: '2027-05-31' }, { content: '見守りでの入浴', from: '2026-12-01', to: '2027-05-31' }], tokki: '緊急時は長女に連絡。' },
+    services: [{ content: '下肢の筋力運動と歩行練習', from: '2026-12-01', to: '2027-05-31' }, { content: '見守りでの入浴', from: '2026-12-01', to: '2027-05-31' }], ryuiten: '持病があり体調が不安定。転倒に注意。' },
   unsure: [{ field: '第3表の時間帯', reason: '字がかすれている' }],
 };
 const reply = (o) => JSON.stringify({ id: 'msg_x', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(o) }], usage: { input_tokens: 9123, output_tokens: 1456 } });
@@ -64,26 +64,26 @@ r.usage = /9,123/.test(await page.getByTestId('tk-ai-usage').innerText());
 const on = async (k) => (await page.getByTestId(`tk-ai-row-${k}`).getAttribute('data-on')) === '1';
 r.rows = (await page.locator('[data-testid^="tk-ai-row-"]').count()) === 11;
 r.ref_shown = /近所のスーパーまで歩いて行ける/.test(await page.getByTestId('tk-ai-ref-longGoal').innerText());
-r.empty_checked = await on('longGoal') && await on('longSetDate') && await on('services.0') && await on('tokki');
+r.empty_checked = await on('longGoal') && await on('longSetDate') && await on('services.0') && await on('iryoRisk');
 // ④ 目標の候補: 2 つ目の案・ケアプランの文のまま(そのまま入れた知らせ)
 await page.getByTestId('tk-ai-opt-longGoal-1').click(); await page.waitForTimeout(150);
 r.opt_pick = (await page.getByTestId('tk-ai-text-longGoal').inputValue()) === '下肢の運動を続け、買い物に行ける力を保つ';
 await page.getByTestId('tk-ai-opt-shortGoal-1').click(); await page.waitForTimeout(150);
 r.asis_note = (await page.getByTestId('tk-ai-asis-shortGoal').count()) === 1 && (await page.getByTestId('tk-ai-text-shortGoal').inputValue()) === '杖で 100m 歩ける';
 // ⑤ 枠に入らない文はチェックできない(切らない)
-await page.getByTestId('tk-ai-text-tokki').fill('あ'.repeat(200)); await page.waitForTimeout(200);
-r.over_blocks = (await page.getByTestId('tk-ai-over-tokki').count()) === 1 && !(await on('tokki')) && await page.getByTestId('tk-ai-on-tokki').isDisabled();
-await page.getByTestId('tk-ai-text-tokki').fill('緊急時は長女に連絡する。'); await page.waitForTimeout(200);
-r.over_cleared = (await page.getByTestId('tk-ai-over-tokki').count()) === 0 && !(await page.getByTestId('tk-ai-on-tokki').isDisabled()) && !(await on('tokki'));
+await page.getByTestId('tk-ai-text-iryoRisk').fill('あ'.repeat(200)); await page.waitForTimeout(200);
+r.over_blocks = (await page.getByTestId('tk-ai-over-iryoRisk').count()) === 1 && !(await on('iryoRisk')) && await page.getByTestId('tk-ai-on-iryoRisk').isDisabled();
+await page.getByTestId('tk-ai-text-iryoRisk').fill('持病があり、転倒に注意する。'); await page.waitForTimeout(200);
+r.over_cleared = (await page.getByTestId('tk-ai-over-iryoRisk').count()) === 0 && !(await page.getByTestId('tk-ai-on-iryoRisk').isDisabled()) && !(await on('iryoRisk'));
 // ⑥ 1 つ外して入れる(家族の希望は入れない)
 await page.getByTestId('tk-ai-all').click(); await page.waitForTimeout(150);
-r.all_checked = await on('tokki') && await on('kazokuKibou');
+r.all_checked = await on('iryoRisk') && await on('kazokuKibou');
 await page.getByTestId('tk-ai-on-kazokuKibou').click(); await page.waitForTimeout(150);
 await page.getByTestId('tk-ai-apply').click(); await page.waitForTimeout(600);
 r.dialog_closed = (await page.getByTestId('tk-ai').count()) === 0;
 r.banner = (await page.getByTestId('tk-ai-banner').count()) === 1 && /10 欄/.test(await page.getByTestId('tk-ai-banner').innerText());
 const formText = await page.evaluate(() => [...document.querySelectorAll('textarea, input')].map(e => e.value).join('\n'));
-r.form_filled = /下肢の運動を続け、買い物に行ける力を保つ/.test(formText) && /杖で 100m 歩ける/.test(formText) && /令和8年12月1日/.test(formText) && /令和9年2月28日/.test(formText) && /下肢の筋力運動と歩行練習/.test(formText) && /見守りでの入浴/.test(formText) && /緊急時は長女に連絡する。/.test(formText) && /自分の足で買い物に行きたい。/.test(formText);
+r.form_filled = /下肢の運動を続け、買い物に行ける力を保つ/.test(formText) && /杖で 100m 歩ける/.test(formText) && /令和8年12月1日/.test(formText) && /令和9年2月28日/.test(formText) && /下肢の筋力運動と歩行練習/.test(formText) && /見守りでの入浴/.test(formText) && /持病があり、転倒に注意する。/.test(formText) && /自分の足で買い物に行きたい。/.test(formText);
 r.unpicked_not_written = !/転ばずに過ごしてほしい。/.test(formText);
 // ⑦ 確かめるまで進めない(一時保存はできる)
 dialogs.length = 0; await page.locator('button:visible', { hasText: /^保存して閉じる$/ }).first().click(); await page.waitForTimeout(500);

@@ -111,6 +111,7 @@ import {
   applyOps,
   senderId as opSenderId,
 } from './lib/syncOps';
+import { tkNeedList } from './lib/tkNeed.js'; // ★ trial754: 計画書の入力が必要な欄
 import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
 import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
@@ -57583,11 +57584,11 @@ function CalendarPickBtn({ iso, onPick, size }) {
     </div>
   );
 }
-function KKDateField({ label, value, onChange, ph }) {
+function KKDateField({ label, value, onChange, ph, need }) {
   const iso = (() => { const d = parseJpDate(value); if (!d) return ''; return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
   const toReiwaStr = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
   return (
-    <div>
+    <div data-tsu-need={need && !String(value ?? '').trim() ? '1' : undefined}>
       {label ? <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:4}}>{label}</label> : null}
       {/* ★ 幅上限(2026-08-13): グリッド幅いっぱいに伸びて「令和○年○月○日」に対して枠が広すぎたため 220px に制限 */}
       <div className="flex items-center gap-1.5 max-w-[220px]">
@@ -57686,7 +57687,7 @@ function TsuBoxInput({ value, onChange, box, className, placeholder, testid }) {
     onCompositionStart={() => { comp.current = true; }} onCompositionEnd={e => { comp.current = false; onChange(tsuBoxFit(e.currentTarget.value, box)); }}
     onChange={e => { const v = e.target.value; onChange((comp.current || (e.nativeEvent && e.nativeEvent.isComposing)) ? v : tsuBoxFit(v, box)); }}/>;
 }
-function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box }) {
+function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box, need }) {
   // ★ 2026-10-03: 計画書の欄は印刷で見切れないよう文字数制限(既定: 1行=60字・複数行=行数×60字)。右上に 現在/最大
   const lim = box ? Math.ceil(box.c * box.l * 1.7) + 4 : (max || (rows ? rows * 60 : 60));
   const _fit = (t) => box ? tsuBoxFit(t, box) : String(t ?? '').slice(0, lim);
@@ -57697,12 +57698,12 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
   const _toggle = (t) => { const parts = String(value||'').split(/[、\n]/).map(x=>x.trim()).filter(Boolean); const adding = !parts.includes(t); const next = (adding ? [...parts, t] : parts.filter(x=>x!==t)).join('、'); if (adding && _tooLong(next)) return; onChange(_fit(next)); };
   const _pick = (t) => { if (!t) return; const cur = String(value||'').trim(); let next = (!rows || !cur) ? t : `${cur}\n${t}`; if (box && !tsuBoxOk(next, box) && cur && rows) next = `${cur}、${t}`; if (_tooLong(next)) return; onChange(_fit(next)); };
   return (
-    <div>
+    <div data-tsu-need={need && !String(value ?? '').trim() ? '1' : undefined}>
       {/* ★ 2026-10-14(ユーザー指摘「計画書の文字がおかしい」): 3列の狭い欄で見出しが1文字ずつ縦に折れていた。見出しは折り返さず、定型文の選択は幅が足りなければ次の行へ */}
       <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',columnGap:6,rowGap:3,marginBottom:4}}>
         {label ? <label className="tsu-kk-lbl" style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
         <span style={{display:'flex',alignItems:'center',gap:6,marginLeft:'auto',minWidth:0,flex:'0 1 auto'}}>
-          {presets && presets.length && presetMode !== 'check' ? <select value="" onChange={e=>_pick(e.target.value)} className="tsu-tap-h text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
+          {presets && presets.length && presetMode !== 'check' ? <select data-tsu-noneed="1" value="" onChange={e=>_pick(e.target.value)} className="tsu-tap-h text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
           {_full ? <span className="text-[11px] font-bold text-red-600 whitespace-nowrap">印刷に入りきらないので入れられません</span> : box ? <TsuBoxCount value={value} box={box}/> : <CharCount value={value} max={lim}/>}
         </span>
       </div>
@@ -58543,7 +58544,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
       shakaiSanka: j(fs.hobby && `趣味・楽しみ：${fs.hobby}`, fs.personality && `性格・人柄：${fs.personality}`, fs.otherServices && `他サービスの利用：${fs.otherServices}`),
       kyotakuKankyo: j(fs.floorPlan, fs.householdType && `世帯：${fs.householdType}${fs.householdTypeOther?`（${fs.householdTypeOther}）`:''}`),
       byomei: j((p?.kiou ?? fs.kiou)),
-      gappei: j((fsDoctorsText(fs) || p?.doctor) && `主治医：${fsDoctorsText(fs) || p?.doctor}`, fs.medication && `服薬：${fs.medication}`),
+      gappei: j(String(p?.kiou ?? fs.kiou ?? '').trim() && `病名：${String(p?.kiou ?? fs.kiou).trim()}`, fs.medication && `服薬：${fs.medication}`), // ★ trial754: 主治医ではなく病名(既往歴)と服薬
       ryuiPoint: j(p?.ryui, fs.allergies && `アレルギー：${fs.allergies}`),
     };
   };
@@ -59792,12 +59793,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     return {
       // ★ 自立度はフェイスシートを正とする。 認知症自立度は半角(I/IIa)保存のため全角(Ⅰ/Ⅱa)へ正規化して○を合わせる
       adlLevel: normalizeAdlLevel(fs.adlLevel), demLevel: normalizeDemLevel(fs.dementiaLevel),
-      keii: j(fs.lifeHistory, (p?.kiou ?? fs.kiou), fs.currentSituation),
+      keii: j(fs.lifeHistory, fs.currentSituation), // ★ trial754: 既往歴は健康状態へ移した(二重に出さない)
       honninKibou: j(fs.needs),
       kazokuKibou: '',
       shakaiSanka: j(fs.hobby && `趣味・楽しみ：${fs.hobby}`, fs.personality && `性格・人柄：${fs.personality}`, fs.otherServices && `他サービスの利用：${fs.otherServices}`),
       kyotakuKankyo: j(fs.floorPlan, fs.householdType && `世帯：${fs.householdType}${fs.householdTypeOther?`（${fs.householdTypeOther}）`:''}`),
-      kenkoJotai: j((fsDoctorsText(fs) || p?.doctor) && `主治医：${fsDoctorsText(fs) || p?.doctor}`, (fsInstitutionsText(fs) || p?.medicalInstitution) && `医療機関：${fsInstitutionsText(fs) || p?.medicalInstitution}`, fs.medication && `服薬：${fs.medication}`),
+      // ★ trial754(12/15 本部「健康状態に主治医・医療機関が入っている。病名などにした方がいい」): 病名(既往歴・現病歴)と服薬だけ。主治医・医療機関はフェイスシートにある
+      kenkoJotai: j(String(p?.kiou ?? fs.kiou ?? '').trim() && `病名：${String(p?.kiou ?? fs.kiou).trim()}`, fs.medication && `服薬：${fs.medication}`),
       iryoRisk: j(p?.ryui, fs.allergies && `アレルギー：${fs.allergies}`, fs.pickupNotes && `送迎時の注意：${fs.pickupNotes}`),
     };
   };
@@ -59874,6 +59876,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _aiGate = (r) => { if (_aiUnchecked(r)) { alert('AI の下書きを、まだ確かめていません。\nケアプランの原本と見比べて、「確かめました」を押してからにしてください。'); return true; } return false; };
   // ★ 2026-10-27: 計画書の種類(要介護/要支援)・暫定
   const _tkType = editing ? tkPlanTypeOf(editing, patient) : null; const _shien = _tkType === 'shien';
+  // ★ trial754(12/15 本部「入力が必要な項目はハイライトして、入力されたら消える」): 空の欄だけ薄いオレンジ・上に「未入力 N か所」(押すと次の空欄へ)
+  const _needL = editing ? tkNeedList(editing, _shien) : []; const _needS = new Set(_needL.map(x => x.key)); const _nd = (k) => _needS.has(k);
+  const _needIdx = React.useRef(0);
+  const _needJump = () => { try { const els = [...document.querySelectorAll('[data-tk-edit] [data-tsu-need="1"]')]; if (!els.length) return; const el = els[_needIdx.current % els.length]; _needIdx.current += 1; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('tsu-need-flash'); void el.offsetWidth; el.classList.add('tsu-need-flash'); } catch {} };
   const _masterType = kpCareGroup(patient); // kaigo / shien / none(介護度が未登録)
   const _typeFree = _masterType === 'none' || !!(editing && editing.zantei);
   const _typeMismatch = !!(editing && !editing.zantei && _masterType !== 'none' && _tkType !== _masterType);
@@ -60019,6 +60025,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         <div className="flex-1"/>
         {!editing && <button onClick={()=>setEditing(newRecord())} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">＋ 新規作成</button>}
         {editing && <>
+          {_needL.length > 0 ? <button type="button" data-testid="tk-need-chip" onClick={_needJump} title={_needL.map(x => x.label).join('・')} className="tsu-tap-h px-3 py-2 rounded-lg text-sm font-bold border border-orange-400 bg-orange-50 text-orange-800 active:scale-95 whitespace-nowrap">未入力 {_needL.length} か所</button>
+            : <span data-testid="tk-need-done" className="text-xs font-bold text-emerald-700 whitespace-nowrap">必要な欄はすべて入力済み</span>}
           {_cpAiOn && <button type="button" data-testid="tk-ai-open" onClick={()=>setCpAiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="ケアマネジャーから届いた居宅サービス計画書を AI で読み取り、下書きを作ります">ケアプランから下書き（AI）</button>}
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
           <button data-testid="tk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
@@ -60029,7 +60037,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
-          <div className="max-w-4xl mx-auto space-y-4">
+          <div className="max-w-4xl mx-auto space-y-4" data-tk-edit="1">
             {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} onClose={()=>setCpAiOpen(false)}
               onApply={(patch, keep, meta)=>{ upd({ ...patch, cpRead: keep, aiDraft: { at: Date.now(), keys: meta.keys, checked: null } }); setCpAiOpen(false); }} />}
             {editing.aiDraft && (editing.aiDraft.checked ? (
@@ -60074,11 +60082,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
             <div className="bg-white rounded-xl border border-slate-200 p-4">
               <div className="text-sm font-bold text-blue-700 mb-3">基本情報（{patient?.name} 様／{patient?.gender||''}／{_age(patient?.birthDate)}歳／{patient?.careLevel||''}）<span className="ml-2 font-normal text-[11px] text-slate-400">氏名・生年月日・要介護度は利用者マスタから自動</span></div>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                <KKDateField label="作成日" value={editing.createdDate} onChange={v=>upd({createdDate:v})}/>
+                <KKDateField label="作成日" need={_nd('createdDate')} value={editing.createdDate} onChange={v=>upd({createdDate:v})}/>
                 <KKDateField label="前回作成日" value={editing.prevDate} onChange={v=>upd({prevDate:v})} ph="（初回は空欄）"/>
                 <KKDateField label="初回作成日" value={editing.firstDate} onChange={v=>upd({firstDate:v})}/>
                 {/* ★ 2026-10-27(ユーザー要望「作成者を選んだら日誌の役職と名前が選べるように・共同作成者も」): 個別機能訓練計画書と同じ形。選ぶと職種も入る */}
-                <div>
+                <div data-tsu-need={_nd('author') ? '1' : undefined} className="tsu-need-group">
                   <label className="block text-xs font-bold text-slate-600 mb-1">計画作成者</label>
                   <div data-testid="tk-author"><KKStaffSelect staff={_kkStaff} value={editing.author||''} role={editing.authorJob||''} onPick={(name, role)=>upd({ author: name, ...(role ? { authorJob: role } : {}) })} placeholder="（職員を選択）"/></div>
                   <input value={editing.author||''} maxLength={60} onChange={e=>upd({author:e.target.value.slice(0,60)})} placeholder="直接入力もできます" className="mt-1 w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs outline-none"/>
@@ -60109,13 +60117,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div className="grid grid-cols-2 gap-2"><KKDateField label="サービス提供期間（から）" value={editing.teikyoFrom} onChange={v=>upd({teikyoFrom:v})}/><KKDateField label="（まで）" value={editing.teikyoTo} onChange={v=>upd({teikyoTo:v})}/></div>
                 </div>)}
               <div className="grid md:grid-cols-2 gap-3 mt-3">
-                <div>
+                <div data-tsu-need={!_shien && _nd('adlLevel') ? '1' : undefined} className="tsu-need-group">
                   <label className="block text-xs font-bold text-slate-600 mb-1">障害高齢者の日常生活自立度</label>
                   <div className="flex flex-wrap gap-1">{TK_ADL_OPTS.map(o=>(
                     <button key={o} onClick={()=>upd({adlLevel: editing.adlLevel===o?'':o})} className={`px-2.5 py-1 rounded border text-xs font-bold ${editing.adlLevel===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
                   ))}</div>
                 </div>
-                <div>
+                <div data-tsu-need={!_shien && _nd('demLevel') ? '1' : undefined} className="tsu-need-group">
                   <label className="block text-xs font-bold text-slate-600 mb-1">認知症高齢者の日常生活自立度</label>
                   <div className="flex flex-wrap gap-1">{TK_DEM_OPTS.map(o=>(
                     <button key={o} onClick={()=>upd({demLevel: editing.demLevel===o?'':o})} className={`px-2.5 py-1 rounded border text-xs font-bold ${editing.demLevel===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
@@ -60129,18 +60137,18 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <button onClick={importFromFaceSheet} className="px-3 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-bold">フェイスシートから空欄を補完</button>
               </div>
               <div className="space-y-3">
-                {_shien ? <KKField label="介護予防サービス・支援計画（ケアプラン）の概要" box={_cap.cpGaiyou} value={editing.cpGaiyou} onChange={v=>upd({cpGaiyou:v})} rows={3}/> : <KKField label="通所介護利用までの経緯（活動歴や病歴）" box={_cap.keii} value={editing.keii} onChange={v=>upd({keii:v})} rows={3}/>}
+                {_shien ? <KKField label="介護予防サービス・支援計画（ケアプラン）の概要" need={_nd('cpGaiyou')} box={_cap.cpGaiyou} value={editing.cpGaiyou} onChange={v=>upd({cpGaiyou:v})} rows={3}/> : <KKField label="通所介護利用までの経緯（活動歴や病歴）" need={_nd('keii')} box={_cap.keii} value={editing.keii} onChange={v=>upd({keii:v})} rows={3}/>}
                 <div className="grid md:grid-cols-2 gap-3">
-                  <KKField label={_shien ? "利用者本人の意向" : "利用者本人の希望"} box={_cap.honninKibou} value={editing.honninKibou} onChange={v=>upd({honninKibou:v})} rows={3}/>
-                  <KKField label={_shien ? "家族の意向" : "家族の希望"} box={_cap.kazokuKibou} value={editing.kazokuKibou} onChange={v=>upd({kazokuKibou:v})} rows={3}/>
+                  <KKField label={_shien ? "利用者本人の意向" : "利用者本人の希望"} need={_nd('honninKibou')} box={_cap.honninKibou} value={editing.honninKibou} onChange={v=>upd({honninKibou:v})} rows={3}/>
+                  <KKField label={_shien ? "家族の意向" : "家族の希望"} need={_nd('kazokuKibou')} box={_cap.kazokuKibou} value={editing.kazokuKibou} onChange={v=>upd({kazokuKibou:v})} rows={3}/>
                 </div>
                 {!_shien && <>
-                <KKField label="利用者本人の社会参加の状況" box={_cap.shakaiSanka} value={editing.shakaiSanka} onChange={v=>upd({shakaiSanka:v})} rows={2}/>
-                <KKField label="利用者の居宅の環境 ★（特によく使用する場所・使用したい場所の環境）" box={_cap.kyotakuKankyo} value={editing.kyotakuKankyo} onChange={v=>upd({kyotakuKankyo:v})} rows={2}/>
+                <KKField label="利用者本人の社会参加の状況" need={_nd('shakaiSanka')} box={_cap.shakaiSanka} value={editing.shakaiSanka} onChange={v=>upd({shakaiSanka:v})} rows={2}/>
+                <KKField label="利用者の居宅の環境 ★（特によく使用する場所・使用したい場所の環境）" need={_nd('kyotakuKankyo')} box={_cap.kyotakuKankyo} value={editing.kyotakuKankyo} onChange={v=>upd({kyotakuKankyo:v})} rows={2}/>
                 </>}
                 <div className="grid md:grid-cols-2 gap-3">
-                  <KKField label={_shien ? "健康状態（病名・合併症・服薬状況等）" : "健康状態 ★（病名・合併症・服薬状況等）"} box={_cap.kenkoJotai} value={editing.kenkoJotai} onChange={v=>upd({kenkoJotai:v})} rows={3}/>
-                  <KKField presets={_kkP.tsRisk} label={_shien ? "ケアの上での医学的リスク（血圧・転倒・嚥下障害等）・留意事項" : "ケアの上での医学的リスク ★（血圧・転倒・嚥下障害等）・留意事項"} box={_cap.iryoRisk} value={editing.iryoRisk} onChange={v=>upd({iryoRisk:v})} rows={3}/>
+                  <KKField label={_shien ? "健康状態（病名・合併症・服薬状況等）" : "健康状態 ★（病名・合併症・服薬状況等）"} need={_nd('kenkoJotai')} box={_cap.kenkoJotai} value={editing.kenkoJotai} onChange={v=>upd({kenkoJotai:v})} rows={3}/>
+                  <KKField presets={_kkP.tsRisk} label={_shien ? "ケアの上での医学的リスク（血圧・転倒・嚥下障害等）・留意事項" : "ケアの上での医学的リスク ★（血圧・転倒・嚥下障害等）・留意事項"} need={_nd('iryoRisk')} box={_cap.iryoRisk} value={editing.iryoRisk} onChange={v=>upd({iryoRisk:v})} rows={3}/>
                 </div>
               </div>
               {!_shien && <div className="text-[10px] text-slate-400 mt-2">★ = 入浴介助加算（Ⅱ）を算定する場合に記入が必要な欄</div>}
@@ -60151,10 +60159,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <div key={k} className="mb-3 last:mb-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">
                     <span className="text-xs font-bold text-slate-600 w-16">{t}</span>
-                    <div className="flex items-center gap-1 flex-wrap"><input value={editing[k+'SetDate']||''} onChange={e=>upd({[k+'SetDate']:e.target.value})} placeholder="設定日(例:令和7年4月)" className="px-2 py-1 border border-slate-300 rounded text-xs outline-none w-36"/><CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate']);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{upd({[k+'SetDate']:v?`令和${new Date(v).getFullYear()-2018}年${new Date(v).getMonth()+1}月${new Date(v).getDate()}日`:''});}}/>
+                    <div className="flex items-center gap-1 flex-wrap"><input data-tsu-need={_nd(k+'SetDate') ? '1' : undefined} value={editing[k+'SetDate']||''} onChange={e=>upd({[k+'SetDate']:e.target.value})} placeholder="設定日(例:令和7年4月)" className="px-2 py-1 border border-slate-300 rounded text-xs outline-none w-36"/><CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate']);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{upd({[k+'SetDate']:v?`令和${new Date(v).getFullYear()-2018}年${new Date(v).getMonth()+1}月${new Date(v).getDate()}日`:''});}}/>
                       {/* ★ 今日ボタン(2026-09-08 店舗要望): 手打ちせず今日の和暦を入れる */}
                       <button type="button" onClick={()=>{const d=new Date();upd({[k+'SetDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}} className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-bold text-slate-500 hover:bg-slate-100">今日</button></div>
-                    <div className="flex items-center gap-1 flex-wrap"><input value={editing[k+'DueDate']||''} onChange={e=>upd({[k+'DueDate']:e.target.value})} placeholder="達成予定日(例:令和8年3月)" className="px-2 py-1 border border-slate-300 rounded text-xs outline-none w-40"/><CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate']);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{upd({[k+'DueDate']:v?`令和${new Date(v).getFullYear()-2018}年${new Date(v).getMonth()+1}月${new Date(v).getDate()}日`:''});}}/>
+                    <div className="flex items-center gap-1 flex-wrap"><input data-tsu-need={_nd(k+'DueDate') ? '1' : undefined} value={editing[k+'DueDate']||''} onChange={e=>upd({[k+'DueDate']:e.target.value})} placeholder="達成予定日(例:令和8年3月)" className="px-2 py-1 border border-slate-300 rounded text-xs outline-none w-40"/><CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate']);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{upd({[k+'DueDate']:v?`令和${new Date(v).getFullYear()-2018}年${new Date(v).getMonth()+1}月${new Date(v).getDate()}日`:''});}}/>
                       {/* ★ 達成予定日の自動入力(2026-09-08 店舗要望): 設定日(未入力なら今日)から加算。一般的には短期=3か月・長期=6か月〜1年 */}
                       {[[3,'+3か月'],[6,'+6か月'],[12,'+1年']].map(([m,l])=>(
                         <button key={m} type="button" title="設定日(未入力なら今日)から自動計算します"
@@ -60171,7 +60179,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                     ))}
                     </span>
                   </div>
-                  <KKField presets={_kkP.tsGoal} label="" box={_cap[k+'Goal']} value={editing[k+'Goal']} onChange={v=>upd({[k+'Goal']:v})} rows={2}/>
+                  <KKField presets={_kkP.tsGoal} label="" need={_nd(k+'Goal')} box={_cap[k+'Goal']} value={editing[k+'Goal']} onChange={v=>upd({[k+'Goal']:v})} rows={2}/>
                 </div>
               ))}
             </div>
@@ -60190,7 +60198,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <input value={sv.to||''} onChange={e=>updSvc(i,{to:e.target.value})} placeholder="令和○年○月○日" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
                       <CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(sv.to);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{const d=v?new Date(v):null; updSvc(i,{to:d?tsuJpEraDate(d):''});}}/>
                     </div>
-                    <KKField presets={_kkP.tsContent} label="目的とケアの提供方針・内容" box={_cap.svcContent} value={sv.content} onChange={v=>updSvc(i,{content:v})} rows={2}/>
+                    <KKField presets={_kkP.tsContent} label="目的とケアの提供方針・内容" need={i === 0 && _nd('services.0')} box={_cap.svcContent} value={sv.content} onChange={v=>updSvc(i,{content:v})} rows={2}/>
                     <div className="grid md:grid-cols-3 gap-3 mt-2">
                       <div>
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">評価：実施</label>
@@ -60267,15 +60275,17 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <button onClick={fillRiyoubi} className="px-3 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-bold">基本利用日から反映</button>
               </div>
               <div className="grid md:grid-cols-2 gap-3">
-                <KKField label="利用曜日・時間帯" box={_riyoBox} value={editing.riyoubi} onChange={v=>upd({riyoubi:v})} rows={2} ph="例: 月（AM 09:00）・水（1日）"/>
+                <KKField label="利用曜日・時間帯" need={_nd('riyoubi')} box={_riyoBox} value={editing.riyoubi} onChange={v=>upd({riyoubi:v})} rows={2} ph="例: 月（AM 09:00）・水（1日）"/>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">提供時間区分</label>
-                  <input value={editing.teikyoTime||''} onChange={e=>upd({teikyoTime:e.target.value})} list="tsusho-teikyo-times" placeholder="例: 3時間以上4時間未満" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none"/>
+                  <input data-tsu-need={_nd('teikyoTime') ? '1' : undefined} value={editing.teikyoTime||''} onChange={e=>upd({teikyoTime:e.target.value})} list="tsusho-teikyo-times" placeholder="例: 3時間以上4時間未満" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none"/>
                   <datalist id="tsusho-teikyo-times">{TEIKYO_TIMES.map(x=><option key={x} value={x}/>)}</datalist>
                 </div>
               </div>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+              {/* ★ trial754(12/15 本部): 特記事項は 期間の途中の変化(手すりを付けた・目標は継続 など)を書く欄。主治医・緊急連絡先はフェイスシートにあるので書かない */}
+              <div className="tsu-hint-row" style={{marginBottom:-2}}><TsuHint>特記事項には、期間の途中の変化を短く書きます（例: 自宅に手すりを付けた・目標は継続）。主治医や緊急連絡先はフェイスシートにあるので不要です。</TsuHint></div>
               <KKField label="特記事項" box={_tokkiBox} value={editing.tokki} onChange={v=>upd({tokki:v})} rows={3}/>
               <div>
                 <div className="flex items-center gap-2 mb-1">
@@ -60289,13 +60299,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
             <div className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">説明者</label>
-                <select value={editing.setsumeisha||''} onChange={e=>upd({setsumeisha:e.target.value})} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none">
+                <select data-tsu-need={_nd('setsumeisha') ? '1' : undefined} value={editing.setsumeisha||''} onChange={e=>upd({setsumeisha:e.target.value})} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none">
                   <option value="">（選択してください）</option>
                   {_staffOpts.map(x=><option key={x} value={x}>{x}</option>)}
                   {editing.setsumeisha && !_staffOpts.includes(editing.setsumeisha) && <option value={editing.setsumeisha}>{editing.setsumeisha}</option>}
                 </select>
               </div>
-              <KKDateField label={_shien ? "説明・同意・交付日" : "説明・同意日"} value={editing.setsumeiDate} onChange={v=>upd({setsumeiDate:v})}/>
+              <KKDateField label={_shien ? "説明・同意・交付日" : "説明・同意日"} need={_nd('setsumeiDate')} value={editing.setsumeiDate} onChange={v=>upd({setsumeiDate:v})}/>
             </div>
           </div>
         ) : (

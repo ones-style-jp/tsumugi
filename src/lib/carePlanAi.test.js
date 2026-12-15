@@ -7,11 +7,11 @@ const SAMPLE = {
   dayRows: [{ needs: '歩行が不安定', longGoal: '近所のスーパーまで歩いて行ける', longFrom: '2026-12-01', longTo: '2027-05-31', shortGoal: '杖で 100m 歩ける', shortFrom: '2026-12-01', shortTo: '2027-02-28', serviceContent: '機能訓練・入浴', serviceType: '地域密着型通所介護', provider: '見本デイ', frequency: '週2回', periodFrom: '2026-12-01', periodTo: '2027-05-31' }],
   otherServices: ['福祉用具貸与（見本用具）'], weekly: { days: ['月', '木'], timeFrom: '09:00', timeTo: '12:15' },
   draft: { honninKibou: '自分の足で買い物に行きたい。', kazokuKibou: '転ばずに過ごしてほしい。', longGoalOptions: ['デイで歩く練習を続け、屋外を杖で安定して歩ける', '下肢の運動を続け、買い物に行ける力を保つ'], shortGoalOptions: ['歩行練習で杖を使い 100m を休まず歩ける'],
-    services: [{ content: '下肢の筋力運動と歩行練習', from: '2026-12-01', to: '2027-05-31' }, { content: '見守りでの入浴', from: '2026-12-01', to: '2027-05-31' }], tokki: '緊急時は長女に連絡。' },
+    services: [{ content: '下肢の筋力運動と歩行練習', from: '2026-12-01', to: '2027-05-31' }, { content: '見守りでの入浴', from: '2026-12-01', to: '2027-05-31' }], ryuiten: '持病があり体調が不安定。転倒に注意。' },
   unsure: [],
 };
 const toJp = (iso) => { const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/); return `令和${Number(m[1]) - 2018}年${Number(m[2])}月${Number(m[3])}日`; };
-const CAPS = { honninKibou: { c: 39, l: 2 }, kazokuKibou: { c: 39, l: 2 }, longGoal: { c: 52, l: 1 }, shortGoal: { c: 52, l: 1 }, svcContent: { c: 31, l: 1 }, tokki: { c: 42, l: 3 } };
+const CAPS = { honninKibou: { c: 39, l: 2 }, kazokuKibou: { c: 39, l: 2 }, longGoal: { c: 52, l: 1 }, shortGoal: { c: 52, l: 1 }, svcContent: { c: 31, l: 1 }, iryoRisk: { c: 39, l: 2 } };
 
 describe('carePlanAi 送る内容', () => {
   it('どの入れ物にも additionalProperties:false と required がある(決まった形の返事の条件)', () => {
@@ -56,7 +56,8 @@ describe('carePlanAi 計画書への当てはめ', () => {
     expect(by.longGoal.options.map((o) => o.kind)).toEqual(['ai', 'ai', 'cp']); expect(by.longGoal.ref).toBe('近所のスーパーまで歩いて行ける');
     expect(by.longSetDate.next).toBe('令和8年12月1日'); expect(by.shortDueDate.next).toBe('令和9年2月28日');
     expect(by['services.0'].pick).toBe(true); expect(by['services.1'].pick).toBe(false); expect(by['services.0'].svc).toEqual({ i: 0, content: '下肢の筋力運動と歩行練習', from: '令和8年12月1日', to: '令和9年5月31日' });
-    expect(by.tokki.next).toBe('緊急時は長女に連絡。');
+    expect(by.tokki).toBeUndefined(); // 特記事項は職員が途中の変化を書く欄なので案を出さない(trial754)
+    expect(by.iryoRisk.next).toBe('持病があり体調が不安定。転倒に注意。'); expect(by.iryoRisk.pick).toBe(true);
   });
   it('字数の上限を超える案には印が付く(切らない)', () => {
     const long = { ...SAMPLE, draft: { ...SAMPLE.draft, longGoalOptions: ['あ'.repeat(60)] } };
@@ -96,5 +97,21 @@ describe('carePlanAi 前回のケアプランとの違い', () => {
     expect(d.map((x) => x.label)).toEqual(['短期目標', '頻度', '曜日']);
     expect(d[2]).toEqual({ label: '曜日', before: '月・木', after: '月・水・木' });
     expect(cpDiffKeep(a, a)).toEqual([]); expect(cpDiffKeep(null, b)).toEqual([]);
+  });
+});
+
+describe('carePlanAi 留意事項と特記事項(trial754)', () => {
+  it('通所で気をつけることは留意事項の後ろに足す・同じ文があれば出さない', () => {
+    const ps = cpProposals(SAMPLE, { iryoRisk: 'アレルギー：卵' }, { caps: CAPS, toJp });
+    const ry = ps.find((x) => x.key === 'iryoRisk');
+    expect(ry.next).toBe('アレルギー：卵\n持病があり体調が不安定。転倒に注意。'); expect(ry.pick).toBe(true); expect(ry.cur).toBe('アレルギー：卵');
+    expect(cpProposals(SAMPLE, { iryoRisk: 'アレルギー：卵\n持病があり体調が不安定。転倒に注意。' }, { caps: CAPS, toJp }).find((x) => x.key === 'iryoRisk')).toBeUndefined();
+    expect(ps.find((x) => x.key === 'tokki')).toBeUndefined();
+  });
+  it('決まりに 主治医・緊急時の連絡先を入れない と 特記事項は案を作らない が入る・上限は留意事項の字数', () => {
+    const rq = cpBuildRequest({ files: [], facilityName: '見本デイ', planType: 'kaigo', caps: CAPS });
+    expect(rq.system).toMatch(/主治医・医療機関・緊急時の連絡先.*入れない/); expect(rq.system).toMatch(/特記事項.*案は作らない/);
+    expect(rq.messages[0].content.at(-1).text).toMatch(/ryuiten 78 字/);
+    expect(CP_SCHEMA.properties.draft.properties.tokki).toBeUndefined(); expect(CP_SCHEMA.properties.draft.properties.ryuiten).toBeTruthy();
   });
 });
