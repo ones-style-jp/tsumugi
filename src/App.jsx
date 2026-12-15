@@ -58556,7 +58556,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
       shakaiSanka: j(fs.hobby && `趣味・楽しみ：${fs.hobby}`, fs.personality && `性格・人柄：${fs.personality}`, fs.otherServices && `他サービスの利用：${fs.otherServices}`),
       kyotakuKankyo: j(fs.floorPlan, fs.householdType && `世帯：${fs.householdType}${fs.householdTypeOther?`（${fs.householdTypeOther}）`:''}`),
       byomei: j((p?.kiou ?? fs.kiou)),
-      gappei: j(String(p?.kiou ?? fs.kiou ?? '').trim() && `病名：${String(p?.kiou ?? fs.kiou).trim()}`, fs.medication && `服薬：${fs.medication}`), // ★ trial754: 主治医ではなく病名(既往歴)と服薬
+      gappei: j((String(p?.kiou || '').trim() || String(fs.kiou || '').trim()) && `病名：${String(p?.kiou || '').trim() || String(fs.kiou || '').trim()}`, fs.medication && `服薬：${fs.medication}`), // ★ trial754: 主治医ではなく病名(既往歴)と服薬
       ryuiPoint: j(p?.ryui, fs.allergies && `アレルギー：${fs.allergies}`),
     };
   };
@@ -58805,15 +58805,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   <input value={editing.coAuthors||''} maxLength={60} onChange={e=>upd({coAuthors:e.target.value.slice(0,60)})} placeholder="直接入力もできます（／区切り）" className="mt-1 w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs outline-none"/></div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">障害高齢者の日常生活自立度</label>
-                  <select value={editing.jiritsuBody} onChange={e=>upd({jiritsuBody:e.target.value})} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none">
-                    <option value="">選択</option>{JIRITSU_BODY.map(o=><option key={o} value={o}>{o}</option>)}
-                  </select>
+                  <TkLevelPick testid="kk-adl-pick" opts={JIRITSU_BODY} desc={TK_ADL_DESC} value={editing.jiritsuBody} onChange={v=>upd({jiritsuBody:v})}/>{/* ★ trial756: 説明つきの行で選ぶ(通所介護計画書・フェイスシートと同じ) */}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">認知症高齢者の日常生活自立度</label>
-                  <select value={editing.jiritsuDementia} onChange={e=>upd({jiritsuDementia:e.target.value})} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none">
-                    <option value="">選択</option>{JIRITSU_DEM.map(o=><option key={o} value={o}>{o}</option>)}
-                  </select>
+                  <TkLevelPick testid="kk-dem-pick" opts={JIRITSU_DEM} desc={TK_DEM_DESC} value={editing.jiritsuDementia} onChange={v=>upd({jiritsuDementia:v})}/>
                 </div>
               </div>
             </div>
@@ -59516,6 +59512,34 @@ const _escMon = (s) => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'
 const TSUSHO_PROG = ['入浴','食事','機能訓練','口腔・栄養','レクリエーション','健康チェック','送迎'];
 const TK_ADL_OPTS = ['自立','J1','J2','A1','A2','B1','B2','C1','C2'];
 const TK_DEM_OPTS = ['自立','Ⅰ','Ⅱa','Ⅱb','Ⅲa','Ⅲb','Ⅳ','M'];
+// ★ 2026-12-15 trial756(本部「それぞれどういった身体状況の人がそこに属するのか、わかりやすく選べるように」): 国の判定基準を短い言葉にしたもの。値(J1 など)と印刷は変えない
+const TK_ADL_DESC = { '自立': ['', '障害などがなく、ふだんの生活は自分でできる'],
+  'J1': ['生活自立', '電車・バスなどを使って、一人で外出できる'], 'J2': ['生活自立', '隣近所なら、一人で外出できる'],
+  'A1': ['準寝たきり', '介助があれば外出する。日中はほとんどベッドから離れて過ごす'], 'A2': ['準寝たきり', '外出は少なく、日中も寝たり起きたりして過ごす'],
+  'B1': ['寝たきり', '車いすに自分で移り、食事・排泄はベッドから離れて行う'], 'B2': ['寝たきり', '介助で車いすに移る'],
+  'C1': ['寝たきり', '一日中ベッドの上で過ごす。寝返りは自分でうてる'], 'C2': ['寝たきり', '一日中ベッドの上で過ごす。寝返りも自分ではうてない'] };
+const TK_DEM_DESC = { '自立': ['', '認知症はない'],
+  'Ⅰ': ['', '認知症はあるが、家の中でも外でも ほぼ自分でできる'],
+  'Ⅱa': ['見守りで自立', '外で、道に迷う・買い物やお金の管理を間違えるなどがあるが、見守りがあれば自分でできる'],
+  'Ⅱb': ['見守りで自立', '家の中でも、薬の管理・電話や来客の応対・一人での留守番が難しいが、見守りがあれば自分でできる'],
+  'Ⅲa': ['介護が必要', '日中を中心に、着替え・食事・排泄がうまくできない、徘徊などがあり、介護が必要'],
+  'Ⅲb': ['介護が必要', '夜間を中心に、Ⅲa と同じ様子があり、介護が必要'],
+  'Ⅳ': ['常に介護が必要', 'Ⅲ の様子がいつも見られ、常に介護が必要'],
+  'M': ['専門医療が必要', '強い精神症状や行動の症状、重い体の病気があり、専門の医療が必要'] };
+// 自立度を選ぶ欄(段階ごとに 説明つきの行・押すと選ぶ / もう一度押すと外す)。一覧に無い古い値は そのまま残して上に出す
+function TkLevelPick({ opts, desc, value, onChange, testid }) {
+  const v = String(value || ''); const odd = v && !opts.includes(v);
+  return (
+    <div data-testid={testid} role="radiogroup" className="flex flex-col gap-1">
+      {odd && <div className="text-xs text-slate-600">今の値: <b>{v}</b>（一覧に無い値です。選び直してください）</div>}
+      {opts.map(o => { const on = v === o; const [grp, txt] = desc[o] || ['', '']; return (
+        <button key={o} type="button" role="radio" aria-checked={on} data-level={o} onClick={() => onChange(on ? '' : o)}
+          className={`tsu-tap-h40 w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-lg border ${on ? 'bg-emerald-50 border-emerald-500' : 'bg-white border-slate-200 hover:bg-slate-50'}`} style={{ justifyContent: 'flex-start' }}>
+          <span className={`shrink-0 inline-flex items-center justify-center rounded-md text-sm font-bold ${on ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'}`} style={{ minWidth: '2.6em', height: 28 }}>{o}</span>
+          <span className="min-w-0 text-[13px] leading-snug text-slate-700">{grp ? <span className={`mr-1 text-[11px] font-bold ${on ? 'text-emerald-800' : 'text-slate-500'}`}>{grp}</span> : null}{txt}</span>
+        </button>); })}
+    </div>);
+}
 const TK_JISSHI  = ['実施','一部','未実施'];
 const TK_TASSEI  = ['達成','一部','未達成'];
 const TK_ACHIEVE = ['達成','一部','未達'];
@@ -59802,6 +59826,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     //   ここを取り違えると連携が丸ごと効かず、自立度が入らない/経緯に既往歴しか出ない等になる。
     const fs = (p?.personalFile?.faceSheet) || p?.faceSheet || {};
     const j = (...a)=>a.filter(x=>String(x||'').trim()).join('\n');
+    const _kiouOf = (pp, f) => String(pp?.kiou || '').trim() || String(f?.kiou || '').trim();
     return {
       // ★ 自立度はフェイスシートを正とする。 認知症自立度は半角(I/IIa)保存のため全角(Ⅰ/Ⅱa)へ正規化して○を合わせる
       adlLevel: normalizeAdlLevel(fs.adlLevel), demLevel: normalizeDemLevel(fs.dementiaLevel),
@@ -59811,7 +59836,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       shakaiSanka: j(fs.hobby && `趣味・楽しみ：${fs.hobby}`, fs.personality && `性格・人柄：${fs.personality}`, fs.otherServices && `他サービスの利用：${fs.otherServices}`),
       kyotakuKankyo: j(fs.floorPlan, fs.householdType && `世帯：${fs.householdType}${fs.householdTypeOther?`（${fs.householdTypeOther}）`:''}`),
       // ★ trial754(12/15 本部「健康状態に主治医・医療機関が入っている。病名などにした方がいい」): 病名(既往歴・現病歴)と服薬だけ。主治医・医療機関はフェイスシートにある
-      kenkoJotai: j(String(p?.kiou ?? fs.kiou ?? '').trim() && `病名：${String(p?.kiou ?? fs.kiou).trim()}`, fs.medication && `服薬：${fs.medication}`),
+      kenkoJotai: j(_kiouOf(p, fs) && `病名：${_kiouOf(p, fs)}`, fs.medication && `服薬：${fs.medication}`), // ★ trial756: 担当者会議記録で直した既往歴(利用者マスタ)が先・空ならフェイスシート
       iryoRisk: j(p?.ryui, fs.allergies && `アレルギー：${fs.allergies}`, fs.pickupNotes && `送迎時の注意：${fs.pickupNotes}`),
     };
   };
@@ -59898,8 +59923,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _shienTitle = tkShienTitle(appData.systemSettings);
   // ★ 2026-10-28: 欄ごとの印刷の枠(要介護=tk・要支援=tkS)。特記事項は印刷で先頭に「利用予定・提供時間区分」が入るので、その行数を引く
   const _cap = _shien ? TSU_BOXCAP.tkS : TSU_BOXCAP.tk;
-  const _tokkiBox = (() => { if (!editing) return _cap.tokki; const b = _cap.tokki; const riyo = [editing.riyoubi && `利用予定：${editing.riyoubi}`, editing.teikyoTime && `提供時間区分：${editing.teikyoTime}`].filter(Boolean).join('　／　'); if (!riyo) return b; return { ...b, l: Math.max(1, b.l - tsuBoxLines(riyo, { c: b.c, l: 99 })) }; })();
-  const _riyoBox = { c: _cap.tokki.c, l: 1, p: 5 };
+  const _tokkiBox = _cap.tokki; // ★ trial756: 利用予定を特記事項に印刷しなくなったので、特記事項は枠いっぱい使える
   const _docTitle = (r) => tkPlanTypeOf(r, patient) === 'shien' ? _shienTitle : '通所介護計画書';
   const updEx = (i, patch) => { setEditing(e => ({ ...e, exercises: (e.exercises || []).map((x, k) => k === i ? { ...x, ...patch } : x) })); markDirty(); };
   const addEx = () => { setEditing(e => ({ ...e, exercises: [...(e.exercises || []), { content: '', amount: '', freq: '', note: '' }].slice(0, 8) })); markDirty(); };
@@ -60013,13 +60037,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     if(!window.confirm('各様式から、この計画書の空欄へまとめて取り込みます（入力済みの欄はそのまま）。\nよろしいですか？')) return;
     const done=[];
     if(importFromFaceSheet(true)) done.push('フェイスシート');
-    if(!String(editing?.riyoubi||'').trim()){ const s2=_baseUseDays(patient); if(s2){ upd({riyoubi:s2}); done.push('利用予定'); } }
     if(importFromKinou(true)) done.push('個別機能訓練');
     // ★ 2026-10-27(店舗要望「一括自動生成で本人の希望に興味・関心が入ってしまう」): 一括では興味・関心を入れない(必要なら右の「興味・関心」ボタンで)
     alert(done.length?`取り込みました: ${done.join('・')}\n（空欄だけ。内容を確認してください。興味・関心は「興味・関心」ボタンで）`:'取り込める項目がありませんでした（入力済みの欄は上書きしません）。');
   };
   // ★ 利用予定: 基本利用日(scheduleAmPm)＋送迎時間(pickupTimes)から「曜日（区分 時間）」を組み立てて反映
-  const fillRiyoubi=()=>{ const s=_baseUseDays(patient); if(!s){ alert('この利用者の基本利用日が登録されていません（利用者マスタで設定してください）。'); return; } upd({riyoubi:s}); };
   const TEIKYO_TIMES=['3時間以上4時間未満','4時間以上5時間未満','5時間以上6時間未満','6時間以上7時間未満','7時間以上8時間未満','8時間以上9時間未満'];
 
   const printRec = editing || records[0] || null;
@@ -60131,15 +60153,11 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               <div className="grid md:grid-cols-2 gap-3 mt-3">
                 <div data-tsu-need={!_shien && _nd('adlLevel') ? '1' : undefined} className="tsu-need-group">
                   <label className="block text-xs font-bold text-slate-600 mb-1">障害高齢者の日常生活自立度</label>
-                  <div className="flex flex-wrap gap-1">{TK_ADL_OPTS.map(o=>(
-                    <button key={o} onClick={()=>upd({adlLevel: editing.adlLevel===o?'':o})} className={`px-2.5 py-1 rounded border text-xs font-bold ${editing.adlLevel===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
-                  ))}</div>
+                  <TkLevelPick testid="tk-adl-pick" opts={TK_ADL_OPTS} desc={TK_ADL_DESC} value={editing.adlLevel} onChange={v=>upd({adlLevel:v})}/>
                 </div>
                 <div data-tsu-need={!_shien && _nd('demLevel') ? '1' : undefined} className="tsu-need-group">
                   <label className="block text-xs font-bold text-slate-600 mb-1">認知症高齢者の日常生活自立度</label>
-                  <div className="flex flex-wrap gap-1">{TK_DEM_OPTS.map(o=>(
-                    <button key={o} onClick={()=>upd({demLevel: editing.demLevel===o?'':o})} className={`px-2.5 py-1 rounded border text-xs font-bold ${editing.demLevel===o?'bg-blue-600 text-white border-blue-600':'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>
-                  ))}</div>
+                  <TkLevelPick testid="tk-dem-pick" opts={TK_DEM_OPTS} desc={TK_DEM_DESC} value={editing.demLevel} onChange={v=>upd({demLevel:v})}/>
                 </div>
               </div>
             </div>
@@ -60281,20 +60299,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 </div>
                 {(editing.exercises || []).length < 8 && <button type="button" data-testid="tk-ex-add" onClick={addEx} className="mt-2 px-3 py-2 bg-white border border-dashed border-teal-300 text-teal-700 rounded-lg text-xs font-bold">＋ 運動を足す</button>}
               </div>)}
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="text-sm font-bold text-blue-700">利用予定（特記事項に印字されます）</div>
-                <button onClick={fillRiyoubi} className="px-3 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-bold">基本利用日から反映</button>
-              </div>
-              <div className="grid md:grid-cols-2 gap-3">
-                <KKField label="利用曜日・時間帯" need={_nd('riyoubi')} box={_riyoBox} value={editing.riyoubi} onChange={v=>upd({riyoubi:v})} rows={2} ph="例: 月（AM 09:00）・水（1日）"/>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">提供時間区分</label>
-                  <input data-tsu-need={_nd('teikyoTime') ? '1' : undefined} value={editing.teikyoTime||''} onChange={e=>upd({teikyoTime:e.target.value})} list="tsusho-teikyo-times" placeholder="例: 3時間以上4時間未満" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none"/>
-                  <datalist id="tsusho-teikyo-times">{TEIKYO_TIMES.map(x=><option key={x} value={x}/>)}</datalist>
-                </div>
-              </div>
-            </div>
+            {/* ★ trial756(12/15 本部「利用予定は特記に書かなくて大丈夫・必要かどうか迷っている」): 様式3-4に欄が無く印刷もしないので、入力の欄を外した(前に入れた値は記録に残る) */}
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
               {/* ★ trial754(12/15 本部): 特記事項は 期間の途中の変化(手すりを付けた・目標は継続 など)を書く欄。主治医・緊急連絡先はフェイスシートにあるので書かない */}
               <div className="tsu-hint-row" style={{marginBottom:-2}}><TsuHint>特記事項には、期間の途中の変化を短く書きます（例: 自宅に手すりを付けた・目標は継続）。主治医や緊急連絡先はフェイスシートにあるので不要です。</TsuHint></div>
@@ -60472,9 +60477,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           +`<tr style="height:1px;"><td colspan="6" style="${lab}font-size:9px;">サービス提供内容（※）</td></tr>`
           +svcRows+`</table>`;
         // --- 特記事項 / 実施後の変化 / 説明者・同意日 ---
-        // 利用予定・提供時間区分は様式3-4に専用欄が無いため、特記事項の先頭に印字する
-        const _riyo=[rec.riyoubi&&`利用予定：${rec.riyoubi}`, rec.teikyoTime&&`提供時間区分：${rec.teikyoTime}`].filter(Boolean).join('　／　');
-        const _tokki=[_riyo, String(rec.tokki||'')].filter(s=>String(s).trim()).join('\n');
+        // ★ trial756(12/15 本部「利用予定は特記には書かなくて大丈夫」): 利用予定・提供時間区分は様式3-4に欄が無いので、印刷しない(前は特記事項の先頭に入れていた)
+        const _tokki=String(rec.tokki||'');
         // ★ 2026-10-27(店舗要望「本人署名欄が欲しい」): 説明者・説明・同意日の右に 利用者（本人）署名 の欄
         const douiTbl=`<table style="width:100%;border-collapse:collapse;table-layout:fixed;">${cg(28,30,42)}`
           +`<tr><td colspan="3" style="${lab}font-size:8.5px;">利用者・家族に対する本計画の説明者及び同意日・署名</td></tr>`
@@ -69728,18 +69732,10 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                   10/3 に欄を外したあと Excel/CSV の取込以外に入れる手段がなく、LIFE が「自立度(フェイスシート)が未設定」になっていたため戻す。計画書で選んで保存した値はここへも反映(backfillFaceSheetLevels・新しい方が勝つ) */}
             <div data-fs-sec="level" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="障害高齢者の日常生活自立度">
-                <select data-testid="fs-adl-level" value={normalizeAdlLevel(fs.adlLevel)} onChange={e=>update('adlLevel', e.target.value)} className={inputCls}>
-                  <option value="">（未設定）</option>
-                  {TK_ADL_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
-                  {fs.adlLevel && !TK_ADL_OPTS.includes(normalizeAdlLevel(fs.adlLevel)) && <option value={normalizeAdlLevel(fs.adlLevel)}>{fs.adlLevel}</option>}
-                </select>
+                <TkLevelPick testid="fs-adl-level" opts={TK_ADL_OPTS} desc={TK_ADL_DESC} value={normalizeAdlLevel(fs.adlLevel)} onChange={v=>update('adlLevel', v)}/>
               </Field>
               <Field label="認知症高齢者の日常生活自立度">
-                <select data-testid="fs-dem-level" value={normalizeDemLevel(fs.dementiaLevel)} onChange={e=>update('dementiaLevel', e.target.value)} className={inputCls}>
-                  <option value="">（未設定）</option>
-                  {TK_DEM_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
-                  {fs.dementiaLevel && !TK_DEM_OPTS.includes(normalizeDemLevel(fs.dementiaLevel)) && <option value={normalizeDemLevel(fs.dementiaLevel)}>{fs.dementiaLevel}</option>}
-                </select>
+                <TkLevelPick testid="fs-dem-level" opts={TK_DEM_OPTS} desc={TK_DEM_DESC} value={normalizeDemLevel(fs.dementiaLevel)} onChange={v=>update('dementiaLevel', v)}/>
               </Field>
               <div className="tsu-hint-row sm:col-span-2"><TsuHint>LIFEの提出と計画書（通所介護・個別機能訓練）はここの値を使います。計画書で選んで保存すると、ここも同じ値に更新されます（新しい方が反映）。</TsuHint></div>
             </div>

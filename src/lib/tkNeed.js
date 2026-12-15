@@ -1,5 +1,5 @@
 // 通所介護計画書(様式 3-4)・要支援の計画書で「入力が必要な欄」(2026-12-15 試験版 trial754・本部「入力が必要な項目はハイライトして、入ったら消える」)
-//   空のあいだだけ画面で薄いオレンジにする。特記事項・評価(総括 / 再評価日)・前回作成日は 途中や最後に書く欄なので入れない。
+//   空のあいだだけ画面で薄いオレンジにする。利用予定(利用曜日・提供時間区分)は 12/15 trial756 で欄を外した(様式に無い)。特記事項・評価(総括 / 再評価日)・前回作成日は 途中や最後に書く欄なので入れない。
 const blank = (v) => !String(v == null ? '' : v).trim();
 
 export function tkNeedFields(shien) {
@@ -13,7 +13,6 @@ export function tkNeedFields(shien) {
     ['longGoal', '長期目標'], ['longSetDate', '長期目標の設定日'], ['longDueDate', '長期目標の達成予定日'],
     ['shortGoal', '短期目標'], ['shortSetDate', '短期目標の設定日'], ['shortDueDate', '短期目標の達成予定日'],
     ['services.0', 'サービス提供内容 ①'],
-    ['riyoubi', '利用曜日・時間帯'], ['teikyoTime', '提供時間区分'],
     ['setsumeisha', '説明者'], ['setsumeiDate', shien ? '説明・同意・交付日' : '説明・同意日'],
   ];
 }

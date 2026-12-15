@@ -11,7 +11,7 @@ describe('tkNeed 入力が必要な欄', () => {
   });
   it('特記事項・総括・前回作成日は入れない', () => {
     const keys = tkNeedFields(false).map((x) => x[0]);
-    ['tokki', 'soukatsu', 'saihyokaDate', 'prevDate'].forEach((k) => expect(keys).not.toContain(k));
+    ['tokki', 'soukatsu', 'saihyokaDate', 'prevDate', 'riyoubi', 'teikyoTime'].forEach((k) => expect(keys).not.toContain(k));
   });
   it('要支援は 概要 を見る・経緯 / 社会参加 / 居宅の環境 / 自立度 は見ない', () => {
     const keys = tkNeedFields(true).map((x) => x[0]);

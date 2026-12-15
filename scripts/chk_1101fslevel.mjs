@@ -26,7 +26,7 @@ await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800)
 await page.locator('button:visible', { hasText: 'フェイスシートで編集' }).first().click(); await page.waitForTimeout(1500);
 const adlSel = page.getByTestId('fs-adl-level'), demSel = page.getByTestId('fs-dem-level');
 r.fieldsShown = (await adlSel.count()) === 1 && (await demSel.count()) === 1;
-if (r.fieldsShown) { await adlSel.selectOption('A2'); await demSel.selectOption('Ⅱb'); await page.waitForTimeout(200);
+if (r.fieldsShown) { await adlSel.locator('[data-level="A2"]').click(); await demSel.locator('[data-level="Ⅱb"]').click(); // ★ trial756: 説明つきの行 await page.waitForTimeout(200);
   await page.locator('button:visible', { hasText: /^保存$/ }).last().click(); await page.waitForTimeout(1500); }
 const a1 = await fsOf(S.A); console.log('① A のフェイスシート', a1);
 r.fsSaved = a1.adl === 'A2' && a1.dem === 'Ⅱb';
@@ -35,7 +35,7 @@ await page.evaluate((pid) => { sessionStorage.setItem('tsumugi_resume_view', JSO
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
 await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(1200);
 // 3-3 の自立度は select(見出しの次の select)
-const pickLv = async (label, txt) => { const box = page.locator('div', { has: page.locator('label', { hasText: label }) }).filter({ has: page.locator('select') }).last(); await box.locator('select').first().selectOption(txt); };
+const pickLv = async (label, txt) => { const id = /障害/.test(label) ? 'kk-adl-pick' : 'kk-dem-pick'; const cur = page.getByTestId(id).locator(`[data-level="${txt}"]`); if ((await cur.getAttribute('aria-checked')) !== 'true') await cur.click(); }; // ★ trial756: 説明つきの行
 await pickLv('障害高齢者の日常生活自立度', 'A1'); await pickLv('認知症高齢者の日常生活自立度', 'Ⅲa'); await page.waitForTimeout(200);
 await page.locator('button:visible', { hasText: '保存して閉じる' }).first().click(); await page.waitForTimeout(1500);
 const b2 = await fsOf(S.B); console.log('② B のフェイスシート', b2);
@@ -44,8 +44,8 @@ r.planBackfill = b2.adl === 'A1' && b2.dem === 'Ⅲa';
 await page.evaluate((pid) => { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'kinou_keikaku', pid, t: Date.now() })); }, S.A);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {});
 await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(1200);
-const lvSel = (label) => page.locator('div', { has: page.locator('label', { hasText: label }) }).filter({ has: page.locator('select') }).last().locator('select').first();
-const pre = [await lvSel('障害高齢者の日常生活自立度').inputValue(), await lvSel('認知症高齢者の日常生活自立度').inputValue()]; console.log("②' A の新規作成の初期値", pre);
+const lvSel = async (tid) => (await page.getByTestId(tid).first().locator('[aria-checked="true"]').first().getAttribute('data-level', { timeout: 1500 }).catch(() => '')) || '';
+const pre = [await lvSel('kk-adl-pick'), await lvSel('kk-dem-pick')]; console.log("②' A の新規作成の初期値", pre);
 r.planPrefill = pre[0] === 'A2' && pre[1] === 'Ⅱb';
 await pickLv('障害高齢者の日常生活自立度', 'B1'); await pickLv('認知症高齢者の日常生活自立度', 'Ⅳ'); await page.waitForTimeout(200);
 await page.locator('button:visible', { hasText: '保存して閉じる' }).first().click(); await page.waitForTimeout(1500);
