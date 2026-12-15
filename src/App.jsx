@@ -112,7 +112,7 @@ import {
   senderId as opSenderId,
 } from './lib/syncOps';
 import { tkNeedList } from './lib/tkNeed.js'; // ★ trial754: 計画書の入力が必要な欄
-import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
+import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk, cpReadStatus } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
 import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
 import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE, TOKKI_PAPER_MAX, TOKKI_PAPER_COLS, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
@@ -57844,6 +57844,7 @@ function KeikakuTabs({ current, navigateTo, family, pid, appData }) {
 //   開くときに navFocus へ「|ret:画面名」を付けて渡し、編集(または評価・計画)を閉じたらその画面へ移る
 const kkFocusBase = (f) => String(f || '').split('|')[0];
 const kkFocusRet = (f) => { const m = String(f || '').match(/\|ret:([a-z_]+)/); return m ? m[1] : null; };
+const kkFocusCpPf = (f) => { const m = String(f || '').match(/\|cppf:([^|]+)/); return m ? m[1] : null; }; // ★ trial761: 個人ファイルのケアプランから「計画書作成」で来たとき、その書類
 function useKkReturn(open, navigateTo, pid) {
   const ret = React.useRef(null); const was = React.useRef(false);
   React.useEffect(() => { if (was.current && !open && ret.current) { const r = ret.current; ret.current = null; if (navigateTo) navigateTo(r, pid); } was.current = !!open; }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -59667,7 +59668,7 @@ const tsuCpFileToB64 = (file) => new Promise((res, rej) => { const fr = new File
 const tsuCpImageToJpeg = (file) => new Promise((res, rej) => { const url = URL.createObjectURL(file); const img = new Image();
   img.onload = () => { try { const M = 1568; const k = Math.min(1, M / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.85).split(',')[1] || ''); } catch (e) { rej(e); } finally { URL.revokeObjectURL(url); } };
   img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('写真を読めませんでした。')); }; img.src = url; });
-function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onClose, target = 'tk' }) {
+function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onClose, target = 'tk', initialPfId = null }) {
   const isKk = target === 'kk'; // ★ trial760: 個別機能訓練計画書からも開く(読み取った結果は同じものを使う)
   const [step, setStep] = useState('pick'); // pick(ファイルを選ぶ)/ reading(読み取り中)/ result(読み取り結果)
   // ★ trial760: 前に読み取った結果(置き場の控え)・いま出している結果が控えから出したものか・控えを残せなかった知らせ
@@ -59692,6 +59693,9 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
   const pfDocs = ((patient?.personalFile?.files) || []).filter(f => f && (f.storagePath || f.data || f.url) && (f.type === 'pdf' || f.type === 'image' || /pdf|image\//.test(String(f.mimeType || ''))))
     .sort((a, b) => _pfRank(a) - _pfRank(b) || String(b.fileDate || b.uploadedAt || '').localeCompare(String(a.fileDate || a.uploadedAt || '')));
   const pfShown = pfAll ? pfDocs : pfDocs.filter(f => _pfRank(f) < 2);
+  const _pfLabel = (f) => [_pfCatName(f.categoryId) + (f.categoryId === 'cat_5' ? `（${(TSU_PF_PLAN_SUBS.find(x => x.id === tsuPfPlanSubOf(f)) || {}).name || ''}）` : ''), String(f.fileDate || f.uploadedAt || '').slice(0, 10), (f.type === 'pdf' || /pdf/.test(String(f.mimeType || ''))) ? 'PDF' : '写真'].filter(Boolean).join('・'); // ★ trial761: 計画書は 通所介護・個別機能訓練・運動器機能向上 のどれか
+  // ★ trial761: 置き換えた書類との見分け(元の書類が外された控え・読み取ったあとに入れたケアプラン)
+  const _rs = cpReadStatus(reads || [], pfDocs.filter(f => f.categoryId === 'cat_3'));
   const pfPicked = (f) => files.some(x => x && x._pfId === f.id);
   const addPf = async (f) => {
     if (pfBusy || pfPicked(f)) return; setPfBusy(f.id); setErr('');
@@ -59708,6 +59712,9 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
     } catch { setErr('個人ファイルの書類を読み込めませんでした。電波を確かめて、もう一度押してください。'); }
     finally { setPfBusy(''); }
   };
+  // ★ trial761: 個人ファイルの「計画書作成」から来たときは、その書類を選んでおく(読み取りは職員が押す。前に読んだ中身なら費用なし)
+  const _initPfDone = React.useRef(false);
+  React.useEffect(() => { if (_initPfDone.current || !initialPfId) return; const f = pfDocs.find(x => String(x.id) === String(initialPfId)); if (!f) return; _initPfDone.current = true; addPf(f); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [initialPfId]);
   const addFiles = (list) => {
     const inc = Array.from(list || []); if (!inc.length) return;
     const next = [...files, ...inc]; const pdfs = next.filter(tsuCpIsPdf); const imgs = next.filter(f => !tsuCpIsPdf(f));
@@ -59778,9 +59785,12 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
             {reads === null ? <div className="text-[13px] text-slate-500" data-testid="tk-ai-past-loading">前に読み取ったケアプランを確かめています…</div>
               : !!reads.length && <div data-testid="tk-ai-past" className={`rounded-xl border border-emerald-400 bg-emerald-50 px-3 py-2.5 space-y-1.5 ${step === 'reading' ? 'opacity-50 pointer-events-none' : ''}`}>
               <div className="flex items-center gap-2"><div className="text-sm font-bold text-emerald-900">前に読み取ったケアプラン</div><TsuHint>通所介護計画書・個別機能訓練計画書のどちらで読み取ったものでも使えます。AI はもう一度使わないので、費用はかかりません。新しいケアプランが届いたときは、下からファイルを選んでください。</TsuHint></div>
+              {!!_rs.newer.length && <div data-testid="tk-ai-past-newer" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] text-orange-900 leading-relaxed">
+                <b>読み取ったあとに個人ファイルへ入れたケアプランがあります</b>（{_rs.newer.slice(0, 2).map(f => `${f.title || f.name || '書類'}・${String(f.fileDate || f.uploadedAt || '').slice(0, 10)}`).join('、')}）。ケアプランが変わったときは、新しい方を選んで読み取ってください。
+                <div className="mt-1.5"><button type="button" data-testid="tk-ai-past-newer-pick" disabled={!!pfBusy || pfPicked(_rs.newer[0])} onClick={() => addPf(_rs.newer[0])} className="px-3 rounded-lg border border-orange-500 bg-white text-orange-800 text-[13px] font-bold disabled:opacity-50" style={{ minHeight: 44 }}>{pfPicked(_rs.newer[0]) ? '選びました（下の「読み取る」へ）' : pfBusy === _rs.newer[0].id ? '読み込み中…' : '新しいケアプランを選ぶ'}</button></div></div>}
               {reads.slice(0, 5).map((r) => (
-                <div key={r.key} data-read-key={r.key} className="flex items-center gap-2 text-[13px] text-slate-800 bg-white border border-emerald-200 rounded-lg px-3 py-1.5">
-                  <span className="min-w-0 flex-1">{cpReadLabel(r, tkIsoToReiwa)}</span>
+                <div key={r.key} data-read-key={r.key} data-stale={_rs.stale.has(r.key) ? '1' : '0'} className={`flex items-center gap-2 text-[13px] text-slate-800 bg-white border rounded-lg px-3 py-1.5 ${_rs.stale.has(r.key) ? 'border-slate-200 opacity-80' : 'border-emerald-200'}`}>
+                  <span className="min-w-0 flex-1">{cpReadLabel(r, tkIsoToReiwa)}{_rs.stale.has(r.key) && <span className="block text-[12px] font-bold text-orange-700">元の書類は個人ファイルから外されています（置き換える前の古い結果かもしれません）</span>}</span>
                   <button type="button" data-testid="tk-ai-past-use" onClick={() => useRead(r)} className="shrink-0 px-3 rounded-lg bg-emerald-600 text-white text-[13px] font-bold active:scale-95" style={{ minHeight: 44 }}>この結果を使う</button>
                 </div>))}
             </div>}
@@ -59796,7 +59806,7 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
                 {!pfShown.length && <div className="text-[13px] text-slate-600 px-1">ケアプラン・担当者会議と計画書には PDF・写真がありません。</div>}
                 {pfShown.slice(0, 40).map(f => { const on = pfPicked(f); return (
                   <div key={f.id} data-pf-id={f.id} className="flex items-center gap-2 text-[13px] text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5">
-                    <span className="min-w-0 flex-1"><span className="block truncate font-bold">{f.title || f.name || '書類'}</span><span className="block text-[12px] text-slate-500">{[_pfCatName(f.categoryId), String(f.fileDate || f.uploadedAt || '').slice(0, 10), (f.type === 'pdf' || /pdf/.test(String(f.mimeType || ''))) ? 'PDF' : '写真'].filter(Boolean).join('・')}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate font-bold">{f.title || f.name || '書類'}</span><span className="block text-[12px] text-slate-500">{_pfLabel(f)}</span></span>
                     <button type="button" data-testid="tk-ai-pf-add" disabled={on || !!pfBusy} onClick={() => addPf(f)} className={`shrink-0 px-3 rounded-lg border text-[13px] font-bold ${on ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-emerald-500 bg-white text-emerald-800'} disabled:opacity-60`} style={{minHeight:40}}>{on ? '選びました' : pfBusy === f.id ? '読み込み中…' : '選ぶ'}</button>
                   </div>); })}
                 {pfDocs.length > pfShown.length && !pfAll && <button type="button" data-testid="tk-ai-pf-all" onClick={() => setPfAll(true)} className="text-[13px] font-bold text-emerald-800 underline px-1">ほかの書類も出す（{pfDocs.length - pfShown.length} 件）</button>}
@@ -60038,7 +60048,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   };
   const upd = (patch)=>{ setEditing(e=>({...e,...patch})); markDirty(); };
   // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)。入れた下書きは「確かめました」を押すまで完成・印刷に進めない
-  const [cpAiOpen, setCpAiOpen] = useState(false);
+  const [cpAiOpen, setCpAiOpen] = useState(false); const [cpAiPf, setCpAiPf] = useState(null); // ★ trial761: 個人ファイルから来たときに選んでおく書類
   const _cpAiOn = tsuCpAiAllowed(appData);
   const _aiUnchecked = (r) => !!(r && r.aiDraft && !r.aiDraft.checked);
   const _aiGate = (r) => { if (_aiUnchecked(r)) { alert('AI の下書きを、まだ確かめていません。\nケアプランの原本と見比べて、「確かめました」を押してからにしてください。'); return true; } return false; };
@@ -60122,6 +60132,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       else if (records[0]) dupRecord(records[0]);
       else setEditing(newRecord());
     }
+    // ★ trial761(12/15 本部「居宅サービス計画書の横に計画書作成のボタン → 計画書の作成画面へ」): AI が使える店舗は、その書類を選んだ状態で読み取りの小窓を開く
+    const _cpPf = kkFocusCpPf(navFocus); if (_cpPf && _cpAiOn) { setCpAiPf(_cpPf); setCpAiOpen(true); }
     if (onFocusHandled) onFocusHandled();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navFocus]);
@@ -60203,7 +60215,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4" data-tk-edit="1">
-            {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} onClose={()=>setCpAiOpen(false)}
+            {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} initialPfId={cpAiPf} onClose={()=>{ setCpAiOpen(false); setCpAiPf(null); }}
               onApply={(patch, keep, meta)=>{ upd({ ...patch, cpRead: keep, aiDraft: { at: Date.now(), keys: meta.keys, checked: null } }); setCpAiOpen(false); }} />}
             {editing.aiDraft && (editing.aiDraft.checked ? (
               <div data-testid="tk-ai-checked" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-[13px] text-emerald-900">AI の下書き（{(editing.aiDraft.keys||[]).length} 欄）は、{new Date(editing.aiDraft.checked.at).toLocaleDateString('ja-JP')} に確かめ済みです。</div>
@@ -66527,7 +66539,7 @@ const DEFAULT_PF_CATEGORIES = [
   { id: 'cat_teikyohyo', name: 'サービス提供票', emoji: '', isDefault: true, group: 'plan',
     note: 'ケアマネから届くサービス提供票 / サービス提供票別表（毎月）' },
   { id: 'cat_5', name: '計画書', emoji: '', isDefault: true, group: 'plan',
-    note: '通所介護計画書 / 個別機能訓練計画書' },
+    note: '通所介護計画書 / 個別機能訓練計画書 / 運動器機能向上計画書' },
   // ★ サービス提供記録 (月次スナップショット機能) は cat_6 に移動 (isServiceTab も cat_6 を参照)
   { id: 'cat_6', name: 'サービス提供記録', emoji: '', isDefault: true, group: 'record',
     note: '日々の介護記録・経過記録 / サービス提供実績' },
@@ -66548,6 +66560,16 @@ const TSU_PF_CONTRACT_SUBS = [
   { id: 'consent', name: '同意関係', note: '個人情報使用同意書 など' },
 ];
 const tsuPfSubOf = (f) => { if (!f) return 'contract'; if (f.sub === 'contract' || f.sub === 'consent') return f.sub; return /同意/.test(`${f.title || ''} ${f.name || ''}`) ? 'consent' : 'contract'; };
+// ★ 2026-12-15 trial761(本部「個人ファイルの計画書を、通所介護計画書・個別機能訓練計画書・運動器機能向上計画書でファイルを分けられるように」):
+//   契約・同意関係と同じ作り(ファイルに sub)。前から入っているファイルは書きかえず、題名で振り分けて出す(行の「移す」でいつでも替えられる)
+const TSU_PF_PLAN_SUBS = [
+  { id: 'tsusho', name: '通所介護計画書', note: '通所介護計画書 / 要支援の方の個別サービス計画書' },
+  { id: 'kinou', name: '個別機能訓練計画書', note: '個別機能訓練計画書（3-3）' },
+  { id: 'undouki', name: '運動器機能向上計画書', note: '運動器機能向上計画書' },
+];
+const tsuPfPlanSubOf = (f) => { if (f && TSU_PF_PLAN_SUBS.some(x => x.id === f.sub)) return f.sub; const t = `${(f && f.title) || ''} ${(f && f.name) || ''}`; return /機能訓練|3-3|３－３/.test(t) ? 'kinou' : /運動器/.test(t) ? 'undouki' : 'tsusho'; };
+const tsuPfSubsOf = (catId) => (catId === 'cat_2' ? TSU_PF_CONTRACT_SUBS : catId === 'cat_5' ? TSU_PF_PLAN_SUBS : null);
+const tsuPfSubIn = (catId, f) => (catId === 'cat_5' ? tsuPfPlanSubOf(f) : tsuPfSubOf(f));
 // ★ 事業所側: アセスメントシート(手入力+写真/PDF)。 ケアマネ画面と共有され、更新はケアマネへ通知される。
 function OfficeAssessmentCard({ patientId, assessment, onSaveAssessment }) {
   const [text, setText] = useState(assessment?.text || '');
@@ -66948,7 +66970,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
       const rec = {
         id: `pf_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,
         categoryId: activeCat,
-        ...(activeCat === 'cat_2' ? { sub: pfSub } : {}), // ★ trial711: 契約・同意関係は、選んである方(契約書・重要事項説明書／同意関係)へ
+        ...(tsuPfSubsOf(activeCat) ? { sub: _pfSubNow } : {}), // ★ trial711: 契約・同意関係は、選んである方(契約書・重要事項説明書／同意関係)へ ★ trial761: 計画書も(通所介護・個別機能訓練・運動器機能向上)
         name: f.name,
         title: f.name.replace(/\.[^.]+$/, ''),     // ★ 表示用タイトル (既定: 拡張子なしファイル名、編集可)
         fileDate: tsuTodayIso(), // ★ 書類の日付 (既定: 本日、編集可)
@@ -67092,6 +67114,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   const filesInCat = (personalFile.files || []).filter(f => f.categoryId === activeCat);
   const [pfSub, setPfSub] = useState('contract'); // ★ trial711: 契約・同意関係で、足すファイルを入れる方
   const isContractTab = activeCat === 'cat_2';
+  const _pfSubs = tsuPfSubsOf(activeCat); // ★ trial761: 分けて出す分類(契約・同意関係 / 計画書)
+  const _pfSubNow = _pfSubs ? (_pfSubs.some(x => x.id === pfSub) ? pfSub : _pfSubs[0].id) : pfSub;
   const meetings = personalFile.meetings || [];
   // ★ 2026-12-03 段 2: 置き場(store_items)の控えも合わせて出す(同じ月は置き場が正)。どの店舗でも読む(表が無ければ店舗データの中だけ)
   const _msrSid = appData._sbStoreId;
@@ -68113,16 +68137,16 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
           </div>
           <TsuPhotoQPendingLine storeId={appData._sbStoreId} pid={patient.id}/>
           <div className="mb-3 text-[10px] text-slate-400 text-right">フォルダやファイルは、この枠に<b>ドラッグ&ドロップ</b>でもまとめて追加できます（フォルダは中の画像/PDFを一括登録）</div>
-          {isContractTab && (
+          {_pfSubs && (
             <div data-testid="pf-sub-pick" className="mb-3 flex items-center gap-2 flex-wrap bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
               <span className="text-xs font-bold text-slate-600 whitespace-nowrap">追加するファイルを入れる所</span>
-              {TSU_PF_CONTRACT_SUBS.map(sb => (
-                <button key={sb.id} type="button" data-testid={`pf-sub-pick-${sb.id}`} aria-pressed={pfSub === sb.id} onClick={() => setPfSub(sb.id)}
-                  className={`px-3 rounded-lg text-sm font-bold border whitespace-nowrap ${pfSub === sb.id ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`} style={{ minHeight: 40 }}>{sb.name}</button>
+              {_pfSubs.map(sb => (
+                <button key={sb.id} type="button" data-testid={`pf-sub-pick-${sb.id}`} aria-pressed={_pfSubNow === sb.id} onClick={() => setPfSub(sb.id)}
+                  className={`px-3 rounded-lg text-sm font-bold border whitespace-nowrap ${_pfSubNow === sb.id ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`} style={{ minHeight: 40 }}>{sb.name}</button>
               ))}
             </div>
           )}
-          {(isContractTab ? TSU_PF_CONTRACT_SUBS.map(sb => ({ _sb: sb, _fl: filesInCat.filter(f => tsuPfSubOf(f) === sb.id) })) : [{ _sb: null, _fl: filesInCat }]).map(({ _sb, _fl }) => (
+          {(_pfSubs ? _pfSubs.map(sb => ({ _sb: sb, _fl: filesInCat.filter(f => tsuPfSubIn(activeCat, f) === sb.id) })) : [{ _sb: null, _fl: filesInCat }]).map(({ _sb, _fl }) => (
           <div key={_sb ? _sb.id : 'all'} data-testid={_sb ? `pf-sub-${_sb.id}` : undefined} className={_sb ? 'mb-5' : ''}>
           {_sb && (
             <div className="flex items-baseline gap-2 mb-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
@@ -68172,13 +68196,19 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                               <span className="text-[9px] text-slate-400 truncate" title={f.name}>{f.name}</span>
                             </div>
                             {_sb && (
-                              <button type="button" data-testid="pf-sub-move" onClick={() => { const to = TSU_PF_CONTRACT_SUBS.find(x => x.id !== _sb.id); updateFile(f.id, { sub: to.id }); }}
-                                className="mt-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded text-[11px] font-bold">「{TSU_PF_CONTRACT_SUBS.find(x => x.id !== _sb.id).name}」へ移す</button>
+                              <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">{_pfSubs.filter(x => x.id !== _sb.id).map(to => (
+                                <button key={to.id} type="button" data-testid="pf-sub-move" data-to={to.id} onClick={() => updateFile(f.id, { sub: to.id })}
+                                  className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded text-[11px] font-bold">「{to.name}」へ移す</button>))}</div>
                             )}
                           </div>
                           {/* 操作 */}
                           <div className="flex flex-col gap-1 shrink-0">
                             <StoredFileLink file={f} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[10px] font-bold text-center">開く</StoredFileLink>
+                            {/* ★ trial761(12/15 本部「居宅サービス計画書の横に計画書作成のボタン → 計画書の作成画面へ」): AI が使える店舗は、この書類を選んだ状態で読み取りの小窓が開く */}
+                            {activeCat === 'cat_3' && navigateTo && hasAddon(appData, 'tsusho_keikaku') && (
+                              <button type="button" data-testid="pf-make-plan" title={tsuCpAiAllowed(appData) ? 'この書類から通所介護計画書を作ります（AI の読み取りの小窓が、この書類を選んだ状態で開きます）' : '通所介護計画書の作成画面へ移ります'}
+                                onClick={() => _pfGuard(() => { onPatientChange && onPatientChange(patient.id); onClose && onClose(); navigateTo('tsusho_keikaku', patient.id, `start_edit|cppf:${f.id}`); }, '移る')}
+                                className="whitespace-nowrap px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold">計画書作成</button>)}
                             {f.type === 'image' && <button type="button" data-testid="pf-rotate" disabled={!!rotatingId} onClick={()=>rotateFile(f)} className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-bold disabled:opacity-50">{rotatingId === f.id ? '保存中…' : '回転・切抜'}</button>}
                             <button onClick={()=>handleDeleteFile(f.id)} className="whitespace-nowrap px-2 py-1 bg-red-100 hover:bg-red-200 text-red-600 rounded text-[10px] font-bold">削除</button>
                           </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CP_SCHEMA, CP_MODEL, cpBuildRequest, cpParseResponse, cpNormalize, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk } from './carePlanAi.js';
+import { CP_SCHEMA, CP_MODEL, cpBuildRequest, cpParseResponse, cpNormalize, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk, cpReadStatus } from './carePlanAi.js';
 
 const SAMPLE = {
   tables: ['第1表', '第2表', '第3表'], readable: 'good', planDate: '2026-12-01', careLevel: '要介護2', ninteiFrom: '2026-06-01', ninteiTo: '2027-05-31',
@@ -163,4 +163,19 @@ describe('carePlanAi 個別機能訓練計画書への案(trial760)', () => {
   it('中身が空の結果なら案は無い', () => {
     expect(cpProposalsKk({}, {}, { caps })).toEqual([]);
   });
+});
+
+describe('carePlanAi 置き換えた書類(trial761)', () => {
+  const r1 = { key: 'k1', at: Date.parse('2026-12-15T10:00:00+09:00'), files: [{ name: 'ケアプラン.pdf', pfId: 'pf_old' }] };
+  const r2 = { key: 'k2', at: Date.parse('2026-12-15T11:00:00+09:00'), files: [{ name: 'スキャン.pdf', pfId: '' }] };
+  it('元の書類が個人ファイルから外された控えに印・パソコンから読んだものは印なし', () => {
+    const st = cpReadStatus([r1, r2], [{ id: 'pf_new', uploadedAt: '2026-12-15T03:00:00.000Z' }]);
+    expect([...st.stale]).toEqual(['k1']);
+  });
+  it('読み取ったあとに入れたケアプランの書類を知らせる(読み取り済み・前に入れたものは出さない)', () => {
+    const st = cpReadStatus([r1, r2], [{ id: 'pf_old', uploadedAt: '2026-12-15T00:30:00.000Z' }, { id: 'pf_new', uploadedAt: '2026-12-15T03:00:00.000Z' }, { id: 'pf_before', uploadedAt: '2026-12-14T00:00:00.000Z' }]);
+    expect(st.newer.map((f) => f.id)).toEqual(['pf_new']); expect(st.stale.size).toBe(0);
+    expect(cpReadStatus([], [{ id: 'x', uploadedAt: '2026-12-15T03:00:00.000Z' }]).newer).toEqual([]);
+  });
+  it('一覧の説明に読み取った時刻', () => { expect(cpReadLabel({ ...r1, at: new Date(2026, 11, 15, 10, 5).getTime() })).toMatch(/2026\/12\/15 10:05 に読み取り/); });
 });

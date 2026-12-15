@@ -230,7 +230,7 @@ export const cpFindRead = (reads, key) => (key ? arr(reads).find((r) => r && r.k
 export function cpReadLabel(r, toJp = (x) => x) {
   if (!r) return '';
   const d = r.at ? new Date(r.at) : null;
-  const when = d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} に読み取り` : '';
+  const when = d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} に読み取り` : ''; // ★ trial761: 同じ日に読み直したものを見分けられるよう時刻も
   const names = arr(r.files).map((f) => f.name).filter(Boolean).join('、');
   const pd = r.result && isIso(r.result.planDate) ? `ケアプランの作成日 ${toJp(r.result.planDate)}` : '';
   return [when, names, pd].filter(Boolean).join('・');
@@ -258,4 +258,20 @@ export function cpProposalsKk(result, cur, o = {}) {
   if (r.draft.longGoalOptions.length || lgRef.length) add('longKatsudo', '長期目標（活動）', '第2表 長期目標（参考）', lgRef.join(' ／ '), '', { pick: false, options: [...r.draft.longGoalOptions.map((t) => ({ t, kind: 'ai' })), ...lgRef.map((t) => ({ t, kind: 'cp' }))] });
   if (r.draft.shortGoalOptions.length || sgRef.length) add('shortKatsudo', '短期目標（活動）', '第2表 短期目標（参考）', sgRef.join(' ／ '), '', { pick: false, options: [...r.draft.shortGoalOptions.map((t) => ({ t, kind: 'ai' })), ...sgRef.map((t) => ({ t, kind: 'cp' }))] });
   return out;
+}
+
+// ★ trial761(12/15 本部「ケアプランが変わって、同じ日付・同じ名前で書類を置き換えたら、もう一度読み取れるように」):
+//   読み取りは中身の指紋で見分けるので、置き換えた書類は自動でもう一度読む。そのうえで一覧が紛らわしくならないよう
+//   ・元の書類(個人ファイル)が外されている控え = 置き換え前かもしれない印(stale)
+//   ・読み取ったあとに個人ファイルに入ったケアプランの書類 = 「新しいケアプランがあります」(newer)
+//   pfFiles = 今の個人ファイルのケアプランの書類([{ id, uploadedAt }])
+export function cpReadStatus(reads, pfFiles) {
+  const ids = new Set(arr(pfFiles).map((f) => str(f && f.id)).filter(Boolean));
+  const stale = new Set();
+  arr(reads).forEach((r) => { const pf = arr(r && r.files).map((f) => f.pfId).filter(Boolean); if (pf.length && !pf.some((x) => ids.has(x))) stale.add(r.key); });
+  const used = new Set(arr(reads).flatMap((r) => arr(r && r.files).map((f) => f.pfId).filter(Boolean)));
+  const lastAt = arr(reads).reduce((m, r) => Math.max(m, Number(r && r.at) || 0), 0);
+  const newer = arr(pfFiles).filter((f) => f && f.id && !used.has(f.id) && lastAt > 0 && (Date.parse(f.uploadedAt || '') || 0) > lastAt)
+    .sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
+  return { stale, newer };
 }
