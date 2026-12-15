@@ -204,3 +204,58 @@ export function cpDiffKeep(a, b) {
   cmp('時間帯', a.time, b.time);
   return out;
 }
+
+// ★ trial760(12/15 本部「1 回読み込んだら記録しておいて個別機能訓練計画書にも使えるように・同じものを 2 回読み込まない」):
+//   読み取った結果を置き場(store_items・種類 cpread・1 件 = 利用者 × ファイルの中身)に残す。
+//   同じファイル(中身の指紋が同じ)を選んだら AI を使わずに前の結果を出す。個人ファイルから選んでも、パソコンから選んでも同じ中身なら同じ。
+export const CP_READ_KIND = 'cpread';
+export const cpReadId = (pid, key) => `${String(pid)}_${String(key || '').slice(0, 40)}`;
+export const cpReadPrefix = (pid) => `${String(pid)}_`;
+// 置き場に入れる 1 件(結果は整えた形で丸ごと)
+export function cpReadRecord({ pid, key, files, result, usage, model, planType, at, by } = {}) {
+  return {
+    v: 1, pid: String(pid), key: str(key), at: Number(at) || 0, by: str(by).slice(0, 80), planType: planType === 'shien' ? 'shien' : 'kaigo', model: str(model).slice(0, 60),
+    files: arr(files).map((f) => ({ name: str(f && f.name).slice(0, 80), size: Number(f && f.size) || 0, hash: str(f && f.hash).slice(0, 64), pfId: str(f && f.pfId).slice(0, 80) })),
+    result: cpNormalize(result), usage: { input: Number(usage && usage.input) || 0, output: Number(usage && usage.output) || 0 },
+  };
+}
+// 置き場の行(storeItemsList の返事)→ その利用者の控え(新しい順・消した印の行と中身の無い行は外す)
+export function cpReadsOf(rows, pid) {
+  return arr(rows).filter((x) => x && !x.deleted_at && x.data && x.data.result && String(x.data.pid) === String(pid) && x.data.key)
+    .map((x) => ({ ...x.data, result: cpNormalize(x.data.result), rev: Number(x.rev) || 0, itemId: str(x.item_id) }))
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+export const cpFindRead = (reads, key) => (key ? arr(reads).find((r) => r && r.key === key) || null : null);
+// 控えの一覧に出す 1 行の説明(読み取った日・ファイル名・ケアプランの作成日)
+export function cpReadLabel(r, toJp = (x) => x) {
+  if (!r) return '';
+  const d = r.at ? new Date(r.at) : null;
+  const when = d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} に読み取り` : '';
+  const names = arr(r.files).map((f) => f.name).filter(Boolean).join('、');
+  const pd = r.result && isIso(r.result.planDate) ? `ケアプランの作成日 ${toJp(r.result.planDate)}` : '';
+  return [when, names, pd].filter(Boolean).join('・');
+}
+
+// 個別機能訓練計画書(様式3-3)の欄への案。読み取った結果は同じものを使う(AI は使わない)
+//   本人・家族の希望 = 案の文 / ケアプランの文のまま から選ぶ・留意事項 = 今の文の後ろに足す・目標(活動)= 候補だけ(はじめはチェックなし)
+export function cpProposalsKk(result, cur, o = {}) {
+  const r = cpNormalize(result); const e = cur || {}; const caps = o.caps || {};
+  const lenOf = o.lenOf || ((t) => String(t || '').length);
+  const out = [];
+  const add = (key, label, src, ref, next, extra = {}) => {
+    const c = str(e[key]); const n = str(next);
+    const opts = (extra.options || []).filter((x, i, a) => x.t && a.findIndex((y) => y.t === x.t) === i);
+    if (!n && !opts.length) return;
+    const cap = capOf(caps, key, 0);
+    out.push({ key, label, src, ref: str(ref), cur: c, next: n, options: opts.length ? opts : null, cap, over: cap > 0 && lenOf(n) > cap, same: c === n, pick: extra.pick !== undefined ? extra.pick : (!c && !!n) });
+  };
+  add('honninKibou', '本人の希望', '第1表 本人の意向', r.honninIkou, r.draft.honninKibou || r.honninIkou, { options: [{ t: r.draft.honninKibou, kind: 'ai' }, { t: r.honninIkou, kind: 'cp' }] });
+  add('kazokuKibou', '家族の希望', '第1表 家族の意向', r.kazokuIkou, r.draft.kazokuKibou || r.kazokuIkou, { options: [{ t: r.draft.kazokuKibou, kind: 'ai' }, { t: r.kazokuIkou, kind: 'cp' }] });
+  const ry = r.draft.ryuiten; const ryCur = str(e.ryuiPoint);
+  if (ry && !ryCur.includes(ry)) add('ryuiPoint', '機能訓練実施上の留意事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), ryCur ? `${ryCur.replace(/[。、\s]+$/, '')}。${ry}` : ry, { pick: true }); // 印刷の欄が 1 行なので改行しないでつなぐ
+  const rows = r.dayRows;
+  const lgRef = [...new Set(rows.map((x) => x.longGoal).filter(Boolean))]; const sgRef = [...new Set(rows.map((x) => x.shortGoal).filter(Boolean))];
+  if (r.draft.longGoalOptions.length || lgRef.length) add('longKatsudo', '長期目標（活動）', '第2表 長期目標（参考）', lgRef.join(' ／ '), '', { pick: false, options: [...r.draft.longGoalOptions.map((t) => ({ t, kind: 'ai' })), ...lgRef.map((t) => ({ t, kind: 'cp' }))] });
+  if (r.draft.shortGoalOptions.length || sgRef.length) add('shortKatsudo', '短期目標（活動）', '第2表 短期目標（参考）', sgRef.join(' ／ '), '', { pick: false, options: [...r.draft.shortGoalOptions.map((t) => ({ t, kind: 'ai' })), ...sgRef.map((t) => ({ t, kind: 'cp' }))] });
+  return out;
+}

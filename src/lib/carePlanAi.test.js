@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CP_SCHEMA, CP_MODEL, cpBuildRequest, cpParseResponse, cpNormalize, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep } from './carePlanAi.js';
+import { CP_SCHEMA, CP_MODEL, cpBuildRequest, cpParseResponse, cpNormalize, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk } from './carePlanAi.js';
 
 const SAMPLE = {
   tables: ['第1表', '第2表', '第3表'], readable: 'good', planDate: '2026-12-01', careLevel: '要介護2', ninteiFrom: '2026-06-01', ninteiTo: '2027-05-31',
@@ -113,5 +113,54 @@ describe('carePlanAi 留意事項と特記事項(trial754)', () => {
     expect(rq.system).toMatch(/主治医・医療機関・緊急時の連絡先.*入れない/); expect(rq.system).toMatch(/特記事項.*案は作らない/);
     expect(rq.messages[0].content.at(-1).text).toMatch(/ryuiten 78 字/);
     expect(CP_SCHEMA.properties.draft.properties.tokki).toBeUndefined(); expect(CP_SCHEMA.properties.draft.properties.ryuiten).toBeTruthy();
+  });
+});
+
+describe('carePlanAi 読み取った結果の控え(trial760)', () => {
+  const rec = cpReadRecord({ pid: 7, key: 'abc123', files: [{ name: 'ケアプラン.pdf', size: 1000, hash: 'h1', pfId: 'pf_1' }], result: SAMPLE, usage: { input: 9000, output: 1500 }, model: 'claude-sonnet-5-5', planType: 'kaigo', at: 1765000000000, by: '検査の端末' });
+  it('置き場の 1 件の形(結果は整えて丸ごと・利用者番号は文字)', () => {
+    expect(CP_READ_KIND).toBe('cpread');
+    expect(rec.pid).toBe('7'); expect(rec.key).toBe('abc123'); expect(rec.files[0]).toEqual({ name: 'ケアプラン.pdf', size: 1000, hash: 'h1', pfId: 'pf_1' });
+    expect(rec.result.dayRows.length).toBe(1); expect(rec.result.draft.services.length).toBe(2); expect(rec.usage).toEqual({ input: 9000, output: 1500 });
+    expect(JSON.stringify(rec).length).toBeLessThan(20000);
+  });
+  it('名前: 利用者番号_鍵(200 字以内)・利用者ごとに前から絞れる', () => {
+    expect(cpReadId(7, 'abc')).toBe('7_abc'); expect(cpReadId(7, 'x'.repeat(100)).length).toBeLessThanOrEqual(42);
+    expect(cpReadId(7, 'abc').startsWith(cpReadPrefix(7))).toBe(true); expect(cpReadId(17, 'abc').startsWith(cpReadPrefix(7))).toBe(false);
+  });
+  it('置き場の行 → その方の控え(新しい順・消した印と他の方は外す)・同じ鍵を探す', () => {
+    const older = { ...rec, key: 'old', at: 1 };
+    const rows = [{ item_id: '7_old', data: older, rev: 1 }, { item_id: '7_abc123', data: rec, rev: 2 }, { item_id: '7_del', data: { ...rec, key: 'del' }, rev: 3, deleted_at: '2026-12-15' }, { item_id: '70_abc', data: { ...rec, pid: '70' }, rev: 1 }, { item_id: '7_empty', data: {}, rev: 1 }];
+    const rs = cpReadsOf(rows, 7);
+    expect(rs.map((x) => x.key)).toEqual(['abc123', 'old']); expect(rs[0].rev).toBe(2);
+    expect(cpFindRead(rs, 'abc123').key).toBe('abc123'); expect(cpFindRead(rs, 'nai')).toBe(null); expect(cpFindRead(rs, '')).toBe(null);
+    expect(cpReadsOf(null, 7)).toEqual([]);
+  });
+  it('一覧の説明: 読み取った日・ファイル名・ケアプランの作成日', () => {
+    const t = cpReadLabel(rec, (iso) => `和暦${iso}`);
+    expect(t).toContain('に読み取り'); expect(t).toContain('ケアプラン.pdf'); expect(t).toContain('和暦2026-12-01');
+  });
+});
+
+describe('carePlanAi 個別機能訓練計画書への案(trial760)', () => {
+  const caps = { honninKibou: { c: 22, l: 3 }, kazokuKibou: { c: 18, l: 3 }, ryuiPoint: { c: 54, l: 1 }, longKatsudo: { c: 33, l: 1, p: 4 }, shortKatsudo: { c: 36, l: 1, p: 4 } };
+  it('本人・家族の希望(空の欄はチェック)・留意事項(後ろに足す)・目標は候補だけ(チェックなし)', () => {
+    const ps = cpProposalsKk(SAMPLE, { honninKibou: '', kazokuKibou: '前の文', ryuiPoint: '血圧に注意' }, { caps });
+    const by = Object.fromEntries(ps.map((x) => [x.key, x]));
+    expect(Object.keys(by)).toEqual(['honninKibou', 'kazokuKibou', 'ryuiPoint', 'longKatsudo', 'shortKatsudo']);
+    expect(by.honninKibou.pick).toBe(true); expect(by.kazokuKibou.pick).toBe(false);
+    expect(by.honninKibou.options.length).toBe(1); // 案とケアプランの文が同じなら 1 つに
+    expect(by.ryuiPoint.next).toBe('血圧に注意。持病があり体調が不安定。転倒に注意。'); expect(by.ryuiPoint.pick).toBe(true);
+    expect(by.longKatsudo.pick).toBe(false); expect(by.longKatsudo.next).toBe('');
+    expect(by.longKatsudo.options.map((o) => o.kind)).toEqual(['ai', 'ai', 'cp']);
+    expect(by.shortKatsudo.options[0].t).toBe('歩行練習で杖を使い 100m を休まず歩ける');
+  });
+  it('留意事項がもう入っていれば案を出さない・当てはめは欄の名前のまま', () => {
+    const ps = cpProposalsKk(SAMPLE, { ryuiPoint: '持病があり体調が不安定。転倒に注意。' }, { caps });
+    expect(ps.some((x) => x.key === 'ryuiPoint')).toBe(false);
+    expect(cpApply({}, [{ key: 'honninKibou', next: '買い物に行きたい' }, { key: 'longKatsudo', next: '屋外を杖で歩ける' }])).toEqual({ honninKibou: '買い物に行きたい', longKatsudo: '屋外を杖で歩ける' });
+  });
+  it('中身が空の結果なら案は無い', () => {
+    expect(cpProposalsKk({}, {}, { caps })).toEqual([]);
   });
 });
