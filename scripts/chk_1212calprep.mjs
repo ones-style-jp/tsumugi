@@ -54,7 +54,7 @@ const PIN = '246813';
     ok((await page.getByTestId('sch-month-grid').count()) === 1, 'A 閉じるとカレンダーのまま');
     // 担当者会議でない予定
     await chip(S.fut, '見本の相談').click(); await page.waitForTimeout(400);
-    ok((await page.getByTestId('sch-evd-meet-prep').count()) === 0 && (await page.getByTestId('sch-evd-to-meeting').count()) === 1, 'A 担当者会議でない予定には出ない(記録のボタンは今までどおり)');
+    ok((await page.getByTestId('sch-evd-meet-prep').count()) === 0 && (await page.getByTestId('sch-evd-to-meeting').count()) === 0, 'A 担当者会議でない予定には出ない(記録のボタンも trial764 から出さない)');
     await closeDetail(page);
     // 過ぎた日
     if (S.past) { await chip(S.past, '担当者会議').click(); await page.waitForTimeout(400);

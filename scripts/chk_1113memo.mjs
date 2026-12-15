@@ -29,7 +29,7 @@ await page.getByTestId('memo-save').click(); await page.waitForTimeout(800);
 ok((await page.getByTestId(`sch-memo-chip-${today}`).count()) === 1 && (await page.getByTestId(`sch-memo-chip-${plus(1)}`).count()) === 1 && (await page.getByTestId(`sch-memo-chip-${plus(2)}`).count()) === 1, '月のカレンダーに 今日・あす・あさって の3日とも申し送りの印');
 ok((await page.getByTestId(`sch-memo-chip-${plus(3)}`).count()) === 0, '期間の次の日には出ない');
 // ③ いつまで を外して保存 → その日だけ
-await page.getByTestId(`sch-memo-chip-${today}`).click().catch(() => {}); await page.waitForTimeout(300);
+await page.getByTestId(`sch-memo-chip-${today}`).click().catch(() => {}); await page.waitForTimeout(300); /* ★ trial764: 札を押すと小窓 → 閉じる */ await page.getByTestId('memo-detail-close').click({ timeout: 800 }).catch(() => {}); await page.getByTestId('memo-day-pop-close').click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(200);
 const editBtn = page.locator('[data-testid="sch-day-memos"] button', { hasText: /^編集$/ }).first();
 if (await editBtn.count()) {
   await editBtn.click(); await page.waitForTimeout(400);

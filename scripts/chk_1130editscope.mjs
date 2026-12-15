@@ -29,7 +29,7 @@ const evs = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareA
 const one = async (id) => (await evs()).find(e => e.id === id);
 const memoN = async () => (await evs()).filter(e => e.kind === 'memo').length;
 const evN = async () => (await evs()).filter(e => e.kind !== 'memo').length;
-const day = async (iso) => { await page.getByTestId(`sch-memo-chip-${iso}`).first().click(); await page.waitForTimeout(400); };
+const day = async (iso) => { await page.getByTestId(`sch-memo-chip-${iso}`).first().click(); await page.waitForTimeout(400); /* ★ trial764: 札を押すと小窓 → 閉じる(日は選ばれている) */ await page.getByTestId('memo-detail-close').click({ timeout: 800 }).catch(() => {}); await page.getByTestId('memo-day-pop-close').click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(200); };
 const scope = () => page.getByTestId('edit-scope');
 const wait = (ms = 700) => page.waitForTimeout(ms);
 

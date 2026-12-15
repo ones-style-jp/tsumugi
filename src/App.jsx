@@ -116,7 +116,7 @@ import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpPro
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
 import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
 import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE, TOKKI_PAPER_MAX, TOKKI_PAPER_COLS, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
-import { tkSvcFromGoals } from './lib/tkSvcSuggest.js'; // ★ 2026-12-15 trial763: ①〜⑤ の案を目標から
+import { tkSvcFromGoals, tkSvcCandidates, TK_SVC_ALL_LINES } from './lib/tkSvcSuggest.js'; // ★ 2026-12-15 trial763: ①〜⑤ の案を目標から
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
@@ -14610,7 +14610,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             )}
             <div style={{display:'flex',gap:8,marginTop:20,justifyContent:'flex-end',flexWrap:'wrap'}}>
               {noticeDetail.view === 'schedule' && <button data-testid="notice-to-calendar" onClick={()=>{ setNoticeDetail(null); navigateTo('schedule'); }} style={{padding:'9px 18px',borderRadius:10,border:'1px solid #cbd5e1',background:'white',color:'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>カレンダーへ</button>}{/* ★ 2026-10-27 */}
-              {noticeDetail.patientId && <button data-testid="notice-to-meeting" onClick={()=>{const pid=noticeDetail.patientId; const _e = noticeDetail._ev && tsuIsMeetEvent(noticeDetail._ev) ? noticeDetail._ev : null; setNoticeDetail(null); tsuGoMeetingFromEvent(navigateTo, pid, _e, noticeDetail._evDay);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>担当者会議を記録</button>}
+              {noticeDetail.patientId && (!noticeDetail._ev || tsuIsMeetEvent(noticeDetail._ev)) && <button data-testid="notice-to-meeting" onClick={()=>{const pid=noticeDetail.patientId; const _e = noticeDetail._ev && tsuIsMeetEvent(noticeDetail._ev) ? noticeDetail._ev : null; setNoticeDetail(null); tsuGoMeetingFromEvent(navigateTo, pid, _e, noticeDetail._evDay);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>担当者会議を記録</button>}
               {noticeDetail.patientId && noticeDetail._ev && tsuMeetPrepCanFrom(noticeDetail._ev, noticeDetail._evDay || noticeDetail._ev.date) && <button data-testid="notice-meet-prep" title={TSU_MEET_PREP_TIP} onClick={()=>{ const pid = noticeDetail.patientId, _d = noticeDetail._evDay || noticeDetail._ev.date; setNoticeDetail(null); tsuMeetPrepOpen(pid, _d); }} style={{whiteSpace:'nowrap',padding:'9px 18px',borderRadius:10,border:'1px solid #f59e0b',background:'white',color:'#9a3412',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>会議の準備</button>}
               {noticeDetail.patientId && <button onClick={()=>{const pid=noticeDetail.patientId;setNoticeDetail(null);navigateTo('master',pid);}} style={{padding:'9px 18px',borderRadius:10,border:'none',background:'#2f7a3d',color:'white',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>利用者を開く</button>}
               <button onClick={()=>setNoticeDetail(null)} style={{whiteSpace:'nowrap',padding:'9px 18px',borderRadius:10,border:'1px solid #cbd5e1',background:'#f8fafc',color:'#475569',fontWeight:'bold',fontSize:13,cursor:'pointer'}}>閉じる</button>
@@ -15110,33 +15110,91 @@ function TsuMemoCopyDialog({ appData, onSave, m, onClose }) {
     </div>
   );
 }
+// ★ trial764(ユーザー「申し送りをタップした時も予定やタスク同様ポップアップで」): 申し送りの小窓。全文・誰の分・いつ書いたか と 複製 / 削除 / 編集 / 閉じる
+function TsuMemoDetail({ appData, m, day, onClose, onCopy, onEdit, onDel }) {
+  useTsuBackLock(true);
+  const _ph = tsuViewW() < 640;
+  const pt = (m.patientId !== '' && m.patientId != null) ? (appData.patients || []).find(p => p.id === m.patientId) : null;
+  const span = (m.endDate && String(m.endDate) > String(m.date)) ? `${tsuMemoDayLabel(m.date)}〜${tsuMemoDayLabel(m.endDate)}` : tsuMemoDayLabel(day || m.date, true);
+  const meta = [m.by ? `書いた人：${m.by}` : '', m.from ? `${m.from}より` : '', m.copyOf && m.fromDate ? `${tsuMemoDayLabel(m.fromDate)}から複製` : '', (Array.isArray(m.skipDates) && m.skipDates.length) ? `${m.skipDates.map(tsuEvMd).join('・')}は消しました` : '', m.spId ? '支援経過表に残しました' : ''].filter(Boolean);
+  const b = { whiteSpace: 'nowrap', borderRadius: 10, padding: '0 18px', minHeight: 44, fontWeight: 'bold', fontSize: _ph ? 16 : 15, cursor: 'pointer' };
+  return ReactDOM.createPortal(
+    <div data-testid="memo-detail" style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 9990, display: 'flex', alignItems: _ph ? 'flex-end' : 'center', justifyContent: 'center', padding: _ph ? 0 : 16 }} onClick={onClose}>
+      <div onClick={ev => ev.stopPropagation()} style={{ background: 'white', borderRadius: _ph ? '18px 18px 0 0' : 18, width: 560, maxWidth: '100%', maxHeight: _ph ? '88vh' : '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 60px rgba(0,0,0,0.3)', overflow: 'hidden' }}>
+        <div style={{ height: 10, background: TSU_MEMO_COLOR, flexShrink: 0 }} />
+        <div style={{ padding: '16px 22px 8px', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 6, padding: '1px 8px' }}>申し送り</span>
+            <span data-testid="memo-detail-day" style={{ fontSize: 15, fontWeight: 'bold', color: '#475569' }}>{span}</span>
+          </div>
+          <div data-testid="memo-detail-who" style={{ fontSize: 17, fontWeight: 'bold', color: '#4338ca', marginTop: 10 }}>{pt ? `${pt.name} 様` : '全体'}</div>
+          <div data-testid="memo-detail-text" style={{ fontSize: 17, color: '#1e293b', marginTop: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.7 }}><TsuLinkText text={m.title} /></div>
+          {meta.length > 0 && <div style={{ fontSize: 13, color: '#9a3412', marginTop: 10, lineHeight: 1.6 }}>{meta.map((t, i) => <div key={i}>{t}</div>)}</div>}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 20px 18px', flexWrap: 'wrap', justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', flexShrink: 0 }}>
+          {onCopy && <button type="button" data-testid="memo-detail-copy" onClick={onCopy} style={{ ...b, color: '#047857', background: 'white', border: '1px solid #6ee7b7', marginRight: 'auto' }}>複製</button>}
+          {onDel && <button type="button" data-testid="memo-detail-del" onClick={onDel} style={{ ...b, color: '#c2410c', background: 'white', border: '1px solid #fdba74' }}>削除</button>}
+          {onEdit && <button type="button" data-testid="memo-detail-edit" onClick={onEdit} style={{ ...b, color: 'white', background: '#3c8d47', border: 'none' }}>編集</button>}
+          <button type="button" data-testid="memo-detail-close" onClick={onClose} style={{ ...b, color: '#475569', background: '#f1f5f9', border: 'none' }}>閉じる</button>
+        </div>
+      </div>
+    </div>, document.body);
+}
 // 1件の申し送り(ホーム・カレンダー共通)。ボタンは 複製・編集・削除(2026-10-30 ユーザー要望)
-function TsuMemoRow({ appData, onSave, m, onEdit, showDate, day }) {
+// ★ trial764: 文のところを押すと小窓(TsuMemoDetail)。compact=カレンダーの一覧(予定・タスクと同じく、ボタンは小窓の中だけ・文は 2 行まで)
+function TsuMemoRow({ appData, onSave, m, onEdit, showDate, day, compact, detOnly, onClosed }) {
   const _ph = tsuViewW() < 640; const _tp = tsuTouchDev();
   const [cp, setCp] = React.useState(false); const [ask, setAsk] = React.useState(false); // ★ trial625: day=この行を出している日(この日だけ消す)
+  const [det, setDet] = React.useState(!!detOnly); // ★ trial764: detOnly=行は出さず小窓だけ(カレンダーのます目の札から)
+  React.useEffect(() => { if (detOnly && !det && !cp && !ask && onClosed) onClosed(); }, [detOnly, det, cp, ask]);
   const pt = (m.patientId !== '' && m.patientId != null) ? (appData.patients || []).find(p => p.id === m.patientId) : null;
   const btn = { minHeight: _ph ? 44 : _tp ? 40 : 30, fontSize: _ph ? 14 : 12, fontWeight: 'bold', borderRadius: 8, padding: '0 10px', cursor: 'pointer', whiteSpace: 'nowrap' };
   const meta = [(m.endDate && String(m.endDate) > String(m.date)) ? `${tsuMemoDayLabel(m.date)}〜${tsuMemoDayLabel(m.endDate)}` : '', m.by || '', m.from ? `${m.from}より` : '', m.copyOf && m.fromDate ? `${tsuMemoDayLabel(m.fromDate)}から` : '', (Array.isArray(m.skipDates) && m.skipDates.length) ? `${m.skipDates.map(tsuEvMd).join('・')}は消しました` : '', m.spId ? '支援経過表に残しました' : ''].filter(Boolean).join('・'); // ★ trial574: 期間つきは「いつからいつまで」を添える
-  const del = () => { if (day && tsuEvHasDays(m) && tsuMemoOnDay(m, day)) { setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${m.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; tsuMemoDelete(appData, onSave, m.id); };
+  const del = () => { if (day && tsuEvHasDays(m) && tsuMemoOnDay(m, day)) { setDet(false); setAsk(true); return; } if (!window.confirm(`この申し送りを削除しますか？${m.spId ? '\n（支援経過表に残した行はそのまま残ります）' : ''}`)) return; setDet(false); tsuMemoDelete(appData, onSave, m.id); };
+  const _open = (ev) => { try { if (ev && ev.target && ev.target.closest && ev.target.closest('a')) return; } catch {} setDet(true); };
+  const _dlgs = (<>
+      {det && <TsuMemoDetail appData={appData} m={m} day={day} onClose={() => setDet(false)} onCopy={onSave ? () => { setDet(false); setCp(true); } : null} onEdit={(onSave && onEdit) ? () => { setDet(false); onEdit({ ...m, _day: day }); } : null} onDel={onSave ? del : null} />}
+      {cp && <TsuMemoCopyDialog appData={appData} onSave={onSave} m={m} onClose={() => setCp(false)} />}
+      {ask && <TsuDelScopeDialog kindLabel="申し送り" iso={day} spanLabel={tsuEvSpanLabel(m)} note={m.spId ? '支援経過表に残した行はそのまま残ります。' : ''} onDay={() => { setAsk(false); if (!tsuEvApplyWithoutDay(appData, onSave, m, day)) tsuMemoDelete(appData, onSave, m.id); }} onAll={() => { setAsk(false); tsuMemoDelete(appData, onSave, m.id); }} onClose={() => setAsk(false)} />}
+  </>);
+  if (detOnly) return _dlgs;
   return (
     <div data-testid={`memo-row-${m.id}`} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: _ph ? 'wrap' : 'nowrap', background: 'white', border: '1px solid #e2e8f0', borderLeft: `4px solid ${TSU_MEMO_COLOR}`, borderRadius: 10, padding: '8px 12px', textAlign: 'left' }}>
-      <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+      <div data-testid={`memo-open-${m.id}`} role="button" tabIndex={0} title="押すと全文を小窓で出します" onClick={_open} onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setDet(true); } }} style={{ flex: '1 1 220px', minWidth: 0, cursor: 'pointer', minHeight: compact ? 40 : undefined }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 2 }}>
           {showDate && <span style={{ fontSize: 12, fontWeight: 'bold', color: '#9a3412', whiteSpace: 'nowrap' }}>{tsuMemoDayLabel(m.date, true)}</span>}
           <span style={{ fontSize: 12, fontWeight: 'bold', color: '#475569', background: '#f1f5f9', borderRadius: 6, padding: '1px 8px', whiteSpace: 'nowrap' }}>{pt ? `${pt.name} 様` : '全体'}</span>
           {meta && <span style={{ fontSize: 11, color: '#9a3412' }}>{meta}</span>}
         </div>
-        <div data-testid={`memo-text-${m.id}`} style={{ fontSize: _ph ? 16 : 14, color: '#1e293b', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5 }}><TsuLinkText text={m.title}/></div>
+        <div data-testid={`memo-text-${m.id}`} style={{ fontSize: _ph ? 16 : 14, color: '#1e293b', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5, ...(compact ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}) }}>{compact ? m.title : <TsuLinkText text={m.title}/>}</div>
       </div>
-      {onSave && <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center', marginLeft: _ph ? 'auto' : 0 }}>
+      {onSave && !compact && <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center', marginLeft: _ph ? 'auto' : 0 }}>
         <button type="button" data-testid={`memo-copy-${m.id}`} onClick={() => setCp(true)} title="同じ内容を、選んだ日にも出します" style={{ ...btn, color: '#047857', background: 'white', border: '1px solid #6ee7b7' }}>複製</button>
         {onEdit && <button type="button" data-testid={`memo-edit-${m.id}`} onClick={() => onEdit({ ...m, _day: day })} style={{ ...btn, color: '#334155', background: '#f1f5f9', border: '1px solid #e2e8f0' }}>編集</button>}
         <button type="button" data-testid={`memo-rdel-${m.id}`} onClick={del} style={{ ...btn, color: '#c2410c', background: 'white', border: '1px solid #fdba74' }}>削除</button>
       </div>}
-      {cp && <TsuMemoCopyDialog appData={appData} onSave={onSave} m={m} onClose={() => setCp(false)} />}
-      {ask && <TsuDelScopeDialog kindLabel="申し送り" iso={day} spanLabel={tsuEvSpanLabel(m)} note={m.spId ? '支援経過表に残した行はそのまま残ります。' : ''} onDay={() => { setAsk(false); if (!tsuEvApplyWithoutDay(appData, onSave, m, day)) tsuMemoDelete(appData, onSave, m.id); }} onAll={() => { setAsk(false); tsuMemoDelete(appData, onSave, m.id); }} onClose={() => setAsk(false)} />}
+      {_dlgs}
     </div>
   );
+}
+// ★ trial764: カレンダーのます目の「申し送り」の札を押したとき。1 件ならその小窓、何件かあれば一覧の小窓(行を押すと全文)
+function TsuMemoDayPop({ appData, onSave, day, list, onEdit, onClose }) {
+  const one = list.length === 1; useTsuBackLock(!one);
+  const _ph = tsuViewW() < 640;
+  if (one) return <TsuMemoRow appData={appData} onSave={onSave} m={list[0]} day={day} onEdit={onEdit} detOnly onClosed={onClose} />;
+  return ReactDOM.createPortal(
+    <div data-testid="memo-day-pop" style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 9980, display: 'flex', alignItems: _ph ? 'flex-end' : 'center', justifyContent: 'center', padding: _ph ? 0 : 16 }} onClick={onClose}>
+      <div onClick={ev => ev.stopPropagation()} style={{ background: 'white', borderRadius: _ph ? '18px 18px 0 0' : 18, width: 560, maxWidth: '100%', maxHeight: _ph ? '88vh' : '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 60px rgba(0,0,0,0.3)', overflow: 'hidden' }}>
+        <div style={{ height: 10, background: TSU_MEMO_COLOR, flexShrink: 0 }} />
+        <div style={{ padding: '14px 20px 6px', fontSize: 17, fontWeight: 'bold', color: '#9a3412' }}>申し送り　{tsuMemoDayLabel(day, true)}（{list.length}件）</div>
+        <div style={{ padding: '4px 16px 8px', overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {list.map(m => <TsuMemoRow key={m.id} appData={appData} onSave={onSave} m={m} day={day} onEdit={x => { onClose(); onEdit && onEdit(x); }} compact />)}
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '10px 20px 16px', borderTop: '1px solid #f1f5f9' }}>
+          <button type="button" data-testid="memo-day-pop-close" onClick={onClose} style={{ whiteSpace: 'nowrap', borderRadius: 10, padding: '0 18px', minHeight: 44, fontWeight: 'bold', fontSize: 15, cursor: 'pointer', color: '#475569', background: '#f1f5f9', border: 'none' }}>閉じる</button>
+        </div>
+      </div>
+    </div>, document.body);
 }
 // ホームの「今日の申し送り」
 function TsuHomeMemos({ appData, onSave, isRead, markRead }) {
@@ -15239,6 +15297,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const _memoByDate = {}; _memoAll.forEach(m => { const _end = tsuMemoEndOf(m); let _d = m.date, _n = 0; while (_d && String(_d) <= String(_end) && _n < 62) { if (!tsuSkipOn(m, _d)) { if (!_memoByDate[_d]) _memoByDate[_d] = []; _memoByDate[_d].push(m); } _d = tsuIsoAdd(_d, 1); _n++; } }); // ★ trial574: いつまで表示 の各日に
   const memosOf = (ds) => (_memoByDate[ds] || []).slice().sort(tsuMemoSort);
   const [memoEd, setMemoEd] = useState(null);
+  const [memoPopDay, setMemoPopDay] = useState(null); // ★ trial764: ます目の「申し送り」の札を押した日
+  React.useEffect(() => { if (memoPopDay && !memosOf(memoPopDay).length) setMemoPopDay(null); }); // ★ trial764: 札の小窓の申し送りがなくなったら閉じる
   const [delAsk, setDelAsk] = useState(null); // ★ trial625: {id, iso} 「この日だけ消す／すべて消す」の小窓
   const [editAsk, setEditAsk] = useState(null); // ★ trial667: 直すときの「どの日の分か」の小窓 { repeat, id, iso, occ, canFrom, kindLabel, spanLabel }
   // ★ 色ラベル(カテゴリ): 色を押すとタイトルが自動で入る。 各種設定不要でここで編集・保存。
@@ -15518,7 +15578,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                         </div>
                       </div>
                       {holi && holidayName(dstr) && <span style={{fontSize:8,fontWeight:'bold',color:'#ef4444',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{holidayName(dstr)}</span>}
-                      {(() => { const _mo = memosOf(dstr); return _mo.length > 0 ? <span data-testid={`sch-memo-chip-${dstr}`} title={`申し送り ${_mo.length}件`} style={{fontSize:_schPhone?8:9,fontWeight:'bold',color:'#c2410c',background:'#fff7ed',border:'1px solid #fed7aa',borderRadius:4,padding:'0 3px',alignSelf:'flex-start',whiteSpace:'nowrap',lineHeight:1.4,maxWidth:'100%',overflow:'hidden'}}>{_schPhone ? `申${_mo.length}` : `申し送り ${_mo.length}`}</span> : null; })()}
+                      {(() => { const _mo = memosOf(dstr); return _mo.length > 0 ? <span role="button" onClick={(ev)=>{ if (copySrc) return; ev.stopPropagation(); setSelDay(dstr); setMemoPopDay(dstr); }} data-testid={`sch-memo-chip-${dstr}`} title={`申し送り ${_mo.length}件`} style={{cursor:'pointer',fontSize:_schPhone?8:9,fontWeight:'bold',color:'#c2410c',background:'#fff7ed',border:'1px solid #fed7aa',borderRadius:4,padding:'0 3px',alignSelf:'flex-start',whiteSpace:'nowrap',lineHeight:1.4,maxWidth:'100%',overflow:'hidden'}}>{_schPhone ? `申${_mo.length}` : `申し送り ${_mo.length}`}</span> : null; })()}
                       {evs.slice(0,4).map(e=>{ const drg = !e._occ && (!e.repeat||e.repeat==='none'); return (
                         <div key={e.id+(e._occ?'_o':'')} draggable={drg} onDragStart={drg?ev=>{setDragEvId(e.id);}:undefined} onDragEnd={()=>setDragEvId(null)} onClick={ev=>{ev.stopPropagation(); if (copySrc) { _cpTap(dstr); return; } setEvDetail(e);}}
                           title={`${e.title}${patName(e)?'／'+patName(e):''}`}
@@ -15553,7 +15613,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           <div style={{display:'flex',justifyContent:'center',alignItems:'center',gap:2,minHeight:12}}>
                             {bdays.length>0 && <span onClick={ev=>{ev.stopPropagation();setIconPopup({date:ds,birthdays:bdays,expiries:[]});}} title="お誕生日（タップで一覧）" style={{fontSize:_schPhone?8:9,fontWeight:'bold',color:'#a16207',background:'#fefce8',border:'1px solid #fde68a',borderRadius:4,padding:_schPhone?'0 2px':'0 4px',cursor:'pointer'}}>{_schPhone?'誕':'誕生日'}</span>}
                             {exps.length>0 && <span onClick={ev=>{ev.stopPropagation();setIconPopup({date:ds,birthdays:[],expiries:exps});}} title="要注意（タップで一覧）" style={{fontSize:_schPhone?8:9,fontWeight:'bold',color:'#b91c1c',background:'#fef2f2',border:'1px solid #fecaca',borderRadius:4,padding:_schPhone?'0 2px':'0 4px',cursor:'pointer'}}>{_schPhone?'注':'要注意'}</span>}
-                            {(() => { const _mo = memosOf(ds); return _mo.length > 0 ? <span data-testid={`sch-week-memo-chip-${ds}`} title={`申し送り ${_mo.length}件（押すとこの日の申し送りを下に出します）`} style={{fontSize:_schPhone?8:9,fontWeight:'bold',color:'#c2410c',background:'#fff7ed',border:'1px solid #fed7aa',borderRadius:4,padding:_schPhone?'0 2px':'0 4px',whiteSpace:'nowrap',lineHeight:1.4}}>{_schPhone ? `申${_mo.length}` : `申し送り ${_mo.length}`}</span> : null; })()}{/* ★ 2026-11-02 trial498: 月表示と同じ申し送りの札を週表示にも */}
+                            {(() => { const _mo = memosOf(ds); return _mo.length > 0 ? <span role="button" onClick={(ev)=>{ if (copySrc) return; ev.stopPropagation(); setSelDay(ds); setMemoPopDay(ds); }} data-testid={`sch-week-memo-chip-${ds}`} title={`申し送り ${_mo.length}件（押すとこの日の申し送りを下に出します）`} style={{cursor:'pointer',fontSize:_schPhone?8:9,fontWeight:'bold',color:'#c2410c',background:'#fff7ed',border:'1px solid #fed7aa',borderRadius:4,padding:_schPhone?'0 2px':'0 4px',whiteSpace:'nowrap',lineHeight:1.4}}>{_schPhone ? `申${_mo.length}` : `申し送り ${_mo.length}`}</span> : null; })()}{/* ★ 2026-11-02 trial498: 月表示と同じ申し送りの札を週表示にも */}
                             {closed && <span style={{fontSize:8,color:'#64748b',fontWeight:'bold'}}>定休</span>}
                           </div>
                         </div>); })}
@@ -15645,7 +15705,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           <button type="button" onClick={() => { setSelDay(g.ds); setCurMonth(g.ds.slice(0, 7)); setViewMode('month'); }} title="この日をカレンダーで開く" style={{ display: 'flex', alignItems: 'baseline', gap: 8, background: 'transparent', border: 'none', padding: '4px 2px', cursor: 'pointer', fontSize: 15, fontWeight: 'bold', color: g.ds === todayStr ? '#047857' : (isClosedDate(g.ds) || isHolidayDate(g.ds) ? '#b45309' : '#1e293b'), borderBottom: '1px solid #e2e8f0', width: '100%', textAlign: 'left', marginBottom: 6 }}>{tsuMemoDayLabel(g.ds, true)}</button>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                             {g.evs.map(e => _evRow(e, g.ds, false))}
-                            {g.ms.map(m => <TsuMemoRow key={m.id} appData={appData} onSave={onSave} m={m} day={g.ds} onEdit={x => setMemoEd(x)} />)}
+                            {g.ms.map(m => <TsuMemoRow key={m.id} appData={appData} onSave={onSave} m={m} day={g.ds} onEdit={x => setMemoEd(x)} compact />)}
                           </div>
                         </div>)); })()}
                   </div>);
@@ -15679,7 +15739,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                         {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid={`sch-meet-lines-${_bid}`} style={{fontSize:12,color:'#047857',fontWeight:'bold',whiteSpace:'pre-wrap'}}>{ml.join('　')}</div> : null; })()}{/* ★ trial704: 担当者会議の場所・開催理由 */}
                         {e.note && <div data-testid={`sch-note-${_bid}`} style={{fontSize:12,color:'#64748b',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><TsuLinkText text={e.note}/></div>}{/* ★ trial744: メモの中の URL は押せる */}
                       </div>
-                      {e.patientId && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
+                      {tsuIsMeetEvent(e) && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
                         style={{background:'#2563eb',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'white',cursor:'pointer',whiteSpace:'nowrap'}}>担当者会議を記録</button>}
                       {e.patientId && tsuMeetPrepCanFrom(e, e.date) && <button type="button" data-testid={`sch-meet-prep-${_bid}`} className="tsu-tap-s" title={TSU_MEET_PREP_TIP} onClick={()=>tsuMeetPrepOpen(e.patientId, e.date)}
                         style={{background:'white',border:'1px solid #f59e0b',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#9a3412',cursor:'pointer',whiteSpace:'nowrap'}}>会議の準備</button>}
@@ -15712,6 +15772,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         onFrom={() => { const q = editAsk; setEditAsk(null); upsert({ _tsuScope: true, mode: 'from', iso: q.iso }); }}
         onAll={() => { const q = editAsk; setEditAsk(null); upsert(q.repeat ? { _tsuScope: true, mode: 'all' } : { _tsuScope: true, mode: 'days', sel: tsuScopeSel(q.occ) }); }}
         onClose={() => setEditAsk(null)} />}{/* ★ trial667 */}
+      {memoPopDay && (() => { const _l = memosOf(memoPopDay); return _l.length ? <TsuMemoDayPop key={memoPopDay} appData={appData} onSave={onSave} day={memoPopDay} list={_l} onEdit={x => setMemoEd(x)} onClose={() => setMemoPopDay(null)} /> : null; })()}{/* ★ trial764 */}
       {memoEd && <TsuMemoEditor appData={appData} onSave={onSave} init={memoEd} onClose={()=>setMemoEd(null)} onSwitchKind={(k, c) => { setMemoEd(null); setModal({ date: c.date || selDay, start: '', end: '', title: String(c.title || ''), note: '', color: k === 'task' ? TSU_TASK_COLOR : COLORS[0], ...(k === 'task' ? { kind: 'task' } : (c.endDate && c.date && String(c.endDate) > String(c.date) ? { endDate: c.endDate } : {})) }); }} />}
       {/* 予定 追加/編集モーダル */}
       {/* ★ 予定の確認ポップアップ: クリック→内容確認→編集/削除(2026-08-21) */}
@@ -15746,13 +15807,13 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid="sch-evd-meet" style={{fontSize:15,color:'#065f46',fontWeight:'bold',marginTop:10,background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:10,padding:'8px 12px',lineHeight:1.7}}>{ml.map((t, i) => <div key={i}>{t}</div>)}</div> : null; })()}{/* ★ trial704 */}
               {e.note && <div data-testid="sch-evd-note" style={{fontSize:15,color:'#334155',marginTop:10,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'10px 12px',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.6}}><TsuLinkText text={e.note}/></div>}{/* ★ trial744 */}
             </div>
-            {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録(利用者が紐付いていれば必ず表示)・右に削除/編集/閉じる */}
+            {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録・右に削除/編集/閉じる。★ trial764(ユーザー): 担当者会議の予定(分類・題名・「担当者会議も一緒に行う」)のときだけ出す */}
             <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 20px 18px',flexWrap:'wrap'}}>
-              {e.patientId && <button type="button" data-testid="sch-evd-to-meeting" onClick={()=>{ setEvDetail(null); _goMeeting(e.patientId, e); }}
+              {tsuIsMeetEvent(e) && <button type="button" data-testid="sch-evd-to-meeting" onClick={()=>{ setEvDetail(null); _goMeeting(e.patientId, e); }}
                 style={{background:'#2563eb',border:'none',color:'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginRight: tsuMeetPrepCanFrom(e, e.date) ? 0 : 'auto'}}>担当者会議を記録</button>}
               {e.patientId && tsuMeetPrepCanFrom(e, e.date) && <button type="button" data-testid="sch-evd-meet-prep" title={TSU_MEET_PREP_TIP} onClick={()=>{ const _p = e.patientId, _d = e.date; setEvDetail(null); tsuMeetPrepOpen(_p, _d); }}
                 style={{whiteSpace:'nowrap',background:'white',border:'1px solid #f59e0b',color:'#9a3412',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer',marginRight:'auto'}}>会議の準備</button>}
-              {!e.patientId && <span style={{marginRight:'auto'}}/>}
+              {!tsuIsMeetEvent(e) && <span style={{marginRight:'auto'}}/>}
               {tsuIsTask(e) && (() => { const _dn = tsuTaskDoneOn(e, e.date); return <button type="button" data-testid="sch-evd-task-toggle" onClick={()=>{ tsuTaskToggle(appData, onSave, { id: e._occ ? e._baseId : e.id }, e.date, !_dn); setEvDetail(null); }} style={{whiteSpace:'nowrap',background:_dn?'white':TSU_TASK_COLOR,border:`1px solid ${TSU_TASK_COLOR}`,color:_dn?'#047857':'white',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>{_dn ? '済んでいないに戻す' : '済みにする'}</button>; })()}
               <button type="button" data-testid="sch-evd-copy" onClick={()=>startCopy(e)} title="ほかの日に同じ予定を作ります" style={{whiteSpace:'nowrap',background:'white',border:'1px solid #6ee7b7',color:'#047857',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>複製</button>
               <button onClick={()=>{ delEvent(e); setEvDetail(null); }} style={{whiteSpace:'nowrap',background:'#fef2f2',border:'1px solid #fecaca',color:'#dc2626',borderRadius:10,padding:'11px 18px',fontWeight:'bold',fontSize:15,cursor:'pointer'}}>削除</button>
@@ -57749,7 +57810,7 @@ function TsuBoxInput({ value, onChange, box, className, placeholder, testid }) {
     onCompositionStart={() => { comp.current = true; }} onCompositionEnd={e => { comp.current = false; onChange(tsuBoxFit(e.currentTarget.value, box)); }}
     onChange={e => { const v = e.target.value; onChange((comp.current || (e.nativeEvent && e.nativeEvent.isComposing)) ? v : tsuBoxFit(v, box)); }}/>;
 }
-function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box, need }) {
+function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box, need, presetTop, presetTopLabel }) { // ★ trial764: presetTop=「定型文から」の上の段(目標に合う候補)
   // ★ 2026-10-03: 計画書の欄は印刷で見切れないよう文字数制限(既定: 1行=60字・複数行=行数×60字)。右上に 現在/最大
   const lim = box ? Math.ceil(box.c * box.l * 1.7) + 4 : (max || (rows ? rows * 60 : 60));
   const _fit = (t) => box ? tsuBoxFit(t, box) : String(t ?? '').slice(0, lim);
@@ -57771,7 +57832,7 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
       <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',columnGap:6,rowGap:3,marginBottom:4}}>
         {label ? <label className="tsu-kk-lbl" style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>{label}</label> : <span/>}
         <span style={{display:'flex',alignItems:'center',gap:6,marginLeft:'auto',minWidth:0,flex:'0 1 auto'}}>
-          {presets && presets.length && presetMode !== 'check' && presetMode !== 'lines' ? <select data-tsu-noneed="1" value="" onChange={e=>_pick(e.target.value)} className="tsu-tap-h text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
+          {presets && presets.length && presetMode !== 'check' && presetMode !== 'lines' ? <select data-tsu-noneed="1" value="" onChange={e=>_pick(e.target.value)} className="tsu-tap-h text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 outline-none min-w-0 w-[9.5em] max-w-[220px]" title="定型文を選ぶと入ります（複数行の欄は下に追記）"><option value="">定型文から ▼</option>{(Array.isArray(presetTop) && presetTop.length) ? <><optgroup label={presetTopLabel || '目標に合う候補'} data-testid="kk-preset-top">{presetTop.map((t,i)=><option key={'t'+i} value={t}>{t}</option>)}</optgroup><optgroup label="そのほかの定型文">{presets.filter(t => !presetTop.includes(t)).map((t,i)=><option key={i} value={t}>{t}</option>)}</optgroup></> : presets.map((t,i)=><option key={i} value={t}>{t}</option>)}</select> : null}
           {_full ? <span className="text-[11px] font-bold text-red-600 whitespace-nowrap">印刷に入りきらないので入れられません</span> : box ? <TsuBoxCount value={value} box={box}/> : <CharCount value={value} max={lim}/>}
           <TsuMicButton testid="kk-mic" hint="声で入力（押してから話すと、言葉がこの欄の後ろに入ります）" getBase={() => _valRef.current || ''} onLive={(t, base) => onChange(_fit(_voiceJoin(base, t)))} onText={(t, base) => onChange(_fit(_voiceJoin(base, t)))} className="tsu-tap-min" style={{ width: 32, height: 28 }} size={15}/>
         </span>
@@ -60142,6 +60203,9 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     const has = (editing.services || []).slice(0, n).some(x => x && String(x.content || '').trim());
     if (has && !window.confirm('①〜' + '①②③④⑤'[n - 1] + ' に入っている内容を、目標に合わせた案に入れかえます。よろしいですか？\n（期間と評価はそのまま残ります）')) return;
     setEditing(e => { const sv = [...(e.services || [])]; while (sv.length < n) sv.push(blankSvc()); return { ...e, services: sv.map((x, i) => i < n ? { ...x, content: lines[i] || '' } : x) }; }); markDirty(); };
+  // ★ trial764(本部「色々候補出しといて」): ①〜⑤ の「定型文から」= 上に目標に合う候補・下に定型文と全部の候補の文
+  const _tsSvcTop = editing ? tkSvcCandidates([editing.longGoal, editing.shortGoal, editing.honninKibou].map(x => String(x || '')).join('\n')) : [];
+  const _tsSvcPresets = [...(_kkP.tsContent || []), ...TK_SVC_ALL_LINES.filter(l => !(_kkP.tsContent || []).includes(l))];
   const updFlow = (i,patch)=>{ setEditing(e=>({...e, flow:(e.flow||[]).map((s,idx)=>idx===i?{...s,...patch}:s)})); markDirty(); };
   const addFlow = ()=>{ setEditing(e=>({...e, flow:[...(e.flow||[]), {time:'',content:''}]})); markDirty(); };
   const delFlow = (i)=>{ setEditing(e=>({...e, flow:(e.flow||[]).filter((_,idx)=>idx!==i)})); markDirty(); };
@@ -60435,7 +60499,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <input value={sv.to||''} onChange={e=>updSvc(i,{to:e.target.value})} placeholder="令和○年○月○日" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
                       <CalendarPickBtn size="xs" iso={(()=>{const d=parseJpDate(sv.to);return d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';})()} onPick={v=>{const d=v?new Date(v):null; updSvc(i,{to:d?tsuJpEraDate(d):''});}}/>
                     </div>
-                    <KKField presets={_kkP.tsContent} label="目的とケアの提供方針・内容" need={i === 0 && _nd('services.0')} box={_cap.svcContent} value={sv.content} onChange={v=>updSvc(i,{content:v})} rows={2}/>
+                    <KKField presets={_tsSvcPresets} presetTop={_tsSvcTop} label="目的とケアの提供方針・内容" need={i === 0 && _nd('services.0')} box={_cap.svcContent} value={sv.content} onChange={v=>updSvc(i,{content:v})} rows={2}/>
                     {(tkEvalShow[editing.id || '_new'] ?? (editing.services||[]).some(x => x && (x.jisshi || x.tassei || String(x.effect||'').trim()))) && <div data-testid="tk-eval-fields" className="grid md:grid-cols-3 gap-3 mt-2">
                       <div>
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">評価：実施</label>
