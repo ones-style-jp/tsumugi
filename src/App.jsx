@@ -62963,7 +62963,7 @@ ${TSU_MON_TIME_RULE}
         messages: [{role:'user', content: prompt}]
       }, staffSession?.storeId);
 
-      const _raw = data.content?.[0]?.text?.trim() || '';
+      const _raw = (data.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('').trim(); // ★ trial759: 新しいモデルは考える段(thinking)が先に来るので、文の部分だけ読む
       const text = (_raw && tsuMonScrub(_raw, { hasPlan: true, hasFitness: !!fitnessText })) || (_raw ? _raw : 'エラー：テキストが取得できませんでした'); // ★ trial570: 体力測定が無いのに触れた文は落とす(全部落ちたら元のまま)
       setResults(prev => ({...prev, [patient.id]: {text, loading:false, error:null}}));
     } catch(e) {
@@ -63548,7 +63548,7 @@ ${optionsDesc}
 {"s1":{"sel":"","text":""},"goal":{"sel":"","text":""},"s2":{"sel":"","text":""},"s3":{"sel":"","text":""},"s4":{"sel":"","text":""}}`;
     const data = await tsumugiCallAi(apiKey, { model:'claude-haiku-4-5-20251001', max_tokens:1500, messages:[{role:'user', content:prompt}] }, staffSession?.storeId);
     // ★ 2026-09-17: 応答が複数ブロックに分かれる場合があるため全テキストを連結して読む(先頭ブロックだけ見ると取りこぼす)
-    let txt = (data.content || []).map(c => (c && c.text) || '').join('').trim();
+    let txt = (data.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('').trim(); // ★ trial759: 文の部分だけ
     if (!txt) throw new Error('AIから空の応答が返りました' + (data?.stop_reason ? `（stop_reason: ${data.stop_reason}）` : ''));
     // ```json …``` で囲まれて返ることがあるので外す
     txt = txt.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
