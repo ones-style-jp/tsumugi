@@ -52730,6 +52730,9 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   const isComposingRef = React.useRef(false);
   const [cmOffices, setCmOffices] = useState(appData.systemSettings?.cmOffices || []);
   const [cmPersons, setCmPersons] = useState(appData.systemSettings?.careManagers || []);
+  const cmPersonsRef = useRef(cmPersons); cmPersonsRef.current = cmPersons; // ★ trial765: 名刺の裏を撮っているあいだに一覧が変わっても、今の一覧に足す
+  const [cmCardSide, setCmCardSide] = useState(null); // ★ trial765: { front, name, key } = 名刺の表を入れたあと「裏も撮りますか」を聞いているあいだ
+  const [cmCardBusy, setCmCardBusy] = useState(false);
   const [stampingAll, setStampingAll] = useState(false); // 「最新として確定」処理中フラグ
   // ★ 2026-10-22: デモ用の見本データ(テスト店舗だけ)。保存は週ごとに分けて送るので、毎回いちばん新しい appData と onSave を使う
   const [demoBusy, setDemoBusy] = useState(false); const [demoMsg, setDemoMsg] = useState('');
@@ -52818,6 +52821,30 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       ...(nextPersons ? { careManagers: nextPersons } : {}) } }, { manual: true, message: msg });
     _dirtyBaseRef.current = _sigOf({ ...(nextOffices ? { cmOffices: nextOffices } : {}), ...(nextPersons ? { cmPersons: nextPersons } : {}) });
   };
+  // ★ 2026-12-16 trial765: ケアマネ担当者の名刺(表だけ・表と裏を 1 枚にしたもの)を足す。置き方は下の「名刺」の入れ口と同じ(写真置き場 → だめなら店舗データの中)
+  const _cmKeyOf = (c) => `${String((c && c.office) || '').trim()}|${String((c && c.name) || '').trim()}`;
+  const _cmCardSave = async (res, fname, key) => {
+    setCmCardBusy(true);
+    try {
+      const today = new Date().toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
+      const _card = { id: Date.now() + Math.random(), name: fname, type: res.contentType || 'image/jpeg', uploadedAt: today };
+      let _st = null;
+      if (tsuCmCardStorageOn(appData && appData._sbStoreId) && res.blob) { try { _st = await supabaseUploadFile(res.blob, { name: 'card.jpg', contentType: _card.type, prefix: TSU_CM_CARD_PREFIX }); } catch { _st = null; } }
+      const c = (_st && _st.path) ? { ..._card, storagePath: _st.path } : { ..._card, data: res.dataUrl };
+      if (_st && _st.path && res.dataUrl) _signedUrlCache.set(_st.path, { url: res.dataUrl, t: Date.now() });
+      const list = cmPersonsRef.current || []; const i = list.findIndex(x => _cmKeyOf(x) === key);
+      if (i < 0) { alert('担当者が見つからなかったため、名刺を入れられませんでした。もう一度入れてください'); return; }
+      const np = [...list]; np[i] = { ...np[i], businessCard: [...(np[i].businessCard || []), c] };
+      persistCm(null, np, '✓ 名刺を保存しました');
+    } finally { setCmCardBusy(false); setCmCardSide(null); }
+  };
+  const _cmCardBack = async (e) => { const input = e.target; try {
+    const f = rejectVideos(input.files)[0]; const sd = cmCardSide; if (!f || !sd) return;
+    const rb = await tsuCardOne(f); if (rb === null) return;
+    const j = rb ? await tsuRelCardJoin(sd.front, rb) : null;
+    if (!j) { alert('裏の写真を合わせられませんでした。もう一度 撮るか、「表だけで登録」を押してください'); return; }
+    await _cmCardSave(j, sd.name, sd.key);
+  } finally { try { input.value = ''; } catch {} } };
   // ★ 削除の墓石(2026-08-31): ケアマネ事業所/担当者はunionマージのため、墓石が無いと削除が他端末/クラウドから復活する。
   //   キーは supabase.js の unionBy と同一形式。 再追加時は _addedAt(墓石より新しい時刻)で復活を許可する。
   const _cmTombKeyOffice = (name) => `off|${String(name||'').trim()}`;
@@ -54307,7 +54334,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             </div>
                             <label className="flex items-center gap-1 cursor-pointer px-2 py-1 bg-slate-100 border border-slate-200 rounded text-[10px] font-bold text-slate-600 hover:bg-slate-200 mr-1 shrink-0">
                               名刺
-                              <input type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={e=>{
+                              <input type="file" accept="image/*,application/pdf" multiple className="hidden" data-testid="cm-card-file" onChange={e=>{
                                 const files=rejectVideos(e.target.files);
                                 if(files.length===0){e.target.value='';return;}
                                 const today=new Date().toLocaleDateString('ja-JP',{year:'numeric',month:'long',day:'numeric'});
@@ -54316,6 +54343,8 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                                 // ★ 2026-10-07(メモリ不足で落ちる対策): 名刺の写真を元の大きさのまま店舗データに入れていた(1枚数MB)。
                                 //   他の写真と同じく縮小(長辺1600px・JPEG)してから保存する。PDFはそのまま
                                 // ★ 2026-11-26 trial640: 名刺も向きの確認・切り抜きを通す
+                                // ★ 2026-12-16 trial765: 写真 1 枚 = 表。「裏も撮りますか？」を聞く(PDF・まとめて選んだときは今までどおり)
+                                if (files.length===1 && /^image\//.test(files[0].type||'')) { const _f=files[0]; const _key=_cmKeyOf(p); e.target.value=''; (async()=>{ const res=await tsuCardOne(_f); if(res===null) return; if(!res||!res.dataUrl){ alert('名刺を読めませんでした。もう一度 入れてください'); return; } setCmCardSide({ front:res, name:_f.name, key:_key }); })(); return; }
                                 (async()=>{ const _rot = await tsumugiAskRotations(files); if (!_rot) { e.target.value=''; return; }
                                 // ★ 2026-11-30 trial668(店舗データを軽くする 段 1): 写真は写真置き場へ置き、店舗データには置き場所だけを書く(はじめはテスト店舗だけ → trial671 で全店へ)。
                                 //   置けなかったとき(通信など)は今までどおり店舗データの中へ入れる(次に開いたときに自動で写真置き場へ移す)
@@ -54460,6 +54489,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                       );
                     })}</div>
                   )}
+                  <TsuCardBackAsk testid="cm-card" front={cmCardSide && cmCardSide.front} busy={cmCardBusy} onBackFile={_cmCardBack} onFront={() => cmCardSide && _cmCardSave(cmCardSide.front, cmCardSide.name, cmCardSide.key)} onCancel={() => setCmCardSide(null)} />{/* ★ trial765 */}
                 </SectionCard>
               </div>
               </>
@@ -59733,7 +59763,7 @@ function TsuUkSeparateSetting({ ss, saveSS }) {
 //   - AI の案は下書き。欄ごとに「ケアプランの文・今の文・入れる文」を並べ、チェックした欄だけ入れる。入力済みで違う欄は初めはチェックなし
 //   - 入れたあと「確かめました」を押すまで、保存して閉じる・ダウンロード・ケアマネ送付セットに進めない
 // ★ 2026-12-14 trial747(本部の指示): 扇橋店でも使う(実際のケアプラン)。サーバー api/ai-draft.js の CAREPLAN_STORES と同じ一覧にする
-const TSU_CPAI_STORES = ['store_test', 'store_ogibashi'];
+const TSU_CPAI_STORES = ['store_test', 'store_ogibashi', 'store_minamimizumoto']; // ★ 2026-12-16 trial765(本部): 南水元店も
 const tsuCpAiTestOnly = (appData) => String((appData && appData._sbStoreId) || '') === 'store_test' || String(import.meta.env.VITE_E2E_DEMO || '') === '1';
 const tsuCpAiAllowed = (appData) => String(import.meta.env.VITE_E2E_DEMO || '') === '1' || TSU_CPAI_STORES.includes(String((appData && appData._sbStoreId) || ''));
 const tsuCpIsPdf = (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(String(f.name || '')));
@@ -66391,11 +66421,32 @@ function TsuRelKindChips({ value, onPick, testid = 'rel-kind' }) {
     </div>);
 }
 // 名刺の並び。onChange があれば 足す・外す ができる(onChange には「前の一覧 → 新しい一覧」の関数を渡す = 写真を置いているあいだに ほかの欄を直しても消えない)
+// ★ 2026-12-16 trial765(本部「ケアマネの名刺も、表を撮ったら裏も撮るか聞いてほしい」): 「裏も撮りますか？」の小窓を部品に(その他関係者 TsuRelCards とケアマネ担当者の名刺で使う)
+const tsuCardOne = async (f) => { const rot = await tsumugiAskRotations([f]); if (!rot) return null; let res = null; try { res = await processUploadFile(f, 1600, 0.7, rot.get(f) || 0); } catch { res = null; } return res || false; }; // null = やめた・false = 読めなかった
+function TsuCardBackAsk({ testid, front, busy, onBackFile, onFront, onCancel }) {
+  if (!front) return null;
+  return ReactDOM.createPortal(
+        <div data-testid={`${testid}-side`} onClick={(e) => e.stopPropagation()} style={{ position: 'fixed', inset: 0, zIndex: 1600, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+          <div style={{ background: 'white', borderRadius: 16, width: 380, maxWidth: '100%', padding: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
+            <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b' }}>裏も撮りますか？</div>
+            <div style={{ fontSize: 14, color: '#475569', marginTop: 4, lineHeight: 1.6 }}>裏も撮ると、表と裏を 1 枚の写真にまとめて登録します。</div>
+            {front.dataUrl && <img alt="表" src={front.dataUrl} style={{ display: 'block', maxWidth: '100%', maxHeight: 160, margin: '10px auto 0', border: '1px solid #e2e8f0', borderRadius: 8, objectFit: 'contain' }} />}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
+              <label data-testid={`${testid}-side-back`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: 10, background: busy ? '#94a3b8' : '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 16, cursor: busy ? 'default' : 'pointer' }}>
+                {busy ? '入れています…' : '裏も撮る・選ぶ'}
+                <input type="file" accept="image/*" className="hidden" data-testid={`${testid}-back-file`} disabled={busy} onChange={onBackFile} />
+              </label>
+              <button type="button" data-testid={`${testid}-side-front`} disabled={busy} onClick={onFront} style={{ minHeight: 48, borderRadius: 10, border: '1px solid #6ee7b7', background: 'white', color: '#047857', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>表だけで登録</button>
+              <button type="button" data-testid={`${testid}-side-cancel`} disabled={busy} onClick={onCancel} style={{ minHeight: 44, borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる</button>
+            </div>
+          </div>
+        </div>, document.body);
+}
 function TsuRelCards({ cards, onChange, testid = 'rel-cards', size = 64 }) {
   const list = Array.isArray(cards) ? cards.filter(c => c && (c.storagePath || c.data)) : [];
   const [busy, setBusy] = useState(false);
   const [side, setSide] = useState(null); // ★ trial717: { front, name } = 表を入れたあと「裏も撮りますか」を聞いているあいだ
-  const one = async (f) => { const rot = await tsumugiAskRotations([f]); if (!rot) return null; let res = null; try { res = await processUploadFile(f, 1600, 0.7, rot.get(f) || 0); } catch { res = null; } return res || false; }; // null = やめた・false = 読めなかった
+  const one = tsuCardOne;
   const add = async (e) => { const input = e.target; setBusy(true); try {
     const files = rejectVideos(input.files);
     if (files.length === 1 && /^image\//.test(files[0].type || '')) { // 写真 1 枚 = 表。裏も撮るかを聞く(PDF・まとめて選んだときは今までどおり)
@@ -66426,22 +66477,7 @@ function TsuRelCards({ cards, onChange, testid = 'rel-cards', size = 64 }) {
         {busy ? '入れています…' : '名刺を足す'}
         <input type="file" accept="image/*,application/pdf" multiple className="hidden" data-testid={`${testid}-file`} disabled={busy} onChange={add} />
       </label>}
-      {side && ReactDOM.createPortal(
-        <div data-testid={`${testid}-side`} onClick={(e) => e.stopPropagation()} style={{ position: 'fixed', inset: 0, zIndex: 1600, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-          <div style={{ background: 'white', borderRadius: 16, width: 380, maxWidth: '100%', padding: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
-            <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b' }}>裏も撮りますか？</div>
-            <div style={{ fontSize: 14, color: '#475569', marginTop: 4, lineHeight: 1.6 }}>裏も撮ると、表と裏を 1 枚の写真にまとめて登録します。</div>
-            {side.front.dataUrl && <img alt="表" src={side.front.dataUrl} style={{ display: 'block', maxWidth: '100%', maxHeight: 160, margin: '10px auto 0', border: '1px solid #e2e8f0', borderRadius: 8, objectFit: 'contain' }} />}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
-              <label data-testid={`${testid}-side-back`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: 10, background: busy ? '#94a3b8' : '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 16, cursor: busy ? 'default' : 'pointer' }}>
-                {busy ? '入れています…' : '裏も撮る・選ぶ'}
-                <input type="file" accept="image/*" className="hidden" data-testid={`${testid}-back-file`} disabled={busy} onChange={addBack} />
-              </label>
-              <button type="button" data-testid={`${testid}-side-front`} disabled={busy} onClick={() => finish(side.front, side.name)} style={{ minHeight: 48, borderRadius: 10, border: '1px solid #6ee7b7', background: 'white', color: '#047857', fontWeight: 'bold', fontSize: 16, cursor: 'pointer' }}>表だけで登録</button>
-              <button type="button" data-testid={`${testid}-side-cancel`} disabled={busy} onClick={() => setSide(null)} style={{ minHeight: 44, borderRadius: 10, border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: 'bold', fontSize: 15, cursor: 'pointer' }}>やめる</button>
-            </div>
-          </div>
-        </div>, document.body)}
+      {side && <TsuCardBackAsk testid={testid} front={side.front} busy={busy} onBackFile={addBack} onFront={() => finish(side.front, side.name)} onCancel={() => setSide(null)} />}
     </div>);
 }
 const tsuRelRowText = (e) => [e.office, e.name ? `${e.name} 様` : ''].filter(Boolean).join('　');

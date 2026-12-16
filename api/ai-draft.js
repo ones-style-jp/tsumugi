@@ -31,7 +31,7 @@ const SB_SRV = process.env.SUPABASE_SERVICE_ROLE_KEY;
 let _cache = { key: null, source: null, at: 0 };
 
 // 2026-12-14 本部の指示で扇橋店も(実際のケアプラン)。画面側 TSU_CPAI_STORES(src/App.jsx)と同じ一覧にする
-const CAREPLAN_STORES = ['store_test', 'store_ogibashi'];
+const CAREPLAN_STORES = ['store_test', 'store_ogibashi', 'store_minamimizumoto']; // 2026-12-16 本部の指示で南水元店も
 const CAREPLAN_MODEL = 'claude-sonnet-5-5'; // ★ trial758(12/15 本部): Opus → Sonnet
 const CAREPLAN_MAX_TOKENS = 16000;
 const unb64u = (x) => Buffer.from(String(x).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
