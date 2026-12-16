@@ -4,6 +4,8 @@
 // GET  /cal/<店舗>/<鍵>/<指定>.ics (= ...&o=<指定>)              ★ 2026-12-12 trial737。指定は「.」でつなぐ:
 //        a<管理者の番号(base64url)>  管理者用(「管理者だけ」の予定・タスクも出す)。鍵は その方だけのもの。読むたびに 今も管理者かを確かめ、管理者でなければ全員用と同じ中身
 //        c<色 6 桁> / task / rest    色分け用(そのラベルの予定だけ・タスクだけ・ラベルに無い色の予定だけ)
+// GET  /cal/<店舗>/<鍵>.mobileconfig ・ /cal/<店舗>/<鍵>/a<番号>.mobileconfig   ★ 2026-12-15 trial755
+//        iPhone・iPad・Mac の構成プロファイル(色分けの照会カレンダーを まとめて 1 回で入れる)。中の URL は上の色分けの .ics と同じ鍵
 // POST /api/calendar { action, token, store_id?, member_id? }
 //   status                 → { on, url?, adminUrl?, at?, admin }   職員ならだれでも(スマホに入れるのは職員それぞれ)。adminUrl は 今 管理者の方にだけ返す
 //   issue  (管理者・本部)   → { on:true, url }           出しはじめる(もうあれば同じ URL)
@@ -16,7 +18,7 @@
 // 本部の作業は要らない(既存の app_secrets を使う)。画面: 各種設定 → システム「端末のカレンダーに出す」(trial744 で名前を変えた・前は「スマホのカレンダーに出す」)(App.jsx TsuCalFeedCard)
 import crypto from 'crypto';
 import { isStoreAdminNow, JST_OFF, isoOfJst } from './_push_plan.js';
-import { buildIcs, CAL_MASK_DAYS, CAL_PAST_DAYS, CAL_AHEAD_DAYS } from './_ics.js';
+import { buildIcs, buildProfile, calPartsOf, CAL_MASK_DAYS, CAL_PAST_DAYS, CAL_AHEAD_DAYS } from './_ics.js';
 
 const SUPA_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -84,12 +86,21 @@ export default async function handler(req, res) {
   if (!SUPA_URL || !SERVICE_KEY) return res.status(500).json({ error: 'サーバーの設定が足りません（本部へ連絡してください）' });
   try {
     if (req.method === 'GET') {
-      const q = req.query || {}; const storeId = String(q.s || ''); const k = String(q.k || '').replace(/\.ics$/i, '');
+      const q = req.query || {}; const storeId = String(q.s || '');
+      const prof = q.o != null && q.o !== '' ? /\.mobileconfig$/i.test(String(q.o)) : /\.mobileconfig$/i.test(String(q.k || ''));
+      const k = String(q.k || '').replace(/\.(ics|mobileconfig)$/i, ''); const oRaw = String(q.o || '').replace(/\.mobileconfig$/i, '');
       if (!STORE_RE.test(storeId) || !/^[A-Za-z0-9_-]{20,64}$/.test(k)) return plain(res, 404, 'not found');
       const f = await feedLoad(storeId);
-      const op = parseOpt(q.o); if (!op) return plain(res, 404, 'not found');
+      const op = parseOpt(oRaw); if (!op || (prof && op.only)) return plain(res, 404, 'not found');
       if (!f || !sameKey(k, keyOf(storeId, f.n, op.mid))) return plain(res, 404, 'not found');
       const d = await storeAll(storeId); if (!d) return plain(res, 404, 'not found');
+      if (prof) { // 構成プロファイル: 中身(予定)は入れない。色分けの URL だけ
+        const url = op.mid ? adminUrlOf(req, storeId, f.n, op.mid) : urlOf(req, storeId, f.n);
+        const xml = buildProfile({ url, storeId, storeName: d.storeName, admin: !!op.mid, seed: storeId + '|' + (op.mid ? 'adm|' + op.mid : 'all'), parts: calPartsOf(d, !!op.mid) });
+        res.setHeader('Content-Type', 'application/x-apple-aspen-config'); res.setHeader('Content-Disposition', 'attachment; filename="tsumugi-calendar.mobileconfig"');
+        res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        return res.status(200).send(xml);
+      }
       // 管理者用: 読むたびに 今も管理者かを確かめる(交代・退職のあとは 全員用と同じ中身になる)
       let admin = false; if (op.mid) { try { admin = isStoreAdminNow(op.mid, await storeAdminData(storeId), isoOfJst(new Date(Date.now() + JST_OFF))); } catch { admin = false; } }
       const now = Date.now(); const last = Date.parse(d.updatedAt) || 0;

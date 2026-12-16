@@ -68,3 +68,31 @@ describe('サービス提供記録を全員ぶん まとめて出す決まり', 
     expect(new Set(z).size).toBe(2);
   });
 });
+
+import { tkChunks, tkSplitPlan, tkPaperPages, tkPickLabel, TK_CHUNK_MAX_N } from './ticketBatch.js';
+describe('まとめて送る組と 切り分け(trial748)', () => {
+  it('組: 並び順のまま・5 名まで・大きさの上限まで・1 名で超える方は その方だけ', () => {
+    const it5 = Array.from({ length: 12 }, () => ({ bytes: 100 }));
+    expect(tkChunks(it5).map(c => c.length)).toEqual(Array.from({ length: Math.ceil(12 / TK_CHUNK_MAX_N) }, (_, k) => Math.min(TK_CHUNK_MAX_N, 12 - k * TK_CHUNK_MAX_N)));
+    expect(tkChunks(it5, { maxN: 5 }).map(c => c.length)).toEqual([5, 5, 2]);
+    expect(tkChunks(it5).flat()).toEqual(it5.map((_, i) => i));
+    expect(tkChunks([{ bytes: 600 }, { bytes: 600 }, { bytes: 600 }], { maxBytes: 1000 })).toEqual([[0], [1], [2]]);
+    expect(tkChunks([{ bytes: 300 }, { bytes: 2000 }, { bytes: 300 }, { bytes: 300 }], { maxBytes: 1000 })).toEqual([[0], [1], [2, 3]]);
+    expect(tkChunks([])).toEqual([]);
+  });
+  it('切り分け: 組の中の方ごとの 始まりのページと枚数', () => {
+    expect(tkSplitPlan([7, 3, 5])).toEqual([{ start: 0, n: 7 }, { start: 7, n: 3 }, { start: 10, n: 5 }]);
+    expect(tkSplitPlan([])).toEqual([]);
+  });
+  it('紙の枚数は class="tp" の箱の数', () => {
+    expect(tkPaperPages('<div class="tp x" data-rows="7"></div><div class="tp"></div><div class="tpx"></div>')).toBe(2);
+    expect(tkPaperPages('')).toBe(0);
+  });
+  it('選んだ方の見出し: 全員 / 来た方 / N名', () => {
+    const C = [{ id: 1, came: true }, { id: 2, came: false }, { id: 3, came: true }];
+    expect(tkPickLabel(C, C)).toBe('全員');
+    expect(tkPickLabel(C, [C[2], C[0]])).toBe('来た方');
+    expect(tkPickLabel(C, [C[1]])).toBe('1名');
+    expect(tkPickLabel(C, [])).toBe('0名');
+  });
+});

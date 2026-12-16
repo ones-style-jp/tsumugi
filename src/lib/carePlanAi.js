@@ -1,7 +1,7 @@
 // ケアプラン(居宅サービス計画書 第1表〜第3表)を AI で読み取り、通所介護計画書の下書きにする(2026-12-11 試験版・テスト店舗だけ)
 //   - 読み取りは下書き。職員が原本と見比べて確かめてから使う(確かめるまで印刷に進めない = 画面側)
 //   - ここは通信しない: 送る内容の組み立て・返事の読み取り・計画書の欄への当てはめ・違いの一覧だけ(テストできる形)
-export const CP_MODEL = 'claude-sonnet-5-5'; // ★ 1214b(12/15 本部「Sonnet を使ってほしい」): Opus → Sonnet(費用 約 3 分の 1・速さ 約 2.5 倍)
+export const CP_MODEL = 'claude-sonnet-5-5'; // ★ trial758(12/15 本部「Sonnet を使ってほしい」): Opus → Sonnet(費用 約半分)
 export const CP_MAX_TOKENS = 16000;
 export const CP_MAX_PDF_BYTES = 3 * 1024 * 1024;   // 送るときに約 1.33 倍になる。サーバーの受け取りは 4.5MB まで
 export const CP_MAX_IMAGES = 6;
@@ -21,7 +21,7 @@ export const CP_SCHEMA = obj({
     honninKibou: S, kazokuKibou: S,
     longGoalOptions: { type: 'array', items: S }, shortGoalOptions: { type: 'array', items: S },
     services: { type: 'array', items: obj({ content: S, from: S, to: S }) },
-    tokki: S,
+    ryuiten: S,
   }),
   unsure: { type: 'array', items: obj({ field: S, reason: S }) },
 });
@@ -43,9 +43,11 @@ export function cpSystemPrompt() {
     '',
     'draft(通所介護計画書に入れる文の案)の決まり',
     '- honninKibou・kazokuKibou は、本人・家族の意向の文。上限の字数に収まるならそのまま、収まらないときだけ意味を変えずに短くする。',
-    '- longGoalOptions・shortGoalOptions は、dayRows の長期目標・短期目標をふまえ、「この事業所に通う場面で、何をどこまでできるようになるか」を具体的にした文を 2〜3 個ずつ。ケアプランの文の丸写しにはしない。ケアプランに無い事実(数値・病名・本人の言葉・回数)は足さない。dayRows が空なら空の配列にする。',
-    '- services は、dayRows のサービス内容に書かれていること(入浴・機能訓練・口腔ケアなど)を漏らさず、1 つずつ分けて最大 5 つ。content は通所で行うことが分かる短い文。ケアプランに無い手順や判断(「可否を確認する」など)は足さない。from・to はその行の期間。',
-    '- tokki は、総合的な援助の方針・認定審査会の意見のうち、通所で気をつけること(緊急時の連絡先・医療上の注意など)。無ければ空文字。',
+    '- longGoalOptions・shortGoalOptions は、dayRows の長期目標・短期目標をふまえ、「この事業所に通う場面で、何をどこまでできるようになるか」を具体的にした文を 3〜4 個ずつ(職員が 2〜3 個を組み合わせて選ぶので、1 つずつは 1 つのことだけを書く)。ケアプランの文の丸写しにはしない。ケアプランに無い事実(数値・病名・本人の言葉・回数)は足さない。dayRows が空なら空の配列にする。',
+    '- この事業所は、半日型のリハビリ型デイサービス(地域密着型)で、入浴・食事・排泄の介助は行わない。運動(筋力・歩行・バランス・柔軟性・持久力)と、体操や会話による交流・口腔体操などを行う。',
+    '- services は、dayRows のサービス内容のうち、この事業所で行うこと(機能訓練・運動・交流・口腔機能など)を漏らさず、1 つずつ分けて最大 5 つ。content は「何の運動を・何のために」が分かる具体的な文にする(例: 「マシンを使った下肢の筋力運動で、立ち上がりと歩行の安定を図る」)。入浴・食事・排泄の介助は services に入れない(ケアプランにあれば unsure に「この事業所では行わないサービスがある」と書く)。services はすべてデイサービスの中で行うことにし、目標につながる運動を選ぶ(歩く・外出 → 下肢の筋力、買い物・上の棚の物を取る・物を持つ → 下肢と上肢の筋力、歩行の安定・転ばない → 体幹とバランス、長く歩く → 持久力、玄関の段差・階段・バスの乗り降り → 段差昇降、浴槽をまたぐ → 足を高く上げる運動と片足立ち、畑・仏壇・畳 → 床からの立ち上がり、トイレ → 立ち上がりと方向転換、ベッド・車いす → 起き上がりと乗り移り、箸・ボタン・字を書く → 手指の体操、膝や腰の痛み・靴下をはく → ストレッチ、むせ・会話 → 口腔体操と発声、物忘れ → 頭の体操、人との交流・趣味 → レクリエーション)。体調の確認(血圧・脈拍)と集団体操も入れてよい。自宅での運動の指導や家族との連携は services に書かない。ケアプランに無い手順や判断(「可否を確認する」など)は足さない。from・to はその行の期間。',
+    '- ryuiten は、計画書の「ケアの上での医学的リスク・留意事項」に入れる文。総合的な援助の方針・認定審査会の意見・第2表のうち、通所の場面でケアの上で気をつけること(持病・体調の不安定さ・体力の低下・転倒の心配・血圧・嚥下など)を短くまとめる。主治医・医療機関・緊急時の連絡先(名前・電話番号)は入れない(フェイスシートにある)。書かれていないことは足さない。無ければ空文字。',
+    '- 計画書の「特記事項」は、職員が期間の途中の変化(手すりを付けた・目標は継続 など)を書く欄なので、案は作らない。',
   ].join('\n');
 }
 
@@ -56,13 +58,13 @@ export function cpBuildRequest({ files, facilityName, planType, careLevel, caps 
     if (f.kind === 'pdf') content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data } });
     else content.push({ type: 'image', source: { type: 'base64', media_type: f.mediaType || 'image/jpeg', data: f.data } });
   });
-  const lim = { honnin: capOf(caps, 'honninKibou', 78), kazoku: capOf(caps, 'kazokuKibou', 78), goal: capOf(caps, 'longGoal', 52), svc: capOf(caps, 'svcContent', 31), tokki: capOf(caps, 'tokki', 126) };
+  const lim = { honnin: capOf(caps, 'honninKibou', 78), kazoku: capOf(caps, 'kazokuKibou', 78), goal: capOf(caps, 'longGoal', 52), svc: capOf(caps, 'svcContent', 31), ryuiten: capOf(caps, 'iryoRisk', 78) };
   content.push({ type: 'text', text: [
     'このケアプランを読み取ってください。',
     `この事業所: ${String(facilityName || '').trim() || '（名前の登録なし。通所介護の行はすべて dayRows に入れる）'}`,
     `計画書の種類: ${planType === 'shien' ? '要支援・事業対象者(個別サービス計画書)' : '要介護(通所介護計画書)'}`,
     careLevel ? `利用者マスタの介護度(照らし合わせ用。ケアプランに書かれた介護度はそのまま careLevel に入れる): ${careLevel}` : '',
-    `字数の上限(全角で数える): honninKibou ${lim.honnin} 字 / kazokuKibou ${lim.kazoku} 字 / 目標の候補 1 つ ${lim.goal} 字 / services の content ${lim.svc} 字 / tokki ${lim.tokki} 字`,
+    `字数の上限(全角で数える): honninKibou ${lim.honnin} 字 / kazokuKibou ${lim.kazoku} 字 / 目標の候補 1 つ ${lim.goal} 字 / services の content ${lim.svc} 字 / ryuiten ${lim.ryuiten} 字`,
   ].filter(Boolean).join('\n') });
   return {
     kind: 'careplan', model: CP_MODEL, max_tokens: CP_MAX_TOKENS,
@@ -86,7 +88,7 @@ export function cpNormalize(r) {
     otherServices: arr(o.otherServices).map(str).filter(Boolean),
     weekly: { days: arr(w.days).map(str).filter((x) => DAYS.includes(x)), timeFrom: str(w.timeFrom), timeTo: str(w.timeTo) },
     draft: { honninKibou: str(d.honninKibou), kazokuKibou: str(d.kazokuKibou), longGoalOptions: arr(d.longGoalOptions).map(str).filter(Boolean), shortGoalOptions: arr(d.shortGoalOptions).map(str).filter(Boolean),
-      services: arr(d.services).map((x) => ({ content: str(x && x.content), from: str(x && x.from), to: str(x && x.to) })).filter((x) => x.content).slice(0, 5), tokki: str(d.tokki) },
+      services: arr(d.services).map((x) => ({ content: str(x && x.content), from: str(x && x.from), to: str(x && x.to) })).filter((x) => x.content).slice(0, 5), ryuiten: str(d.ryuiten) },
     unsure: arr(o.unsure).map((x) => ({ field: str(x && x.field), reason: str(x && x.reason) })).filter((x) => x.field || x.reason),
   };
 }
@@ -139,7 +141,9 @@ export function cpProposals(result, cur, o = {}) {
     out.push({ key: `services.${i}`, label: `サービス提供内容 ${'①②③④⑤'[i]}`, src: '第2表 サービス内容（通所介護の行）', ref: svcRef, cur: [curTxt, [str(c.from), str(c.to)].filter(Boolean).join('〜')].filter(Boolean).join('　'), next: [nextTxt, per.filter(Boolean).join('〜')].filter(Boolean).join('　'),
       options: null, cap: capOf(caps, 'svcContent', 0), over: capOf(caps, 'svcContent', 0) > 0 && lenOf(nextTxt) > capOf(caps, 'svcContent', 0), same: curTxt === nextTxt && str(c.from) === per[0] && str(c.to) === per[1], pick: !curTxt, svc: { i, content: nextTxt, from: per[0], to: per[1] } });
   });
-  add('tokki', '特記事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), r.draft.tokki, { cap: capOf(caps, 'tokki', 0) });
+  // ★ trial754(12/15 本部): 方針・審査会の意見から通所で気をつけることは「留意事項」へ(今の文の後ろに足す)。特記事項は職員が途中の変化を書く欄なので案を出さない
+  const ry = r.draft.ryuiten; const ryCur = str(e.iryoRisk);
+  if (ry && !ryCur.includes(ry)) add('iryoRisk', 'ケアの上での医学的リスク・留意事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), ryCur ? `${ryCur}\n${ry}` : ry, { cap: capOf(caps, 'iryoRisk', 0), more: { pick: true } });
   return out;
 }
 
@@ -200,4 +204,75 @@ export function cpDiffKeep(a, b) {
   cmp('曜日', DAYS.filter((d) => arr(a.days).includes(d)).join('・'), DAYS.filter((d) => arr(b.days).includes(d)).join('・'));
   cmp('時間帯', a.time, b.time);
   return out;
+}
+
+// ★ trial760(12/15 本部「1 回読み込んだら記録しておいて個別機能訓練計画書にも使えるように・同じものを 2 回読み込まない」):
+//   読み取った結果を置き場(store_items・種類 cpread・1 件 = 利用者 × ファイルの中身)に残す。
+//   同じファイル(中身の指紋が同じ)を選んだら AI を使わずに前の結果を出す。個人ファイルから選んでも、パソコンから選んでも同じ中身なら同じ。
+export const CP_READ_KIND = 'cpread';
+export const cpReadId = (pid, key) => `${String(pid)}_${String(key || '').slice(0, 40)}`;
+export const cpReadPrefix = (pid) => `${String(pid)}_`;
+// 置き場に入れる 1 件(結果は整えた形で丸ごと)
+export function cpReadRecord({ pid, key, files, result, usage, model, planType, at, by } = {}) {
+  return {
+    v: 1, pid: String(pid), key: str(key), at: Number(at) || 0, by: str(by).slice(0, 80), planType: planType === 'shien' ? 'shien' : 'kaigo', model: str(model).slice(0, 60),
+    files: arr(files).map((f) => ({ name: str(f && f.name).slice(0, 80), size: Number(f && f.size) || 0, hash: str(f && f.hash).slice(0, 64), pfId: str(f && f.pfId).slice(0, 80) })),
+    result: cpNormalize(result), usage: { input: Number(usage && usage.input) || 0, output: Number(usage && usage.output) || 0 },
+  };
+}
+// 置き場の行(storeItemsList の返事)→ その利用者の控え(新しい順・消した印の行と中身の無い行は外す)
+export function cpReadsOf(rows, pid) {
+  return arr(rows).filter((x) => x && !x.deleted_at && x.data && x.data.result && String(x.data.pid) === String(pid) && x.data.key)
+    .map((x) => ({ ...x.data, result: cpNormalize(x.data.result), rev: Number(x.rev) || 0, itemId: str(x.item_id) }))
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+export const cpFindRead = (reads, key) => (key ? arr(reads).find((r) => r && r.key === key) || null : null);
+// 控えの一覧に出す 1 行の説明(読み取った日・ファイル名・ケアプランの作成日)
+export function cpReadLabel(r, toJp = (x) => x) {
+  if (!r) return '';
+  const d = r.at ? new Date(r.at) : null;
+  const when = d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} に読み取り` : ''; // ★ trial761: 同じ日に読み直したものを見分けられるよう時刻も
+  const names = arr(r.files).map((f) => f.name).filter(Boolean).join('、');
+  const pd = r.result && isIso(r.result.planDate) ? `ケアプランの作成日 ${toJp(r.result.planDate)}` : '';
+  return [when, names, pd].filter(Boolean).join('・');
+}
+
+// 個別機能訓練計画書(様式3-3)の欄への案。読み取った結果は同じものを使う(AI は使わない)
+//   本人・家族の希望 = 案の文 / ケアプランの文のまま から選ぶ・留意事項 = 今の文の後ろに足す・目標(活動)= 候補だけ(はじめはチェックなし)
+export function cpProposalsKk(result, cur, o = {}) {
+  const r = cpNormalize(result); const e = cur || {}; const caps = o.caps || {};
+  const lenOf = o.lenOf || ((t) => String(t || '').length);
+  const out = [];
+  const add = (key, label, src, ref, next, extra = {}) => {
+    const c = str(e[key]); const n = str(next);
+    const opts = (extra.options || []).filter((x, i, a) => x.t && a.findIndex((y) => y.t === x.t) === i);
+    if (!n && !opts.length) return;
+    const cap = capOf(caps, key, 0);
+    out.push({ key, label, src, ref: str(ref), cur: c, next: n, options: opts.length ? opts : null, cap, over: cap > 0 && lenOf(n) > cap, same: c === n, pick: extra.pick !== undefined ? extra.pick : (!c && !!n) });
+  };
+  add('honninKibou', '本人の希望', '第1表 本人の意向', r.honninIkou, r.draft.honninKibou || r.honninIkou, { options: [{ t: r.draft.honninKibou, kind: 'ai' }, { t: r.honninIkou, kind: 'cp' }] });
+  add('kazokuKibou', '家族の希望', '第1表 家族の意向', r.kazokuIkou, r.draft.kazokuKibou || r.kazokuIkou, { options: [{ t: r.draft.kazokuKibou, kind: 'ai' }, { t: r.kazokuIkou, kind: 'cp' }] });
+  const ry = r.draft.ryuiten; const ryCur = str(e.ryuiPoint);
+  if (ry && !ryCur.includes(ry)) add('ryuiPoint', '機能訓練実施上の留意事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), ryCur ? `${ryCur.replace(/[。、\s]+$/, '')}。${ry}` : ry, { pick: true }); // 印刷の欄が 1 行なので改行しないでつなぐ
+  const rows = r.dayRows;
+  const lgRef = [...new Set(rows.map((x) => x.longGoal).filter(Boolean))]; const sgRef = [...new Set(rows.map((x) => x.shortGoal).filter(Boolean))];
+  if (r.draft.longGoalOptions.length || lgRef.length) add('longKatsudo', '長期目標（活動）', '第2表 長期目標（参考）', lgRef.join(' ／ '), '', { pick: false, options: [...r.draft.longGoalOptions.map((t) => ({ t, kind: 'ai' })), ...lgRef.map((t) => ({ t, kind: 'cp' }))] });
+  if (r.draft.shortGoalOptions.length || sgRef.length) add('shortKatsudo', '短期目標（活動）', '第2表 短期目標（参考）', sgRef.join(' ／ '), '', { pick: false, options: [...r.draft.shortGoalOptions.map((t) => ({ t, kind: 'ai' })), ...sgRef.map((t) => ({ t, kind: 'cp' }))] });
+  return out;
+}
+
+// ★ trial761(12/15 本部「ケアプランが変わって、同じ日付・同じ名前で書類を置き換えたら、もう一度読み取れるように」):
+//   読み取りは中身の指紋で見分けるので、置き換えた書類は自動でもう一度読む。そのうえで一覧が紛らわしくならないよう
+//   ・元の書類(個人ファイル)が外されている控え = 置き換え前かもしれない印(stale)
+//   ・読み取ったあとに個人ファイルに入ったケアプランの書類 = 「新しいケアプランがあります」(newer)
+//   pfFiles = 今の個人ファイルのケアプランの書類([{ id, uploadedAt }])
+export function cpReadStatus(reads, pfFiles) {
+  const ids = new Set(arr(pfFiles).map((f) => str(f && f.id)).filter(Boolean));
+  const stale = new Set();
+  arr(reads).forEach((r) => { const pf = arr(r && r.files).map((f) => f.pfId).filter(Boolean); if (pf.length && !pf.some((x) => ids.has(x))) stale.add(r.key); });
+  const used = new Set(arr(reads).flatMap((r) => arr(r && r.files).map((f) => f.pfId).filter(Boolean)));
+  const lastAt = arr(reads).reduce((m, r) => Math.max(m, Number(r && r.at) || 0), 0);
+  const newer = arr(pfFiles).filter((f) => f && f.id && !used.has(f.id) && lastAt > 0 && (Date.parse(f.uploadedAt || '') || 0) > lastAt)
+    .sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
+  return { stale, newer };
 }

@@ -32,7 +32,7 @@ let _cache = { key: null, source: null, at: 0 };
 
 // 2026-12-14 本部の指示で扇橋店も(実際のケアプラン)。画面側 TSU_CPAI_STORES(src/App.jsx)と同じ一覧にする
 const CAREPLAN_STORES = ['store_test', 'store_ogibashi'];
-const CAREPLAN_MODEL = 'claude-sonnet-5-5'; // ★ 1214b(12/15 本部): Opus → Sonnet
+const CAREPLAN_MODEL = 'claude-sonnet-5-5'; // ★ trial758(12/15 本部): Opus → Sonnet
 const CAREPLAN_MAX_TOKENS = 16000;
 const unb64u = (x) => Buffer.from(String(x).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
 const sigStaff = (payload) => crypto.createHmac('sha256', 'tsumugi-staff-token|' + SB_SRV).update(payload).digest('hex'); // staff-auth.js と同じ
@@ -96,15 +96,22 @@ export default async function handler(req, res) {
     if (st.role !== 'super_admin' && !CAREPLAN_STORES.includes(_cpStore)) return res.status(403).json({ error: 'この店舗では、ケアプランの読み取りはまだ使えません。' });
     model = CAREPLAN_MODEL;
   }
-  // 安全上限: 1回のリクエストの出力トークンを制限(コスト暴走防止)
-  const _maxTok = _careplan ? Math.min(Number(max_tokens) || CAREPLAN_MAX_TOKENS, CAREPLAN_MAX_TOKENS) : Math.min(Number(max_tokens) || 1000, 4000);
-  try {
-    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+  // ★ trial759(12/15 本部): Sonnet / Haiku は同じ系統のいちばん新しいものに自動で替える(api/_aiModel.js)。新しい方で断られたら(400/404)元のものでやり直す
+  const _pinned = model; let _info = null;
+  try { const { aiModelList, aiPickLatest } = await import('./_aiModel.js'); const pk = aiPickLatest(await aiModelList(key), model); model = pk.id; _info = pk.info; } catch { /* 一覧が取れなければ今のまま */ }
+  const { aiThinks, aiEffortLow } = await import('./_aiModel.js');
+  // 安全上限: 1回のリクエストの出力トークンを制限(コスト暴走防止)。考える段のあるモデルは、考える分を足す(短い文の依頼で返事が空にならないように)
+  const _maxTok0 = _careplan ? Math.min(Number(max_tokens) || CAREPLAN_MAX_TOKENS, CAREPLAN_MAX_TOKENS) : Math.min(Number(max_tokens) || 1000, 4000);
+  const _maxTok = (!_careplan && aiThinks(_info)) ? Math.min(_maxTok0 + 3000, 7000) : _maxTok0;
+  const _oc = _careplan ? (body.output_config && typeof body.output_config === 'object' ? { output_config: body.output_config } : {}) : (aiEffortLow(_info) ? { output_config: { effort: 'low' } } : {});
+  const _call = (m, oc, mt) => fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      // ★ ケアプランの読み取りだけ: 安全の仕組みに断られたとき、別のモデルで同じ依頼をやり直してもらう(fallbacks・ベータ)
       headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(_careplan ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {}) },
-      body: JSON.stringify({ model, max_tokens: _maxTok, messages, ...(system ? { system } : {}), ...(_careplan ? { fallbacks: 'default', ...(body.output_config && typeof body.output_config === 'object' ? { output_config: body.output_config } : {}) } : {}) }),
+      body: JSON.stringify({ model: m, max_tokens: mt, messages, ...(system ? { system } : {}), ...(_careplan ? { fallbacks: 'default' } : {}), ...oc }),
     });
+  try {
+    let resp = await _call(model, _oc, _maxTok);
+    if ((resp.status === 400 || resp.status === 404) && model !== _pinned) { model = _pinned; resp = await _call(model, _careplan ? _oc : {}, _maxTok0); }
     const data = await resp.json().catch(() => ({}));
     // ★ 2026-11-24 trial622(ユーザー「AI の件数と文字数を記録して」): 使った量を AWS S3 に 1 回 1 件で残す(usage/anthropic/<年月>/…)。鍵の名前に数字を入れ、一覧だけで集計できるようにする。
     //   AWS が未設定なら何もしない。失敗しても AI の返事は返す(記録は目安)

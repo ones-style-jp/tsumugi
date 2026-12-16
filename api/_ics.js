@@ -111,3 +111,42 @@ export function buildIcs(d, nowMs, opt) {
   L.push('END:VCALENDAR');
   return L.map(icsFold).join('\r\n') + '\r\n';
 }
+
+// ★ 2026-12-15 試験版 trial755(12/13 の案に 12/15 本部「お願いします」): iPhone・iPad・Mac に 色分けのカレンダーを 1 回でまとめて入れる「構成プロファイル」(.mobileconfig)
+//   中身は 照会カレンダー(com.apple.subscribedcalendar.account)を ラベルの数(+タスク・ほかの予定)だけ。URL は 画面の「入れる」と同じ(鍵は変えない)。
+//   署名はしない(入れるときに「未署名」と出る)。同じ店舗・同じ鍵なら 識別子と UUID が同じ → 入れ直すと置きかわる(2 つにならない)。色は端末のカレンダーで選ぶ(照会カレンダーには色の欄が無い)。
+// 色分けの組: 画面のラベル + タスク + ラベルに無い色の予定(あるときだけ)。events は「管理者だけ」を数えるかどうか admin で分ける
+export function calPartsOf(d, admin) {
+  const labels = calLabelsOf(d && d.colorLabels); const lc = new Set(labels.map(l => l.color));
+  const hasRest = ((d && d.events) || []).some(e => e && e.kind !== 'memo' && !isTask(e) && !e._deleted && (e.adminOnly !== true || admin === true) && !lc.has(colorOf(e)));
+  return [...labels.map(l => ({ tok: 'c' + l.color.slice(1), label: l.label })), { tok: 'task', label: 'タスク' }, ...(hasRest ? [{ tok: 'rest', label: 'ほかの予定' }] : [])];
+}
+// 全体の URL(…/<鍵>.ics か …/<鍵>/a<番号>.ics)に 色分けの指定を足す(画面の tsuCalPart と同じ)
+export const calPartUrl = (url, tok) => { const u = String(url || ''); return /\/cal\/[^/]+\/[^/]+\/[^/]+$/.test(u) ? u.replace(/\.ics$/, '.' + tok + '.ics') : u.replace(/\.ics$/, '/' + tok + '.ics'); };
+const xmlEsc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const uuidOf = (seed) => { let h = 0x811c9dc5; const hx = []; for (let r = 0; r < 4; r++) { let x = h ^ (r * 0x9e3779b1); for (const ch of String(seed) + '|' + r) { x ^= ch.charCodeAt(0); x = Math.imul(x, 0x01000193) >>> 0; } hx.push(x.toString(16).padStart(8, '0')); } const s = hx.join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-4${s.slice(13, 16)}-8${s.slice(17, 20)}-${s.slice(20, 32)}`.toUpperCase(); };
+// o = { url(全体の URL), storeId, storeName, admin, seed(UUID のもと・鍵を含めない値でもよい), parts(calPartsOf の結果) }
+export function buildProfile(o) {
+  const store = String((o && o.storeName) || '').replace(/\s+/g, ' ').trim().slice(0, 30); const sid = String((o && o.storeId) || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+  const admin = !!(o && o.admin); const base = `jp.co.ones-style.tsumugi.cal.${sid}${admin ? '.adm' : ''}`; const seed = String((o && o.seed) || base);
+  const parts = Array.isArray(o && o.parts) ? o.parts : [];
+  const d = (k, t, v) => `<key>${k}</key><${t}>${xmlEsc(v)}</${t}>`;
+  const sub = parts.map(p => ['<dict>',
+    d('PayloadType', 'string', 'com.apple.subscribedcalendar.account'), d('PayloadVersion', 'integer', 1),
+    d('PayloadIdentifier', 'string', `${base}.${p.tok}`), d('PayloadUUID', 'string', uuidOf(seed + '|' + p.tok)),
+    d('PayloadDisplayName', 'string', `つむぎ ${p.label}`),
+    d('SubCalAccountDescription', 'string', `つむぎ ${p.label}${store ? `（${store}）` : ''}`),
+    d('SubCalAccountHostName', 'string', calPartUrl(o.url, p.tok)), '<key>SubCalAccountUseSSL</key><true/>',
+    '</dict>'].join(''));
+  return ['<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0"><dict>',
+    `<key>PayloadContent</key><array>${sub.join('')}</array>`,
+    d('PayloadDisplayName', 'string', `つむぎのカレンダー${admin ? '（管理者用）' : ''}${store ? `（${store}）` : ''}`),
+    d('PayloadDescription', 'string', `つむぎのカレンダーを、色分けした ${parts.length} 個のカレンダーとして入れます。つむぎから端末への一方通行です。いらなくなったら 設定 → 一般 → VPN とデバイス管理 から削除できます。`),
+    d('PayloadOrganization', 'string', 'つむぎ'),
+    d('PayloadIdentifier', 'string', base), d('PayloadUUID', 'string', uuidOf(seed)),
+    d('PayloadType', 'string', 'Configuration'), d('PayloadVersion', 'integer', 1),
+    '<key>PayloadRemovalDisallowed</key><false/>',
+    '</dict></plist>', ''].join('\n');
+}

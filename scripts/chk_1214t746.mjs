@@ -1,4 +1,4 @@
-// 2026-12-14 trial746: サービス提供記録 — 名前の左の「戻る」を外す・全員ぶんをまとめて出す(1 つの PDF + 両面印刷用の白紙 / 利用者ごとの ZIP)・特記の紙は 130 字
+// 2026-12-14 trial746: サービス提供記録 — 名前の左の「戻る」を外す・全員ぶんをまとめて出す(1 つの PDF + 両面印刷用の白紙 / 利用者ごと)・特記の紙は 130 字(trial748: まとめて送るので 1 名ずつに分けて数える)
 //   実行: node chk/chk_1214t746.mjs [port]
 import { chromium, devices } from 'playwright';
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175';
@@ -26,8 +26,11 @@ let pdfQ = Promise.resolve();
 const mkPdf = (html) => { const run = async () => { await pdfPage.setContent(html, { waitUntil: 'load' }); await pdfPage.emulateMedia({ media: 'print' }); await pdfPage.addStyleTag({ content: '@page{size:A4 portrait;margin:0;}html,body{height:auto!important;max-height:none!important;overflow:visible!important;}' }); return pdfPage.pdf({ printBackground: true, preferCSSPageSize: true }); }; const p = pdfQ.then(run, run); pdfQ = p.catch(() => {}); return p; };
 const mock = async (page, opt = {}) => { const log = []; await page.route('**/api/pdf**', async (route) => { const rq = route.request();
     if (rq.method() !== 'POST') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
-    let html = ''; try { html = JSON.parse(rq.postData() || '{}').html || ''; } catch {}
-    const e = { size: html.length, tp: (html.match(/class="tp /g) || []).length, html }; log.push(e);
+    let html = ''; try { const buf = rq.postDataBuffer(); const gz = (rq.headers()['x-tsu-gz'] === '1'); if (gz) log.gz = (log.gz || 0) + 1; html = JSON.parse((gz ? zlibM.gunzipSync(buf) : buf).toString('utf8') || '{}').html || ''; } catch {}
+    log.reqs = (log.reqs || 0) + 1; log.sizes = [...(log.sizes || []), html.length];
+    // trial748: 何名ぶんかを 1 回にまとめて送る → 1 名ずつ(id="print-content-ticket" の箱ごと)に分けて数える
+    const segs = html.split('id="print-content-ticket"').slice(1); (segs.length ? segs : [html]).forEach(seg => log.push({ size: html.length, tp: (seg.match(/class="tp /g) || []).length, html: seg }));
+    if (opt.extra && segs.length > 1) html = html.replace(/<\/body>/, '<div style="page-break-before:always">x</div></body>'); // 検査: まとめた PDF の枚数が合わないとき
     if (opt.fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'にせの失敗' }) });
     if (opt.delay) await new Promise(r => setTimeout(r, opt.delay));
     try { const buf = await mkPdf(html); await route.fulfill({ status: 200, contentType: 'application/pdf', body: buf }); } catch (err) { await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: String(err).slice(0, 80) }) }).catch(() => {}); } });
@@ -49,7 +52,7 @@ const kanaSort = (list) => list.slice().sort((a, b) => (a.kana || a.name).locale
 const padOf = (counts) => counts.filter((c, i) => c % 2 === 1 && i < counts.length - 1).length;
 const nameOf = (html) => { const m = html.match(/font-size:\s*26px[^>]*>([^<]+)</); return m ? m[1].trim() : ''; };
 const pdfInfo = (page, bytes) => page.evaluate(async (b64) => { const doc = await window.PDFLib.PDFDocument.load(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); const pages = doc.getPages(); return { n: pages.length, blank: pages.map(p => !p.node.Contents()), w: Math.round(pages[0].getSize().width), h: Math.round(pages[0].getSize().height) }; }, bytes.toString('base64'));
-const fs = await import('node:fs');
+const fs = await import('node:fs'); const zlibM = (await import('node:zlib')).default;
 const runDl = async (page, ms = 120000) => { const [dl] = await Promise.all([page.waitForEvent('download', { timeout: ms }), page.getByTestId('tkb-go').click()]); const path = await dl.path(); return { name: dl.suggestedFilename(), bytes: fs.readFileSync(path) }; };
 
 // ===== A 名前の左の「戻る」は無い・上の帯の「〇〇に戻る」で戻れる =====
@@ -99,7 +102,7 @@ let INFO = null, PP = 7;
   const dl = await runDl(page); await w(page, 500);
   const last = await page.evaluate(() => window.__tsuTkBatchLast);
   ok(dl.name === 'サービス提供記録_2026年12月_全員.pdf', `C ファイルの名前 (${dl.name})`);
-  ok(log.length === nAll && JSON.stringify(log.map(e => e.tp)) === JSON.stringify(EXP), `C PDF は 1 名ずつ作る(${log.length} 回・${log.map(e => e.tp).join('/')} 枚)`);
+  ok(log.length === nAll && JSON.stringify(log.map(e => e.tp)) === JSON.stringify(EXP) && log.reqs < nAll, `C PDF は 何名ぶんかを まとめて送る(${log.reqs} 回で ${log.length} 名・${log.map(e => e.tp).join('/')} 枚)`);
   const mx = Math.max(...log.map(e => e.size)); ok(mx < 3 * 1024 * 1024, `C 1 回に送る大きさは サーバーの上限(3MB)より小さい(いちばん大きいもの ${(mx / 1024).toFixed(0)} KB)`);
   ok(last && last.form === 'one' && last.n === nAll && last.blanks === padOf(EXP) && last.pages === SUM + padOf(EXP) && JSON.stringify(last.counts) === JSON.stringify(EXP), `C つないだ結果: ${last && last.pages} 枚・白紙 ${last && last.blanks} 枚・1 名ずつ ${last && last.counts.join('/')} 枚(紙の枚数 = PDF の枚数)`);
   const pi = await pdfInfo(page, dl.bytes);
@@ -155,7 +158,7 @@ let INFO = null, PP = 7;
   await page.getByTestId('tk-batch').click(); await w(page, 500); await page.getByTestId('tkb-go').click();
   await page.getByTestId('tkb-error').waitFor({ timeout: 30000 }).catch(() => {});
   ok((await page.getByTestId('tkb-error').count()) === 1 && /作れませんでした/.test(await page.getByTestId('tkb-error').innerText()), 'F サーバーが失敗したら「作れませんでした」(ダウンロードはしない)');
-  ok(log.length >= 2 && log.length <= 6, `F 失敗は 1 回やり直してから止まる(送った回数 ${log.length})`);
+  ok(log.reqs >= 2 && log.reqs <= 10, `F 失敗は やり直し(組で 1 回・1 名ずつで 1 回)のあと止まる(送った回数 ${log.reqs})`);
   await page.getByTestId('tkb-retry').click(); await w(page, 300);
   ok((await page.getByTestId('tkb-go').count()) === 1 && (await page.locator('[data-testid="tk-paper-host"]').count()) === 0, 'F 「もどる」で 入れる方を選ぶ所に戻る');
   await ctx.close(); }
@@ -166,8 +169,8 @@ let INFO = null, PP = 7;
   ok(/作っています/.test(pr) && /名/.test(pr), `F 作っているあいだは 進み具合が出る (${pr.replace(/\s+/g, ' ')})`);
   await page.mouse.click(20, 20); await w(page, 200); ok((await page.getByTestId('tkb').count()) === 1, 'F 作っているあいだは 外を押しても閉じない');
   await shot(page, 'tkb_run.png');
-  await page.getByTestId('tkb-stop').click(); await w(page, 5000);
-  ok(!got && (await page.getByTestId('tkb-go').count()) === 1 && log.length < INFO.list.length, `F 中止すると 止まる(ダウンロードしない・送ったのは ${log.length} 名ぶんまで)`);
+  const r0 = log.reqs || 0; await page.getByTestId('tkb-stop').click(); await w(page, 5000);
+  ok(!got && (await page.getByTestId('tkb-go').count()) === 1 && (log.reqs || 0) === r0, `F 中止すると 止まる(ダウンロードしない・中止のあとは送らない ${r0}→${log.reqs || 0} 回)`);
   await ctx.close(); }
 
 // ===== G 特記: 紙は 130 字まで・入りきらないときは 本文 119 字 +「…（続きは支援経過表）」 =====

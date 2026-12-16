@@ -29,7 +29,7 @@ r.monthChip = (await page.getByTestId(`sch-memo-chip-${S.iso}`).innerText().catc
 await page.locator('button', { hasText: /^週$/ }).first().click(); await page.waitForTimeout(600);
 const chip = page.getByTestId(`sch-week-memo-chip-${S.iso}`);
 r.weekChip = (await chip.innerText().catch(() => '')) === '申し送り 2';
-await chip.click(); await page.waitForTimeout(500);
+await chip.click(); await page.waitForTimeout(500); /* ★ trial764: 札を押すと小窓 → 閉じる */ await page.getByTestId('memo-detail-close').click({ timeout: 800 }).catch(() => {}); await page.getByTestId('memo-day-pop-close').click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(200);
 r.dayMemos = (await page.locator('[data-testid="sch-day-memos"] [data-testid^="memo-row-"]').count()) === 2;
 const info = async (title) => page.evaluate((t) => { const all = [...document.querySelectorAll('div,span')].filter(el => (el.textContent || '').includes(t)); if (!all.length) return null; let el = all.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)[0]; while (el && !(el.style && el.style.backgroundColor)) el = el.parentElement; if (!el) return null; const cs = getComputedStyle(el); return { text: el.textContent.trim().slice(0, 30), bg: cs.backgroundColor, deco: cs.textDecorationLine, task: el.getAttribute('data-task') }; }, title);
 const t1 = await info('見本のタスク 請求の確認'), t2 = await info('見本の済みタスク'), t3 = await info('見本の時間つきタスク'), e1 = await info('見本の予定');

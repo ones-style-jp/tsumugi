@@ -31,7 +31,7 @@ await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800)
 const evs = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).scheduleEvents || []));
 const ev = async (id) => (await evs()).find(e => e.id === id);
 // 今日を選ぶ(今日の申し送りの印を押す)
-await page.getByTestId(`sch-memo-chip-${today}`).click().catch(() => {}); await page.waitForTimeout(400);
+await page.getByTestId(`sch-memo-chip-${today}`).click().catch(() => {}); await page.waitForTimeout(400); /* ★ trial764: 札を押すと小窓 → 閉じる */ await page.getByTestId('memo-detail-close').click({ timeout: 800 }).catch(() => {}); await page.getByTestId('memo-day-pop-close').click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(200);
 ok((await page.getByTestId('memo-rdel-memo_t1').count()) === 1 && (await page.getByTestId('memo-rdel-memo_t2').count()) === 1, '今日の欄に 3日の申し送りと 1日の申し送りが出る');
 // ① 3日続く申し送り → この日だけ
 await page.getByTestId('memo-rdel-memo_t1').click(); await page.waitForTimeout(300);

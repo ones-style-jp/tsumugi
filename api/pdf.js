@@ -1,3 +1,4 @@
+import zlib from 'zlib';
 // Vercel Serverless Function: 印刷プレビューのHTMLからサーバー側でPDFを作る(2026-10-03)
 //
 // ★ 目的(ユーザー相談「他社SaaSはPDFダウンロードが主流」): ブラウザの印刷ダイアログに頼らず、
@@ -37,13 +38,22 @@ function parsePageSize(ps) {
   return { format: (fmt || 'A4').toUpperCase(), landscape };
 }
 
+// ★ 2026-12-14 trial748: 画面から縮めて(gzip)送られた紙も受け取る(content-type: application/octet-stream・x-tsu-gz: 1)。
+//   縮めた大きさで MAX_BODY・ほどいた大きさで MAX_RAW まで。今までの JSON の送り方もそのまま使える
+const MAX_RAW = 4 * 1024 * 1024;
+function decodeBody(buf, req) {
+  let b = buf;
+  if (String(req.headers['x-tsu-gz'] || '') === '1') b = zlib.gunzipSync(b, { maxOutputLength: MAX_RAW });
+  return JSON.parse(b.toString('utf8') || '{}');
+}
 function readBody(req) {
   return new Promise((resolve, reject) => {
+    if (req.body && Buffer.isBuffer(req.body)) { if (req.body.length > MAX_BODY) return reject(new Error('too large')); try { return resolve(decodeBody(req.body, req)); } catch (e) { return reject(e); } }
     if (req.body && typeof req.body === 'object') return resolve(req.body);
     if (typeof req.body === 'string') { try { return resolve(JSON.parse(req.body)); } catch (e) { return reject(e); } }
-    let data = ''; let size = 0;
-    req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(new Error('too large')); try { req.destroy(); } catch {} return; } data += c; });
-    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (e) { reject(e); } });
+    const chunks = []; let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(new Error('too large')); try { req.destroy(); } catch {} return; } chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
+    req.on('end', () => { try { resolve(decodeBody(Buffer.concat(chunks), req)); } catch (e) { reject(e); } });
     req.on('error', reject);
   });
 }

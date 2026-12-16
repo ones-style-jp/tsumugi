@@ -35,8 +35,11 @@ await page.locator('button:visible', { hasText: '複製して更新' }).first().
   r.dup_author_new = au === '見本 新任' && (await page.getByTestId('tk-author-job').inputValue()) === '管理者';
   if (!r.dup_print_new_mgr || !r.dup_author_new) console.log('② 管理者', mgrOf(h), '作成者', au); }
 // ③
-{ const inp = page.getByTestId('tk-mgr'); r.mgr_placeholder_auto = (await inp.getAttribute('placeholder')) === '見本 新任';
-  await inp.fill('見本 代理'); await page.waitForTimeout(500); r.mgr_override_printed = mgrOf(await printHtml()) === '見本 代理'; }
+// ★ trial762: 管理者の欄は選ぶ欄(管理者の役職の方だけ・空=自動)
+{ const sel = page.getByTestId('tk-mgr'); r.mgr_placeholder_auto = (await sel.getAttribute('data-auto')) === '見本 新任';
+  const opts = (await sel.locator('option').allTextContents()).map(t => t.trim()); r.mgr_only_admins = opts.some(t => t.includes('見本 新任')) && !opts.some(t => t === '見本 前任');
+  if (!r.mgr_only_admins) console.log('③ 候補', JSON.stringify(opts));
+  await sel.selectOption(''); await page.waitForTimeout(500); r.mgr_override_printed = mgrOf(await printHtml()) === '見本 新任' && (await sel.inputValue()) === ''; }
 // ④ 各種連絡: 保存しないで画面を移る(複製は捨てる)
 await page.evaluate(() => { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'general_fax', pid: null, t: Date.now() })); });
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
