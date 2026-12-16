@@ -117,6 +117,7 @@ import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
 import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
 import { tokkiPaper as tsuTokkiPaper, tokkiOver as tsuTokkiOver, TOKKI_MORE, TOKKI_MORE_NONE, TOKKI_PAPER_MAX, TOKKI_PAPER_COLS, TOKKI_DIARY_MAX, TOKKI_DIARY_COLS } from './lib/tokkiPaper.js'; // ★ 2026-12-13 trial743: 特記を紙に出す形(100 字まで・続きは支援経過表)
 import { tkSvcFromGoals, tkSvcCandidates, TK_SVC_ALL_LINES } from './lib/tkSvcSuggest.js'; // ★ 2026-12-15 trial763: ①〜⑤ の案を目標から
+import { pfSort as tsuPfSort, pfMove as tsuPfMove, pfHasManual as tsuPfHasManual, pfMonthRuns as tsuPfMonthRuns } from './lib/pfOrder.js'; // ★ 2026-12-17: 個人ファイルの並び替え(上へ / 下へ)
 import { mapAddr as tsuMapAddr } from './lib/mapAddr.js'; // ★ 2026-12-11: 地図に渡す住所は番地まで(建物名・階・部屋番号を外す)
 import { receiveRow, stampSubKeys, noteSeen } from './lib/recSubTs.js'; // ★ 2026-12-05 運動の○など入れ物の項目を鍵ごとの時刻で合わせる
 import {
@@ -67287,6 +67288,15 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   const updateFile = (fileId, patch) => {
     updatePatient({ files: (personalFile.files || []).map(f => f.id === fileId ? { ...f, ...patch } : f) });
   };
+  // ★ 2026-12-17(本部): 入れ所の中の並びを手で変える(上へ / 下へ)・日付の順に戻す
+  const movePfFile = (sorted, fileId, dir) => {
+    const ord = tsuPfMove(sorted, fileId, dir); if (!ord) return;
+    updatePatient({ files: (personalFile.files || []).map(f => (f.id in ord) ? { ...f, pfOrd: ord[f.id] } : f) });
+  };
+  const resetPfOrder = (ids) => {
+    const set = new Set(ids);
+    updatePatient({ files: (personalFile.files || []).map(f => set.has(f.id) && 'pfOrd' in f ? (({ pfOrd, ...rest }) => rest)(f) : f) });
+  };
   // ★ 2026-10-07: 登録済みの画像を回転して保存(回転前の画像はゴミ箱へ。7日後に自動で完全削除)
   const [rotatingId, setRotatingId] = useState(null);
   const rotateFile = async (f) => {
@@ -68373,21 +68383,28 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
             </div>
           )) : (() => {
             // ★ 1件ずつ・時系列 (新しい順)・年月フォルダでグループ表示。 タイトル/日付は編集可。
-            const withDate = _fl.map(f => ({ ...f, _date: f.fileDate || (f.uploadedAt||'').slice(0,10) || '' }));
-            withDate.sort((a,b) => (b._date||'').localeCompare(a._date||'') || (b.uploadedAt||'').localeCompare(a.uploadedAt||''));
-            const groups = {};
-            withDate.forEach(f => { const ym = (f._date||'').slice(0,7) || '不明'; (groups[ym] = groups[ym] || []).push(f); });
-            const yms = Object.keys(groups).sort((a,b) => b.localeCompare(a));
+            // ★ 2026-12-17(本部): 上へ / 下へで並びを変えられる(pfOrd・lib/pfOrder.js)。手で並べた所は月の見出しを続いている同じ月ごとに
+            const _sorted = tsuPfSort(_fl).map(f => ({ ...f, _date: f.fileDate || (f.uploadedAt||'').slice(0,10) || '' }));
+            const _runs = tsuPfMonthRuns(_sorted);
+            const _manual = tsuPfHasManual(_fl);
+            const _pos = new Map(_sorted.map((f, n) => [f.id, n]));
             return (
-              <div className="space-y-4">
-                {yms.map(ym => (
-                  <div key={ym}>
+              <div className="space-y-4" data-testid="pf-file-list">
+                {_sorted.length > 1 && (
+                  <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}>
+                    <span className="tsu-hint-row"><TsuHint>右の「上へ」「下へ」で並びを変えられます。あとから前の書類を入れたときに使ってください。並びを変えたあとに足したファイルは、いちばん上に入ります。</TsuHint></span>
+                    {_manual && <button type="button" data-testid="pf-order-reset" onClick={() => { if (window.confirm('並びを書類の日付の新しい順に戻しますか？')) resetPfOrder(_fl.map(f => f.id)); }}
+                      className="tsu-tap-h px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded text-[11px] font-bold">日付の順に戻す</button>}
+                  </div>
+                )}
+                {_runs.map((run, ri) => { const ym = run.ym; return (
+                  <div key={`${ym}_${ri}`}>
                     <div className="flex items-center gap-2 mb-2 pb-1 border-b border-slate-200">
                       <span className="text-sm font-bold text-slate-700">{ym==='不明' || ym.length<7 ? '日付未設定' : `${ym.slice(0,4)}年${parseInt(ym.slice(5,7),10)}月`}</span>
-                      <span className="text-[11px] font-bold text-slate-400">{groups[ym].length}件</span>
+                      <span className="text-[11px] font-bold text-slate-400">{run.files.length}件</span>
                     </div>
                     <div className="space-y-2">
-                      {groups[ym].map(f => (
+                      {run.files.map(f => (
                         <div key={f.id} className="flex items-start gap-3 bg-white border border-slate-200 rounded-xl p-2.5 hover:shadow-sm transition-shadow">
                           {/* サムネイル */}
                           <div className="w-16 h-16 shrink-0 bg-slate-100 rounded-lg flex items-center justify-center overflow-hidden">
@@ -68406,12 +68423,20 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                             </div>
                             {_sb && (
                               <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">{_pfSubs.filter(x => x.id !== _sb.id).map(to => (
-                                <button key={to.id} type="button" data-testid="pf-sub-move" data-to={to.id} onClick={() => updateFile(f.id, { sub: to.id })}
+                                <button key={to.id} type="button" data-testid="pf-sub-move" data-to={to.id} onClick={() => updateFile(f.id, { sub: to.id, pfOrd: undefined /* ★ 12/17: 移した先ではいちばん上に */ })}
                                   className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 rounded text-[11px] font-bold">「{to.name}」へ移す</button>))}</div>
                             )}
                           </div>
                           {/* 操作 */}
                           <div className="flex flex-col gap-1 shrink-0">
+                            {_sorted.length > 1 && (
+                              <div className="flex gap-1" data-testid="pf-order-btns">
+                                <button type="button" data-testid="pf-up" aria-label="上へ" title="1 つ上へ" disabled={_pos.get(f.id) === 0} onClick={() => movePfFile(_sorted, f.id, -1)}
+                                  className="tsu-tap-h flex-1 px-1.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 disabled:opacity-30"><ChevronUp size={12}/>上へ</button>
+                                <button type="button" data-testid="pf-down" aria-label="下へ" title="1 つ下へ" disabled={_pos.get(f.id) === _sorted.length - 1} onClick={() => movePfFile(_sorted, f.id, +1)}
+                                  className="tsu-tap-h flex-1 px-1.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[10px] font-bold flex items-center justify-center gap-0.5 disabled:opacity-30"><ChevronDown size={12}/>下へ</button>
+                              </div>
+                            )}
                             <StoredFileLink file={f} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[10px] font-bold text-center">開く</StoredFileLink>
                             {/* ★ trial761(12/15 本部「居宅サービス計画書の横に計画書作成のボタン → 計画書の作成画面へ」): AI が使える店舗は、この書類を選んだ状態で読み取りの小窓が開く */}
                             {activeCat === 'cat_3' && navigateTo && hasAddon(appData, 'tsusho_keikaku') && (
@@ -68425,7 +68450,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
                       ))}
                     </div>
                   </div>
-                ))}
+                ); })}
               </div>
             );
           })()}
