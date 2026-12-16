@@ -1,7 +1,22 @@
 {
-  "version": "upd-2026-1216a",
-  "updatedAt": "2026-12-14",
+  "version": "upd-2026-1216b",
+  "updatedAt": "2026-12-16",
   "notes": [
+    {
+      "id": "upd-2026-1216b",
+      "type": "update",
+      "date": "2026-12-16",
+      "title": "ケアプランから下書き（AI）を使える店舗を広げました",
+      "body": "ケアプランから下書き AI 計画書",
+      "items": [
+        {
+          "topic": "ケアプランから下書き（AI）",
+          "kind": "change",
+          "where": "計画書 → ケアプランから下書き（AI）",
+          "change": "使える店舗を広げました。"
+        }
+      ]
+    },
     {
       "id": "upd-2026-1216a",
       "type": "update",

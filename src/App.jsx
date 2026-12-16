@@ -59733,7 +59733,7 @@ function TsuUkSeparateSetting({ ss, saveSS }) {
 //   - AI の案は下書き。欄ごとに「ケアプランの文・今の文・入れる文」を並べ、チェックした欄だけ入れる。入力済みで違う欄は初めはチェックなし
 //   - 入れたあと「確かめました」を押すまで、保存して閉じる・ダウンロード・ケアマネ送付セットに進めない
 // ★ 2026-12-14 trial747(本部の指示): 扇橋店でも使う(実際のケアプラン)。サーバー api/ai-draft.js の CAREPLAN_STORES と同じ一覧にする
-const TSU_CPAI_STORES = ['store_test', 'store_ogibashi'];
+const TSU_CPAI_STORES = ['store_test', 'store_ogibashi', 'store_minamimizumoto']; // ★ 2026-12-16 1216b(本部): 南水元店も
 const tsuCpAiTestOnly = (appData) => String((appData && appData._sbStoreId) || '') === 'store_test' || String(import.meta.env.VITE_E2E_DEMO || '') === '1';
 const tsuCpAiAllowed = (appData) => String(import.meta.env.VITE_E2E_DEMO || '') === '1' || TSU_CPAI_STORES.includes(String((appData && appData._sbStoreId) || ''));
 const tsuCpIsPdf = (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(String(f.name || '')));
