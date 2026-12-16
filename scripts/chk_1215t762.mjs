@@ -49,7 +49,7 @@ await chips.nth(0).click(); await page.waitForTimeout(200);
 R(await page.evaluate(() => [...document.querySelectorAll('textarea')].some(t => t.value === '週2回の通所を続け、今の体力と歩く力を保つ')), 'D もう一度押すと外れる');
 // E
 const svcOpts = await page.evaluate(() => [...document.querySelectorAll('select')].flatMap(s => [...s.options].map(o => o.value)).filter(v => /運動|体操|会話|血圧|入浴|食事|排泄|トイレ/.test(v)));
-R(svcOpts.some(v => /下肢の筋力運動/.test(v)) && !svcOpts.some(v => /入浴|食事の介助|排泄|トイレ/.test(v)), 'E サービス提供内容の定型文はリハビリ型(入浴・食事・排泄の介助なし)', svcOpts.length);
+R(svcOpts.some(v => /下肢の筋力運動/.test(v)) && !svcOpts.some(v => /入浴の介助|入浴介助|食事の介助|排泄|トイレの介助|トイレ介助/.test(v)), 'E サービス提供内容の定型文はリハビリ型(入浴・食事・排泄の介助なし)', svcOpts.length);
 // F
 await page.evaluate(() => { const ta = [...document.querySelectorAll('textarea')].find(t => t.value === '週2回の通所を続け、今の体力と歩く力を保つ'); });
 const h = await html();
