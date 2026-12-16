@@ -8,6 +8,10 @@ def close_list():
     if lst: out.append(f'</{lst[0]}>'); lst = None
 first_h3_after_h2 = False
 sec_id = 0
+in_item = False
+def close_item():
+    global in_item
+    if in_item: out.append('</section>'); in_item = False
 while i < len(B):
     b = B[i]; k = b[0]
     if k != 'li': close_list()
@@ -16,26 +20,16 @@ while i < len(B):
         if i < len(B) and B[i][0] == 'p' and '@' in B[i][1]:
             out.append('<p class="byline">2026年12月16日　ワンズスタイル本部</p>'); i += 1
         out.append('</header>'); continue
+    if k in ('h1', 'h2'): close_list(); close_item()
     if k == 'h2':
         sec_id += 1
         cls = 'h2 nobreak' if b[1] == '目次' else 'h2'
         out.append(f'<h2 class="{cls}" id="s{sec_id}">{b[1]}</h2>'); first_h3_after_h2 = True; i += 1; continue
     if k == 'h3':
-        def _hasimg(j):
-            j += 1
-            while j < len(B) and B[j][0] not in ('h2', 'h3'):
-                if B[j][0] == 'img': return True
-                j += 1
-            return False
-        def _prev_h3(j):
-            j -= 1
-            while j >= 0 and B[j][0] not in ('h2', 'h3'): j -= 1
-            return j if j >= 0 and B[j][0] == 'h3' else None
-        pj = _prev_h3(i)
-        cont = (not first_h3_after_h2) and pj is not None and not _hasimg(i) and not _hasimg(pj)
-        cls = 'h3 first' if first_h3_after_h2 else ('h3 cont' if cont else 'h3')
+        close_list(); close_item()
+        icls = 'item first' if first_h3_after_h2 else 'item'
         first_h3_after_h2 = False
-        out.append(f'<h3 class="{cls}">{b[1]}</h3>'); i += 1; continue
+        out.append(f'<section class="{icls}"><h3>{b[1]}</h3>'); in_item = True; i += 1; continue
     if k == 'table':
         rows = b[1]
         h = '<table class="toc"><thead><tr>' + ''.join(f'<th>{c}</th>' for c in rows[0]) + '</tr></thead><tbody>'
@@ -54,7 +48,7 @@ while i < len(B):
     if k == 'p':
         out.append(f'<p>{b[1]}</p>'); i += 1; continue
     i += 1
-close_list()
+close_list(); close_item()
 # 目次の章名に章へのリンク
 doc = '\n'.join(out)
 titles = re.findall(r'<h2 class="h2" id="(s\d+)">([^<]+)</h2>', doc)
@@ -69,9 +63,13 @@ body { font-family: "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",s
 .byline { color: var(--mut); margin: 0 0 8mm; font-size: 10pt; }
 h2 { font-size: 16pt; color: #fff; background: var(--g); padding: 2.5mm 5mm; border-radius: 2mm; margin: 0 0 5mm; break-before: page; break-after: avoid; }
 h2.nobreak { break-before: auto; }
-h3 { font-size: 13pt; color: var(--g); border-left: 2mm solid var(--g2); padding: .5mm 0 .5mm 3mm; margin: 0 0 3mm; break-before: page; break-after: avoid; }
-h3.first { break-before: auto; margin-top: 7mm; }
-h3.cont { break-before: auto; margin-top: 9mm; padding-top: 4mm; border-top: .6pt dashed var(--gb); }
+h3 { font-size: 13pt; color: var(--g); border-left: 2mm solid var(--g2); padding: .5mm 0 .5mm 3mm; margin: 0 0 3mm; break-after: avoid; }
+/* 項目は 1 つのかたまり: 今のページの残りに丸ごと入れば続けて、入らなければ次のページから */
+section.item { break-inside: avoid; margin-top: 11mm; }
+section.item.first { margin-top: 6mm; }
+/* 1 ページに入りきらない項目(写真 3 枚など)は新しいページから始めて 2 ページに */
+section.item.tall { break-inside: auto; break-before: page; margin-top: 0; }
+section.item.first.tall { break-before: auto; margin-top: 6mm; }
 p { margin: 0 0 2.5mm; }
 ul, ol { margin: 0 0 3mm; padding-left: 7mm; }
 li { margin: 0 0 1.2mm; break-inside: avoid; }
