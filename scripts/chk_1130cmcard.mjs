@@ -44,6 +44,8 @@ const png = await (async () => { const ctx = await b.newContext(); const p = awa
   const nIn = await inputs.count();
   await inputs.nth(nIn - 1).setInputFiles({ name: 'meishi2.png', mimeType: 'image/png', buffer: png }); await page.waitForTimeout(900);
   if (await page.getByTestId('tsu-rotate').count()) { await page.locator('[data-testid="tsu-rotate"] button', { hasText: /登録|保存/ }).last().click(); }
+  // 2026-12-16 trial765/1216c: 写真 1 枚のときは「裏も撮りますか？」を聞く → この検査は表だけで登録
+  await page.waitForTimeout(600); if (await page.getByTestId('cm-card-side').count()) { await page.getByTestId('cm-card-side-front').click(); await page.waitForTimeout(900); }
   await page.waitForTimeout(1800);
   const c2 = await cards(page); const whoB = c2.findIndex(x => x.some(y => y.name === 'meishi2.png'));
   ok('A4 名刺を足せる(見本では店舗データの中へ・写真置き場へは置かない)', whoB >= 0 && c2[whoB].length === 1 && c2[whoB][0].inline && !c2[whoB][0].sp, c2);

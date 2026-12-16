@@ -60283,6 +60283,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     if (onFocusHandled) onFocusHandled();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navFocus]);
+  // ★ 2026-12-16 trial766: 個人ファイルの「つむぎで作った計画書」の行から、その計画書を開く(edit:<id>・個別機能訓練計画書などと同じ)
+  React.useEffect(() => {
+    const f = kkFocusBase(navFocus); if (!f.startsWith('edit:')) return;
+    const r = records.find(x => String(x.id) === f.slice(5)); if (r) { _retRef.current = kkFocusRet(navFocus); setEditing(_migrate({ ...r })); }
+    if (onFocusHandled) onFocusHandled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navFocus]);
 
 
   // ★ 計画書連携: 個別機能訓練計画書 / 興味・関心 から取り込む
@@ -66735,6 +66742,40 @@ const TSU_PF_PLAN_SUBS = [
   { id: 'undouki', name: '運動器機能向上計画書', note: '運動器機能向上計画書' },
 ];
 const tsuPfPlanSubOf = (f) => { if (f && TSU_PF_PLAN_SUBS.some(x => x.id === f.sub)) return f.sub; const t = `${(f && f.title) || ''} ${(f && f.name) || ''}`; return /機能訓練|3-3|３－３/.test(t) ? 'kinou' : /運動器/.test(t) ? 'undouki' : 'tsusho'; };
+// ★ 2026-12-16 trial766(本部「計画書を作ったら個人ファイルに入るのか・保存のたびに同じ計画書が増えないように」):
+//   つむぎで作った計画書は、写しのファイルを作らず、計画書の記録そのものを個人ファイルの計画書(3 つの入れ所)に 1 行ずつ出す。
+//   保存を何回押しても 1 計画書 = 1 行(増えない)・直せばそのまま新しくなる・消した計画書は出ない。押すとその計画書を開く(edit:<id>)
+const TSU_PF_PLAN_SRC = { tsusho: { key: 'tsushoKeikakuRecords', view: 'tsusho_keikaku' }, kinou: { key: 'kinouKeikakuRecords', view: 'kinou_keikaku' }, undouki: { key: 'undoukiRecords', view: 'undouki_keikaku' } };
+const tsuPfPlanRecs = (appData, pid, sub) => { const src = TSU_PF_PLAN_SRC[sub]; if (!src || pid == null) return []; return ((appData && appData[src.key]) || []).filter(r => r && String(r.patientId) === String(pid)).sort((a, b) => tsuByJpDesc('createdDate')(a, b) || ((b.createdAt || 0) - (a.createdAt || 0))); };
+function TsuPfPlanRows({ appData, pid, sub, onOpen }) {
+  const recs = tsuPfPlanRecs(appData, pid, sub); if (!recs.length) return null;
+  return (
+    <div data-testid={`pf-plan-${sub}`} className="mb-3 bg-white border border-emerald-200 rounded-xl overflow-hidden">
+      <div className="px-3 py-1.5 bg-emerald-50/60 border-b border-emerald-100 flex items-center gap-2">
+        <span className="text-xs font-bold text-emerald-900">つむぎで作った計画書</span>
+        <span className="text-xs font-bold text-emerald-700">{recs.length}件</span>
+        <TsuHint>保存したときの中身がそのまま出ます。保存を何回押しても 1 つの計画書は 1 行です。押すとその計画書を開きます。署名した紙は、写真や PDF にして下の「ファイルを追加」で入れてください。</TsuHint>
+      </div>
+      <div className="divide-y divide-slate-100">
+        {recs.map(r => {
+          const _who = String(r.author || '').trim();
+          const _tag = sub === 'tsusho' ? (r.planType === 'shien' ? '要支援' : '要介護') : '';
+          return (
+            <button key={r.id} type="button" data-testid={`pf-plan-row-${r.id}`} onClick={() => onOpen && onOpen(TSU_PF_PLAN_SRC[sub].view, r.id)}
+              className="w-full text-left px-3 flex items-center gap-2 flex-wrap hover:bg-emerald-50" style={{ minHeight: 44, justifyContent: 'flex-start' }}>
+              <span className="text-sm font-bold text-slate-800 tabular-nums">{r.createdDate || '作成日なし'}</span>
+              {_tag && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded border border-emerald-300 text-emerald-800 bg-emerald-50">{_tag}</span>}
+              {r.zantei && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded border border-orange-300 text-orange-700 bg-orange-50">暫定</span>}
+              {r.draft && <span data-testid="pf-plan-draft" className="text-[11px] font-bold px-1.5 py-0.5 rounded border border-orange-300 text-orange-700 bg-orange-50">一時保存</span>}
+              {_who && <span className="text-xs text-slate-500">作成 {_who}</span>}
+              <span className="ml-auto text-xs font-bold text-emerald-700 whitespace-nowrap">開く →</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 const tsuPfSubsOf = (catId) => (catId === 'cat_2' ? TSU_PF_CONTRACT_SUBS : catId === 'cat_5' ? TSU_PF_PLAN_SUBS : null);
 const tsuPfSubIn = (catId, f) => (catId === 'cat_5' ? tsuPfPlanSubOf(f) : tsuPfSubOf(f));
 // ★ 事業所側: アセスメントシート(手入力+写真/PDF)。 ケアマネ画面と共有され、更新はケアマネへ通知される。
@@ -68318,12 +68359,13 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
           {_sb && (
             <div className="flex items-baseline gap-2 mb-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
               <span className="text-sm font-bold text-emerald-900">{_sb.name}</span>
-              <span className="text-xs font-bold text-emerald-700" data-testid={`pf-sub-count-${_sb.id}`}>{_fl.length}件</span>
+              <span className="text-xs font-bold text-emerald-700" data-testid={`pf-sub-count-${_sb.id}`}>{_fl.length + (activeCat === 'cat_5' ? tsuPfPlanRecs(appData, patient.id, _sb.id).length : 0)}件</span>
               <span className="text-[11px] text-slate-500">{_sb.note}</span>
             </div>
           )}
+          {_sb && activeCat === 'cat_5' && <TsuPfPlanRows appData={appData} pid={patient.id} sub={_sb.id} onOpen={navigateTo ? (view, id) => _pfGuard(() => { onPatientChange && onPatientChange(patient.id); onClose && onClose(); navigateTo(view, patient.id, `edit:${id}`); }, '移る') : null} />}{/* ★ trial766 */}
           {_fl.length === 0 ? (_sb ? (
-            <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-4 text-center text-sm text-slate-500">まだありません（上で「{_sb.name}」を選んでから「ファイルを追加」）</div>
+            <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-4 text-center text-sm text-slate-500">{activeCat === 'cat_5' && tsuPfPlanRecs(appData, patient.id, _sb.id).length ? '取り込んだファイルはまだありません' : 'まだありません'}（上で「{_sb.name}」を選んでから「ファイルを追加」）</div>
           ) : (
             <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-8 text-center">
               <div className="text-sm text-slate-500">まだファイルがありません</div>
