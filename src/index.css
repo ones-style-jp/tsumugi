@@ -917,3 +917,19 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
   html.tsu-win { font-size: 18px; }
   .tsu-plan-wide { max-width: 76rem; }
 }
+/* ★ 2026-12-17(本部の Windows の画面): 計画書の中の小さい字(「あと〇字」「達成度」「今日」「+3か月」「説明」など)は px で決めているため、
+   上の rem を大きくしても小さいままだった → Windows の広い画面では計画書の中だけ一緒に大きく(紙の見本 tk-paper-host は紙の大きさのまま) */
+@media (min-width: 1600px) and (pointer: fine) {
+  html.tsu-win .tsu-plan-wide .text-\[8px\]:not([data-testid="tk-paper-host"] *) { font-size: 10px; }
+  html.tsu-win .tsu-plan-wide .text-\[9px\]:not([data-testid="tk-paper-host"] *) { font-size: 11px; }
+  html.tsu-win .tsu-plan-wide .text-\[10px\]:not([data-testid="tk-paper-host"] *) { font-size: 12px; }
+  html.tsu-win .tsu-plan-wide .text-\[11px\]:not([data-testid="tk-paper-host"] *) { font-size: 12.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[12px\]:not([data-testid="tk-paper-host"] *) { font-size: 13px; }
+}
+@media (min-width: 1900px) and (pointer: fine) {
+  html.tsu-win .tsu-plan-wide .text-\[8px\]:not([data-testid="tk-paper-host"] *) { font-size: 10.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[9px\]:not([data-testid="tk-paper-host"] *) { font-size: 11.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[10px\]:not([data-testid="tk-paper-host"] *) { font-size: 12.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[11px\]:not([data-testid="tk-paper-host"] *) { font-size: 13px; }
+  html.tsu-win .tsu-plan-wide .text-\[12px\]:not([data-testid="tk-paper-host"] *) { font-size: 13.5px; }
+}

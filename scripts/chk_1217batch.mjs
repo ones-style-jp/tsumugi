@@ -119,6 +119,8 @@ const AI = {
   await page.evaluate(() => localStorage.setItem('tsuForceWin', '1')); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1200);
   const st = await page.evaluate(() => ({ cls: document.documentElement.className, ff: getComputedStyle(document.body).fontFamily, fs: getComputedStyle(document.documentElement).fontSize }));
   R(/tsu-win/.test(st.cls) && /BIZ UDP/.test(st.ff) && st.fs === '18px', 'D Windows の印・字体は BIZ UDPゴシック から・広い画面は文字の元を大きく', st);
+  const sm = await page.evaluate(() => { const w = document.createElement('div'); w.className = 'tsu-plan-wide'; w.innerHTML = '<span class="text-[10px]">あと10字</span><div data-testid="tk-paper-host"><span class="text-[10px]">紙</span></div>'; document.body.appendChild(w); const [a, b] = w.querySelectorAll('span'); const r = [getComputedStyle(a).fontSize, getComputedStyle(b).fontSize]; w.remove(); return r; });
+  R(sm[0] === '12.5px' && sm[1] === '10px', 'D 計画書の中の小さい字も大きく・紙の見本はそのまま', sm);
   await page.evaluate(() => localStorage.removeItem('tsuForceWin')); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1000);
   const st2 = await page.evaluate(() => ({ cls: document.documentElement.className, fs: getComputedStyle(document.documentElement).fontSize }));
   R(!/tsu-win/.test(st2.cls) && st2.fs === '16px', 'D Windows でない端末は今までどおり', st2);

@@ -1,7 +1,22 @@
 {
-  "version": "upd-2026-1217-trial768",
+  "version": "upd-2026-1217-trial769",
   "updatedAt": "2026-12-17",
   "notes": [
+    {
+      "id": "upd-2026-1217-trial769",
+      "type": "update",
+      "date": "2026-12-17",
+      "title": "Windows の広い画面で計画書の小さい字も大きく(試験版)",
+      "body": "Windows 広い画面 計画書 小さい字 あと〇字 達成度",
+      "items": [
+        {
+          "topic": "画面",
+          "kind": "change",
+          "where": "Windows のパソコン → 計画書",
+          "change": "広い画面では、計画書の中の小さい字(「あと〇字」「達成度」「今日」「+3か月」など)も一緒に大きくしました。"
+        }
+      ]
+    },
     {
       "id": "upd-2026-1217-trial768",
       "type": "update",
