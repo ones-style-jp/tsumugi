@@ -65265,7 +65265,9 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const _reasonFull = parsed.isFurikae ? (parsed.reason || '') : (parsed.reason || rawTokki);
     // ★ 2026-11-22 trial607(ユーザー「理由の括弧の中は下の連絡事項に書かれるので、理由欄は大まかな理由だけ。長いと見切れる」):
     //   理由欄の初期値は大分類だけ(「通院・受診（整形外科）」→「通院・受診」)。大分類の形でない自由文はそのまま。文(連絡事項)は括弧の中の詳しい理由を使う
-    const defaultReason = fax.reason !== undefined ? fax.reason : (parseAbsReason(_reasonFull).cat || _reasonFull);
+    // ★ 2026-12-17(本部「欠席理由を『その他』にしたとき、休み連絡の理由が『その他』だけになる。書いた内容を理由に」): 大分類が「その他」で中身が書いてあれば中身を理由に
+    const _pr0 = parseAbsReason(_reasonFull);
+    const defaultReason = fax.reason !== undefined ? fax.reason : ((_pr0.cat === 'その他' && String(_pr0.detail || '').trim()) ? String(_pr0.detail).trim() : (_pr0.cat || _reasonFull));
     // ★ 連絡事項のデフォルト文面: 欠席日の通所開始(既定 午前9時)を過ぎていれば過去形、前なら未来形。 振替がある場合は下段に振替日を未来/過去形で追記。 いずれも編集可能(編集後は fax.memo が優先)。
     const _defaultMemoTemplate = (() => {
       const now = new Date();
