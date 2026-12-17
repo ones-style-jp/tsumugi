@@ -42705,7 +42705,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     try {
       const byPid = new Map(); let nPk = 0, nDr = 0; const names = new Set();
       for (let i = 0; i < 7; i++) { const d = new Date(`${TSU_TP_BASE_MON}T00:00:00`); d.setDate(d.getDate() + i); const iso = _iso(d); const dow = d.getDay();
-        ['AM', 'PM'].forEach(sl => { const pl = plans[`${iso}_${sl}`]; if (!pl || typeof pl !== 'object' || pl._draft) return;
+        ['AM', 'PM'].forEach(sl => { const pl = _tpBasePlanOf(dow, sl); if (!pl || typeof pl !== 'object') return; /* ★ 2026-12-17: 保存していない曜日も画面に出ている並びで */
           const mem = [...Object.values(pl.cars || {}).flat(), ...(pl.un || [])];
           mem.forEach(m => { if (!m || m.pid == null) return; const pt0 = byPid.get(m.pid) || (appData.patients || []).find(p => p && p.id === m.pid); if (!pt0) return;
             const r = _tplReflectOne(pt0, dow, { t: m.t, dropAt: (pl.dropAt || {})[String(m.pid)] }); if (!r) return; byPid.set(m.pid, r.np); if (r.pk) nPk++; if (r.dr) nDr++; names.add(r.np.name || ''); }); }); }
@@ -42855,10 +42855,19 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     }
     return null;
   };
+  // ★ 2026-12-17(本部「基本の送迎表でも利用者を動かさないと下書きのまま残っていた」・南水元店 1/6 から水午前が全員未割当):
+  //   基本の送迎表は、動かして保存した曜日だけが「基本」と数えられ、画面で見ただけの曜日(下書き)は先の週に使われていなかった。
+  //   その曜日の先の週は前の週の送迎表をたどる作り(最大 8 週)なので、最後に保存した日から 8 週を過ぎると全員が未割当になっていた。
+  //   → 基本の送迎表を 1 つでも保存している店舗は、保存していない曜日も、基本の送迎表の画面に出ている並び(下書き)を基本として使う
+  const _tpBaseAnySaved = () => Object.keys(plans).some(k => /^2099-01-(0[5-9]|1[01])_(AM|PM)$/.test(k) && plans[k] && typeof plans[k] === 'object' && !plans[k]._draft && !tsuTpIsCbStub(plans[k]));
+  const _tpBasePlanOf = (dow, sl) => { const k = `${_tpBaseIsoOf(dow)}_${sl}`; const sv = plans[k];
+    if (sv && typeof sv === 'object' && !sv._draft) return sv;
+    if (!_tpBaseAnySaved()) return null;
+    try { const { _draft, ...rest } = _draftPlan(_tpBaseIsoOf(dow), sl) || {}; return rest.cars ? rest : null; } catch { return null; } };
   const _draftPlan = (iso, sl) => {
     const att = _attendees(iso, sl);
     // ★ 2026-11-03 trial508: 基本の送迎表(base_<曜日>_<AM|PM>)があれば、その並びにその日来る方を当てはめる(来ない方は外す・基本に無い方は未割当・送りの席と時間も基本から)
-    const _bd = new Date(`${iso}T00:00:00`).getDay(); const base0 = _isTplIso(iso) ? null : plans[`${_tpBaseIsoOf(_bd)}_${sl}`]; // ★ trial509: 型の週そのものは型から作らない
+    const _bd = new Date(`${iso}T00:00:00`).getDay(); const base0 = _isTplIso(iso) ? null : _tpBasePlanOf(_bd, sl); // ★ trial509: 型の週そのものは型から作らない ★ 2026-12-17: 保存していない曜日も、基本の送迎表の画面に出ている並びを使う
     if (base0 && typeof base0 === 'object' && base0.cars && !base0._draft) {
       const cp = JSON.parse(JSON.stringify(base0)); delete cp._savedAt;
       const attMap = new Map(att.map(a => [String(a.pid), a]));
@@ -42881,7 +42890,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     if (_isTplIso(iso)) {
       const _t0 = new Date(); _t0.setHours(0, 0, 0, 0); const _d0 = new Date(_t0); _d0.setDate(_t0.getDate() + (((_bd + 6) % 7) - ((_t0.getDay() + 6) % 7)));
       let src = null, srcIso = '';
-      for (let w = 0; w <= 8 && !src; w++) { const d1 = new Date(_d0); d1.setDate(_d0.getDate() - 7 * w); const k1 = `${_iso(d1)}_${sl}`; const p1 = plans[k1]; if (p1 && typeof p1 === 'object' && !p1._draft && [...Object.values(p1.cars || {}).flat(), ...(p1.walkers || []), ...(p1.others || [])].length) { src = p1; srcIso = _iso(d1); } }
+      for (let w = 0; w <= 26 && !src; w++) { const d1 = new Date(_d0); /* ★ 2026-12-17: 8 週 → 26 週 */ d1.setDate(_d0.getDate() - 7 * w); const k1 = `${_iso(d1)}_${sl}`; const p1 = plans[k1]; if (p1 && typeof p1 === 'object' && !p1._draft && [...Object.values(p1.cars || {}).flat(), ...(p1.walkers || []), ...(p1.others || [])].length) { src = p1; srcIso = _iso(d1); } }
       if (src) {
         const cp = JSON.parse(JSON.stringify(src));
         const attMap = new Map(att.map(a => [String(a.pid), a]));
@@ -42954,6 +42963,20 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     onSave({ ...appData, ...(extra || {}), transportPlans: { ...plans, [k]: next } }, { silent: true });
   };
   const mutate = (iso, sl, fn, extra) => { const cur = getPlan(iso, sl); const next = JSON.parse(JSON.stringify({ ...cur })); delete next._draft; fn(next); savePlan(iso, sl, next, extra); };
+  // ★ 2026-12-17(本部「基本の送迎表でも利用者を動かさないと下書きが消えずに残っていた」): 基本の送迎表を開いたら、まだ保存していない曜日を
+  //   画面に出ている並びのまま控える(=基本の送迎表として決まる)。今週の送迎表をあとで直しても基本の送迎表が勝手に変わらないように。
+  //   時刻は 1(いちばん古い)にして、ほかの端末で手で直して保存した基本の送迎表があれば必ずそちらが残るようにする。型の週(2099 年)のコマだけ・先の日の送迎表は触らない
+  React.useEffect(() => {
+    if (!_tpTemplate) return;
+    try {
+      const np = { ...plans }; let n = 0;
+      for (let i = 0; i < 7; i++) { const d = new Date(`${TSU_TP_BASE_MON}T00:00:00`); d.setDate(d.getDate() + i); const iso = _iso(d);
+        ['AM', 'PM'].forEach(sl => { const k = `${iso}_${sl}`; const sv = plans[k]; if (sv && typeof sv === 'object' && !sv._draft && !tsuTpIsCbStub(sv)) return;
+          const dp = getPlan(iso, sl); const mem = [...Object.values(dp.cars || {}).flat(), ...(dp.walkers || []), ...(dp.others || [])].filter(Boolean); if (!mem.length) return;
+          const { _draft, _fromCur, ...rest } = dp; np[k] = { ...rest, _savedAt: 1, _autoBase: syncNow() }; n++; }); }
+      if (n) onSave({ ...appData, transportPlans: np }, { silent: true });
+    } catch {}
+  }, [_tpTemplate]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 2026-10-26(ユーザー要望): 運行表を出した(ダウンロードした)ときに、そのコマの配置を「配布の控え(_base)」として残す(初めて出したときだけ)。以後の変更は赤枠・変更n件・要連絡に出る
   // ★ 2026-10-26(ユーザー「店舗によっては運行表を月1回しか出さないので、ダウンロード時点ではなく日付で」): 送迎日の7日前(それより前に開いていなければ、初めて開いた時点)の配置を自動で控える
   // ★ 2026-12-05 trial695: 自動の書き込みは、クラウドと同じ内容だと確かめられた端末だけ(電波が無い端末・しばらく眠っていた端末が、古い並びを「いちばん新しい」として書いて、ほかの端末の変更を消さない)。
@@ -43718,7 +43741,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   // ★ 2026-11-03 trial508(ユーザー決定): 基本の送迎表 = 曜日×午前/午後の「いつもの並び」。transportPlans の base_<曜日0-6>_<AM|PM> に置く(同期はコマと同じく _savedAt の新しい方)
   const _baseKeys = Object.keys(plans).filter(k => /^2099-01-(0[5-9]|1[01])_(AM|PM)$/.test(k) && plans[k] && typeof plans[k] === 'object' && !plans[k]._draft); // ★ trial509: 型の週のコマ
   const _hasBaseAny = _baseKeys.length > 0;
-  const _baseStamp = (() => { let b = 0; _baseKeys.forEach(k => { const t = Number(plans[k] && plans[k]._savedAt) || 0; if (t > b) b = t; }); return b ? `${new Date(b).getMonth() + 1}/${new Date(b).getDate()} に登録` : ''; })();
+  const _baseStamp = (() => { let b = 0; _baseKeys.forEach(k => { const t = Number(plans[k] && plans[k]._savedAt) || 0; if (t > 1e12 && t > b) b = t; /* ★ 2026-12-17: 開いたときに控えた曜日(_savedAt 1)は数えない */ }); return b ? `${new Date(b).getMonth() + 1}/${new Date(b).getDate()} に登録` : ''; })();
   const [dropBoxOpen, setDropBoxOpen] = useState({}); // ★ 2026-10-23(ユーザー要望): 作成中の「送り（帰り）の車」はコマごとに折りたたみ
   // ★ 2026-10-25(ユーザー要望・スマホだけ): 送迎表を開いたとき「運転中は見ない」の注意。OKを押したら30分は出さない(1回の送迎のあいだは再表示しない)
   const TSU_TP_DRIVE_ACK_MS = 30 * 60 * 1000;
@@ -43739,7 +43762,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             const np = { ...plans };
             days.forEach(d => { ['AM','PM'].forEach(sl => {
               const prevD = new Date(d); prevD.setDate(prevD.getDate() - 7);
-              const src = _fromBase ? plans[`${_tpBaseIsoOf(d.getDay())}_${sl}`] : plans[`${_iso(prevD)}_${sl}`]; // ★ 2026-11-03 trial508: 基本の送迎表からも(trial509: 型の週のキー)
+              const src = _fromBase ? _tpBasePlanOf(d.getDay(), sl) : plans[`${_iso(prevD)}_${sl}`]; /* ★ 2026-12-17: 保存していない曜日の基本も */ // ★ 2026-11-03 trial508: 基本の送迎表からも(trial509: 型の週のキー)
               if (!src) return;
               const cp = JSON.parse(JSON.stringify(src));
               // 赤丸(時間変更マーク)はコピーしない
@@ -45805,7 +45828,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           onClose={() => setSeatAtKp(null)} onCommit={(v) => { setDropAt(seatAtKp.iso, seatAtKp.sl, seatAtKp.cid, seatAtKp.pid, v); setSeatAtKp(null); }}/>); })()}
       {copyAsk && ReactDOM.createPortal((() => { const step = (copyAsk && typeof copyAsk === 'object' && copyAsk.src) ? copyAsk.src : '';
         const _srcKey = (d, sl) => step === 'base' ? `${_tpBaseIsoOf(d.getDay())}_${sl}` : (() => { const pd = new Date(d); pd.setDate(pd.getDate() - 7); return `${_iso(pd)}_${sl}`; })();
-        let made = 0, fill = 0; days.forEach(d => ['AM','PM'].forEach(sl => { if (!plans[_srcKey(d, sl)]) return; const cur = plans[`${_iso(d)}_${sl}`]; if (cur && !cur._draft) made++; else fill++; }));
+        let made = 0, fill = 0; days.forEach(d => ['AM','PM'].forEach(sl => { if (step === 'base' ? !_tpBasePlanOf(d.getDay(), sl) : !plans[_srcKey(d, sl)]) return; /* ★ 2026-12-17: 保存していない曜日の基本も */ const cur = plans[`${_iso(d)}_${sl}`]; if (cur && !cur._draft) made++; else fill++; }));
         const _srcNm = step === 'base' ? '基本の送迎表' : '前の週'; return (
         <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4" style={{ zIndex: 10000 }} onClick={() => setCopyAsk(false)} data-testid="tp-copy-ask">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5" onClick={e => e.stopPropagation()}>
