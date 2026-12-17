@@ -11544,6 +11544,10 @@ const recordWithinPatientPeriod = (r, p) => { if (!p) return true; const iso = r
 // ★ 送迎表(transportPlans)のお迎え時間を連絡帳の「次回お迎え時間」へ反映(2026-09-12d 試験版)。
 //   優先順: 手入力(nextTimeOverride) > 送迎表 > 従来の自動計算。表示形式は「H時MM分」。
 // ★ 2026-10-26(ユーザー要望「連絡帳で入れた次回の時間を次回の送迎表にも反映」): その日の送迎表に乗っていれば時間を書き換え、まだ乗っていなければ _cbT に控えて配置のときの初期値にする
+// ★ 2026-12-17: 誰も入っていない「連絡帳の時間の控え(_cbT)だけ」のコマか(送迎表は保存済みとして読まず、基本の送迎表・前の週からの下書きを出す)
+const tsuTpIsCbStub = (pl) => { if (!pl || typeof pl !== 'object' || pl._final || pl._base) return false; if (!pl._cbT || typeof pl._cbT !== 'object') return false;
+  const n = Object.values(pl.cars || {}).reduce((a, v) => a + (Array.isArray(v) ? v.filter(Boolean).length : 0), 0) + ['walkers', 'others', 'un'].reduce((a, k) => a + (Array.isArray(pl[k]) ? pl[k].filter(Boolean).length : 0), 0);
+  return n === 0; };
 const tsuCbTimeToTransport = (plans, pat, forDate, selectedDate, timeStr, appData, now) => {
   const dm = String(forDate || '').match(/(\d+)月(\d+)日/); if (!dm || !pat) return plans;
   const yy = new Date(selectedDate).getFullYear(); const cand = new Date(yy, +dm[1] - 1, +dm[2]); const sd = new Date(selectedDate); sd.setHours(0, 0, 0, 0); const y = cand < sd ? yy + 1 : yy;
@@ -42859,7 +42863,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       const cp = JSON.parse(JSON.stringify(base0)); delete cp._savedAt;
       const attMap = new Map(att.map(a => [String(a.pid), a]));
       const keep = (m) => !!m && attMap.has(String(m.pid));
-      const carsMap = {}; cars.forEach(c => { carsMap[c.id] = ((cp.cars||{})[c.id]||[]).filter(keep).map(m => ({ ...m, mark: false })); });
+      const _cbT0 = ((plans[`${iso}_${sl}`] || {})._cbT) || {}; // ★ 2026-12-17: 連絡帳でその日の次回のお迎え時間を入れた方は、基本の送迎表の時間よりそちらを
+      const carsMap = {}; cars.forEach(c => { carsMap[c.id] = ((cp.cars||{})[c.id]||[]).filter(keep).map(m => ({ ...m, mark: false, ...(_cbT0[m.pid] ? { t: _cbT0[m.pid] } : {}) })); });
       const walkers = (cp.walkers||[]).filter(keep); const others = (cp.others||[]).filter(keep);
       const inB = new Set([...Object.values(carsMap).flat(), ...walkers, ...others].map(m => String(m.pid)));
       const un = [];
@@ -42919,6 +42924,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   };
   const getPlan = (iso, sl) => {
     const _saved0 = plans[`${iso}_${sl}`];
+    // ★ 2026-12-17(南水元店「基本の送迎表を作ったのに 1/6 の水午前・2月 2 週目の金午後が全員未割当」): 連絡帳で次回のお迎え時間を入れると、
+    //   まだ誰も乗っていない先の日のコマに「時間の控え(_cbT)だけのコマ」(tsuCbTimeToTransport)ができる。これを保存済みとして読むと、
+    //   基本の送迎表(前の週)からの下書きを作らず、その日に来る方が全員「未割当」になっていた。
+    //   → 誰も入っていない控えだけのコマは、下書き(基本の送迎表から)に控え(_cbT・連絡済など)を重ねて出す。保存すると普通のコマになる
+    if (tsuTpIsCbStub(_saved0)) { const { cars: _c0, walkers: _w0, others: _o0, un: _u0, memo: _m0, _savedAt: _s0, _draft: _d0, ...meta } = _saved0; return tpDropWalkFill({ ..._draftPlan(iso, sl), ...meta, _draft: true }, iso); }
     // ★ 2026-10-01: 利用終了日より後(開始日より前)の方は、保存済みの送迎表に残っていても外す(車・徒歩・その他・未割当・送り別)
     const _keepM = (m) => { if (!m) return false; const pt = (appData.patients||[]).find(x => x.id === m.pid); return !pt || _tpActiveOn(pt, iso); };
     const _clean = (o) => { if (!o || typeof o !== 'object') return o; const cars = {}; Object.keys(o.cars||{}).forEach(c => { cars[c] = (o.cars[c]||[]).filter(_keepM); });
@@ -43885,7 +43895,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const fromKey = `${fromIso}_${fromSl}`;
     if (tp[fromKey]) tp[fromKey] = strip(tp[fromKey]);
     const toKey = `${toIso}_${toSl}`;
-    const toEntry = tp[toKey] ? strip(tp[toKey]) : (() => { const { _draft, ...rest } = _draftPlan(toIso, toSl); return strip(rest); })();
+    const toEntry = (tp[toKey] && !tsuTpIsCbStub(tp[toKey])) ? strip(tp[toKey]) : (() => { const { _draft, ...rest } = _draftPlan(toIso, toSl); const _m = tsuTpIsCbStub(tp[toKey]) ? (({ cars, walkers, others, un, memo, _savedAt, _draft: _dd, ...mm }) => mm)(tp[toKey]) : {}; return strip({ ...rest, ..._m }); })(); // ★ 2026-12-17: 連絡帳の時間の控えだけのコマは下書きから(全員が未割当になるため)
     const item = { pid, t: '', mark: false };
     if (destZone === 'walk') { toEntry.walkers = [ ...(toEntry.walkers||[]), { ...item, t: '徒歩' } ]; }
     else if (destZone === 'other') { toEntry.others = [ ...(toEntry.others||[]), item ]; }
@@ -43963,7 +43973,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const cars = _selCars ? _carsAll.filter(c => _selCars.has(c.id)) : _carsAll;
     const msgs = [];
     const fac = _facilityAddr();
-    const pl = (() => { const saved = (basePlans||plans)[`${iso}_${sl}`]; if (saved && typeof saved === 'object') { const inPlan = new Set([ ...Object.values(saved.cars||{}).flat().map(m=>m.pid), ...((saved.walkers||[]).map(m=>m.pid)), ...((saved.others||[]).map(m=>m.pid)), ...((saved.un||[]).map(m=>m.pid)) ]); const extra = _attendees(iso, sl).filter(a => !inPlan.has(a.pid)).map(a => ({ pid: a.pid, t: a.time, mark: false })); return { cars: {}, walkers: [], memo: '', ...saved, un: [ ...(saved.un||[]), ...extra ] }; } return _draftPlan(iso, sl); })();
+    const pl = (() => { const saved = (basePlans||plans)[`${iso}_${sl}`]; if (saved && typeof saved === 'object' && !tsuTpIsCbStub(saved)) { /* ★ 2026-12-17: 控えだけのコマは下書きから */ const inPlan = new Set([ ...Object.values(saved.cars||{}).flat().map(m=>m.pid), ...((saved.walkers||[]).map(m=>m.pid)), ...((saved.others||[]).map(m=>m.pid)), ...((saved.un||[]).map(m=>m.pid)) ]); const extra = _attendees(iso, sl).filter(a => !inPlan.has(a.pid)).map(a => ({ pid: a.pid, t: a.time, mark: false })); return { cars: {}, walkers: [], memo: '', ...saved, un: [ ...(saved.un||[]), ...extra ] }; } return tsuTpIsCbStub(saved) ? { ..._draftPlan(iso, sl), ...(({ cars, walkers, others, un, memo, _savedAt, _draft, ...mm }) => mm)(saved) } : _draftPlan(iso, sl); })();
     const target = _targetArrive(sl);
     if (target == null) { msgs.push(`${iso} ${sl === 'PM' ? '午後' : '午前'}: 事業所情報の${sl === 'PM' ? '2単位目' : '1単位目'}の開始時間が未入力のため計算していません`); return { msgs, changed: false, entry: null }; }
     // ★ 2026-09-30(ユーザー指示): 出発時刻の設定は廃止(出発から数えると到着目標より大幅に遅れるため)。お迎え時間は到着目標から逆算する。
@@ -45174,7 +45184,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             const anyone = Object.values(pl.cars||{}).some(a => (a||[]).length) || (pl.walkers||[]).length || (pl.others||[]).length || (pl.un||[]).length || _rmSet.size; return (
             <div key={sl} data-testid={`tp-dl-slot-${sl}`} className={`mt-2 mx-2 bg-white rounded-xl border-2 overflow-hidden ${sl==='AM' ? 'border-amber-300' : 'border-indigo-300'}`}>
               <div className={`px-3 py-1.5 flex items-center gap-2 text-[14px] font-bold ${sl==='AM'?'bg-amber-50 text-amber-800':'bg-indigo-50 text-indigo-800'}`}>{sl==='AM'?'午前':'午後'}
-                {pl._draft ? <span className="text-[10px] text-slate-500 bg-slate-200 rounded px-1 py-0.5 font-normal">下書き</span> : null}
+                {/* ★ 2026-12-17(本部「下書きはもういらない」): 「下書き」の札は出さない(まだ保存していない日も、基本の送迎表から作った並びをそのまま送迎表として見せる) */}
               </div>
               {!anyone ? <div className="px-3 py-2 text-[13px] text-slate-400">—</div> : (<>
                 {cars.map(c => { const ms = (pl.cars||{})[c.id] || []; const rmHere = ((_fin.cars||{})[c.id] || []).filter(m => m && _rmSet.has(String(m.pid)) && !ms.some(x => String(x.pid) === String(m.pid)));
@@ -45312,7 +45322,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                     <div key={sl} className={`bg-white border rounded-xl overflow-hidden ${sl==='AM' ? 'border-amber-300' : 'border-indigo-300'}`}>
                       {/* ★ 2026-09-30: 各コマの見出し(午前/午後・計算ボタン)は廃止。状態(下書き・確定後の変更)だけ小さく表示 */}
                       <div className={`px-2 pt-1 flex items-center gap-1 justify-end ${sl==='AM'?'bg-amber-50/60':'bg-indigo-50/60'}`} style={{minHeight:18}}>
-                        <span className="flex items-center gap-1">{pl._draft ? <span className="text-[9px] text-slate-500 bg-slate-200 rounded px-1 py-0.5">下書き</span> : null}
+                        <span className="flex items-center gap-1">{/* ★ 2026-12-17: 「下書き」の札は出さない */}
                           {/* ★ 2026-11-03 trial508: コマごとの「運行表を出した後の変更 n件」は廃止(上の「要連絡 n件」だけ) */}
                         </span>
                       </div>
@@ -45755,7 +45765,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                     </div>
                     <div data-tpdrop="d:other" data-tpiso={iso} data-tpslot={sl} className={`flex-1 min-w-[220px] rounded-xl border px-3 py-2 text-[13px] ${_over('d:other') ? 'border-violet-500 ring-2 ring-violet-200 bg-violet-50' : 'border-violet-200 bg-violet-50/50'}`}>
                       <span className="text-[11px] font-bold text-violet-700 mr-2">その他（家族迎え・早退など）</span>
-                      {(dr.others||[]).map(m => <span key={m.pid} className="inline-block mr-3">{nameSpan(m.pid, 'text-slate-700')}{m.why ? <span className="text-[11px] text-violet-600">（{m.why}）</span> : null}</span>)}
+                      {(dr.others||[]).map(m => <span key={m.pid} className="inline-flex items-center gap-1 mr-3 mb-1" data-testid={`tp-seat-other-${m.pid}`}>{nameSpan(m.pid, 'text-slate-700')}{_whySel(iso, sl, m, true, true)}</span>)}{/* ★ 2026-12-17(本部「送りの座席表でもその他を選んだら理由を入れられるように」): 送迎表と同じ選ぶ欄(家族迎え・早退・その他（入力）) */}
                       {!(dr.others||[]).length && <span className="text-[11px] text-slate-400">{_dragging ? 'ここへ' : 'なし'}</span>}
                     </div>
                   </div>
