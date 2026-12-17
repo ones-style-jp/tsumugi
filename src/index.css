@@ -895,3 +895,25 @@ tr[data-sp-flash] > td, tr[data-sp-flash] textarea, tr[data-sp-flash] input { ba
 @keyframes tsuNeedFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(251,146,60,0); } 30% { box-shadow: 0 0 0 4px rgba(251,146,60,.55); } }
 .tsu-need-flash { animation: tsuNeedFlash 1.2s ease-out 1; border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) { .tsu-need-flash { animation: none; } }
+
+/* ★ 2026-12-17(本部「Windows だと文字がところどころ細い・線も細くて見づらい。画面が広いと特に。計画書は広い画面だと左右が空く」)
+   1) Windows(html.tsu-win)は、Windows 10/11 に最初から入っている BIZ UDPゴシック(読みやすさのための字体・メイリオより太く見える)を先に。無ければ今までどおりメイリオ
+   2) Windows は 薄い線(slate-100/200)と 薄い灰色の文字(slate-500)を一段濃く
+   3) 広い画面(1600px 以上・マウスの端末)は、Windows の文字の大きさの元(rem)を少し大きく。計画書の入力の幅も広げる(tsu-plan-wide・こちらは Mac も) */
+html.tsu-win, html.tsu-win body, html.tsu-win #root {
+  font-family: "Segoe UI", "BIZ UDPGothic", "BIZ UDPゴシック", Meiryo, "Yu Gothic Medium", sans-serif;
+}
+html.tsu-win .border-slate-100 { border-color: #e2e8f0; }
+html.tsu-win .border-slate-200 { border-color: #cbd5e1; }
+html.tsu-win .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: #e2e8f0; }
+html.tsu-win .divide-slate-200 > :not([hidden]) ~ :not([hidden]) { border-color: #cbd5e1; }
+html.tsu-win .text-slate-500 { color: #475569; }
+html.tsu-win .text-slate-400 { color: #556274 !important; }
+@media (min-width: 1600px) and (pointer: fine) {
+  html.tsu-win { font-size: 17px; }
+  .tsu-plan-wide { max-width: 68rem; }
+}
+@media (min-width: 1900px) and (pointer: fine) {
+  html.tsu-win { font-size: 18px; }
+  .tsu-plan-wide { max-width: 76rem; }
+}

@@ -112,6 +112,8 @@ import {
   senderId as opSenderId,
 } from './lib/syncOps';
 import { tkNeedList } from './lib/tkNeed.js'; // ★ trial754: 計画書の入力が必要な欄
+import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } from './lib/planImport.js'; // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
+import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
 import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk, cpReadStatus } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
 import { linkParts as tsuLinkParts } from './lib/linkText.js'; // ★ trial744
 import { tkMonths as tsuTkMonths, tkBatchPick as tsuTkBatchPick, tkPadPlan as tsuTkPadPlan, tkPerPage as tsuTkPerPage, tkPeriodLabel as tsuTkPeriodLabel, tkZipNames as tsuTkZipNames, tkSafeName as tsuTkSafeName, tkSplitPlan as tsuTkSplitPlan, tkPaperPages as tsuTkPaperPages, tkPickLabel as tsuTkPickLabel, TK_CHUNK_MAX_N, TK_CHUNK_MAX_BYTES } from './lib/ticketBatch.js'; // ★ 2026-12-14 trial746: サービス提供記録を全員ぶん まとめて出す決まり
@@ -1040,6 +1042,11 @@ const GLOBAL_STYLE = `
   html, body, #root {
     font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Noto Sans JP", "メイリオ", Meiryo, sans-serif !important;
     -webkit-text-size-adjust: 100%;
+  }
+  /* ★ 2026-12-17(本部「Windows だと文字がところどころ細い」): 上の並びだと Windows は細い游ゴシックが選ばれていた(8/19 の index.css の直しもここで上書きされていた)。
+     Windows(html.tsu-win)は BIZ UDPゴシック → メイリオ の順に(Mac・iPad はそのまま) */
+  html.tsu-win, html.tsu-win body, html.tsu-win #root {
+    font-family: "Segoe UI", "BIZ UDPGothic", "BIZ UDPゴシック", Meiryo, "メイリオ", "Yu Gothic Medium", sans-serif !important;
   }
   /* iPad向けベースフォントサイズ */
   body { font-size: 15px; }
@@ -43501,6 +43508,16 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const u = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(fac)}&destination=${encodeURIComponent(fac)}&waypoints=${encodeURIComponent(addrs.join('|'))}&travelmode=driving`;
     window.open(u, '_blank');
   };
+  // ★ 2026-12-17(本部「送りの座席表で順番を決めたら、そのナビも使えるように」): 送りの順番(座席表で決めた順・決めていなければ迎えの逆)で経路案内
+  const openNaviDrop = (iso, sl, cid) => {
+    const fac = _facilityAddr();
+    if (!fac) { alert('各種設定→事業所情報の「住所」が未入力です。'); return; }
+    const members = _dropListsOf(getPlan(iso, sl))[cid] || [];
+    const addrs = members.map(m => _routeAddrOf(m.pid)).filter(Boolean);
+    if (!addrs.length) { alert('住所の入っている送りの方がいません。'); return; }
+    const u = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(fac)}&destination=${encodeURIComponent(fac)}&waypoints=${encodeURIComponent(addrs.join('|'))}&travelmode=driving`;
+    window.open(u, '_blank');
+  };
   // ★ 利用者名タップで待ち合わせ場所・所要時間を編集(利用者マスタと同じ項目に保存・2026-09-12)
   const [editP, setEditP] = useState(null); // {pid}
   const [editCall, setEditCall] = useState(null); // ★ 2026-10-13: 名前タップの小窓の「送迎時の連絡先」(開くときに利用者の値を入れる)
@@ -45151,6 +45168,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                         {/* ★ 2026-11-10 trial546(ユーザー「1日版のスマホにもナビを」): 週の表と同じ(この車の乗車順で Google マップの経路案内) */}
                         {!!ms.length && <button type="button" data-testid={`tp-navi-day-${iso}-${sl}-${c.id}`} onClick={() => openNavi(iso, sl, c.id)} aria-label="ナビ（この車の乗車順で経路案内）" className="shrink-0 inline-flex items-center gap-0.5 h-8 px-2 rounded-lg border border-blue-300 bg-white text-blue-700 text-[13px] font-bold"><Navigation size={14} />ナビ</button>}
                         {_dropMs.length ? <button type="button" data-testid={`tp-dl-seat-${iso}-${sl}-${c.id}`} onClick={() => setSeatView({ iso, sl, cid: c.id })} className="shrink-0 text-[13px] font-bold text-white bg-indigo-600 rounded-lg px-2.5 py-1">送りの座席</button> : null}
+                        {_dropMs.length ? <button type="button" data-testid={`tp-navi-drop-day-${iso}-${sl}-${c.id}`} onClick={() => openNaviDrop(iso, sl, c.id)} aria-label="送りのナビ（送りの順番で経路案内）" className="shrink-0 inline-flex items-center gap-0.5 h-8 px-2 rounded-lg border border-blue-300 bg-white text-blue-700 text-[13px] font-bold"><Navigation size={14} />送りのナビ</button> : null}
                       </span></div>
                     {rows.map(m => <Row key={`${m._rm?'rm-':''}${m.pid}`} m={m} pl={pl} sl={sl} rm={m._rm} />)}
                     {/* ★ 2026-10-28(ユーザー要望「スマホの施設に到着(目安)は不要。編集はiPad・パソコンで」): スマホの1日表示から「施設に到着」を外した(週の表・iPad・パソコンはそのまま) */}
@@ -45624,6 +45642,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
           return (
             <div key={c.id} className="flex flex-col items-center gap-1.5" style={{ width: maxCols * 120 + 30 }} data-testid={`tp-seatcar-${c.id}`}>
               <div className="text-sm font-bold text-slate-800 flex items-center gap-2 flex-wrap justify-center">{c.name} <span className="text-[11px] font-normal text-slate-400">{Object.keys(lay.bySeat).length}/{lay.capN}名</span>
+                {list.length ? <button type="button" data-testid={`tp-seat-navi-${c.id}`} onClick={() => openNaviDrop(iso, sl, c.id)} title="送りの順番どおりに Google マップの経路案内" aria-label="送りのナビ（送りの順番で経路案内）" className="shrink-0 inline-flex items-center gap-0.5 h-7 px-1.5 rounded-lg border border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-[12px] font-bold"><Navigation size={13} />送りのナビ</button> : null}
                 <span className="flex items-center gap-1 text-[11px] font-bold text-slate-500">出発<button type="button" data-testid={`tp-seat-depart-${c.id}`} onClick={() => setSeatKp({ iso, sl, cid: c.id })} title="押すとテンキーで入力できます" className="min-w-[4.4em] px-1.5 py-0.5 border-2 border-slate-300 rounded text-[13px] font-bold text-center tabular-nums bg-white text-blue-700 hover:bg-blue-50">{(_depShow(dr, c.id) && !(dr.departAuto||{})[c.id]) ? _depShow(dr, c.id) : (() => { const e2 = _dropDepartEst(getPlan(iso, sl), sl, c.id); return e2 ? `${e2.v}頃` : '—:—'; })()}</button>{(!_depShow(dr, c.id) || (dr.departAuto||{})[c.id]) ? <span className="text-[10px] font-bold text-amber-800 bg-amber-100 rounded px-1">目安</span> : null}</span>{/* ★ 2026-10-25(ユーザー): 出発の目安はボタンを押さなくても人数から自動で */}
               </div>
               <div className="relative w-full bg-white border-[3px] border-slate-700 px-2.5 pb-3 pt-7 flex flex-col gap-2" style={{ borderRadius: '42px 42px 14px 14px' }}>
@@ -45817,6 +45836,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
               {dcars.length > 1 ? <div className="flex gap-1.5 flex-wrap" data-testid="tp-sv-cars">{dcars.map(x => <button key={x.id} type="button" onClick={() => setSeatView({ iso: svIso, sl: svSl, cid: x.id })} className={`px-3 py-1.5 rounded-lg text-[14px] font-bold border ${x.id === c.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300'}`}>{x.name}</button>)}</div> : null}
               <div className="flex items-baseline gap-x-3 gap-y-1 flex-wrap">
                 <span className="text-[18px] font-bold text-slate-900">{c.name}</span>
+                {list.length ? <button type="button" data-testid="tp-sv-navi" onClick={() => openNaviDrop(svIso, svSl, c.id)} aria-label="送りのナビ（送りの順番で経路案内）" className="shrink-0 inline-flex items-center gap-1 min-h-[44px] px-3 rounded-lg border border-blue-300 bg-white text-blue-700 text-[14px] font-bold"><Navigation size={16} />送りのナビ</button> : null}
                 <span className="text-[14px] text-slate-700"><span className="text-[12px] text-slate-500 mr-1">運転</span><b>{drv || '未選択'}</b></span>
                 <span className="text-[14px] text-slate-700" data-testid="tp-sv-depart"><span className="text-[12px] text-slate-500 mr-1">出発</span><b className={depAuto ? 'text-slate-400' : ''}>{dep || '—:—'}</b>{depAuto ? <span className="ml-1 text-[10px] font-bold text-amber-800 bg-amber-100 rounded px-1">目安</span> : null}</span>
               </div>
@@ -46953,6 +46973,22 @@ function LabelInput({ label, disabled, value, onChange, onBlur, onFocus, type = 
   return (<div style={width ? { width } : undefined}><label className="block text-sm font-bold text-slate-600 mb-1.5">{label}</label><input type={type} disabled={disabled} value={value || ""} onChange={onChange} onBlur={onBlur} onFocus={onFocus} placeholder={placeholder} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none disabled:opacity-60" /></div>);
 }
 // ★ 表示専用の項目行(ラベル=左・色つき / 値=右)。 基本情報の閲覧を表形式で見やすくする。
+// ★ 2026-12-17(本部「利用者マスタのケアマネ・ご家族の電話番号やメールを押したら電話・メールの画面に」): 押せる電話番号 / メールアドレス
+//   電話は tel:(数字と + だけ)・メールは mailto:。番号の桁が足りない / @ が無いときは文字のまま
+// ★ 2026-12-17(本部「Windows だと文字や線がところどころ細くて見づらい・画面が広いと特に」): Windows の端末に印(html.tsu-win)。
+//   字体・線・薄い文字の色を index.css で Windows だけ変える(Mac・iPad の見た目は変えない)。確かめ用: localStorage tsuForceWin=1
+const tsuIsWin = () => { try { const n = typeof navigator !== 'undefined' ? navigator : null; const pf = (n && ((n.userAgentData && n.userAgentData.platform) || n.platform)) || ''; return /^Win/i.test(pf) || localStorage.getItem('tsuForceWin') === '1'; } catch { return false; } };
+try { if (typeof document !== 'undefined' && tsuIsWin()) document.documentElement.classList.add('tsu-win'); } catch {}
+function TsuTel({ v, testid }) {
+  const t = v == null ? '' : String(v); const d = t.replace(/[^\d+]/g, '');
+  if (!t) return null; if (d.replace(/\D/g, '').length < 6) return <>{t}</>;
+  return <a href={`tel:${d}`} data-testid={testid || 'tsu-tel'} onClick={(e) => e.stopPropagation()} title="押すと電話をかけます" className="text-emerald-700 underline underline-offset-2 decoration-emerald-300 hover:decoration-emerald-600 tabular-nums">{t}</a>;
+}
+function TsuMail({ v, testid }) {
+  const t = v == null ? '' : String(v).trim();
+  if (!t) return null; if (!/^[^\s@]+@[^\s@]+$/.test(t)) return <>{t}</>;
+  return <a href={`mailto:${t}`} data-testid={testid || 'tsu-mail'} onClick={(e) => e.stopPropagation()} title="押すとメールの画面を開きます" className="text-emerald-700 underline underline-offset-2 decoration-emerald-300 hover:decoration-emerald-600 break-all">{t}</a>;
+}
 function InfoRow({ label, children }) {
   return (
     <div className="flex border-b border-slate-100 last:border-b-0">
@@ -48993,9 +49029,9 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                 </div>
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
                   <InfoRow label="住所">{(localPatient.zipCode||localPatient.address||localPatient.addressBuilding||localPatient.addressRoom) ? `${localPatient.zipCode?`〒${localPatient.zipCode} `:''}${localPatient.address||''}${tsuBldRoom(localPatient.addressBuilding, localPatient.addressRoom) ? ` ${tsuBldRoom(localPatient.addressBuilding, localPatient.addressRoom)}` : ''}` : ''}</InfoRow>
-                  <InfoRow label="電話（固定）">{localPatient.phone}</InfoRow>
-                  <InfoRow label="電話（携帯）">{localPatient.phoneMobile}</InfoRow>
-                  <InfoRow label="メール">{localPatient.email}</InfoRow>
+                  <InfoRow label="電話（固定）"><TsuTel v={localPatient.phone}/></InfoRow>
+                  <InfoRow label="電話（携帯）"><TsuTel v={localPatient.phoneMobile}/></InfoRow>
+                  <InfoRow label="メール"><TsuMail v={localPatient.email}/></InfoRow>
                 </div>
               </div>
 
@@ -49018,10 +49054,10 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                     {!isOff && <div className="flex justify-end mb-2"><button type="button" onClick={()=>setCmChangeModal({office: localPatient.cmOffice||'', name: localPatient.cmName||'', from: tsuTodayIso(), note:''})} className="px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 rounded-lg text-xs font-bold whitespace-nowrap active:scale-95">担当を変更</button></div>}
                     <div className="border border-slate-200 rounded-lg overflow-hidden">
                       <InfoRow label="事業所名">{localPatient.cmOffice}</InfoRow>
-                      <InfoRow label="事業所電話">{officePhone}</InfoRow>
+                      <InfoRow label="事業所電話"><TsuTel v={officePhone} testid="pm-cm-tel"/></InfoRow>
                       <InfoRow label="FAX">{tsumugiCmContact(localPatient, appData).fax}</InfoRow>
                       <InfoRow label="担当者名">{localPatient.cmName}</InfoRow>
-                      <InfoRow label="担当者 直通電話">{directPhone}</InfoRow>
+                      <InfoRow label="担当者 直通電話"><TsuTel v={directPhone} testid="pm-cm-direct-tel"/></InfoRow>
                     </div>
                     {/* ★ ケアマネの閲覧アカウント表示・招待はサイドバー「ケアマネ事業所・担当者」へ一本化(2026-08-31 店舗要望)。
                         ここ(利用者マスタ)からのケアマネアカウント管理は撤去した */}
@@ -49068,7 +49104,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         <div key={ri} className="border border-slate-200 rounded-lg overflow-hidden">
                           <InfoRow label="関係者名">{rp.name||''}{rp.relation?`（${rp.relation}）`:''}</InfoRow>
                           {rp.office ? <InfoRow label="事業所名">{rp.office}</InfoRow> : null}
-                          {rp.phone ? <InfoRow label="電話番号">{rp.phone}</InfoRow> : null}
+                          {rp.phone ? <InfoRow label="電話番号"><TsuTel v={rp.phone}/></InfoRow> : null}
                           {rp.fax ? <InfoRow label="FAX">{rp.fax}</InfoRow> : null}
                           {Array.isArray(rp.cards) && rp.cards.length > 0 ? <InfoRow label="名刺"><TsuRelCards testid={`pm-rel-cards-${ri}`} cards={rp.cards} size={56} /></InfoRow> : null}{/* ★ trial705 */}
                         </div>
@@ -49093,9 +49129,9 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         {_contacts.map((c,ci)=>(
                           <div key={ci} className="border border-slate-200 rounded-lg overflow-hidden">
                             <InfoRow label={ci===0?'氏名':`氏名（${ci+1}人目）`}>{c.name||''}{c.relation?`（${c.relation}）`:''}</InfoRow>
-                            {c.phone ? <InfoRow label="電話（固定）">{formatJpPhone(c.phone)}</InfoRow> : null}
-                            {c.phoneMobile ? <InfoRow label="電話（携帯）">{formatJpPhone(c.phoneMobile)}</InfoRow> : null}
-                            {c.email ? <InfoRow label="メール">{c.email}</InfoRow> : null}
+                            {c.phone ? <InfoRow label="電話（固定）"><TsuTel v={formatJpPhone(c.phone)} testid="pm-fam-tel"/></InfoRow> : null}
+                            {c.phoneMobile ? <InfoRow label="電話（携帯）"><TsuTel v={formatJpPhone(c.phoneMobile)} testid="pm-fam-tel"/></InfoRow> : null}
+                            {c.email ? <InfoRow label="メール"><TsuMail v={c.email} testid="pm-fam-mail"/></InfoRow> : null}
                           </div>
                         ))}
                       </div>
@@ -57841,6 +57877,56 @@ function TsuBoxInput({ value, onChange, box, className, placeholder, testid }) {
     onCompositionStart={() => { comp.current = true; }} onCompositionEnd={e => { comp.current = false; onChange(tsuBoxFit(e.currentTarget.value, box)); }}
     onChange={e => { const v = e.target.value; onChange((comp.current || (e.nativeEvent && e.nativeEvent.isComposing)) ? v : tsuBoxFit(v, box)); }}/>;
 }
+// ★ 2026-12-17(本部「短期目標と長期目標の候補がずらっとあると見づらい。プルダウンで複数選択できるように」):
+//   ボタン「候補から選ぶ」→ 一覧(チェックで 1 行ずつ足す / 外す・選んだまま開いておく)。一覧は body に出す(枠の中で切れない・[[tsumugi-dropdown-portal]])
+function TsuLinesPick({ presets, has, toggle, testid = 'kk-lines-pick', label = '候補から選ぶ' }) {
+  const [open, setOpen] = React.useState(false); const [rect, setRect] = React.useState(null); const btnRef = React.useRef(null);
+  const close = React.useCallback(() => setOpen(false), []);
+  useTsuBackEntry(open, close);
+  React.useEffect(() => { if (!open) return; const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true); }, [open, close]);
+  const n = presets.filter(t => has(t)).length;
+  let pos = {}, phone = false;
+  if (open) {
+    let vw = 1024, vh = 768; try { vw = window.innerWidth; vh = window.innerHeight; } catch {}
+    phone = vw < 640;
+    const need = Math.min(520, vh - 16, 56 + presets.length * 46 + 64);
+    if (phone || !rect) pos = { left: 0, right: 0, bottom: 0, maxHeight: '80%' };
+    else {
+      const w = Math.min(Math.max(rect.width, 420), vw - 16); const left = Math.max(8, Math.min(rect.left, vw - w - 8));
+      const below = vh - rect.bottom - 12, above = rect.top - 12;
+      if (below >= need) pos = { left, top: rect.bottom + 4, width: w, maxHeight: below };
+      else if (above >= need) pos = { left, bottom: vh - rect.top + 4, width: w, maxHeight: above };
+      else { const top = Math.max(8, vh - 8 - need); pos = { left, top, width: w, maxHeight: vh - 8 - top }; }
+    }
+  }
+  return (<>
+    <button ref={btnRef} type="button" data-testid={testid} aria-haspopup="listbox" aria-expanded={open} data-tsu-noneed="1"
+      onClick={() => { try { setRect(btnRef.current ? btnRef.current.getBoundingClientRect() : null); } catch { setRect(null); } setOpen(true); }}
+      className="tsu-tap-h mb-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[13px] font-bold">
+      {label}{n ? <span className="text-[12px] font-bold text-white bg-emerald-600 rounded-full px-2 leading-[1.6]" data-testid={`${testid}-n`}>{n} 件選択中</span> : null}<ChevronDown size={15} aria-hidden="true"/>
+    </button>
+    {open && ReactDOM.createPortal((<>
+      <div className="fixed inset-0 bg-slate-900/25" style={{ zIndex: 2000060 }} onClick={close} aria-hidden="true"/>
+      <div data-testid={`${testid}-pop`} role="dialog" aria-label={label} className={`fixed bg-white border border-slate-300 shadow-2xl flex flex-col overflow-hidden ${phone ? 'rounded-t-2xl' : 'rounded-xl'}`} style={{ zIndex: 2000061, ...pos }}>
+        <div className="flex items-center gap-2 pl-3 pr-1 pt-1 shrink-0 border-b border-slate-100">
+          <div className="flex-1 min-w-0 text-[13px] font-bold text-slate-600">チェックした目標が欄に入ります（いくつでも選べます）</div>
+          <button type="button" onClick={close} aria-label="閉じる" className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 rounded-full hover:bg-slate-100"><X size={18} aria-hidden="true"/></button>
+        </div>
+        <div role="listbox" aria-multiselectable="true" className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          {presets.map((t, i) => { const on = has(t); return (
+            <button key={i} type="button" role="option" aria-selected={on} data-testid={`${testid}-opt`} onClick={() => toggle(t)}
+              className={`w-full flex items-center gap-2.5 px-3 py-1.5 min-h-[46px] text-left text-[15px] border-b border-slate-100 hover:bg-slate-50 active:bg-slate-100 ${on ? 'font-extrabold text-emerald-800 bg-emerald-50/60' : 'font-bold text-slate-800'}`}>
+              <span aria-hidden="true" className={`w-5 h-5 shrink-0 rounded border-2 flex items-center justify-center text-[13px] leading-none ${on ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300 text-transparent'}`}>✓</span>
+              <span className="flex-1 min-w-0 leading-snug">{t}</span>
+            </button>); })}
+        </div>
+        <div className="shrink-0 p-2 border-t border-slate-200 flex" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" data-testid={`${testid}-done`} onClick={close} className="px-5 min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[14px] font-bold">閉じる</button>
+        </div>
+      </div>
+    </>), document.body)}
+  </>);
+}
 function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box, need, presetTop, presetTopLabel }) { // ★ trial764: presetTop=「定型文から」の上の段(目標に合う候補)
   // ★ 2026-10-03: 計画書の欄は印刷で見切れないよう文字数制限(既定: 1行=60字・複数行=行数×60字)。右上に 現在/最大
   const lim = box ? Math.ceil(box.c * box.l * 1.7) + 4 : (max || (rows ? rows * 60 : 60));
@@ -57868,7 +57954,7 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
           <TsuMicButton testid="kk-mic" hint="声で入力（押してから話すと、言葉がこの欄の後ろに入ります）" getBase={() => _valRef.current || ''} onLive={(t, base) => onChange(_fit(_voiceJoin(base, t)))} onText={(t, base) => onChange(_fit(_voiceJoin(base, t)))} className="tsu-tap-min" style={{ width: 32, height: 28 }} size={15}/>
         </span>
       </div>
-      {presets && presets.length && presetMode === 'lines' ? <div className="flex flex-wrap gap-1.5 mb-1.5" data-testid="kk-preset-lines">{presets.map((t,i)=><label key={i} className={`tsu-tap text-[12px] font-bold rounded-full border px-2.5 py-1 cursor-pointer select-none ${_hasL(t)?'bg-emerald-600 border-emerald-600 text-white':'bg-white border-slate-300 text-slate-600'}`}><input type="checkbox" className="hidden" checked={_hasL(t)} onChange={()=>_toggleL(t)}/>{t}</label>)}</div> : null}
+      {presets && presets.length && presetMode === 'lines' ? <TsuLinesPick presets={presets} has={_hasL} toggle={_toggleL}/> : null}{/* ★ 2026-12-17(本部「ずらっとあると見づらい → プルダウンで複数選択」): チェックの札を並べるのをやめて、押すと一覧が開く */}
       {presets && presets.length && presetMode === 'check' ? <div className="flex flex-wrap gap-1 mb-1.5">{presets.map((t,i)=><label key={i} className={`text-[11px] font-bold rounded-full border px-2 py-0.5 cursor-pointer select-none ${_has(t)?'bg-blue-600 border-blue-600 text-white':'bg-white border-slate-300 text-slate-600'}`}><input type="checkbox" className="hidden" checked={_has(t)} onChange={()=>_toggle(t)}/>{t}</label>)}</div> : null}
       {rows ? (
         <textarea value={value||''} maxLength={lim} onCompositionStart={()=>{ _comp.current = true; }} onCompositionEnd={e=>{ _comp.current = false; onChange(_fit(e.currentTarget.value)); }} onChange={e=>{ const v = e.target.value; onChange((box && (_comp.current || (e.nativeEvent && e.nativeEvent.isComposing))) ? v : _fit(v)); }} rows={box ? Math.max(1, Math.min(box.l, 5)) : rows} placeholder={ph||''} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none resize-none focus:border-blue-400"/>
@@ -58559,7 +58645,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!tsuUkSeparate(appData.systemSettings) && !editing && <div data-testid="uk-off-note" className="mb-3 px-4 py-3 rounded-xl border border-orange-200 bg-orange-50 text-sm text-slate-700">この店舗は「運動器機能向上計画書を別に作る」が<b>作らない</b>です。要支援・事業対象者の方の運動の内容は個別サービス計画書（通所介護計画書の画面）に書きます。別の書類が必要な店舗は 各種設定 → 計画書 で「作る」にしてください。</div>}{/* ★ trial616 */}
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">要支援・事業対象者の方がいません</div> : editing ? (
-          <div className="max-w-4xl mx-auto space-y-4" data-testid="uk-form">
+          <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-testid="uk-form">
             <div className="tsu-hint-row"><TsuHint>書くのは「目標・3ヵ月の計画・運動器の状況・同意」だけです。体力測定・既往歴・利用回数・要支援度・職員名・運動メニューは利用者マスタ・体力測定・職員名簿から自動で入っています（下の「自動で入った内容を見る・直す」で直せます）。印刷は店舗の紙の様式と同じ A4 1 枚です。</TsuHint></div>
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3" data-testid="uk-goal">
               <div className="text-sm font-bold text-slate-700">目標と 3ヵ月の計画<span className="ml-2 text-[11px] font-normal text-slate-500">定型文はプルダウンから選べます（下に追記）</span></div>
@@ -58877,7 +58963,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
 
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
-          <div className="max-w-4xl mx-auto space-y-4">
+          <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide">
             {cpAiOpen && <TkCarePlanAi target="kk" appData={appData} patient={patient} editing={editing} prevKeep={null} caps={TSU_BOXCAP.kk} onClose={()=>setCpAiOpen(false)}
               onApply={(patch, keep, meta)=>{ upd({ ...patch, aiDraft: { at: Date.now(), keys: meta.keys, checked: null } }); setCpAiOpen(false); }} />}
             {editing.aiDraft && (editing.aiDraft.checked ? (
@@ -59454,7 +59540,7 @@ function SeikatsuKinouView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
-          <div className="max-w-4xl mx-auto space-y-4">
+          <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide">
             <div className="bg-white rounded-xl border border-slate-200 p-4">
               <div className="text-sm font-bold text-blue-700 mb-3">基本情報（{patient?.name} 様）</div>
               <div className="grid grid-cols-2 gap-3">
@@ -60023,6 +60109,126 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
       </div>
     </div>), document.body);
 }
+// ★ 2026-12-17(本部「前から Excel などで作っている計画書を AI に読み込んでもらい、その計画書どおりの計画書を前回分として作る。
+//   それをもとに新しい計画書も。評価していないものはそこで評価できるように・前回との比較にも使えるように」):
+//   前の通所介護計画書(Excel .xlsx・PDF・写真)を読み、つむぎの通所介護計画書 1 件として登録する(lib/planImport.js・lib/xlsxText.js)。
+//   登録した計画書は「AI で取り込み」の印つき。元の計画書と見比べて「確かめました」を押すまで、ダウンロード・ケアマネ送付には進めない(aiDraft)
+const _PI_ACCEPT = '.xlsx,.xlsm,.xls,application/pdf,image/*';
+function TkPlanImport({ appData, patient, records, makeBase, onDone, onClose }) {
+  const [step, setStep] = useState('pick'); // pick / reading / result
+  const [files, setFiles] = useState([]); const [err, setErr] = useState(''); const [res, setRes] = useState(null); const [sec, setSec] = useState(0);
+  const [pfBusy, setPfBusy] = useState('');
+  const abortRef = React.useRef(null);
+  React.useEffect(() => { if (step !== 'reading') return undefined; const t0 = Date.now(); setSec(0); const iv = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(iv); }, [step]);
+  React.useEffect(() => () => { try { abortRef.current && abortRef.current.abort(); } catch { /* 閉じるときに止める */ } }, []);
+  const isX = (f) => isXlsxName(f && f.name);
+  const pfDocs = ((patient?.personalFile?.files) || []).filter(f => f && f.categoryId === 'cat_5' && (f.storagePath || f.data || f.url) && (f.type === 'pdf' || f.type === 'image'))
+    .sort((a, b) => String(b.fileDate || b.uploadedAt || '').localeCompare(String(a.fileDate || a.uploadedAt || '')));
+  const addFiles = (list) => {
+    const inc = Array.from(list || []); if (!inc.length) return;
+    if (inc.some(f => isXlsName(f.name))) { setErr('古い形の Excel（.xls）は読めません。Excel で開いて「名前を付けて保存」→「Excel ブック（.xlsx）」か PDF にしてから選んでください。'); return; }
+    const next = [...files, ...inc];
+    if (next.some(f => !isX(f) && !tsuCpIsPdf(f) && !/^image\//.test(String(f.type || '')))) { setErr('Excel（.xlsx）・PDF・写真（JPEG・PNG）を選んでください。'); return; }
+    if (next.filter(isX).length > 1) { setErr('Excel は 1 回に 1 つ（1 人分の計画書）にしてください。'); return; }
+    if (next.filter(tsuCpIsPdf).reduce((n, f) => n + (f.size || 0), 0) > CP_MAX_PDF_BYTES) { setErr('PDF が大きすぎます（合わせて 3MB まで）。ページを分けるか、写真で試してください。'); return; }
+    if (next.filter(f => !isX(f) && !tsuCpIsPdf(f)).length > CP_MAX_IMAGES) { setErr(`写真は ${CP_MAX_IMAGES} 枚までです。`); return; }
+    setErr(''); setFiles(next);
+  };
+  const addPf = async (f) => {
+    if (pfBusy || files.some(x => x && x._pfId === f.id)) return; setPfBusy(f.id); setErr('');
+    try {
+      let src = f.data || f.url || '';
+      if (f.storagePath && isSupabaseEnabled) src = (await supabaseGetSignedUrl(f.storagePath)) || supabaseGetPublicUrl(f.storagePath) || src;
+      if (!src) throw new Error('nosrc');
+      const blob = await (await fetch(src)).blob(); const isPdf = f.type === 'pdf';
+      const file = new File([blob], (f.name || f.title || '計画書') + (isPdf && !/\.pdf$/i.test(f.name || '') ? '.pdf' : ''), { type: isPdf ? 'application/pdf' : (blob.type || f.mimeType || 'image/jpeg') });
+      try { file._pfId = f.id; } catch { /* 印が付けられなくても選べる */ }
+      addFiles([file]);
+    } catch { setErr('個人ファイルの書類を読み込めませんでした。電波を確かめて、もう一度押してください。'); } finally { setPfBusy(''); }
+  };
+  const run = async () => {
+    if (!files.length) { setErr('前の計画書の Excel・PDF・写真を選んでください。'); return; }
+    setErr(''); setStep('reading');
+    try {
+      const fs = [];
+      for (const f of files) {
+        if (isX(f)) { const x = await xlsxToText(await f.arrayBuffer()); if (!x.text) throw new Error('Excel の中に文字が見つかりませんでした。'); fs.push({ kind: 'text', data: x.text, name: f.name }); }
+        else if (tsuCpIsPdf(f)) fs.push({ kind: 'pdf', data: await tsuCpFileToB64(f) });
+        else fs.push({ kind: 'image', mediaType: 'image/jpeg', data: await tsuCpImageToJpeg(f) });
+      }
+      const body = piBuildRequest({ files: fs, patientName: patient?.name || '', careLevel: patient?.careLevel || '' });
+      const ctx = tsuFilesCtx();
+      const ac = new AbortController(); abortRef.current = ac; const to = setTimeout(() => ac.abort(), 175000);
+      let r; try { r = await fetch('/api/ai-draft', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-tsu-token': ctx.staffToken || '' }, body: JSON.stringify({ ...body, storeId: ctx.storeId || '' }), signal: ac.signal }); } finally { clearTimeout(to); }
+      let data = null; try { data = await r.json(); } catch { data = null; }
+      if (r.status === 413) throw new Error('ファイルが大きすぎて送れませんでした。ページを分けるか、写真で試してください。');
+      if (data && data.notConfigured) throw new Error('AI が未設定です。つむぎ管理局の「外部サービス設定」で登録してください。');
+      if (!r.ok) throw new Error((data && ((data.error && data.error.message) || (typeof data.error === 'string' ? data.error : ''))) || `読み取りに失敗しました（${r.status}）。少し待ってからもう一度お試しください。`);
+      const p = piParseResponse(data); if (!p.ok) throw new Error(p.error);
+      setRes(p); setStep('result');
+    } catch (e) { setErr(e && e.name === 'AbortError' ? '3 分たっても読み取りが終わらなかったので止めました。ページを減らして、もう一度お試しください。' : String((e && e.message) || e)); setStep('pick'); }
+  };
+  const built = res ? piToRecord(res.result, makeBase(), { toJp: tkIsoToReiwa, now: Date.now(), files: files.map(f => f.name), model: res.model }) : null;
+  const warns = res ? piWarnings(res.result, { careLevel: patient?.careLevel, today: tsuTodayIso(), existingDates: (records || []).map(r => dateIsoAny(r.createdDate)).filter(Boolean) }) : [];
+  const btn = 'px-4 rounded-lg text-sm font-bold active:scale-95'; const h44 = { minHeight: 44 };
+  const rowsOf = (rec) => [
+    ...['createdDate', 'prevDate', 'firstDate', 'author', 'authorJob', 'cpOffice', 'cpAuthor', 'honninKibou', 'kazokuKibou', 'keii', 'shakaiSanka', 'kyotakuKankyo', 'kenkoJotai', 'iryoRisk',
+      'longGoal', 'longSetDate', 'longDueDate', 'longAchieve', 'shortGoal', 'shortSetDate', 'shortDueDate', 'shortAchieve', 'tokki', 'soukatsu', 'saihyokaDate', 'setsumeiDate', 'setsumeisha']
+      .filter(k => (built.keys || []).includes(k)).map(k => ({ k, label: PI_LABELS[k] || k, v: String(rec[k] || '') })),
+    ...(rec.services || []).map((s, i) => ({ s, i })).filter(({ i }) => (built.keys || []).includes(`services.${i}`)).map(({ s, i }) => ({ k: `services.${i}`, label: `サービス提供内容 ${'①②③④⑤'[i]}`,
+      v: [s.content, [s.from, s.to].filter(Boolean).join('〜')].filter(Boolean).join('　'), ev: [s.jisshi && `実施: ${s.jisshi}`, s.tassei && `達成: ${s.tassei}`, s.effect && `効果: ${s.effect}`].filter(Boolean).join('　') })),
+  ];
+  return ReactDOM.createPortal((
+    <div data-testid="tk-import" className="fixed inset-0 flex items-start justify-center bg-black/40 p-3 overflow-y-auto" style={{ zIndex: 10000 }}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full my-4" style={{ maxWidth: step === 'result' ? 900 : 560 }} onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-5 pt-4 pb-2 border-b border-slate-200">
+          <div className="flex-1 min-w-0 text-base font-bold text-slate-800">前の計画書を取り込む（AI）<span className="ml-2 text-sm font-normal text-slate-500">{patient?.name} 様</span></div>
+          <button type="button" data-testid="tk-import-close" onClick={onClose} aria-label="閉じる" className="shrink-0 w-11 h-11 flex items-center justify-center text-slate-500 rounded-full hover:bg-slate-100"><X size={20} aria-hidden="true"/></button>
+        </div>
+        {step === 'pick' && <div className="px-5 py-4 space-y-3">
+          <div className="text-sm text-slate-700 leading-relaxed">前から Excel や紙で作っている<b>通所介護計画書</b>を AI が読み、つむぎの計画書として<b>前回分</b>に登録します。書かれていることをそのまま写します。評価（実施・達成・効果）の印があれば、それも入ります。</div>
+          <div className="tsu-hint-row"><TsuHint>1 回に 1 人分・1 回分の計画書を選んでください。Excel（.xlsx）は 1 つ、PDF は合わせて 3MB まで、写真は {CP_MAX_IMAGES} 枚まで。1 回の読み取りは 1 分ほどかかります。登録したあと、元の計画書と見比べて「確かめました」を押すまで、ダウンロードやケアマネ送付には進めません。</TsuHint></div>
+          <label className="flex items-center justify-center gap-2 w-full px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold cursor-pointer" style={h44} data-testid="tk-import-pick">
+            <CloudUpload size={16} aria-hidden="true"/>パソコン・端末から選ぶ（Excel・PDF・写真）
+            <input type="file" accept={_PI_ACCEPT} multiple className="hidden" data-testid="tk-import-input" onChange={e => { addFiles(e.target.files); try { e.target.value = ''; } catch { /* 同じファイルを選び直せるように */ } }}/>
+          </label>
+          {pfDocs.length > 0 && <div className="rounded-xl border border-slate-200">
+            <div className="px-3 py-2 text-xs font-bold text-slate-600 border-b border-slate-100">個人ファイルの「計画書」から選ぶ（PDF・写真）</div>
+            <div className="max-h-48 overflow-y-auto">{pfDocs.map(f => <button key={f.id} type="button" data-testid="tk-import-pf" disabled={!!pfBusy} onClick={() => addPf(f)} className="w-full flex items-center gap-2 px-3 py-2 min-h-[44px] text-left text-sm border-b border-slate-100 hover:bg-slate-50 disabled:opacity-50">
+              <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">{String(f.fileDate || f.uploadedAt || '').slice(0, 10)}</span><span className="flex-1 min-w-0 truncate font-bold text-slate-700">{f.title || f.name}</span>{files.some(x => x && x._pfId === f.id) ? <span className="text-[11px] font-bold text-emerald-700">選択済み</span> : pfBusy === f.id ? <span className="text-[11px] text-slate-500">読み込み中…</span> : null}</button>)}</div>
+          </div>}
+          {files.length > 0 && <div className="space-y-1" data-testid="tk-import-files">{files.map((f, i) => <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-sm">
+            <span className="text-[11px] font-bold text-white bg-slate-500 rounded px-1.5">{isX(f) ? 'Excel' : tsuCpIsPdf(f) ? 'PDF' : '写真'}</span><span className="flex-1 min-w-0 truncate font-bold text-slate-700">{f.name}</span>
+            <button type="button" onClick={() => setFiles(fs => fs.filter((_, k) => k !== i))} className="tsu-tap-h px-2 text-xs font-bold text-slate-600 border border-slate-300 rounded">外す</button></div>)}</div>}
+          {err && <div data-testid="tk-import-err" className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-lg px-3 py-2">{err}</div>}
+          <div className="flex gap-2" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" onClick={onClose} className={`${btn} bg-slate-100 text-slate-700`} style={h44}>やめる</button>
+            <button type="button" data-testid="tk-import-run" disabled={!files.length} onClick={run} className={`${btn} bg-emerald-600 text-white disabled:opacity-40`} style={h44}>AI で読み取る</button>
+          </div>
+        </div>}
+        {step === 'reading' && <div className="px-5 py-10 text-center space-y-2" data-testid="tk-import-reading">
+          <div className="text-base font-bold text-slate-700">読み取っています… {sec} 秒</div>
+          <div className="text-sm text-slate-500">1 分ほどかかります。この画面のままお待ちください。</div>
+        </div>}
+        {step === 'result' && built && <div className="px-5 py-4 space-y-3">
+          {warns.length > 0 && <div className="space-y-1" data-testid="tk-import-warns">{warns.map(w => <div key={w.k} className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-lg px-3 py-2">{w.text}</div>)}</div>}
+          {(res.result.unsure || []).length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="tk-import-unsure"><b>元の計画書で確かめてほしい所</b><ul className="list-disc pl-5 mt-1">{res.result.unsure.map((u, i) => <li key={i}>{u.field}{u.reason ? `：${u.reason}` : ''}</li>)}</ul></div>}
+          <div className={`text-sm font-bold rounded-lg px-3 py-2 ${built.evaluated ? 'bg-emerald-50 text-emerald-900 border border-emerald-200' : 'bg-slate-50 text-slate-700 border border-slate-200'}`} data-testid="tk-import-eval">{built.evaluated ? '評価（実施・達成・効果）も読み取りました。' : 'この計画書には評価が入っていませんでした。登録したあと、計画書の「評価の欄を出す」から入れられます。新しい計画書を作るときの「前回計画の評価」からも入れられます。'}</div>
+          <div className="rounded-xl border border-slate-200 overflow-hidden" data-testid="tk-import-rows">
+            {rowsOf(built.rec).map(x => <div key={x.k} className="flex border-b border-slate-100 last:border-b-0">
+              <div className="w-40 shrink-0 bg-slate-50 px-3 py-2 text-[12px] font-bold text-slate-600">{x.label}</div>
+              <div className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-800 whitespace-pre-wrap break-words">{x.v || '—'}{x.ev ? <div className="mt-0.5 text-[12px] font-bold text-emerald-800">{x.ev}</div> : null}</div></div>)}
+          </div>
+          <div className="text-[12px] text-slate-500">入っていない欄は、計画書の画面で入れられます。読み取った文は登録したあとでも直せます。</div>
+          <div className="flex gap-2 flex-wrap" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" onClick={() => { setStep('pick'); setRes(null); }} className={`${btn} bg-slate-100 text-slate-700`} style={h44}>選び直す</button>
+            <button type="button" data-testid="tk-import-save" onClick={() => onDone(built.rec, 'open')} className={`${btn} bg-emerald-600 text-white`} style={h44}>前回分として登録して確かめる</button>
+            <button type="button" data-testid="tk-import-dup" onClick={() => onDone(built.rec, 'dup')} className={`${btn} bg-white border-2 border-emerald-600 text-emerald-800`} style={h44}>登録して、これをもとに新しい計画書を作る</button>
+          </div>
+        </div>}
+      </div>
+    </div>), document.body);
+}
 function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPreview, navigateTo, targetPatientId, navFocus, onFocusHandled }) {
   const _kkP = kkPresetsOf(appData.systemSettings); const _kkStaff = tsuStaffList(appData); // ★ 2026-10-14: 定型文・職員(各種設定→計画書)
   const markDirty = () => { if (dirtyRef) dirtyRef.current = true; };
@@ -60185,6 +60391,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   };
   const upd = (patch)=>{ setEditing(e=>({...e,...patch})); markDirty(); };
   // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)。入れた下書きは「確かめました」を押すまで完成・印刷に進めない
+  const [piOpen, setPiOpen] = useState(false); // ★ 2026-12-17: 前の計画書を AI で取り込む小窓
   const [cpAiOpen, setCpAiOpen] = useState(false); const [cpAiPf, setCpAiPf] = useState(null); // ★ trial761: 個人ファイルから来たときに選んでおく書類
   // ★ trial762(12/15 本部「作るときは評価をしないので、①〜⑤ の評価の欄はふだん隠して、見たいときだけ出す」): 計画書ごとに覚える(評価が入っている計画書ははじめから出す)
   const [tkEvalShow, setTkEvalShow] = useState({});
@@ -60268,7 +60475,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _tkIso = (r) => dateIsoAny(r && r.setsumeiDate) || dateIsoAny(r && r.createdDate) || '';
   const _tkMgrAuto = (r) => tsuMgrOn(appData, _tkIso(r));
   const _tkDupAuthor = (r) => { const nm = tsuDupPerson(appData, r.author, _tkIso(r), tsuMgrNow(appData)); if (tsuPersonKey(nm) === tsuPersonKey(r.author)) return {}; const st = tsuStaffAsOf((appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && tsuPersonKey(x.name) === tsuPersonKey(nm)); return { author: nm, authorJob: (st && st.role) || (nm ? '管理者' : '') }; };
-  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
+  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
@@ -60354,6 +60561,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           <KeikakuTabs current="tsusho_keikaku" navigateTo={navigateTo} family="tsusho" pid={pid} appData={appData}/>
         </>}
         <div className="flex-1"/>
+        {!editing && _cpAiOn && pid && <button type="button" data-testid="tk-import-open" onClick={()=>setPiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="前から Excel・紙で作っている通所介護計画書を AI で読み、前回分として登録します">前の計画書を取り込む（AI）</button>}
         {!editing && <button onClick={()=>setEditing(newRecord())} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">＋ 新規作成</button>}
         {editing && <>
           {_needL.length > 0 ? <button type="button" data-testid="tk-need-chip" onClick={_needJump} title={_needL.map(x => x.label).join('・')} className="tsu-tap-h px-3 py-2 rounded-lg text-sm font-bold border border-orange-400 bg-orange-50 text-orange-800 active:scale-95 whitespace-nowrap">未入力 {_needL.length}<span className="hidden sm:inline"> か所</span></button>
@@ -60368,14 +60576,14 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
-          <div className="max-w-4xl mx-auto space-y-4" data-tk-edit="1">
+          <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-tk-edit="1">
             {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} initialPfId={cpAiPf} onClose={()=>{ setCpAiOpen(false); setCpAiPf(null); }}
               onApply={(patch, keep, meta)=>{ upd({ ...patch, cpRead: keep, aiDraft: { at: Date.now(), keys: meta.keys, checked: null } }); setCpAiOpen(false); }} />}
             {editing.aiDraft && (editing.aiDraft.checked ? (
               <div data-testid="tk-ai-checked" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-[13px] text-emerald-900">AI の下書き（{(editing.aiDraft.keys||[]).length} 欄）は、{new Date(editing.aiDraft.checked.at).toLocaleDateString('ja-JP')} に確かめ済みです。</div>
             ) : (
               <div data-testid="tk-ai-banner" className="rounded-xl border-2 border-orange-400 bg-orange-50 px-4 py-3 flex items-center gap-3 flex-wrap">
-                <div className="min-w-0 flex-1 text-sm text-orange-900 leading-relaxed"><b>AI の下書きが {(editing.aiDraft.keys||[]).length} 欄に入っています。</b>ケアプランの原本と見比べて、直す所を直してから「確かめました」を押してください。それまでは、保存して閉じる・ダウンロード・ケアマネ送付セットに進めません（一時保存はできます）。</div>
+                <div className="min-w-0 flex-1 text-sm text-orange-900 leading-relaxed">{editing.aiDraft.kind === 'import' ? <><b>AI で前の計画書から取り込みました（{(editing.aiDraft.keys||[]).length} 欄）。</b>元の計画書と見比べて、直す所を直してから「確かめました」を押してください。</> : <><b>AI の下書きが {(editing.aiDraft.keys||[]).length} 欄に入っています。</b>ケアプランの原本と見比べて、直す所を直してから「確かめました」を押してください。</>}それまでは、保存して閉じる・ダウンロード・ケアマネ送付セットに進めません（一時保存はできます）。</div>
                 <button type="button" data-testid="tk-ai-confirm" onClick={()=>upd({ aiDraft: { ...editing.aiDraft, checked: { at: Date.now() } } })} className="shrink-0 px-4 rounded-lg bg-emerald-600 text-white text-sm font-bold active:scale-95" style={{minHeight:44}}>確かめました</button>
               </div>))}
             {/* ★ 2026-10-27: 計画書の種類(要介護/要支援)と暫定 */}
@@ -60640,6 +60848,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               <div className="text-center text-slate-400 py-16">
                 <div className="font-bold mb-2">{patient?.name} 様の通所介護計画書はまだありません</div>
                 <button onClick={()=>setEditing(newRecord())} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold shadow">＋ 新規作成</button>
+                {_cpAiOn && <div className="mt-3"><button type="button" data-testid="tk-import-open-empty" onClick={()=>setPiOpen(true)} className="px-5 py-2.5 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg font-bold">前の計画書を取り込む（AI）</button><div className="mt-1 text-xs text-slate-500">前から Excel・紙で作っている計画書を、前回分として登録できます</div></div>}
               </div>
             ) : (
               <div className="space-y-2">
@@ -60667,7 +60876,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 {records.map(r=>(
                   <div key={r.id} className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3">
                     <div>
-                      <div className="font-bold text-slate-800 flex items-center gap-1.5 flex-wrap"><span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${tkPlanTypeOf(r, patient) === 'shien' ? 'bg-teal-100 text-teal-800' : 'bg-blue-100 text-blue-800'}`}>{tkPlanTypeOf(r, patient) === 'shien' ? '要支援' : '要介護'}</span>{r.zantei ? <span data-testid="tk-zantei-badge" className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">暫定{r.zanteiLevel ? `（見込み ${r.zanteiLevel}）` : ''}</span> : null}<span>作成日: {r.createdDate}{r.author?`／作成者: ${r.author}`:''}</span></div>
+                      <div className="font-bold text-slate-800 flex items-center gap-1.5 flex-wrap"><span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${tkPlanTypeOf(r, patient) === 'shien' ? 'bg-teal-100 text-teal-800' : 'bg-blue-100 text-blue-800'}`}>{tkPlanTypeOf(r, patient) === 'shien' ? '要支援' : '要介護'}</span>{r.zantei ? <span data-testid="tk-zantei-badge" className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">暫定{r.zanteiLevel ? `（見込み ${r.zanteiLevel}）` : ''}</span> : null}{r.imported ? <span data-testid="tk-imported-tag" className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-orange-100 text-orange-800">AI で取り込み{r.aiDraft && !r.aiDraft.checked ? '・未確認' : ''}</span> : null}<span>作成日: {r.createdDate}{r.author?`／作成者: ${r.author}`:''}</span></div>
                       <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>短期目標: {r.shortGoal||'（未入力）'}</div>
                     </div>
                     <div className="flex gap-2 shrink-0">
@@ -60683,6 +60892,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           </div>
         )}
       </div>
+      {piOpen && patient && <TkPlanImport appData={appData} patient={patient} records={records} makeBase={() => ({ ...newRecord(), prevDate: '', firstDate: '' })} onClose={() => setPiOpen(false)}
+        onDone={(rec0, mode) => { // ★ 2026-12-17: 前回分として登録 → 確かめる画面を開く / これをもとに新しい計画書(複製して更新と同じ)
+          const rec = { ...rec0, _savedAt: syncNow() };
+          onSave({ ...appData, tsushoKeikakuRecords: [...(appData.tsushoKeikakuRecords || []), rec] }, { manual: true, message: '✓ 前の計画書を前回分として登録しました（元の計画書と見比べて「確かめました」を押してください）' });
+          setPiOpen(false);
+          if (mode === 'dup') dupRecord(rec); else setEditing(_migrate(rec));
+        }} />}
       {printRec && (() => {
         // ★ 別紙様式３－４ 準拠のA4 1枚。flex比率で縦を配分し、下部に余白が残らないようにする。
         // 一覧から直接印刷する旧レコードも様式3-4の構造へ引き上げてから描画する
