@@ -1451,6 +1451,19 @@ const bpReLines = (r, ampm) => bpReList(r, ampm).map(e => `${e.phase === 'En' ? 
 
 
 // セル幅に収まる最大フォントで表示し、はみ出す場合は自動縮小する (折り返さない)
+// ★ 2026-12-17(日誌の迎え・送りの「その他」の中身): 決まった大きさの枠(親)に、折り返して入るいちばん大きい字で出す(行の数は決めない)
+function TsuBoxFit({ text, max = 9, min = 5, color }) {
+  const ref = React.useRef(null); const [fs, setFs] = React.useState(max);
+  React.useLayoutEffect(() => {
+    const el = ref.current; const box = el && el.parentElement; if (!box) return;
+    const fit = () => { if (!box.clientWidth || !box.clientHeight) return; let s = max; el.style.fontSize = s + 'px'; let g = 0;
+      while (s > min && (el.scrollHeight > box.clientHeight + 0.5 || el.scrollWidth > box.clientWidth + 0.5) && g < 40) { s -= 0.5; el.style.fontSize = s + 'px'; g++; }
+      setFs(s); };
+    fit(); let ro = null; try { if (typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(() => fit()); ro.observe(box); } } catch {}
+    return () => { try { ro && ro.disconnect(); } catch {} };
+  }, [text, max, min]);
+  return <span ref={ref} style={{ display: 'block', width: '100%', whiteSpace: 'normal', wordBreak: 'break-all', fontWeight: 'bold', color: color || 'inherit', fontSize: fs, lineHeight: 1.05, textAlign: 'center' }}>{text}</span>;
+}
 function AutoFitText({ text, max = 13, min = 6, bold, color, wrap = false, tail, onTail }) { // ★ trial743: tail=文の終わりに足す言葉(特記の「…（続きは支援経過表）」)・onTail=それを押したとき
   const ref = React.useRef(null);
   const [fs, setFs] = React.useState(max);
@@ -42065,6 +42078,14 @@ const tsuTpPlanHas = (appData, iso, slot) => { if (!tsumugiTransportOn(appData))
 //   opts.confirm = 確認(ボタンから=window.confirm／自動のときは常に true=目安の時間も入れ・送迎表の時間で上書き)
 // ★ 2026-10-26(ユーザー報告「過去の日誌の送迎車のチェックが抜けた」): 送迎表からの自動反映はこの日以降の日誌だけ(過去の日誌には触れない)
 const TSU_DIARY_TP_AUTO_FROM = '2026-10-26';
+// ★ 2026-12-17(本部「日誌の迎え・送りが『その他』だけ。送迎表のその他で入れた内容を出して」): 送迎表の「その他」の中身(m.why)を引く。
+//   送りは送り別の割り当て(dropMode custom)があればそちら。日誌のデータには足さない(送迎表から毎回引く・同期の項目を増やさない)
+const tsuTpOtherWhy = (plan, pid, isDrop) => {
+  if (!plan || pid == null) return '';
+  const src = isDrop && plan.dropMode === 'custom' && plan.drop ? (plan.drop.others || []) : (plan.others || []);
+  const m = src.find(x => x && String(x.pid) === String(pid));
+  return m && m.why ? String(m.why).trim() : '';
+};
 const tsuTpImportPatch = (plan0, log, ds, opts) => {
           const plan = tpDropWalkFill(plan0, opts && opts.iso); // ★ 2026-12-01: 迎えが徒歩の方は送りも徒歩(送迎表の見え方と同じ・きょうから先の日だけ)
           const _pk = {}, _dp = {}, _pw = {}, _dw2 = {}, _po = {}, _do2 = {};
@@ -56654,7 +56675,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
               const _cPre = _wKey;
               if(_wm[_wKey]) return [{label:'徒歩', name:''}];
               const _om2 = _log[prefix+'_other']||{};
-              if(_om2[_wKey]) return [{label:'その他', name:''}];
+              if(_om2[_wKey]) { const _why = (_pid != null && String(_wKey) === String(_pid)) ? tsuTpOtherWhy((appData.transportPlans||{})[`${selectedDate}_${ampm}`], _pid, prefix === 'drop') : ''; return [{label: _why || 'その他', name:'', other: !!_why}]; }
               const checked = ds.cars.filter(c=>_sm[_cPre+'_'+c.id]);
               // ★ 2026-09-14b: 車名と車種が同じ(または車種空)なら1段のみ(シエンタ/シエンタの二重表示対策・利用者行側)
               return checked.map(c => ({label: c.name || '', name: (c.type && c.type !== c.name) ? c.type : ''}));
@@ -56668,6 +56689,12 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
               if (!sel || sel.length === 0) {
                 return <div style={{fontSize:8,textAlign:'center',color:'#bbb',fontWeight:'normal',lineHeight:_compact?'16px':'20px'}}>—</div>;
               }
+              // ★ 2026-12-17: その他の中身は欄の中で折り返し、入らなければ縮める(TsuBoxFit)
+              if (sel.length === 1 && sel[0].other) return (
+                <div data-testid={`diary-other-why-${prefix}`} style={{width:'100%',height:Math.max(10,_patientRowH-2),display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
+                  <TsuBoxFit text={sel[0].label} max={_compact?8:9} min={5} color="#1d4ed8" />
+                </div>
+              );
               return (
                 <div style={{textAlign:'center',color:'#1d4ed8',fontWeight:'bold',lineHeight:1.1,padding:'1px 0'}}>
                   {sel.map((c, idx) => (
