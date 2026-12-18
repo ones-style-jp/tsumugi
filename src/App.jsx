@@ -58533,7 +58533,7 @@ const _dzNorm = (s) => String(s || '').normalize('NFKC').replace(/[ぁ-ん]/g, c
 const LIFE_COMMON_DISEASES = ['脳梗塞','脳梗塞後遺症','脳出血','くも膜下出血','変形性膝関節症','変形性腰椎症','腰部脊柱管狭窄症','腰痛症','骨粗鬆症','大腿骨頸部骨折','圧迫骨折','パーキンソン病','関節リウマチ','アルツハイマー型認知症','血管性認知症','慢性心不全','高血圧症','糖尿病','慢性閉塞性肺疾患','廃用症候群'];
 // ★ 病名検索ボックス: 名前・読み仮名(カナ名称)・キーワード(「脳」「腰」等の一文字でも可)で検索→
 //   候補から選ぶとコードが自動入力される(コード手入力も従来どおり可)。 前方一致・短い病名を優先表示。
-function LifeDiseaseSearch({ onPick }) {
+function LifeDiseaseSearch({ onPick, prefer }) { // ★ trial775: prefer=フェイスシートの病名(よく使う病名より先に出す)
   const [q, setQ] = React.useState('');
   const [hits, setHits] = React.useState([]);
   const [loading, setLoading] = React.useState(false);
@@ -58547,8 +58547,8 @@ function LifeDiseaseSearch({ onPick }) {
     const items = await loadLifeDiseaseMaster();
     if (my !== _seq.current) return;
     const out = [];
-    for (const nm of LIFE_COMMON_DISEASES) {
-      const hit = items.find(it => it[1] === nm) || items.find(it => String(it[1]).startsWith(nm));
+    for (const nm of [...(prefer || []), ...LIFE_COMMON_DISEASES]) {
+      const hit = items.find(it => it[1] === nm) || items.find(it => String(it[1]).startsWith(nm)) || (prefer && prefer.includes(nm) && nm.length >= 2 ? items.find(it => String(it[1]).includes(nm)) : null);
       if (hit && !out.includes(hit)) out.push(hit);
     }
     setHits(out); setLoading(false);
@@ -58576,12 +58576,12 @@ function LifeDiseaseSearch({ onPick }) {
   return (
     <div className="relative flex-1 min-w-[220px]">
       <input {...TSU_NOFILL} value={q} onChange={e=>search(e.target.value)} onFocus={()=>{ if(hits.length) setOpen(true); else if(!q.trim()) showCommon(); }} onBlur={()=>setTimeout(()=>setOpen(false),200)}
-        placeholder="病名・キーワードで検索（例: 脳・腰・こつそしょう）" className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none"/>
+        placeholder="病名を漢字で検索（例: 脳・腰・骨粗）" className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none"/>
       {open && (
         <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-300 rounded-lg shadow-xl max-h-56 overflow-auto">
-          {commonMode && !loading && hits.length > 0 && <div className="px-3 py-1.5 text-[10px] font-bold text-purple-600 bg-purple-50 sticky top-0">よく使う病名（「脳」「腰」など一文字でも検索できます）</div>}
+          {commonMode && !loading && hits.length > 0 && <div className="px-3 py-1.5 text-[10px] font-bold text-purple-600 bg-purple-50 sticky top-0">{prefer && prefer.length ? 'フェイスシートの病名・よく使う病名' : 'よく使う病名'}（「脳」「腰」など一文字でも検索できます）</div>}
           {loading ? <div className="px-3 py-2 text-[11px] text-slate-400"><BusySpin/>傷病名マスタを読み込み中…（初回のみ）</div>
-            : hits.length === 0 ? <div className="px-3 py-2 text-[11px] text-slate-400">該当なし（漢字・カタカナ・ひらがなの読みなど別の表記でお試しください）</div>
+            : hits.length === 0 ? <div className="px-3 py-2 text-[11px] text-slate-400">該当なし（病名の一覧は漢字の名前だけです。漢字の一部「骨粗」「脳梗」などでお試しください）</div>
             : hits.map(([c, n]) => (
               <button key={`${c}_${n}`} type="button" onMouseDown={(e)=>{ e.preventDefault(); onPick(c, n); setQ(''); setOpen(false); }}
                 className="block w-full text-left px-3 py-1.5 text-xs hover:bg-purple-50 border-b border-slate-100 last:border-b-0">
@@ -58967,6 +58967,23 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   };
   const _kkP = kkPresetsOf(appData.systemSettings); // ★ 2026-10-14: 定型文(各種設定→計画書)
   const _kkStaff = React.useMemo(() => tsuStaffList(appData), [appData.storeMembers, appData.diarySettings]);
+  // ★ 2026-12-18 trial775(本部「見直しのとき、病気が増えたら傷病コードや目標・行動も入れ直すので、その欄もあると便利」):
+  //   傷病名コードは病名の欄のすぐ下・目標の ICF コードは目標の欄のすぐ下(前は画面のいちばん下の LIFE の枠にあった)。見直しのときは上に「見直しで直すところ」
+  const _kkLifeOn = !!((appData.systemSettings || {}).addons || {}).kasan_kinou2;
+  const _kkFsDzAll = kkDzNamesOf(patient ? (patient.kiou ?? ((patient.personalFile || {}).faceSheet || {}).kiou) : '');
+  const kkSetLife = (patch) => { setEditing(e => ({ ...e, life: { ...((e && e.life) || {}), ...patch } })); markDirty(); };
+  const kkSetGoal = (slot, idx, v) => { setEditing(e => { const L = (e && e.life) || {}; const g = { ...(L.goals || {}) }; const arr = [...(g[slot] || ['', '', ''])]; arr[idx] = v; g[slot] = arr; return { ...e, life: { ...L, goals: g } }; }); markDirty(); };
+  const kkAddByomei = (name) => { const nm = String(name || '').trim(); if (!nm || !editing) return; const cur = String(editing.byomei || ''); if (cur.includes(nm)) return;
+    const nx = cur.trim() ? `${cur.replace(/[\s、]+$/, '')}、${nm}` : nm; const cap = TSU_BOXCAP.kk.byomei;
+    if (tsuNlLen(nx, cap.c) > cap.c * cap.l) { alert(`病名の欄がいっぱいのため「${nm}」を足せませんでした。病名の欄を整えてから足してください。`); return; }
+    setEditing(e => ({ ...e, byomei: nx })); markDirty(); };
+  const _kkNewDz = editing ? _kkFsDzAll.filter(n => !String(editing.byomei || '').includes(n)) : [];
+  const kkIcfRow = (slot) => { if (!_kkLifeOn || !editing) return null; const cur = ((editing.life && editing.life.goals && editing.life.goals[slot]) || []);
+    return (<div data-testid={`kk-icf-${slot}`} className="grid grid-cols-3 gap-1 -mt-1">{[0, 1, 2].map(i => (
+      <select key={i} value={cur[i] || ''} onChange={e => kkSetGoal(slot, i, e.target.value)} title="LIFE に出す ICF コード" className="w-full min-w-0 px-1 py-1 bg-white border border-slate-300 rounded text-[11px] outline-none">
+        <option value="">{i === 0 ? 'ICF コード（LIFE）' : '―'}</option>{kkIcfOptions(slot, cur[i] || '')}
+      </select>))}</div>); };
+  const kkGoSec = (k) => { const el = document.querySelector(`[data-kk-sec="${k}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   const newRecord = () => ({
     id: `kk_${pid}_${Date.now()}`, patientId: pid, createdAt: Date.now(),
     createdDate: toReiwa(tsuTodayIso()), prevDate: '', firstDate: '',
@@ -59144,24 +59161,6 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 {/* ★ 2026-10-14(ユーザー指示): 「運動メニューから訓練項目を取り込む」は廃止(定型文のプルダウンで入力) */}
               </div>
             </div>
-            {/* ★ 前回計画書の評価(新計画書の作成と同時に入力できる。 保存先は前回レコード側) */}
-            {_prevRec && (
-              <div className="bg-amber-50 rounded-xl border border-amber-300 p-4">
-                <div className="text-sm font-bold text-amber-700 mb-1">前回計画書の評価（作成日: {_prevRec.createdDate||'—'}）</div>
-                <div className="text-[11px] text-amber-900 opacity-70 mb-3">前回の計画書の目標達成度を入力します（保存すると前回の計画書と「ケアマネ送付セット」に入ります）。</div>
-                <div className="grid md:grid-cols-2 gap-3">
-                  {[['shortAchieve','短期目標','shortKinou'],['longAchieve','長期目標','longKinou']].map(([k,lb,txt])=>(
-                    <div key={k} className="bg-white rounded-lg border border-amber-200 p-3">
-                      <div className="text-xs font-bold text-slate-600 mb-1">{lb}の達成度</div>
-                      <div className="text-[11px] text-slate-500 mb-2 whitespace-pre-wrap">{String(_prevRec[txt]||'（目標の記載なし）').slice(0,120)}</div>
-                      <select value={(prevEvalPatch && prevEvalPatch[k] !== undefined) ? prevEvalPatch[k] : (_prevRec[k]||'')} onChange={e=>{ setPrevEvalPatch(p=>({ ...(p||{}), [k]: e.target.value })); markDirty(); }} className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm outline-none bg-white">
-                        <option value="">未評価</option><option>達成</option><option>一部</option><option>未達</option>
-                      </select>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
             {/* 基本情報 */}
             {/* ★ 前回計画書の評価(新計画書の作成と同時に入力。 保存先は前回レコード側) */}
             {_prevRec && (
@@ -59169,10 +59168,10 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 <div className="text-sm font-bold text-amber-700 mb-1">前回計画書の評価（作成日: {_prevRec.createdDate||'—'}）</div>
                 <div className="text-[11px] text-amber-900 opacity-70 mb-3">前回の計画書の達成度・総括を入力します（保存すると前回の計画書と「ケアマネ送付セット」に入ります）。細かな評価は、一覧で前回分を「編集」して入れます。</div>
                 <div className="grid md:grid-cols-2 gap-3 mb-3">
-                  {[['shortAchieve','短期目標','shortGoal'],['longAchieve','長期目標','longGoal']].map(([k,lb,txt])=>(
+                  {[['shortAchieve','短期目標','short'],['longAchieve','長期目標','long']].map(([k,lb,txt])=>( /* ★ trial775: 個別機能訓練計画書の目標は 機能・活動・参加 の 3 つ(前は通所介護計画書の項目名を見ていて「記載なし」・同じ枠が 2 つ出ていた) */
                     <div key={k} className="bg-white rounded-lg border border-amber-200 p-3">
                       <div className="text-xs font-bold text-slate-600 mb-1">{lb}の達成度</div>
-                      <div className="text-[11px] text-slate-500 mb-2 whitespace-pre-wrap">{String(_prevRec[txt]||'（目標の記載なし）').slice(0,120)}</div>
+                      <div className="text-[11px] text-slate-500 mb-2 whitespace-pre-wrap">{[['Kinou','機能'],['Katsudo','活動'],['Sanka','参加']].map(([x,l]) => String(_prevRec[txt + x] || '').trim() ? `（${l}）${String(_prevRec[txt + x]).trim()}` : '').filter(Boolean).join('\n').slice(0, 160) || '（目標の記載なし）'}</div>
                       <select value={(prevEvalPatch && prevEvalPatch[k] !== undefined) ? prevEvalPatch[k] : (_prevRec[k]||'')} onChange={e=>{ setPrevEvalPatch(p=>({ ...(p||{}), [k]: e.target.value })); markDirty(); }} className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm outline-none bg-white">
                         <option value="">未評価</option><option>達成</option><option>一部</option><option>未達</option>
                       </select>
@@ -59183,6 +59182,19 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   <div className="text-xs font-bold text-slate-600 mb-1">総括（前回計画の評価まとめ）</div>
                   <textarea value={(prevEvalPatch && prevEvalPatch.soukatsu !== undefined) ? prevEvalPatch.soukatsu : (_prevRec.soukatsu||'')} onChange={e=>{ setPrevEvalPatch(p=>({ ...(p||{}), soukatsu: e.target.value })); markDirty(); }} rows={2} placeholder="例: 短期目標はおおむね達成。歩行の安定が見られたため、次期は屋外歩行を目標に加える。" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none resize-none"/>
                 </div>
+              </div>
+            )}
+            {/* ★ 2026-12-18 trial775: 見直しのとき(前回の計画書がある)は、直すところへ一押しで移る。フェイスシートにあって計画書に無い病名は「病名に足す」 */}
+            {_prevRec && (
+              <div data-testid="kk-review-guide" className="bg-white rounded-xl border-2 border-emerald-300 p-4">
+                <div className="flex items-center gap-2 mb-2"><span className="text-sm font-bold text-emerald-700">見直しで直すところ</span><TsuHint>前回の計画書を写しています。病気が増えたとき・目標や訓練の内容を変えるときは、下のボタンでその欄へ移ります。</TsuHint></div>
+                {_kkNewDz.length ? (
+                  <div data-testid="kk-review-newdz" className="bg-orange-50 border border-orange-200 rounded-lg p-2.5 mb-2">
+                    <div className="text-xs font-bold text-orange-700">フェイスシートに、この計画書に無い病名があります</div>
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">{_kkNewDz.map(n => <button key={n} type="button" data-testid="kk-review-adddz" onClick={() => kkAddByomei(n)} className="tsu-tap-s px-3 py-1 rounded-full border border-orange-300 bg-white text-xs font-bold text-orange-700 hover:bg-orange-100">＋ {n} を病名に足す</button>)}</div>
+                  </div>) : null}
+                <div className="flex flex-wrap gap-2">{[['dz', _kkLifeOn ? '病名・傷病名コード' : '病名'], ['goal', _kkLifeOn ? '新しい目標・ICF コード' : '新しい目標'], ['prog', '訓練の内容（行動）'], ['after', '実施後の対応（Ⅲ）']].map(([k, l]) => (
+                  <button key={k} type="button" data-testid={`kk-review-go-${k}`} onClick={() => kkGoSec(k)} className="tsu-tap px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm font-bold hover:bg-emerald-100">{l}</button>))}</div>
               </div>
             )}
             <div className="bg-white rounded-xl border border-slate-200 p-4">
@@ -59227,14 +59239,27 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </div>
             </div>
             {/* 健康状態・経過 */}
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div data-kk-sec="dz" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               <div className="text-sm font-bold text-blue-700 mb-3">健康状態・経過</div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">{/* ★ trial738: iPad 縦は 2 列(4 列だと病名が途中までしか見えない) */}
-                <KKField label="病名" box={TSU_BOXCAP.kk.byomei} value={editing.byomei} onChange={v=>upd({byomei:v})}/>
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-3">{/* ★ trial738: iPad 縦は 2 列(4 列だと病名が途中までしか見えない) / ★ trial775: 病名は 1 行まるごと(病名が多い)・日付 3 つはその下 */}
+                <div className="col-span-2 lg:col-span-3"><KKField label="病名" box={TSU_BOXCAP.kk.byomei} value={editing.byomei} onChange={v=>upd({byomei:v})} rows={2}/></div>
                 <KKDateField label="発症日・受傷日" value={editing.hasshoDate} onChange={v=>upd({hasshoDate:v})}/>
                 <KKDateField label="直近の入院日" value={editing.nyuinDate} onChange={v=>upd({nyuinDate:v})}/>
                 <KKDateField label="直近の退院日" value={editing.taiinDate} onChange={v=>upd({taiinDate:v})}/>
               </div>
+              {/* ★ trial775: 傷病名コード(LIFE)は病名のすぐ下。選ぶと病名の欄にも足す(入りきるときだけ)。候補はフェイスシートの病名が先 */}
+              {_kkLifeOn ? (() => { const L = editing.life || {}; return (
+                <div data-testid="kk-dz-inline" className="mb-3 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-slate-600">傷病名コード（LIFE）</span>
+                    <LifeDiseaseSearch prefer={_kkFsDzAll} onPick={(c, n) => { kkSetLife({ diseaseCode: c, diseaseName: n }); kkAddByomei(n); }}/>
+                    <ImeSafeInput value={L.diseaseCode || ''} onChange={e => kkSetLife({ diseaseCode: toHankaku(e.target.value).replace(/[^0-9]/g, '').slice(0, 7), diseaseName: '' })} placeholder="コード直接入力" title="傷病名コード（7桁・未コード化は999）" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-28"/>
+                  </div>
+                  {L.diseaseCode ? (
+                    <div className="text-[11px] text-slate-700 mt-1 flex items-center gap-2 flex-wrap">選択中: <b>{L.diseaseName || '（コード直接入力）'}</b>（{L.diseaseCode}）
+                      <button type="button" onClick={() => kkSetLife({ diseaseCode: '', diseaseName: '' })} className="text-orange-600 hover:text-orange-700 font-bold">✕ クリア</button></div>
+                  ) : <div className="mt-1"><TsuHint>病名で探して選ぶと LIFE のコードが入り、上の病名の欄にも足します。原則入力です（無いときは「未コード化傷病名」）。</TsuHint></div>}
+                </div>); })() : null}
               <div className="grid grid-cols-1 gap-3">{/* ★ 2026-12-11(総点検・スマホの幅): 列の幅の指定が無く、中身の幅(432px)に広がって右が欠けていた */}
                 <KKField label="治療経過（手術がある場合は手術日・術式等）" box={TSU_BOXCAP.kk.chiryoKeika} value={editing.chiryoKeika} onChange={v=>upd({chiryoKeika:v})} rows={2}/>
                 <KKField label="合併疾患・コントロール状態（高血圧・心疾患・呼吸器疾患・糖尿病等）" box={TSU_BOXCAP.kk.gappei} value={editing.gappei} onChange={v=>upd({gappei:v})} rows={2}/>
@@ -59242,27 +59267,27 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </div>
             </div>
             {/* Ⅱ 目標 */}
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div data-kk-sec="goal" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               <div className="text-sm font-bold text-blue-700 mb-3">Ⅱ 個別機能訓練の目標</div>
               <div className="grid md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">短期目標（今後3ヶ月）</span>
                     <select value={editing.shortAchieve} onChange={e=>upd({shortAchieve:e.target.value})} className="px-2 py-1 border border-slate-300 rounded text-xs outline-none"><option value="">達成度</option><option>達成</option><option>一部</option><option>未達</option></select></div>
-                  <KKField label="（機能）" box={TSU_BOXCAP.kk.shortKinou} value={editing.shortKinou} onChange={v=>upd({shortKinou:v})} rows={2} presets={_kkP.goalKinou}/>
-                  <KKField label="（活動）" box={TSU_BOXCAP.kk.shortKatsudo} value={editing.shortKatsudo} onChange={v=>upd({shortKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>
-                  <KKField label="（参加）" box={TSU_BOXCAP.kk.shortSanka} value={editing.shortSanka} onChange={v=>upd({shortSanka:v})} rows={2} presets={_kkP.goalSanka}/>
+                  <KKField label="（機能）" box={TSU_BOXCAP.kk.shortKinou} value={editing.shortKinou} onChange={v=>upd({shortKinou:v})} rows={2} presets={_kkP.goalKinou}/>{kkIcfRow('shortKinou')}
+                  <KKField label="（活動）" box={TSU_BOXCAP.kk.shortKatsudo} value={editing.shortKatsudo} onChange={v=>upd({shortKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>{kkIcfRow('shortKatsudo')}
+                  <KKField label="（参加）" box={TSU_BOXCAP.kk.shortSanka} value={editing.shortSanka} onChange={v=>upd({shortSanka:v})} rows={2} presets={_kkP.goalSanka}/>{kkIcfRow('shortSanka')}
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">長期目標</span>
                     <select value={editing.longAchieve} onChange={e=>upd({longAchieve:e.target.value})} className="px-2 py-1 border border-slate-300 rounded text-xs outline-none"><option value="">達成度</option><option>達成</option><option>一部</option><option>未達</option></select></div>
-                  <KKField label="（機能）" box={TSU_BOXCAP.kk.longKinou} value={editing.longKinou} onChange={v=>upd({longKinou:v})} rows={2} presets={_kkP.goalKinou}/>
-                  <KKField label="（活動）" box={TSU_BOXCAP.kk.longKatsudo} value={editing.longKatsudo} onChange={v=>upd({longKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>
-                  <KKField label="（参加）" box={TSU_BOXCAP.kk.longSanka} value={editing.longSanka} onChange={v=>upd({longSanka:v})} rows={2} presets={_kkP.goalSanka}/>
+                  <KKField label="（機能）" box={TSU_BOXCAP.kk.longKinou} value={editing.longKinou} onChange={v=>upd({longKinou:v})} rows={2} presets={_kkP.goalKinou}/>{kkIcfRow('longKinou')}
+                  <KKField label="（活動）" box={TSU_BOXCAP.kk.longKatsudo} value={editing.longKatsudo} onChange={v=>upd({longKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>{kkIcfRow('longKatsudo')}
+                  <KKField label="（参加）" box={TSU_BOXCAP.kk.longSanka} value={editing.longSanka} onChange={v=>upd({longSanka:v})} rows={2} presets={_kkP.goalSanka}/>{kkIcfRow('longSanka')}
                 </div>
               </div>
             </div>
             {/* 個別機能訓練項目 */}
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div data-kk-sec="prog" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               <div className="flex items-center justify-between mb-2">
                 <div className="text-sm font-bold text-blue-700">個別機能訓練項目</div>
                 <div className="flex gap-2">
@@ -59294,7 +59319,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </div>
             </div>
             {/* Ⅲ 実施後の対応 */}
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div data-kk-sec="after" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               <div className="text-sm font-bold text-blue-700 mb-1">Ⅲ 個別機能訓練実施後の対応</div>
               <div className="tsu-hint-row mb-3"><TsuHint>※ 初回作成時は記載不要</TsuHint></div>
               <div className="grid md:grid-cols-2 gap-3">
@@ -59317,29 +59342,14 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               const setGoal = (slot,idx,v) => { const g={...(L.goals||{})}; const arr=[...(g[slot]||['','',''])]; arr[idx]=v; g[slot]=arr; setLife({goals:g}); };
               const setArr = (field,i,v) => { const arr=[...(L[field]||[])]; while(arr.length<=i) arr.push(''); arr[i]=v; setLife({[field]:arr}); };
               // ★ 2026-12-18 trial774(本部「機能・活動・参加のプルダウンはそれぞれに沿った一覧に分けて」): 機能=心身機能(b・s) / 活動=日常の動作(d の多く) / 参加=社会での役割(LIFE_ICF_SANKA)。前に選んだ他の区分のコードは「（前に選んだもの）」で残す
-              const icfOpt = (slot, cur) => { const kind = /Kinou$/.test(slot) ? 'kinou' : /Sanka$/.test(slot) ? 'sanka' : 'katsudo'; const list = LIFE_ICF_GOALS.filter(x => lifeIcfKind(x.c) === kind || x.c === '99999999'); const extra = cur && !list.some(x => x.c === cur) ? LIFE_ICF_GOALS.find(x => x.c === cur) : null;
-                return <>{list.map(x=><option key={x.c} value={x.c}>{x.c}：{x.n}{x.g?`（${x.g}）`:''}</option>)}{extra ? <option value={extra.c}>{extra.c}：{extra.n}（前に選んだもの）</option> : null}</>; };
+              const icfOpt = kkIcfOptions; // ★ trial775: 目標の欄の下でも同じ候補を使う
               const goalSlots = [['短期 機能','shortKinou','shortKinou'],['短期 活動','shortKatsudo','shortKatsudo'],['短期 参加','shortSanka','shortSanka'],['長期 機能','longKinou','longKinou'],['長期 活動','longKatsudo','longKatsudo'],['長期 参加','longSanka','longSanka']];
               return (
                 <div className="bg-purple-50 rounded-xl border border-purple-200 p-4 space-y-4">
                   <div className="text-sm font-bold text-purple-700">LIFE提出用コード（個別機能訓練 IDUA2024）</div>
                   <div className="text-[11px] text-purple-900 opacity-70 -mt-2">※ LIFE提出用のコードです。上の目標・訓練内容に合うコードを選びます。</div>
-                  {/* 傷病名コード: 病名検索(2.7万件マスタ)→選ぶとコード自動入力。 手入力も従来どおり可 */}
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-600 w-40">傷病名（原則入力）</span>
-                      <LifeDiseaseSearch onPick={(c,n)=>setLife({diseaseCode:c, diseaseName:n})}/>
-                      <ImeSafeInput value={L.diseaseCode||''} onChange={e=>setLife({diseaseCode:toHankaku(e.target.value).replace(/[^0-9]/g,'').slice(0,7), diseaseName:''})} placeholder="コード直接入力" title="傷病名コード（7桁・未コード化は999）" className="px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none w-32"/>
-                    </div>
-                    {L.diseaseCode ? (
-                      <div className="text-[11px] text-purple-800 mt-1 ml-[10.5rem] flex items-center gap-2">
-                        選択中: <b>{L.diseaseName || '（コード直接入力）'}</b>（{L.diseaseCode}）
-                        <button type="button" onClick={()=>setLife({diseaseCode:'', diseaseName:''})} className="text-red-500 hover:text-red-600 font-bold">✕ クリア</button>
-                      </div>
-                    ) : (
-                      <div className="text-[10px] text-slate-400 mt-1 ml-[10.5rem]">病名で検索して選ぶとコードが入ります。原則入力（無いときは「未コード化傷病名」、記録できないときだけ空欄可）</div>
-                    )}
-                  </div>
+                  {/* ★ trial775: 傷病名コードは「健康状態・経過」の病名のすぐ下へ移した */}
+                  <div data-testid="kk-life-dz-moved" className="text-xs text-slate-700">傷病名：{L.diseaseCode ? <b>{L.diseaseName || '（コード直接入力）'}（{L.diseaseCode}）</b> : <b className="text-orange-600">未選択</b>}<button type="button" onClick={() => kkGoSec('dz')} className="ml-2 text-emerald-700 underline font-bold">病名の欄で選ぶ</button></div>
                   {/* 合併症23分類 */}
                   <div>
                     <div className="text-xs font-bold text-slate-600 mb-1">合併症の管理・コントロール（該当にチェック）</div>
@@ -59351,27 +59361,8 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                       ))}
                     </div>
                   </div>
-                  {/* 目標ICFコード */}
-                  <div>
-                    <div className="text-xs font-bold text-slate-600 mb-1">目標のICFコード（各 最大3つ／上の目標文に対応するコードを選択）</div>
-                    <div className="space-y-1.5">
-                      {goalSlots.map(([label,slot,txtKey])=>(
-                        <div key={slot} className="flex items-start gap-2 flex-wrap">
-                          <span className="text-[11px] font-bold text-slate-500 w-16 pt-1.5">{label}</span>
-                          <div className="flex-1 min-w-[240px]">
-                            <div className="text-[10px] text-slate-400 mb-0.5 truncate">{editing[txtKey]||'（目標文なし）'}</div>
-                            <div className="grid gap-1" style={{gridTemplateColumns:'repeat(auto-fit, minmax(220px, 1fr))'}}>
-                              {[0,1,2].map(i=>(
-                                <select key={i} value={(L.goals&&L.goals[slot]&&L.goals[slot][i])||''} onChange={e=>setGoal(slot,i,e.target.value)} className="w-full min-w-0 px-1 py-1 bg-white border border-slate-300 rounded text-[11px] outline-none">
-                                  <option value="">―</option>{icfOpt(slot, (L.goals&&L.goals[slot]&&L.goals[slot][i])||'')}
-                                </select>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  {/* ★ trial775: 目標の ICF コードは「Ⅱ 個別機能訓練の目標」のそれぞれの欄のすぐ下へ移した */}
+                  <div className="text-xs text-slate-700">目標の ICF コード：{goalSlots.filter(([, slot]) => ((L.goals && L.goals[slot]) || []).some(Boolean)).length} / 6 欄 選択済み<button type="button" onClick={() => kkGoSec('goal')} className="ml-2 text-emerald-700 underline font-bold">目標の欄で選ぶ</button></div>
                   {/* 達成度 */}
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="text-xs font-bold text-slate-600">前回目標の達成度</span>
@@ -61572,6 +61563,11 @@ const validateFunc2024 = (patient, rec, sci, row, today) => {
 // ★ trial774: 目標の区分(機能 / 活動 / 参加)。参加=対人関係・仕事・地域・余暇・他者への援助・経済的取引き
 const LIFE_ICF_SANKA = new Set(['d660','d710','d850','d855','d860','d910','d920']);
 const lifeIcfKind = (c) => { const x = String(c || ''); if (/^[bs]/.test(x)) return 'kinou'; if (LIFE_ICF_SANKA.has(x)) return 'sanka'; if (/^d/.test(x)) return 'katsudo'; return 'other'; };
+// ★ 2026-12-18 trial775: 目標の ICF コードの候補(機能 / 活動 / 参加 で分ける)。計画書の目標の欄のすぐ下と LIFE の欄で使う。前に選んだ他の区分のコードは「（前に選んだもの）」で残す
+function kkIcfOptions(slot, cur) { const kind = /Kinou$/.test(slot) ? 'kinou' : /Sanka$/.test(slot) ? 'sanka' : 'katsudo'; const list = LIFE_ICF_GOALS.filter(x => lifeIcfKind(x.c) === kind || x.c === '99999999'); const extra = cur && !list.some(x => x.c === cur) ? LIFE_ICF_GOALS.find(x => x.c === cur) : null;
+  return <>{list.map(x=><option key={x.c} value={x.c}>{x.c}：{x.n}{x.g?`（${x.g}）`:''}</option>)}{extra ? <option value={extra.c}>{extra.c}：{extra.n}（前に選んだもの）</option> : null}</>; }
+// ★ trial775: フェイスシートの既往歴から病名だけを取り出す(「令和8年から発症」「（R8.1〜）」などの時期の言葉は外す)
+function kkDzNamesOf(text) { return [...new Set(String(text || '').split(/[、,，\n・\/／;；]/).map(x => x.replace(/[（(][^）)]*[）)]?/g, '').replace(/(令和|平成|昭和|R|H|S)?\s*[0-9０-９元]+\s*年.*$/, '').replace(/(から|より)?(発症|受傷|治療中|通院中|服薬中|経過観察)$/, '').trim()).filter(x => x.length >= 2))]; }
 const LIFE_ICF_GOALS = [
   {c:'b110',n:'意識機能'},{c:'b114',n:'見当識機能'},{c:'b130',n:'活力と欲動の機能',g:'意欲の維持・向上'},{c:'b134',n:'睡眠機能',g:'睡眠の維持・改善'},
   {c:'b710',n:'関節の可動性の機能',g:'関節可動域の維持・改善'},{c:'b730',n:'筋力の機能',g:'筋力の維持・改善'},{c:'b280',n:'痛みの感覚',g:'疼痛の緩和'},
