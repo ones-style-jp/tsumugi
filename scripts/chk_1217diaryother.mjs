@@ -31,7 +31,7 @@ r.drop_shows_long = drops.some(t => t.replace(/\s/g, '') === LONG);
 const fit = await page.evaluate(() => { const el = document.querySelector('[data-testid="diary-other-why-drop"]'); if (!el) return null; const td = el.closest('td'); const sp = el.querySelector('span'); const a = sp.getBoundingClientRect(), c = td.getBoundingClientRect(); return { fs: parseFloat(getComputedStyle(sp).fontSize), inside: a.left >= c.left - 1 && a.right <= c.right + 1 && a.top >= c.top - 1 && a.bottom <= c.bottom + 1, lines: Math.round(a.height / (parseFloat(getComputedStyle(sp).fontSize) * 1.05)) }; });
 r.long_fits_cell = !!(fit && fit.inside && fit.fs < 9 && fit.fs >= 5);
 const fsS = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('[data-testid="diary-other-why-pick"] span')).fontSize));
-r.short_keeps_size = fsS === 9;
+r.short_keeps_size = fsS >= 8 && fit && fsS > fit.fs; // 短い中身は欄の上限の大きさのまま(上限は日誌の行の詰め方で 9 か 8)
 const bare = await page.evaluate(() => [...document.querySelectorAll('td')].filter(td => td.innerText.trim() === 'その他').length);
 r.no_text_stays_sonota = bare >= 2; // C は迎え・送りともに中身なし
 r.no_pageerror = errs.length === 0;
