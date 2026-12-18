@@ -19234,6 +19234,13 @@ function CmDocsModal({ patient, storeId, byName, onSaved, onClose }) {
         </div>
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 'bold', color: '#0f172a', marginBottom: 8 }}>アセスメントシート</div>
+          {/* ★ trial777: 事業所が入れた課題分析標準項目(9〜23)を読むだけで出す */}
+          {tsuAsmtHasItems(asmt0) && (
+            <div data-testid="cm-asmt-items" style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 10px', marginBottom: 8, background: '#f8fafc' }}>
+              {asmt0.date ? <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4 }}>実施日 {tsuJpEraDate(asmt0.date)}（事業所が入力）</div> : null}
+              {TSU_ASMT_ITEMS.filter(it => { const x = tsuAsmtItemsOf(asmt0)[it.k]; return x && (x.v || x.note); }).map(it => { const x = tsuAsmtItemsOf(asmt0)[it.k]; return (
+                <div key={it.k} style={{ fontSize: 12.5, lineHeight: 1.5, padding: '2px 0' }}><span style={{ color: '#64748b' }}>{it.no} {it.label}：</span><b>{x.v || ''}</b>{x.note ? `${x.v ? '　' : ''}${x.note}` : ''}</div>); })}
+            </div>)}
           <textarea value={asmtText} onChange={(e) => setAsmtText(e.target.value)} placeholder="アセスメント内容を手入力できます（写真・PDFの添付も可能）。" rows={6} style={{ width: '100%', fontSize: 13, padding: 10, border: '1px solid #cbd5e1', borderRadius: 8, resize: 'vertical', boxSizing: 'border-box', lineHeight: 1.6 }} />
           <div style={{ marginTop: 10 }}>
             {DocSection({ label:"添付ファイル", list:asmtFiles, setter:setAsmtFiles, tag:"asmt", accept:"image/*,application/pdf" })}
@@ -42172,7 +42179,7 @@ const tsuTpImportPatch = (plan0, log, ds, opts) => {
 //   送迎表=transportEnabled、体力測定=fitnessCycle.disabled(「体力測定を実施しない」と同じ)、それ以外=systemSettings.sidebarHidden[キー]
 const SIDEBAR_OPTIONAL = [
   { key: 'schedule', label: 'カレンダー' },
-  { key: 'transport', label: '送迎表', note: '使わない店舗は、ホームの「送迎表が未確定」のお知らせ・日誌の「送迎表取込」・ご家族／ケアマネ画面の「予定（確定前）」も出ません。連絡帳とご家族画面のお迎え時間は、利用者マスタ（サービス提供内容）の時間になり、連絡帳の「次回予定」でその回だけの時間も入れられます。作った送迎表は消えません。' },
+  { key: 'transport', label: '送迎表', note: '使わない店舗は、ホームの「送迎表が未確定」のお知らせ・日誌への送迎表の反映・ご家族／ケアマネ画面の「予定（確定前）」も出ません。連絡帳とご家族画面のお迎え時間は、利用者マスタ（サービス提供内容）の時間になり、連絡帳の「次回予定」でその回だけの時間も入れられます。作った送迎表は消えません。' },
   { key: 'fitness', label: '体力測定', note: '表示しないと「体力測定を実施しない」と同じになり、測定予定（当月・来月）にも出なくなります。' },
   { key: 'absence_fax', label: '休み連絡', group: '連絡（FAX）' },
   { key: 'general_fax', label: '各種連絡', group: '連絡（FAX）' },
@@ -45313,7 +45320,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                             {ms.length ? (() => { const av = (pl.arrive||{})[c.id] || ''; const au = !!av && !!(pl.arriveAuto||{})[c.id]; return (
                               <div className="flex items-center gap-1 text-[15px] leading-tight py-0.5 mt-0.5 border-t border-dotted border-slate-300" data-testid={`tp-fb-arrive-row-${iso}-${sl}-${c.id}`}>
                                 <span className="font-bold text-slate-500 shrink-0 text-[13px]" style={{width:'7.2em'}}>施設に到着</span>
-                                <button type="button" data-testid={`tp-fb-arrive-${iso}-${sl}-${c.id}`} data-auto={au ? '1' : '0'} onClick={() => setArrKp({ iso, sl, cid: c.id })} title="押して到着時間を入力（「送迎表取込」で日誌へ入ります）" data-late={(au && _arriveLate(sl, av)) ? '1' : '0'} className={`shrink-0 font-bold tabular-nums rounded px-1 -my-0.5 border bg-white hover:bg-blue-50 ${au ? (_arriveLate(sl, av) ? 'border-2 border-dashed border-red-500 text-red-600 bg-red-50' : 'border-dashed border-amber-400 text-slate-800') : 'border-slate-300 text-slate-800'}`}>{av || '—:—'}</button>
+                                <button type="button" data-testid={`tp-fb-arrive-${iso}-${sl}-${c.id}`} data-auto={au ? '1' : '0'} onClick={() => setArrKp({ iso, sl, cid: c.id })} title="押して到着時間を入力（日誌にも入ります）" data-late={(au && _arriveLate(sl, av)) ? '1' : '0'} className={`shrink-0 font-bold tabular-nums rounded px-1 -my-0.5 border bg-white hover:bg-blue-50 ${au ? (_arriveLate(sl, av) ? 'border-2 border-dashed border-red-500 text-red-600 bg-red-50' : 'border-dashed border-amber-400 text-slate-800') : 'border-slate-300 text-slate-800'}`}>{av || '—:—'}</button>
                                 {au ? <span className="text-[11px] font-bold text-amber-800 bg-amber-100 rounded px-1">目安</span> : null}
                               </div>); })() : (_align ? _padArrive : null)}
                           </div>); }); })()}
@@ -45421,7 +45428,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                               : _padE(i))}
                             {/* ★ 2026-10-15(ユーザー要望): その車の最後の方の下に、施設に到着した時間(押すとテンキー)。自動計算・前週コピーで入った時間は「目安」 */}
                             {!!(pl.cars?.[c.id]||[]).length && (() => { const av = (pl.arrive||{})[c.id] || ''; const au = !!av && !!(pl.arriveAuto||{})[c.id]; return (
-                              <div className="flex items-center gap-1 px-1 min-h-[30px] border-t border-dashed border-slate-300 bg-slate-50" data-testid={`tp-arrive-row-${iso}-${sl}-${c.id}`} title="施設に着いた時間（「送迎表取込」で日誌へ入ります）">
+                              <div className="flex items-center gap-1 px-1 min-h-[30px] border-t border-dashed border-slate-300 bg-slate-50" data-testid={`tp-arrive-row-${iso}-${sl}-${c.id}`} title="施設に着いた時間（日誌にも入ります）">
                                 <span className="w-6 shrink-0"/>
                                 <span className="flex-1 min-w-0 text-[12px] font-bold text-slate-500 flex items-center gap-1">施設に到着{au ? <span className="text-[10px] font-bold text-amber-800 bg-amber-100 rounded px-1">目安</span> : null}</span>
                                 <button type="button" data-testid={`tp-arrive-${iso}-${sl}-${c.id}`} data-auto={au ? '1' : '0'} onClick={() => { if (!dragMv) setArrKp({ iso, sl, cid: c.id }); }} data-late={(au && _arriveLate(sl, av)) ? '1' : '0'} title={(au && _arriveLate(sl, av)) ? `到着の目安が${sl === 'PM' ? '2単位目' : '1単位目'}の開始時間に間に合いません（お迎えを早めるか、実際の時間を入れてください）` : undefined} className={`w-[58px] text-center text-[16px] font-bold rounded px-0.5 py-1 shrink-0 border bg-white hover:bg-blue-50 ${au ? (_arriveLate(sl, av) ? 'border-2 border-dashed border-red-500 text-red-600 bg-red-50' : 'border-dashed border-amber-400 text-slate-800') : 'border-slate-300 text-slate-800'}`} style={{fontVariantNumeric:'tabular-nums'}}>{av || '—:—'}</button>
@@ -45816,7 +45823,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                       {!(dr.others||[]).length && <span className="text-[11px] text-slate-400">{_dragging ? 'ここへ' : 'なし'}</span>}
                     </div>
                   </div>
-                  <div className="tsu-hint-row"><TsuHint>決めた送りは、日誌の「送迎表取込」で日誌にも入ります。席の数は「設定」の「座席表の並び」で変えられます。</TsuHint></div>
+                  <div className="tsu-hint-row"><TsuHint>決めた送りは、日誌にも入ります。席の数は「設定」の「座席表の並び」で変えられます。</TsuHint></div>
                 </div>)}
               {/* ★ 2026-10-15(ユーザー要望「午前に送ってそのまま午後のお迎えに行くので、午前の送りの座席表の下に午後の送迎表が見えると使いやすい」): 見るだけ(変えるのは送迎表で) */}
               {sl === 'AM' && (() => { const pm = getPlan(iso, 'PM'); const pmCars = cars.filter(c => ((pm.cars||{})[c.id]||[]).length); const pmWalk = pm.walkers || [], pmOther = pm.others || [], pmUn = pm.un || [];
@@ -55811,7 +55818,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave }) {
         {/* ★ 送迎の1週間前自動コピー */}
         <label className="flex items-start gap-2 mt-4 pt-3 border-t border-slate-200 cursor-pointer">
           <input type="checkbox" checked={!!ds.autoCopySougei} onChange={e=>{ const nd={...dsRef.current, autoCopySougei: e.target.checked}; dsRef.current=nd; setRenderKey(k=>k+1); if(onSave) onSave({...appData, diarySettings: nd}, { manual:true, message: e.target.checked?'✓ 1週間前の送迎の自動コピーをONにしました':'自動コピーをOFFにしました' }); }} className="mt-0.5 accent-blue-600"/>
-          <span className="text-sm text-slate-700"><b>1週間前の送迎を自動コピー</b> <TsuHint className="ml-1">日誌を開いたとき、その日の送迎（迎え・送り・運転者・時間）が未入力なら、<b>7日前の同じ時間帯</b>の内容を自動で読み込みます（毎週同じ送迎の店舗向け）。送迎表が保存されている日はコピーせず、「送迎表取込」で入れます。</TsuHint></span>
+          <span className="text-sm text-slate-700"><b>1週間前の送迎を自動コピー</b> <TsuHint className="ml-1">日誌を開いたとき、その日の送迎（迎え・送り）が未入力なら、<b>7日前の同じ時間帯</b>の車の割り当てを自動で読み込みます（毎週同じ送迎の店舗向け）。運転者と時間は毎回違うので写しません。送迎表を作っている日は、送迎表の内容が日誌に入ります。</TsuHint></span>
         </label>
       </SC>
       {['AM','PM'].map(ap=>(
@@ -58069,6 +58076,8 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
 const KK_FAMILY_OF = { keikaku_yotei:'tsusho', tsusho_assess:'tsusho', tsusho_face:'tsusho', tsusho_keikaku:'tsusho',
   kinou_yotei:'kinou', seikatsu_kinou:'kinou', kyomi_kanshin:'kinou', kinou_keikaku:'kinou', undouki_keikaku:'kinou', kinou_patient:'kinou', life_hub:'kinou',
   adl_yotei:'adl', kasan_adl:'adl', kagaku_yotei:'kagaku', kasan_kagaku:'kagaku', life_submit:'life' };
+// ★ 2026-12-18 trial777: LIFE の画面から利用者を押したときの行き先(様式ごと)。前は無くした「評価・計画（まとめて入力）」「個別機能訓練（利用者ごと）」の画面に入っていた
+const lifeFormView = (formId) => formId === 'AINT2024' ? 'kasan_adl' : formId === 'FUNC2024' ? 'seikatsu_kinou' : formId === 'IDUA2024' ? 'kinou_keikaku' : 'kasan_kagaku';
 const KK_PLAN_VIEWS = Object.keys(KK_FAMILY_OF);
 const kkFamilyOf = (v) => KK_FAMILY_OF[v] || null;
 const KEIKAKU_SUB_LABEL = { kinou_keikaku:'個別機能訓練計画書（様式3-3）', undouki_keikaku:'運動器機能向上計画書', seikatsu_kinou:'生活機能チェック（様式3-2）', kyomi_kanshin:'興味・関心チェック（様式3-1）', life_hub:'評価・計画（まとめて入力）' };
@@ -58091,7 +58100,7 @@ const kkStepDone = (appData, patient, view) => {
   if (!patient) return '';
   const pid = patient.id; const pf = patient.personalFile || {};
   const last = (arr, key) => { const xs = (arr || []).filter(r => r && r.patientId === pid && !r.draft).map(r => r[key]).filter(Boolean); if (!xs.length) return ''; const ds = xs.map(x => ({ x, d: (/^\d{4}-/.test(String(x)) ? new Date(String(x).slice(0, 10) + 'T00:00:00') : parseJpDate(x)) })).filter(o => o.d && !isNaN(o.d)).sort((a, b) => b.d - a.d); return ds.length ? _kkYmdOf(ds[0].x) : ''; };
-  if (view === 'tsusho_assess') { const a = pf.assessment || {}; return (a.text || (a.files || []).length) ? (_kkYmdOf(a.updatedAt) || '入力あり') : ''; }
+  if (view === 'tsusho_assess') { const a = pf.assessment || {}; return (a.text || (a.files || []).length || tsuAsmtHasItems(a)) ? (_kkYmdOf(a.updatedAt) || '入力あり') : ''; }
   if (view === 'tsusho_face') { const f = pf.faceSheet || {}; return Object.keys(f).some(k => k !== 'updatedAt' && k !== 'updatedBy' && f[k]) ? (_kkYmdOf(f.updatedAt || f.createdDate) || '入力あり') : ''; }
   if (view === 'seikatsu_kinou') return last(appData.seikatsuKinouRecords, 'recordDate');
   if (view === 'kyomi_kanshin') return last(appData.kyomiKanshinRecords, 'recordDate');
@@ -58135,7 +58144,7 @@ function KkFlowCard({ appData, patient, family, navigateTo, state, onStart, onBl
   if (!patient) return null;
   const tabs = kkTabsOf(family, appData, patient).filter(t => t[2] && t[2] < 3);
   const _lbl = state === 'draft' ? '続きを書く' : state === 'done' ? '見直して次の計画書を作る' : '計画書を作る';
-  const _sub = state === 'draft' ? '一時保存の計画書を開きます。' : state === 'done' ? '前回の計画書を写して、目標・内容を見直します（前回の評価も入れられます）。' : (family === 'tsusho' ? '① ② の内容から入れられる欄は「一括反映」で入ります。' : '① ② の内容と体力測定から入れられる欄は自動で入ります。');
+  const _sub = state === 'draft' ? '一時保存の計画書を開きます。' : state === 'done' ? '前回の計画書を写して、目標・内容を見直します（前回の評価も入れられます）。' : (family === 'tsusho' ? 'フェイスシートなどから入れられる欄は、入力の画面の「一括自動生成」で入ります。' : (kpCareGroup(patient) === 'shien' ? '体力測定・既往歴などは自動で入ります。' : 'フェイスシートの内容は自動で入ります。① ② の内容は、入力の画面の「生活機能チェックから取り込む」「興味・関心から取り込む」で入ります。')); /* ★ trial777: 画面の言葉に合わせた(前は「一括反映」・自動で入ると書いていた) */
   return (
     <div className="max-w-4xl mx-auto mb-4 bg-white rounded-2xl border border-slate-200 p-4" data-testid="kk-flow">
       <div className="text-sm font-bold text-slate-700 mb-2">作成の流れ</div>
@@ -58164,12 +58173,12 @@ function TsushoPrepView({ kind, appData, onSave, navigateTo, targetPatientId, on
   const pf = (patient && patient.personalFile) || {};
   const [pfOpen, setPfOpen] = React.useState(null); // 個人ファイルを開くときの focus
   const _recName = (() => { try { return (JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder') || 'null') || {}).name || '事業所'; } catch { return '事業所'; } })();
-  const saveAssessment = ({ text, files }) => {
+  const saveAssessment = ({ text, files, items, date }) => {
     if (!patient) return;
     const now = new Date().toISOString();
     const log = Array.isArray(patient.docUpdates) ? patient.docUpdates : [];
     const np = { ...patient, docUpdates: [...log, { id: `du_${now}_${Math.round(Math.random() * 1e6)}`, at: now, by: 'office', byName: _recName, items: ['アセスメントシート'], readOffice: true, readCm: false }].slice(-50),
-      personalFile: { ...pf, assessment: { ...(pf.assessment || {}), text, files, updatedAt: now, updatedBy: _recName } } };
+      personalFile: { ...pf, assessment: { ...(pf.assessment || {}), text, files, ...(items ? { items } : {}), ...(date ? { date } : {}), updatedAt: now, updatedBy: _recName } } };
     onSave({ ...appData, patients: (appData.patients || []).map(p => p.id === patient.id ? np : p) }, { manual: true, message: '✓ アセスメントを保存しました' });
   };
   const fs = pf.faceSheet || {};
@@ -58185,7 +58194,7 @@ function TsushoPrepView({ kind, appData, onSave, navigateTo, targetPatientId, on
         <div className="max-w-4xl mx-auto space-y-4" data-testid={`kk-prep-${kind}`}>
           <div className="text-lg font-bold text-slate-800">{patient.name} 様 <span className="text-sm font-normal text-slate-500 ml-1">{patient.careLevel || ''}</span></div>
           {kind === 'assess' ? (<>
-            <OfficeAssessmentCard key={pid} patientId={pid} assessment={pf.assessment} onSaveAssessment={saveAssessment}/>
+            <OfficeAssessmentCard key={pid} patientId={pid} assessment={pf.assessment} onSaveAssessment={saveAssessment} appData={appData} patient={patient}/>
             <div className="tsu-hint-row"><TsuHint>個人ファイルの「アセスメント」と同じものです（ケアマネの画面にも出ます）。紙のアセスメントシートは「添付」で写真・PDF を入れられます。</TsuHint></div>
           </>) : (
             <div className="bg-white rounded-2xl border border-slate-200 p-4" data-testid="kk-face-summary">
@@ -61931,7 +61940,7 @@ function AdlGainEstimate({ appData, navigateTo }) {
             <thead className="sticky top-0"><tr className="bg-slate-50 text-slate-500"><th className="px-2 py-1.5 text-left">利用者</th><th className="px-2 py-1.5">初月</th><th className="px-2 py-1.5">6月目</th><th className="px-2 py-1.5">差</th><th className="px-2 py-1.5">初月に応じた数</th><th className="px-2 py-1.5">ADL利得</th><th className="px-2 py-1.5 text-left">状態</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map(r => { const ex = topIds.has(r.p.id) ? '上位1割のため平均から除外' : botIds.has(r.p.id) ? '下位1割のため平均から除外' : ''; return (
-                <tr key={r.p.id} data-testid="adl-gain-row" className={`hover:bg-slate-50 cursor-pointer ${!r.over6 ? 'text-slate-400' : ''}`} onClick={() => navigateTo && navigateTo('life_hub', r.p.id)}>
+                <tr key={r.p.id} data-testid="adl-gain-row" className={`hover:bg-slate-50 cursor-pointer ${!r.over6 ? 'text-slate-400' : ''}`} onClick={() => navigateTo && navigateTo('kasan_adl', r.p.id)}>
                   <td className="px-2 py-1.5 font-bold whitespace-nowrap">{r.p.name}<div className="text-[10px] font-normal text-slate-400">{r.p.careLevel || ''}・初月 {_agYmJp(r.m0)}</div></td>
                   <td className="px-2 py-1.5 text-center whitespace-nowrap">{_bi(r.first)}</td>
                   <td className="px-2 py-1.5 text-center whitespace-nowrap">{_bi(r.six)}{r.sixNote ? <div className="text-[10px] text-amber-700">{r.sixNote}</div> : null}</td>
@@ -62480,7 +62489,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
           <button onClick={()=>{ if(dirtyRef?.current && !window.confirm('編集中の内容を破棄しますか？')) return; if(dirtyRef) dirtyRef.current=false; setEditing(null); }} data-testid="kk-close" className="flex items-center gap-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-bold">閉じる</button>
           <span className="tsu-kk-ttl text-sm font-bold text-slate-700 whitespace-nowrap">{_evTitle}の編集<span className="ml-2 font-normal text-slate-500">{patient?.name ? `${patient.name} 様` : ''}</span></span>
         </> : <>
-          {_isSubmit ? <KeikakuPatientSelect patients={patients} pid={null} onChange={(id)=>navigateTo('kinou_patient', id)}/> : <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>}
+          {_isSubmit ? <KeikakuPatientSelect patients={patients} pid={null} onChange={(id)=>navigateTo(lifeFormView(dashFormId), id)}/> : <KeikakuPatientSelect patients={patients} pid={pid} onChange={(id)=>{ setEditing(null); setPid(id); }}/>}
           <KeikakuTabs current={_isSubmit ? 'life_submit' : _mode === 'adl' ? 'kasan_adl' : _mode === 'kagaku' ? 'kasan_kagaku' : 'life_hub'} navigateTo={navigateTo} family="kinou" pid={pid} appData={appData}/>
         </>}
         <div className="flex-1"/>
@@ -62785,7 +62794,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                   <thead><tr className="bg-slate-50 text-slate-500"><th className="px-1 py-1.5 w-8 text-center" title="チェックした人だけ「選んだ人だけまとめて保存」で出力できます"><input type="checkbox" data-testid="life-sel-all" aria-label="提出可の人をすべて選ぶ" checked={dashRows.some(d=>d.status==='ok') && dashRows.filter(d=>d.status==='ok').every(d=>dashSel.has(d.p.id))} onChange={e=>{ const on=e.target.checked; setDashSel(prev=>{ const n=new Set(prev); dashRows.filter(d=>d.status==='ok').forEach(d=>{ if (on) n.add(d.p.id); else n.delete(d.p.id); }); return n; }); }} className="accent-emerald-600"/></th><th className="px-2 py-1.5 text-left">利用者</th><th className="px-2 py-1.5 w-24">最新評価日</th><th className="px-2 py-1.5 w-28">状態</th><th className="px-2 py-1.5 text-left">確認事項</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">
                     {dashRows.length===0 ? <tr><td colSpan={5} className="px-2 py-4 text-center text-slate-400">対象の利用者がいません</td></tr> : dashRows.map(d=>(
-                      <tr key={d.p.id} className={`hover:bg-slate-50 cursor-pointer ${d.p.id===pid?'bg-purple-50':''} ${dashSel.has(d.p.id)?'bg-emerald-50':''}`} onClick={()=>{ if (_isSubmit) { if (navigateTo) navigateTo('life_hub', d.p.id); return; } setEditing(null); setPid(d.p.id); }}>
+                      <tr key={d.p.id} className={`hover:bg-slate-50 cursor-pointer ${d.p.id===pid?'bg-purple-50':''} ${dashSel.has(d.p.id)?'bg-emerald-50':''}`} onClick={()=>{ if (_isSubmit) { if (navigateTo) navigateTo(lifeFormView(dashFormId), d.p.id); return; } setEditing(null); setPid(d.p.id); }}>
                         <td className="px-1 py-1.5 text-center" onClick={e=>e.stopPropagation()}><input type="checkbox" data-testid={`life-sel-${d.p.id}`} aria-label={`${d.p.name}を選ぶ`} checked={dashSel.has(d.p.id)} onChange={()=>_toggleDashSel(d.p.id)} className="accent-emerald-600"/></td>{/* ★ trial550: 選んだ人だけまとめて保存 */}
                         <td className="px-2 py-1.5 font-bold text-slate-700 whitespace-nowrap">{d.p.name}</td>
                         <td className="px-2 py-1.5 text-center text-slate-500 whitespace-nowrap">{d.latest?.evalDate||d.latest?.recordDate||d.latest?.createdDate||'—'}</td>
@@ -62827,7 +62836,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                 <thead><tr className="bg-slate-50 text-slate-500"><th className="px-2 py-1.5 text-left">利用者</th><th className="px-2 py-1.5 w-20">保険者</th><th className="px-2 py-1.5 w-24">被保険者</th><th className="px-2 py-1.5 w-10">性別</th><th className="px-2 py-1.5 w-20">生年月日</th><th className="px-2 py-1.5 w-16">介護度</th><th className="px-2 py-1.5 w-20 whitespace-nowrap">状態</th><th className="px-2 py-1.5 text-left" style={{ minWidth: 200 }}>確認事項</th>{/* ★ 2026-12-11(総点検・iPad の縦): 確認事項の列が 38px につぶれて 1 文字ずつ折り返していた → 幅を取り、入らない分は横へ送る */}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {userRows.length===0 ? <tr><td colSpan={8} className="px-2 py-4 text-center text-slate-400">対象の利用者がいません</td></tr> : userRows.map(d=>(
-                    <tr key={d.p.id} className={`hover:bg-slate-50 cursor-pointer ${d.p.id===pid?'bg-indigo-50':''}`} onClick={()=>{ if (_isSubmit) { if (navigateTo) navigateTo('life_hub', d.p.id); return; } setEditing(null); setPid(d.p.id); }}>
+                    <tr key={d.p.id} className={`hover:bg-slate-50 cursor-pointer ${d.p.id===pid?'bg-indigo-50':''}`} onClick={()=>{ if (_isSubmit) { if (navigateTo) navigateTo(lifeFormView(dashFormId), d.p.id); return; } setEditing(null); setPid(d.p.id); }}>
                       <td className="px-2 py-1.5 font-bold text-slate-700 whitespace-nowrap">{d.p.name}<div className="text-[10px] font-normal text-slate-400 whitespace-nowrap">{d.row.last_name_kana}{d.row.first_name_kana?` ${d.row.first_name_kana}`:''}</div></td>
                       <td className="px-2 py-1.5 text-center font-mono">{d.row.insurer_no||<span className="text-red-500">—</span>}</td>
                       <td className="px-2 py-1.5 text-center font-mono">{d.row.insured_no||<span className="text-red-500">—</span>}</td>
@@ -67204,13 +67213,127 @@ function TsuPfPlanRows({ appData, pid, sub, onOpen }) {
 }
 const tsuPfSubsOf = (catId) => (catId === 'cat_2' ? TSU_PF_CONTRACT_SUBS : catId === 'cat_5' ? TSU_PF_PLAN_SUBS : null);
 const tsuPfSubIn = (catId, f) => (catId === 'cat_5' ? tsuPfPlanSubOf(f) : tsuPfSubOf(f));
-// ★ 事業所側: アセスメントシート(手入力+写真/PDF)。 ケアマネ画面と共有され、更新はケアマネへ通知される。
-function OfficeAssessmentCard({ patientId, assessment, onSaveAssessment }) {
+// ★ 2026-12-18 trial777(本部「アセスメントシートは今ただ文字を入れるだけ。国の形に作り直して大丈夫」):
+//   国の「課題分析標準項目」(23 項目・令和5年10月改正)を骨組みにする。同じことを二度書かない:
+//   1〜8 はフェイスシート・利用者マスタの内容を見せるだけ(直すのはフェイスシート)、9 と 10〜23 はデイで見立てる項目=選択肢+一言。
+//   ADL・IADL・排泄・清潔・食事は生活機能チェック(3-2)のいちばん新しい答えから最初の値を作る(まだ何も入れていないときだけ・保存は人が押す)。
+//   保存は今までの assessment に items / date を足すだけ(text=総合的な課題・まとめ、files=添付は今までどおり。ケアマネの画面の保存も {...assessment} を残す)。
+const TSU_ASMT_LV4 = ['自立', '見守り', '一部介助', '全介助'];
+const TSU_ASMT_ITEMS = [
+  { no: 9, k: 'reason', label: '今回のアセスメントの理由', opts: ['新規', '更新（定期）', '区分変更', '状態の変化', '退院・退所', 'その他'] },
+  { no: 10, k: 'health', label: '健康状態', opts: ['安定', '注意が必要', '不安定'] },
+  { no: 11, k: 'adl', label: 'ADL（寝返り・起き上がり・移乗・歩行・更衣・入浴など）', opts: TSU_ASMT_LV4 },
+  { no: 12, k: 'iadl', label: 'IADL（調理・掃除・買い物・金銭管理・服薬管理など）', opts: TSU_ASMT_LV4 },
+  { no: 13, k: 'ninchi', label: '認知機能や判断能力', opts: ['問題なし', '軽度の低下', '中等度の低下', '重度の低下'] },
+  { no: 14, k: 'comm', label: 'コミュニケーションにおける理解と表出の状況', opts: ['問題なし', '一部困難', '困難'] },
+  { no: 15, k: 'rhythm', label: '生活リズム', opts: ['規則的', 'やや不規則', '不規則'] },
+  { no: 16, k: 'haisetsu', label: '排泄の状況', opts: TSU_ASMT_LV4 },
+  { no: 17, k: 'seiketsu', label: '清潔の保持に関する状況', opts: TSU_ASMT_LV4 },
+  { no: 18, k: 'koukuu', label: '口腔内の状況', opts: ['問題なし', '注意が必要', '問題あり'] },
+  { no: 19, k: 'shokuji', label: '食事摂取の状況', opts: TSU_ASMT_LV4 },
+  { no: 20, k: 'shakai', label: '社会との関わり', opts: ['活発', 'ふつう', '少ない'] },
+  { no: 21, k: 'kazoku', label: '家族等の状況', opts: ['同居家族あり', '日中独居', '独居'] },
+  { no: 22, k: 'kankyo', label: '居住環境', opts: ['問題なし', '一部に課題', '課題あり'] },
+  { no: 23, k: 'sonota', label: 'その他留意すべき事項・状況', opts: [] },
+];
+const tsuAsmtItemsOf = (a) => (a && a.items && typeof a.items === 'object') ? a.items : {};
+const tsuAsmtHasItems = (a) => Object.values(tsuAsmtItemsOf(a)).some(x => x && (x.v || String(x.note || '').trim()));
+// 1〜8: フェイスシート・利用者マスタから(見るだけ)
+const tsuAsmtBasicRows = (patient, appData) => {
+  const p = patient || {}; const fs = ((p.personalFile || {}).faceSheet) || {};
+  const t = (v) => String(v || '').trim();
+  const j = (...a) => a.filter(Boolean).join('　');
+  const age = p.birthDate ? calcAge(p.birthDate) : null;
+  const bd = dateIsoAny(p.birthDate || '') || '';
+  const cm = (() => { try { return tsumugiCmContact(p, appData) || {}; } catch { return {}; } })();
+  const rel = (Array.isArray(fs.relatedParties) && fs.relatedParties.length ? fs.relatedParties : (Array.isArray(p.relatedParties) ? p.relatedParties : []))
+    .filter(Boolean).map(r => { const who = t(r.name || r.office); return who ? `${t(r.relation) || '関係者'}（${who}）` : ''; }).filter(Boolean).join('・');
+  const cmLine = t(p.cmOffice) ? `居宅介護支援：${t(p.cmOffice)}${t(p.cmName) ? `（${t(p.cmName)}）` : ''}` : (t(cm.cmOffice) ? `居宅介護支援：${t(cm.cmOffice)}` : '');
+  const nin = (p.careLevelFrom || p.careLevelTo) ? `認定期間 ${p.careLevelFrom ? tsuJpEraDate(dateIsoAny(p.careLevelFrom) || p.careLevelFrom) : ''}〜${p.careLevelTo ? tsuJpEraDate(dateIsoAny(p.careLevelTo) || p.careLevelTo) : ''}` : '';
+  return [
+    { no: 1, label: '基本情報', v: j(bd ? `${tsuJpEraDate(bd)}生${age != null ? `（${age}歳）` : ''}` : '', t(p.gender)) },
+    { no: 2, label: 'これまでの生活と現在の状況', v: j(t(fs.lifeHistory) && `経緯：${t(fs.lifeHistory)}`, t(fs.currentSituation) && `現在：${t(fs.currentSituation)}`, t(fs.hobby) && `趣味：${t(fs.hobby)}`) },
+    { no: 3, label: '社会保障制度の利用情報', v: j(t(p.careLevel) && `介護保険（${t(p.careLevel)}）`, t(p.costBurden) && `負担割合 ${t(p.costBurden)}`, t(fs.otherWelfare)) },
+    { no: 4, label: '現在利用している支援や社会資源の状況', v: j(cmLine, t(fs.otherServices) && `他サービス：${t(fs.otherServices)}`, rel) },
+    { no: 5, label: '日常生活自立度（障害）', v: t(fs.adlLevel) },
+    { no: 6, label: '日常生活自立度（認知症）', v: t(fs.dementiaLevel) },
+    { no: 7, label: '主訴・意向', v: t(fs.needs) },
+    { no: 8, label: '認定情報', v: j(t(p.careLevel), nin) },
+  ];
+};
+// 生活機能チェック(3-2)のいちばん新しい記録から、最初の値(いちばん手のかかる段階+自立でない項目の一言)
+const tsuAsmtFrom32 = (patient, appData) => {
+  const pid = patient && patient.id; if (pid == null) return { items: {}, from: null };
+  const recs = ((appData && appData.seikatsuKinouRecords) || []).filter(r => r && r.patientId === pid && !r.draft);
+  if (!recs.length) return { items: {}, from: null };
+  const r = recs.slice().sort((a, b) => (b._savedAt || b.createdAt || 0) - (a._savedAt || a.createdAt || 0))[0];
+  const lv = (v) => TSU_ASMT_LV4.indexOf(v);
+  const worst = (map, keys) => { let w = -1; keys.forEach(k => { const i = lv((map || {})[k]); if (i > w) w = i; }); return w >= 0 ? TSU_ASMT_LV4[w] : ''; };
+  const notSelf = (map, keys) => keys.filter(k => lv((map || {})[k]) > 0).map(k => `${k} ${map[k]}`).join('、');
+  const ss = r.shinshin || {}; const ssOn = (k) => ss[k] && ss[k] !== 'なし';
+  const items = {};
+  const put = (k, v, note) => { if (v || note) items[k] = { v: v || '', note: note || '' }; };
+  const adlKeys = [...SEIKATSU_KIKYO, '移乗', '歩行', '階段昇降', '更衣', '整容'];
+  put('adl', worst({ ...(r.kikyo || {}), ...(r.adl || {}) }, adlKeys), notSelf({ ...(r.kikyo || {}), ...(r.adl || {}) }, adlKeys));
+  put('iadl', worst(r.iadl, SEIKATSU_IADL), notSelf(r.iadl, SEIKATSU_IADL));
+  put('haisetsu', worst(r.adl, ['トイレ動作', '排便管理', '排尿管理']), notSelf(r.adl, ['トイレ動作', '排便管理', '排尿管理']));
+  put('seiketsu', worst(r.adl, ['入浴', '整容']), notSelf(r.adl, ['入浴', '整容']));
+  put('shokuji', worst(r.adl, ['食事']), ssOn('嚥下障害') ? `嚥下障害 ${ss['嚥下障害']}` : '');
+  const hs = SEIKATSU_SHINSHIN.filter(k => k !== '嚥下障害' && k !== '視力低下' && k !== '聴力低下' && ssOn(k)).map(k => `${k} ${ss[k]}`).join('、');
+  put('health', '', hs);
+  const cm = ['視力低下', '聴力低下'].filter(ssOn).map(k => `${k} ${ss[k]}`).join('、');
+  const nc = String(r.ninchi || '').trim();
+  put('comm', '', cm);
+  put('ninchi', '', nc.slice(0, 100));
+  return { items, from: r.recordDate || '' };
+};
+const tsuAsmtNorm = (items) => { const o = {}; Object.keys(items || {}).sort().forEach(k => { const x = items[k] || {}; const v = String(x.v || ''), n = String(x.note || '').trim(); if (v || n) o[k] = { v, note: n }; }); return JSON.stringify(o); };
+// 紙(ダウンロード)の HTML
+const tsuAsmtSheetHtml = ({ patient, appData, items, text, date, by }) => {
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const B = '1px solid #000';
+  const td = `border:${B};padding:3px 5px;vertical-align:top;font-size:10px;line-height:1.45;word-break:break-word;`;
+  const th = `${td}background:#f3f4f6;font-weight:bold;`;
+  const circ = (opts, val) => opts.map(o => (String(val || '') === o ? `<span style="display:inline-block;border:1.2px solid #000;border-radius:999px;padding:0 4px;line-height:1.3">${esc(o)}</span>` : esc(o))).join('・');
+  const basic = tsuAsmtBasicRows(patient, appData);
+  const row = (no, label, body) => `<tr><td style="${th}width:6mm;text-align:center">${no}</td><td style="${th}width:44mm">${esc(label)}</td><td style="${td}">${body}</td></tr>`;
+  const grp = (t) => `<tr><td colspan="3" style="${th}background:#e5e7eb">${esc(t)}</td></tr>`;
+  const d = date ? tsuJpEraDate(date) : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>アセスメントシート</title><style>@page{size:A4 portrait;margin:0}body{font-family:'Noto Sans JP','Hiragino Sans',sans-serif;color:#000;margin:0}table{border-collapse:collapse;width:100%;table-layout:fixed}</style></head><body>`
+    + `<div style="font-size:16px;font-weight:bold;text-align:center;margin-bottom:4px">アセスメントシート</div>`
+    + `<div style="font-size:9px;text-align:center;margin-bottom:6px">課題分析標準項目（23 項目）に沿って</div>`
+    + `<table style="margin-bottom:6px"><tr><td style="${th}width:22mm">利用者名</td><td style="${td}font-size:12px;font-weight:bold">${esc((patient && patient.name) || '')} 様</td><td style="${th}width:22mm">実施日</td><td style="${td}width:40mm">${esc(d)}</td><td style="${th}width:16mm">記入者</td><td style="${td}width:30mm">${esc(by || '')}</td></tr></table>`
+    + `<table>` + grp('基本情報に関する項目（フェイスシート・利用者マスタから）')
+    + basic.map(b => row(b.no, b.label, esc(b.v || '—'))).join('')
+    + row(9, TSU_ASMT_ITEMS[0].label, `${circ(TSU_ASMT_ITEMS[0].opts, (items.reason || {}).v)}${(items.reason || {}).note ? `<div>${esc(items.reason.note)}</div>` : ''}`)
+    + grp('課題分析（アセスメント）に関する項目')
+    + TSU_ASMT_ITEMS.slice(1).map(it => { const x = items[it.k] || {}; return row(it.no, it.label, `${it.opts.length ? circ(it.opts, x.v) : ''}${x.note ? `<div style="white-space:pre-wrap">${esc(x.note)}</div>` : ''}`); }).join('')
+    + `</table>`
+    + `<table style="margin-top:6px"><tr><td style="${th}">総合的な課題・まとめ</td></tr><tr><td style="${td}height:28mm;white-space:pre-wrap">${esc(text || '')}</td></tr></table>`
+    + `</body></html>`;
+};
+// ★ 事業所側: アセスメントシート(課題分析標準項目+まとめ+写真/PDF)。 ケアマネ画面と共有され、更新はケアマネへ通知される。
+function OfficeAssessmentCard({ patientId, assessment, onSaveAssessment, appData, patient }) {
+  const savedItems = tsuAsmtItemsOf(assessment);
+  const _pre = React.useMemo(() => (tsuAsmtHasItems(assessment) || !patient) ? { items: {}, from: null } : tsuAsmtFrom32(patient, appData), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [text, setText] = useState(assessment?.text || '');
   const [files, setFiles] = useState(() => Array.isArray(assessment?.files) ? assessment.files : []);
+  const [items, setItems] = useState(() => tsuAsmtHasItems(assessment) ? savedItems : _pre.items);
+  const [date, setDate] = useState(() => assessment?.date || tsuTodayIso());
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [basicOpen, setBasicOpen] = useState(false);
   const savedText = assessment?.text || '';
+  const dirty = text !== savedText || tsuAsmtNorm(items) !== tsuAsmtNorm(savedItems) || (tsuAsmtHasItems({ items }) && date !== (assessment?.date || ''));
+  const payload = (over) => ({ text, files, items: JSON.parse(tsuAsmtNorm(items)), date, ...over });
+  const setIt = (k, patch) => setItems(m => ({ ...m, [k]: { ...(m[k] || {}), ...patch } }));
+  const from32 = () => { const r = patient ? tsuAsmtFrom32(patient, appData) : { items: {} }; if (!Object.keys(r.items).length) { alert('生活機能チェック（3-2）の記録がありません。'); return; }
+    setItems(m => { const o = { ...m }; Object.keys(r.items).forEach(k => { const cur = o[k] || {}; o[k] = { v: cur.v || r.items[k].v || '', note: String(cur.note || '').trim() ? cur.note : (r.items[k].note || '') }; }); return o; }); };
+  const download = () => {
+    const by = (assessment && assessment.updatedBy) || '';
+    const w = tsumugiDlWindow({ title: tsuDocName('アセスメントシート', patient), pageSize: 'A4 portrait', margin: 12 });
+    w.document.write(tsuAsmtSheetHtml({ patient, appData, items, text, date, by })); w.document.close();
+  };
   const addFiles = async (fl) => {
     const list = rejectVideos(fl); if (!list.length) return;
     const _rot = await tsumugiAskRotations(list); if (!_rot) return; // ★ 写真の向きを確認
@@ -67227,23 +67350,56 @@ function OfficeAssessmentCard({ patientId, assessment, onSaveAssessment }) {
       } catch (e) { console.warn('[assessment] upload failed', e); }
     }
     const nf = [...files, ...added]; setFiles(nf); setBusy(false);
-    onSaveAssessment({ text, files: nf });
+    onSaveAssessment(payload({ files: nf }));
   };
-  const removeFile = (id) => { const nf = files.filter(x => x.id !== id); setFiles(nf); onSaveAssessment({ text, files: nf }); };
+  const removeFile = (id) => { const nf = files.filter(x => x.id !== id); setFiles(nf); onSaveAssessment(payload({ files: nf })); };
+  const basic = patient ? tsuAsmtBasicRows(patient, appData) : [];
+  const chip = (it, o) => { const on = (items[it.k] || {}).v === o; return (
+    <button key={o} type="button" data-testid={`asmt-${it.k}-opt`} data-opt={o} aria-pressed={on} onClick={() => setIt(it.k, { v: on ? '' : o })}
+      className={`tsu-tap-s px-2.5 rounded-lg border text-[13px] ${on ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-bold' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`} style={{ minHeight: 36 }}>{on ? '✓ ' : ''}{o}</button>); };
   return (
-    <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 mb-4">
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-sm font-bold text-sky-900">アセスメントシート</div>
-        <div className="flex items-center gap-2">
-          {text !== savedText && <span className="text-[11px] text-orange-600 font-bold">未保存</span>}
-          <button onClick={() => onSaveAssessment({ text, files })} disabled={text === savedText} className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-bold text-white ${text === savedText ? 'bg-slate-300' : 'bg-sky-600 hover:bg-sky-700'}`}>保存</button>
+    <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 mb-4" data-testid="asmt-card">
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+        <div className="text-sm font-bold text-sky-900">アセスメントシート <span className="text-[11px] font-normal text-slate-500">課題分析標準項目（23 項目）に沿って</span></div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {dirty && <span className="text-[11px] text-orange-600 font-bold" data-testid="asmt-dirty">未保存</span>}
+          {patient && <button type="button" data-testid="asmt-download" onClick={download} className="tsu-tap-s whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50">ダウンロード</button>}
+          <button data-testid="asmt-save" onClick={() => onSaveAssessment(payload())} disabled={!dirty} className={`tsu-tap-s whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-bold text-white ${!dirty ? 'bg-slate-300' : 'bg-sky-600 hover:bg-sky-700'}`}>保存</button>
           <label className={`px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1 ${busy ? 'opacity-60' : ''}`}>
             <CloudUpload size={12} />{busy ? <><BusySpin/>保存中…</> : '添付'}
             <input type="file" accept="image/*,application/pdf" multiple className="hidden" disabled={busy} onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
           </label>
         </div>
       </div>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} placeholder="アセスメント内容（手入力）。写真・PDFの添付も可能です。ケアマネと共有されます。" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg outline-none resize-y text-sm leading-relaxed" />
+      {patient && (<>
+        <div className="flex items-center gap-2 flex-wrap mb-2 text-sm">
+          <label className="text-xs font-bold text-slate-600">実施日</label>
+          <input type="date" data-testid="asmt-date" value={date} onChange={e => setDate(e.target.value)} className="px-2 py-1 border border-slate-300 rounded-lg bg-white text-sm" />
+          <button type="button" data-testid="asmt-from32" onClick={from32} className="ml-auto whitespace-nowrap px-3 rounded-lg text-xs font-bold text-emerald-800 bg-white border border-emerald-300 hover:bg-emerald-50" style={{ minHeight: 36 }}>生活機能チェック（3-2）から入れる</button>
+        </div>
+        {_pre.from != null && !tsuAsmtHasItems(assessment) && <div data-testid="asmt-prefilled" className="mb-2 px-3 py-2 rounded-lg bg-orange-50 border border-orange-200 text-[13px] text-orange-900">生活機能チェック（3-2・{_pre.from}）の答えから、ADL・IADL・排泄・清潔・食事などを入れました。確かめて「保存」を押してください。</div>}
+        <div className="bg-white rounded-lg border border-slate-200 mb-2">
+          <button type="button" data-testid="asmt-basic-toggle" aria-expanded={basicOpen} onClick={() => setBasicOpen(o => !o)} className="w-full text-left px-3 py-2 flex items-center gap-2" style={{ minHeight: 40 }}>
+            <span className="text-[13px] font-bold text-slate-700 flex-1">1〜8 基本情報（フェイスシート・利用者マスタから）</span>
+            <span className="text-[11px] text-slate-500">{basic.filter(b => b.v).length}/8 項目に入力あり</span><span aria-hidden="true" className="text-xs text-slate-400">{basicOpen ? '▴' : '▾'}</span>
+          </button>
+          {basicOpen && <div className="divide-y divide-slate-100 border-t border-slate-100" data-testid="asmt-basic">
+            {basic.map(b => (<div key={b.no} className="px-3 py-1.5 grid grid-cols-[1.6em_1fr] sm:grid-cols-[1.6em_12em_1fr] gap-x-2 gap-y-0.5 text-[13px]"><span className="text-slate-400">{b.no}</span><span className="font-bold text-slate-600">{b.label}</span><span className="col-start-2 sm:col-start-auto text-slate-800 whitespace-pre-wrap break-words">{b.v || <span className="text-slate-400">—（フェイスシートで入力）</span>}</span></div>))}
+            <div className="px-3 py-1.5"><TsuHint>この欄はフェイスシートと利用者マスタの内容です。直すときはフェイスシートで直します。</TsuHint></div>
+          </div>}
+        </div>
+        <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100 mb-2" data-testid="asmt-items">
+          {TSU_ASMT_ITEMS.map(it => (
+            <div key={it.k} className="px-3 py-2" data-testid={`asmt-row-${it.k}`}>
+              <div className="text-[13px] font-bold text-slate-700 mb-1"><span className="text-slate-400 font-normal mr-1">{it.no}</span>{it.label}</div>
+              {it.opts.length > 0 && <div className="flex flex-wrap gap-1.5 mb-1">{it.opts.map(o => chip(it, o))}</div>}
+              <input {...TSU_NOFILL} data-testid={`asmt-${it.k}-note`} value={(items[it.k] || {}).note || ''} onChange={e => setIt(it.k, { note: e.target.value })} maxLength={100}
+                placeholder={it.k === 'sonota' ? '留意すること（一言）' : '一言（例: 気づいたこと・様子）'} className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 bg-white" />
+            </div>))}
+        </div>
+        <div className="text-[13px] font-bold text-slate-700 mb-1">総合的な課題・まとめ</div>
+      </>)}
+      <textarea data-testid="asmt-text" value={text} onChange={(e) => setText(e.target.value)} rows={5} placeholder="アセスメント内容（手入力）。写真・PDFの添付も可能です。ケアマネと共有されます。" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg outline-none resize-y text-sm leading-relaxed" />
       {files.length > 0 && (
         <div className="grid grid-cols-3 md:grid-cols-4 gap-2 mt-2">
           {files.map(img => (
@@ -68273,12 +68429,13 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
           )}
           {/* アセスメントタブ: アセスメントシート(ケアマネと共有) + 生活機能チェック/興味関心へのリンク */}
           {isAssessmentTab && (
-            <OfficeAssessmentCard
+            <OfficeAssessmentCard key={`asmt-${patient.id}`}
               patientId={patient.id}
               assessment={personalFile.assessment}
-              onSaveAssessment={({text, files}) => {
+              appData={appData} patient={patient}
+              onSaveAssessment={({text, files, items, date}) => {
                 const now = new Date().toISOString();
-                const asmt = { ...(personalFile.assessment||{}), text, files, updatedAt: now, updatedBy: _recName };
+                const asmt = { ...(personalFile.assessment||{}), text, files, ...(items ? { items } : {}), ...(date ? { date } : {}), updatedAt: now, updatedBy: _recName };
                 savePatientTop({ docUpdates: withOfficeDocUpdate(['アセスメントシート']) }, { manual:true, message:'✓ アセスメントを保存しました' }, { assessment: asmt });
               }}
             />
