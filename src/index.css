@@ -895,3 +895,52 @@ tr[data-sp-flash] > td, tr[data-sp-flash] textarea, tr[data-sp-flash] input { ba
 @keyframes tsuNeedFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(251,146,60,0); } 30% { box-shadow: 0 0 0 4px rgba(251,146,60,.55); } }
 .tsu-need-flash { animation: tsuNeedFlash 1.2s ease-out 1; border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) { .tsu-need-flash { animation: none; } }
+
+/* ★ 2026-12-17(本部「Windows だと文字がところどころ細い・線も細くて見づらい。画面が広いと特に。計画書は広い画面だと左右が空く」)
+   1) Windows(html.tsu-win)は、Windows 10/11 に最初から入っている BIZ UDPゴシック(読みやすさのための字体・メイリオより太く見える)を先に。無ければ今までどおりメイリオ
+   2) Windows は 薄い線(slate-100/200)と 薄い灰色の文字(slate-500)を一段濃く
+   3) 広い画面(1600px 以上・マウスの端末)は、Windows の文字の大きさの元(rem)を少し大きく。計画書の入力の幅も広げる(tsu-plan-wide・こちらは Mac も) */
+html.tsu-win, html.tsu-win body, html.tsu-win #root {
+  font-family: "Segoe UI", "BIZ UDPGothic", "BIZ UDPゴシック", Meiryo, "Yu Gothic Medium", sans-serif;
+}
+html.tsu-win .border-slate-100 { border-color: #e2e8f0; }
+html.tsu-win .border-slate-200 { border-color: #cbd5e1; }
+html.tsu-win .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: #e2e8f0; }
+html.tsu-win .divide-slate-200 > :not([hidden]) ~ :not([hidden]) { border-color: #cbd5e1; }
+html.tsu-win .text-slate-500 { color: #475569; }
+html.tsu-win .text-slate-400 { color: #556274 !important; }
+@media (min-width: 1600px) and (pointer: fine) {
+  html.tsu-win { font-size: 17px; }
+  .tsu-plan-wide { max-width: 68rem; }
+}
+@media (min-width: 1900px) and (pointer: fine) {
+  html.tsu-win { font-size: 18px; }
+  .tsu-plan-wide { max-width: 76rem; }
+}
+/* ★ 2026-12-17(本部の Windows の画面): 計画書の中の小さい字(「あと〇字」「達成度」「今日」「+3か月」「説明」など)は px で決めているため、
+   上の rem を大きくしても小さいままだった → Windows の広い画面では計画書の中だけ一緒に大きく(紙の見本 tk-paper-host は紙の大きさのまま) */
+@media (min-width: 1600px) and (pointer: fine) {
+  html.tsu-win .tsu-plan-wide .text-\[8px\]:not([data-testid="tk-paper-host"] *) { font-size: 10px; }
+  html.tsu-win .tsu-plan-wide .text-\[9px\]:not([data-testid="tk-paper-host"] *) { font-size: 11px; }
+  html.tsu-win .tsu-plan-wide .text-\[10px\]:not([data-testid="tk-paper-host"] *) { font-size: 12px; }
+  html.tsu-win .tsu-plan-wide .text-\[11px\]:not([data-testid="tk-paper-host"] *) { font-size: 12.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[12px\]:not([data-testid="tk-paper-host"] *) { font-size: 13px; }
+}
+@media (min-width: 1900px) and (pointer: fine) {
+  html.tsu-win .tsu-plan-wide .text-\[8px\]:not([data-testid="tk-paper-host"] *) { font-size: 10.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[9px\]:not([data-testid="tk-paper-host"] *) { font-size: 11.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[10px\]:not([data-testid="tk-paper-host"] *) { font-size: 12.5px; }
+  html.tsu-win .tsu-plan-wide .text-\[11px\]:not([data-testid="tk-paper-host"] *) { font-size: 13px; }
+  html.tsu-win .tsu-plan-wide .text-\[12px\]:not([data-testid="tk-paper-host"] *) { font-size: 13.5px; }
+}
+
+/* ★ 2026-12-17 午後(本部「さっきよりは見やすいが、画面が大きいとまだ文字が細い」):
+   Windows の普通の画面(拡大率 100〜125%)は字の線が 1px 前後で細く出る → 字の輪郭に薄い線を足して少し太く見せる(-webkit-text-stroke)。
+   高精細の画面(拡大率 150% 以上)は元から太く見えるので足さない。紙の見本・印刷は足さない */
+@media screen and (max-resolution: 1.49dppx) {
+  html.tsu-win body { -webkit-text-stroke: 0.2px; }
+  html.tsu-win [data-testid="tk-paper-host"], html.tsu-win [data-testid="tk-paper-host"] * { -webkit-text-stroke: 0; }
+}
+@media screen and (max-resolution: 1.49dppx) and (min-width: 1600px) and (pointer: fine) {
+  html.tsu-win body { -webkit-text-stroke: 0.35px; }
+}

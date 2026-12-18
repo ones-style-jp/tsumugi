@@ -40,13 +40,18 @@ await sel.selectOption('見本 店長'); await page.waitForTimeout(400);
 const html = async () => page.evaluate(() => (document.getElementById('tk-print-area') || {}).innerHTML || '');
 R(/管理者：見本 店長/.test(await html()), 'C 選んだ管理者が印刷に出る');
 // D
-const goalBox = page.locator('[data-testid="kk-preset-lines"]').first();
-R((await goalBox.count()) === 1, 'D 目標の定型文はチェックで選ぶ形');
-const chips = goalBox.locator('label'); await chips.nth(0).click(); await page.waitForTimeout(150); await chips.nth(4).click(); await page.waitForTimeout(300);
+// ★ 12/17: 札を並べる形 → 「候補から選ぶ」のプルダウン(複数選べる・開いたまま)
+const pickBtn = page.getByTestId('kk-lines-pick').first();
+R((await pickBtn.count()) === 1 && (await page.locator('[data-testid="kk-preset-lines"]').count()) === 0, 'D 目標の定型文は「候補から選ぶ」のプルダウン(札は並べない)');
+await pickBtn.click(); await page.waitForTimeout(300);
+const opt = page.getByTestId('kk-lines-pick-opt'); await opt.nth(0).click(); await page.waitForTimeout(150); await opt.nth(4).click(); await page.waitForTimeout(300);
+R((await page.getByTestId('kk-lines-pick-pop').count()) === 1, 'D 選んでも一覧は開いたまま');
 const lg = await page.evaluate(() => { const ta = [...document.querySelectorAll('textarea')].find(t => t.value.split('\n').length === 2 && /転ばずに自宅の中を安全に歩ける/.test(t.value)); return ta ? ta.value : ''; });
 R(lg === '転ばずに自宅の中を安全に歩ける\n週2回の通所を続け、今の体力と歩く力を保つ', 'D 2 つ選ぶと 1 行ずつ入る', lg);
-await chips.nth(0).click(); await page.waitForTimeout(200);
+await opt.nth(0).click(); await page.waitForTimeout(200);
 R(await page.evaluate(() => [...document.querySelectorAll('textarea')].some(t => t.value === '週2回の通所を続け、今の体力と歩く力を保つ')), 'D もう一度押すと外れる');
+await page.getByTestId('kk-lines-pick-done').click(); await page.waitForTimeout(200);
+R((await page.getByTestId('kk-lines-pick-pop').count()) === 0 && /1 件選択中/.test(await pickBtn.innerText()), 'D 閉じるとボタンに選んだ数', await pickBtn.innerText());
 // E
 const svcOpts = await page.evaluate(() => [...document.querySelectorAll('select')].flatMap(s => [...s.options].map(o => o.value)).filter(v => /運動|体操|会話|血圧|入浴|食事|排泄|トイレ/.test(v)));
 R(svcOpts.some(v => /下肢の筋力運動/.test(v)) && !svcOpts.some(v => /入浴の介助|入浴介助|食事の介助|排泄|トイレの介助|トイレ介助/.test(v)), 'E サービス提供内容の定型文はリハビリ型(入浴・食事・排泄の介助なし)', svcOpts.length);
