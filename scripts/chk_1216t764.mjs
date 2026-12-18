@@ -4,6 +4,9 @@
 //   C 通所介護計画書の ①〜⑤: 目標の言葉の種類を広げた(浴槽・トイレ…)・「定型文から」の上に「目標に合う候補」
 //   実行: node chk/chk_1216t764.mjs --port 4175
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -88,7 +91,7 @@ const vis = async (page, tid) => (await page.getByTestId(tid).filter({ visible: 
     d.tsushoKeikakuRecords = [...(d.tsushoKeikakuRecords || []).filter(x => x.patientId !== p.id), { id: 'tk_chk764', patientId: p.id, planType: 'kaigo', createdAt: 2, createdDate: '令和8年12月1日', longGoal: '自宅の浴槽をまたいで入浴できる', shortGoal: 'トイレに自分で行ける', honninKibou: '', flow: [], services: [{ from: '令和8年12月1日', to: '令和9年5月31日', content: '', jisshi: '', tassei: '', effect: '' }] }];
     localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return p.id; });
   await go(page, 'tsusho_keikaku', pid);
-  await page.locator('button:visible', { hasText: /^編集$/ }).first().click({ timeout: 3000 }).catch(async () => { await page.locator('button:visible', { hasText: '複製して更新' }).first().click(); }); await page.waitForTimeout(900);
+  await page.locator('button:visible', { hasText: /^編集$/ }).first().click({ timeout: 3000 }).catch(async () => { await (await _kkNew(page, true)).click(); }); await page.waitForTimeout(900);
   const og = await page.evaluate(() => { const g = document.querySelector('[data-tk-edit] optgroup[label="目標に合う候補"]'); return g ? [...g.querySelectorAll('option')].map(o => o.value) : null; });
   R(!!og && og.some(x => /浴槽をまたぐ/.test(x)) && og.some(x => /トイレの動作/.test(x)), 'C 「定型文から」の上に 目標に合う候補(浴槽・トイレ)', og);
   const rest = await page.evaluate(() => { const g = document.querySelector('[data-tk-edit] optgroup[label="そのほかの定型文"]'); return g ? g.querySelectorAll('option').length : 0; });

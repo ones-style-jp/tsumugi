@@ -5,6 +5,9 @@
 //   ④ 各種連絡の送付状: 覚えていた担当(前任::管理者)が今の名簿に無いときは既定に戻る
 //   実行: node scripts/chk_1207mgr.mjs [port]
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175';
 const b = await chromium.launch(); const r = {};
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -29,7 +32,7 @@ const mgrOf = (h) => { const m = h.match(/管理者：([^<　]*)/); return m ? m
 // ①
 { const h = await printHtml(); r.old_print_old_mgr = mgrOf(h) === '見本 前任'; if (!r.old_print_old_mgr) console.log('① 管理者', mgrOf(h), 'len', h.length); }
 // ②
-await page.locator('button:visible', { hasText: '複製して更新' }).first().click(); await page.waitForTimeout(900);
+await (await _kkNew(page, true)).click(); await page.waitForTimeout(900);
 { const h = await printHtml(); r.dup_print_new_mgr = mgrOf(h) === '見本 新任';
   const au = await page.locator('input[placeholder="直接入力もできます"]').first().inputValue().catch(() => '');
   r.dup_author_new = au === '見本 新任' && (await page.getByTestId('tk-author-job').inputValue()) === '管理者';

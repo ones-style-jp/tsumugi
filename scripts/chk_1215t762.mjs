@@ -4,6 +4,9 @@
 //   F 印刷: 署名の「印」なし・同意日の年月日の間が広い・社会参加と居宅の環境が同じ高さ・経緯は低く・目標 3 行が縮まずに入る
 //   実行: node chk/chk_1215t762.mjs --port 4175
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -19,7 +22,7 @@ const pid = await page.evaluate(() => { const d = JSON.parse(localStorage.getIte
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
 const today = await page.evaluate(() => { const d = new Date(); return `令和${d.getFullYear() - 2018}年${d.getMonth() + 1}月${d.getDate()}日`; });
 // B
-await page.locator('button:visible', { hasText: '複製して更新' }).first().click(); await page.waitForTimeout(900);
+await (await _kkNew(page, true)).click(); await page.waitForTimeout(900);
 const dv = async (l) => page.getByTestId(`kk-date-${l}`).inputValue();
 R((await dv('作成日')) === today && (await dv('前回作成日')) === '令和8年6月15日' && (await dv('初回作成日')) === '令和7年6月1日', 'B 複製して更新: 作成日=今日・前回=元の計画書・初回=いちばん古い', [await dv('作成日'), await dv('前回作成日'), await dv('初回作成日')]);
 // A
@@ -72,9 +75,9 @@ R(pr.H <= 1123, 'F 1 枚に収まる', pr.H);
   await tg.click(); await page.waitForTimeout(250);
   const n = await page.getByTestId('tk-eval-fields').count();
   const rows = await page.getByTestId('tk-eval-fields').first().locator('textarea').first().getAttribute('rows').catch(() => '');
-  R(n >= 5 && (await tg.innerText()).includes('隠す') && rows === '3', 'G 「評価の欄を出す」で ①〜⑤ の評価が出る・効果は 3 行', [n, rows]);
+  R(n >= 5 && (await tg.innerText()).includes('隠す') && Number(rows) <= 2, 'G 「評価の欄を出す」で ①〜⑤ の評価が出る・効果は一言(trial774・8 字 2 行まで)', [n, rows]);
   await tg.click(); await page.waitForTimeout(250);
-  R((await page.getByTestId('tk-eval-fields').count()) === 0 && /効果、満足度など/.test(await html()), 'G もう一度押すと隠れる・印刷には評価の列が残る'); }
+  R((await page.getByTestId('tk-eval-fields').count()) === 0 && /効果[、・](<br\/?>)?満足度など/.test(await html()), 'G もう一度押すと隠れる・印刷には評価の列が残る'); }
 // 目標 3 行(52 字 × 3)・①〜⑤ 2 行が縮まずに入る(印刷の枠の数え方)
 const fit = await page.evaluate(() => { const box = (t, c, l) => t.split('\n').reduce((n, ln) => n + Math.max(1, Math.ceil(ln.length / c)), 0) <= l; return box('あ'.repeat(52) + '\n' + 'あ'.repeat(52) + '\n' + 'あ'.repeat(52), 52, 3); });
 R(fit, 'F 目標の欄は 52 字 × 3 行まで');

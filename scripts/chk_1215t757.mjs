@@ -1,6 +1,9 @@
 // 2026-12-15 trial757: 計画書の上の段 = 氏名・生年月日を短く・計画作成者を広く・職種は計画作成者の名前の右(通所介護 / 要支援 / 個別機能訓練)
 // 使い方: node chk/chk_1215t757.mjs --port 4175
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -32,7 +35,7 @@ const measure = async (page, html) => page.evaluate(async (html) => {
 }, html);
 for (const [care, label] of [['要介護1', '通所介護'], ['要支援1', '要支援']]) {
   const { ctx, page } = await open('tsusho_keikaku', care);
-  await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(700);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(700);
   const sel = page.getByTestId('tk-author').locator('select');
   const v = await sel.locator('option').evaluateAll(os => (os.find(o => o.textContent === '見本 一郎') || {}).value || '');
   if (v) await sel.selectOption(v); await page.waitForTimeout(200);
@@ -50,7 +53,7 @@ for (const [care, label] of [['要介護1', '通所介護'], ['要支援1', '要
   await ctx.close();
 }
 { const { ctx, page } = await open('kinou_keikaku', '要介護1');
-  await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(1200);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(1200);
   const cell = page.getByTestId('kk-author-cell').first();
   if (!(await cell.count())) { R(false, '個別機能訓練: 計画作成者の枠が見つからない'); }
   else {

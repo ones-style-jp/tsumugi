@@ -4,6 +4,9 @@
 //   C 作る: 個別サービス計画書の入力に運動の欄が無く案内が出る・利用者ごとに運動器の入口が戻る・左の並びに運動器が出る・運動器の新規作成の題名は「運動器機能向上計画書」で意向の欄なし
 //   実行: node chk/chk_1123uksep.mjs [port]
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175';
 let fails = 0; const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); if (!c) fails++; };
 const b = await chromium.launch(); const page = await (await b.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })).newPage();
@@ -42,15 +45,15 @@ const saved = await page.evaluate(() => { const d = JSON.parse(localStorage.getI
 ok(saved, 'B2 「作る」を押すと店舗の設定に保存される');
 // C 作る
 await go('kinou_patient', seed.pid); await pickPatient();
-ok((await page.locator('button', { hasText: /^運動器機能向上計画書$/ }).count()) >= 1, 'C1 左の並びに運動器機能向上計画書が出る');
+ok((await page.locator('button', { hasText: /^運動器機能向上計画書$/ }).count()) >= 1 || (await page.getByTestId('kk-tab-undouki_keikaku').count()) >= 1, 'C1 左の並び(trial774 から上の ③ のタブ)に運動器機能向上計画書が出る');
 const ks2 = page.getByTestId('kk-start'); const ks2Txt = (await ks2.count()) ? await ks2.innerText() : '';
 ok(/運動器機能向上計画書/.test(ks2Txt) || (await page.getByTestId('uk-start').count()) === 1, 'C2 運動器機能向上計画書を作る入口が戻る');
 await go('tsusho_keikaku', seed.pid); await pickPatient();
-const newBtn = page.locator('button:visible', { hasText: /新規作成|新しく作る/ }).first(); if (await newBtn.count()) { await newBtn.click(); await page.waitForTimeout(1200); }
+const newBtn = await _kkNew(page); if (await newBtn.count()) { await newBtn.click(); await page.waitForTimeout(1200); }
 ok((await page.getByTestId('tk-ex-card').count()) === 0 && (await page.getByTestId('tk-ex-sep').count()) === 1, 'C3 個別サービス計画書の入力に運動の欄が無く、案内が出る');
 await go('undouki_keikaku', seed.pid); await pickPatient();
 ok((await page.getByTestId('uk-off-note').count()) === 0, 'C4 作る店舗では「作らない」の案内は出ない');
-if (await page.getByTestId('uk-new').count()) { await page.getByTestId('uk-new').click(); await page.waitForTimeout(1000);
+if (await (await _kkNew(page)).count()) { await (await _kkNew(page)).click(); await page.waitForTimeout(1000);
   body = await page.locator('body').innerText();
   ok(/運動器機能向上計画書の編集/.test(body), 'C5 新規作成の題名は「運動器機能向上計画書」');
   ok(!/本人・家族の意向／介護予防プランの概要/.test(body), 'C6 意向・留意事項の欄は出ない(個別サービス計画書の側に書く)');
