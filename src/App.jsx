@@ -28,6 +28,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { isZip as tsuIsZip, isOldXls as tsuIsOldXls, xlsxSheetRows, rowsLookLikeCsvText } from './lib/xlsxRead.js'; // ★ 2026-12-18 trial776: LIFE の取り込みで Excel の最後のシートを読む
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { capTodayCounted, capTodayWeight, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
@@ -3246,6 +3247,7 @@ const computePlanDues = (appData, baseDate, opts) => {
     const tk = latestBy((appData?.tsushoKeikakuRecords||[]).filter(r=>r&&!r.draft), p.id, 'createdDate');
     if (_tkDraft && (!tk || _tkDraft.d >= tk.d)) push(p, 'tsusho', '通所介護計画書', today, 'tsusho_keikaku', '一時保存中(続きから作成)');
     else if (!tk) push(p, 'tsusho', '通所介護計画書', today, 'tsusho_keikaku', '未作成');
+    else if (!tk.r.zantei && (kpCareGroup(p) === 'kaigo' || kpCareGroup(p) === 'shien') && tkPlanTypeOf(tk.r, p) !== kpCareGroup(p)) push(p, 'tsusho', '通所介護計画書', today, 'tsusho_keikaku', '介護度が変わりました(作り直し)'); // ★ trial776: 要介護 ⇄ 要支援
     else {
       const short = parseJpMonth(tk.r.shortDueDate) || parseJpMonth(tk.r.shortPeriod);
       const long  = parseJpMonth(tk.r.longDueDate)  || parseJpMonth(tk.r.longPeriod);
@@ -58649,7 +58651,13 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
   const _plusMonths = (iso, n) => { const d = new Date(iso + 'T00:00:00'); const e = new Date(d.getFullYear(), d.getMonth() + n, d.getDate() - 1); return `${e.getFullYear()}-${String(e.getMonth()+1).padStart(2,'0')}-${String(e.getDate()).padStart(2,'0')}`; };
   const _history = (p) => { const fs = (p?.personalFile?.faceSheet) || p?.faceSheet || {}; const parts = [p?.kiou ?? fs.kiou, fs.chronicDiseases, fs.allergies ? `アレルギー：${fs.allergies}` : '', p?.ryui]; return parts.map(x => String(x || '').trim()).filter(Boolean).join('\n'); };
   const blankMonth = (label) => ({ month: label, shortGoal: '', content: '', times: ['', '', ''], form: '個別', achieve: '', evalText: '' });
-  const newRecord = () => {
+  // ★ 2026-12-18 trial776: 要介護 → 要支援 ではじめて作るとき、個別機能訓練計画書から目標・希望・留意事項を写す(機能・活動・参加は 1 つの文に)
+  const _ukFromKk = (o) => { if (records.length) return o; const kk = (appData.kinouKeikakuRecords || []).filter(r => r && r.patientId === pid && !r.draft).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0]; if (!kk) return o;
+    const j = (pre) => ['Kinou', 'Katsudo', 'Sanka'].map(x => String(kk[pre + x] || '').trim()).filter(Boolean).join('。').replace(/。。/g, '。');
+    const sg = j('short'); return { ...o, longGoal: o.longGoal || j('long'), ikou: o.ikou || String(kk.honninKibou || ''), ryui: o.ryui || String(kk.ryuiPoint || ''),
+      months: (o.months || []).map((m, i) => i === 0 && sg && !m.shortGoal ? { ...m, shortGoal: sg } : m), fromOther: `個別機能訓練計画書（${kk.createdDate || '作成日なし'}）` }; };
+  const newRecord = () => _ukFromKk(_ukNewRecord0());
+  const _ukNewRecord0 = () => {
     const today = tsuTodayIso(); const kaigo = _byRole(/介護職員|介護福祉士|ヘルパー/);
     return { id:`uk_${pid}_${Date.now()}`, patientId: pid, createdAt: Date.now(), createdDate: toReiwa(today), planDate: '', author: _recorderName(),
       title: appData.systemSettings?.undoukiTitle || UK_TITLE_DEFAULT, ikou: '', ryui: '', cpAuthor: '', // ★ trial613
@@ -58796,6 +58804,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
         {!tsuUkSeparate(appData.systemSettings) && !editing && <div data-testid="uk-off-note" className="mb-3 px-4 py-3 rounded-xl border border-orange-200 bg-orange-50 text-sm text-slate-700">この店舗は「運動器機能向上計画書を別に作る」が<b>作らない</b>です。要支援・事業対象者の方の運動の内容は個別サービス計画書（通所介護計画書の画面）に書きます。別の書類が必要な店舗は 各種設定 → 計画書 で「作る」にしてください。</div>}{/* ★ trial616 */}
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">要支援・事業対象者の方がいません</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-testid="uk-form">
+            {editing.fromOther && !editing._savedAt ? <div data-testid="uk-from-other" className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-xl px-4 py-3">要支援になったので、運動器機能向上計画書で作ります。{editing.fromOther}から、目標・本人の意向・留意事項を写しました。中身を確かめて直してください。</div> : null}
             <div className="tsu-hint-row"><TsuHint>書くのは「目標・3ヵ月の計画・運動器の状況・同意」だけです。体力測定・既往歴・利用回数・要支援度・職員名・運動メニューは利用者マスタ・体力測定・職員名簿から自動で入っています（下の「自動で入った内容を見る・直す」で直せます）。印刷は店舗の紙の様式と同じ A4 1 枚です。</TsuHint></div>
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3" data-testid="uk-goal">
               <div className="text-sm font-bold text-slate-700">目標と 3ヵ月の計画<span className="ml-2 text-[11px] font-normal text-slate-500">定型文はプルダウンから選べます（下に追記）</span></div>
@@ -58984,7 +58993,14 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
         <option value="">{i === 0 ? 'ICF コード（LIFE）' : '―'}</option>{kkIcfOptions(slot, cur[i] || '')}
       </select>))}</div>); };
   const kkGoSec = (k) => { const el = document.querySelector(`[data-kk-sec="${k}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-  const newRecord = () => ({
+  // ★ 2026-12-18 trial776(本部「要支援 ⇄ 要介護 で計画書は自動で切り替わる？必要なところは入った状態で」): 要支援 → 要介護 ではじめて作るとき、運動器機能向上計画書から目標・希望・留意事項を写す
+  const _capCut = (t, b) => { const x = String(t || ''); return b ? [...x].slice(0, b.c * b.l).join('') : x; };
+  const _kkFromUk = (o) => { if (records.length) return o; const uk = (appData.undoukiRecords || []).filter(r => r && r.patientId === pid && !r.draft).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0]; if (!uk) return o;
+    const C = TSU_BOXCAP.kk; const lastShort = [...(uk.months || [])].reverse().map(m => String((m && m.shortGoal) || '').trim()).find(Boolean) || '';
+    return { ...o, longKinou: o.longKinou || _capCut(String(uk.longGoal || '').trim(), C.longKinou), shortKinou: o.shortKinou || _capCut(lastShort, C.shortKinou),
+      honninKibou: String(o.honninKibou || '').trim() ? o.honninKibou : _capCut(uk.ikou, C.honninKibou), ryuiPoint: String(o.ryuiPoint || '').trim() ? o.ryuiPoint : _capCut(uk.ryui, C.ryuiPoint),
+      fromOther: `運動器機能向上計画書（${uk.createdDate || '作成日なし'}）` }; };
+  const newRecord = () => _kkFromUk({
     id: `kk_${pid}_${Date.now()}`, patientId: pid, createdAt: Date.now(),
     createdDate: toReiwa(tsuTodayIso()), prevDate: '', firstDate: '',
     author: '', authorJob: '機能訓練指導員', coAuthors: '',   // ★ 共同作成者(多職種共同作成の記録・2026-08-19)
@@ -59184,6 +59200,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 </div>
               </div>
             )}
+            {editing.fromOther && !editing._savedAt ? <div data-testid="kk-from-other" className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-xl px-4 py-3">要介護になったので、個別機能訓練計画書で作ります。{editing.fromOther}から、目標・本人の希望・留意事項を写しました（様式が違うので、目標は 機能・活動・参加 に分けて直してください）。</div> : null}
             {/* ★ 2026-12-18 trial775: 見直しのとき(前回の計画書がある)は、直すところへ一押しで移る。フェイスシートにあって計画書に無い病名は「病名に足す」 */}
             {_prevRec && (
               <div data-testid="kk-review-guide" className="bg-white rounded-xl border-2 border-emerald-300 p-4">
@@ -60472,6 +60489,12 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       iryoRisk: j(p?.ryui, fs.allergies && `アレルギー：${fs.allergies}`, fs.pickupNotes && `送迎時の注意：${fs.pickupNotes}`),
     };
   };
+  // ★ 2026-12-18 trial776: 介護度が変わった方(要介護 ⇄ 要支援)は、前回を写すとき・一時保存の続きのときに 今の介護度の計画書にする。
+  //   希望・目標・健康状態などは写したまま。ケアマネ(包括)・認定期間は利用者マスタの今の値。要支援になったら個別の運動を提供記録から入れる。前は前回の種類のまま写っていた
+  const _tkTypeFix = (o) => { const mt = kpCareGroup(patient); const rt = tkPlanTypeOf(o, patient); if ((mt !== 'kaigo' && mt !== 'shien') || o.zantei || rt === mt) return o;
+    return { ...o, planType: mt, typeChangedFrom: rt, _savedAt: undefined, cpOffice: patient?.cmOffice || o.cpOffice || '', cpAuthor: patient?.cmName || o.cpAuthor || '',
+      ninteiFrom: tkIsoToReiwa(patient?.careLevelFrom) || o.ninteiFrom || '', ninteiTo: tkIsoToReiwa(patient?.careLevelTo) || o.ninteiTo || '',
+      ...(mt === 'shien' && !(o.exercises || []).length ? { exercises: tkExercisesFromRecord(patient, appData.systemSettings) } : {}) }; };
   const newRecord = ()=>({
     id:`tk_${pid}_${Date.now()}`, patientId:pid, createdAt:Date.now(),
     createdDate:toReiwa(tsuTodayIso()),
@@ -60623,14 +60646,14 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _tkIso = (r) => dateIsoAny(r && r.setsumeiDate) || dateIsoAny(r && r.createdDate) || '';
   const _tkMgrAuto = (r) => tsuMgrOn(appData, _tkIso(r));
   const _tkDupAuthor = (r) => { const nm = tsuDupPerson(appData, r.author, _tkIso(r), tsuMgrNow(appData)); if (tsuPersonKey(nm) === tsuPersonKey(r.author)) return {}; const st = tsuStaffAsOf((appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && tsuPersonKey(x.name) === tsuPersonKey(nm)); return { author: nm, authorJob: (st && st.role) || (nm ? '管理者' : '') }; };
-  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})); };
+  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_tkTypeFix(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */}))); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
     if (kkFocusBase(navFocus) !== 'start_edit') return;
     _retRef.current = kkFocusRet(navFocus);
     if (!editing) {
-      if (records[0] && records[0].draft) setEditing(_migrate({ ...records[0] }));
+      if (records[0] && records[0].draft) setEditing(_tkTypeFix(_migrate({ ...records[0] })));
       else if (records[0]) dupRecord(records[0]);
       else setEditing(newRecord());
     }
@@ -60724,7 +60747,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {/* ★ 2026-12-18 trial774(本部「新規作成とその後の更新を 1 か所で」「①② を取ってから計画書」): 作る・続きを書く・見直すは この 1 つのボタン */}
         {!editing && pid && patient ? <KkFlowCard appData={appData} patient={patient} family="tsusho" navigateTo={navigateTo} state={records[0] ? (records[0].draft ? 'draft' : 'done') : 'none'}
-          onStart={() => { if (records[0] && records[0].draft) setEditing(_migrate({ ...records[0] })); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
+          onStart={() => { if (records[0] && records[0].draft) setEditing(_tkTypeFix(_migrate({ ...records[0] }))); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-tk-edit="1">
             {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} initialPfId={cpAiPf} onClose={()=>{ setCpAiOpen(false); setCpAiPf(null); }}
@@ -60745,7 +60768,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                     className={`px-3 py-2 rounded-lg text-sm font-bold border ${_tkType === t ? (t === 'shien' ? 'bg-teal-600 text-white border-teal-600' : 'bg-blue-600 text-white border-blue-600') : 'bg-white text-slate-600 border-slate-300'} disabled:opacity-40`}>{l}</button>))}
                 {!_typeFree && <span className="text-[11px] text-slate-500">利用者マスタの介護度（{patient?.careLevel || ''}）で決まります</span>}
               </div>
-              {_typeMismatch && <div data-testid="tk-type-mismatch" className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">利用者マスタの介護度（{patient?.careLevel}）と、この計画書の種類が合っていません。介護度が変わったときは、一覧の「複製して更新」ではなく「＋ 新規作成」で作り直してください。</div>}
+              {editing.typeChangedFrom && !editing._savedAt && !_typeMismatch ? <div data-testid="tk-type-switched" className="text-xs font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">介護度が「{patient?.careLevel}」に変わったので、{_tkType === 'shien' ? `要支援の計画書（${_shienTitle}）` : '要介護の通所介護計画書'}で作ります。希望・目標・健康状態などは前回の計画書から写しました。ケアマネ（地域包括支援センター）と認定の期間は利用者マスタの今の内容です。様式が変わるので、説明・同意はもう一度もらってください。</div> : null}
+              {_typeMismatch && <div data-testid="tk-type-mismatch" className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">利用者マスタの介護度（{patient?.careLevel}）と、この計画書の種類が合っていません。介護度が変わったときは、一覧の上の「見直して次の計画書を作る」で作ると、今の介護度の計画書になります。</div>}
               <label className="flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer"><input type="checkbox" data-testid="tk-zantei" checked={!!editing.zantei} onChange={e => upd({ zantei: e.target.checked })} className="w-5 h-5"/>暫定（介護認定の結果待ち）</label>
               {editing.zantei && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -62095,8 +62119,17 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
     // ★ 2026-10-14: 傷病名コード→病名(傷病名マスタ・クラウド優先)。取れなければコードのまま
     let _dzMap = null; try { const m = await loadLifeDiseaseMaster(); if (Array.isArray(m)) { _dzMap = new Map(); m.forEach(([c, n]) => { const k = String(c||''); _dzMap.set(k, n); _dzMap.set(k.replace(/^0+/,''), n); }); } } catch {}
     const buf = await f.arrayBuffer();
-    let text; try { text = new TextDecoder('utf-8',{fatal:true}).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
-    let rows = _csvParse(text);
+    // ★ 2026-12-18 trial776(本部「Excel をそのまま選んで、最後のシートの CSV のところだけ読み取りたい」): .xlsx は最後のシート(隠したシートは数えない)を読む。
+    //   シートが列に分かれていればそのまま・1 列目に「a,b,c」の文字が並んでいれば CSV としてつなぐ。古い .xls は読めないので知らせる
+    if (tsuIsOldXls(buf)) return [{ _err:`${f.name}: 古い形式の Excel(.xls)は読めません。Excel で開いて「名前を付けて保存」で「Excel ブック(.xlsx)」か「CSV UTF-8」にしてから読み込んでください` }];
+    let rows;
+    if (tsuIsZip(buf)) {
+      try { const x = await xlsxSheetRows(buf, 'last'); rows = rowsLookLikeCsvText(x.rows) ? _csvParse(x.rows.map(r => r[0] || '').join('\n')) : x.rows.filter(r => r.length > 1 || String(r[0] || '').trim() !== ''); }
+      catch (e) { return [{ _err:`${f.name}: Excel を読めませんでした（${e && e.message || e}）。最後のシートを「CSV UTF-8」で保存して読み込んでください` }]; }
+    } else {
+      let text; try { text = new TextDecoder('utf-8',{fatal:true}).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
+      rows = _csvParse(text);
+    }
     if (rows.length && rows[0].length===1 && /^[A-Z][A-Z0-9_]+$/.test(String(rows[0][0]).trim())) rows = rows.slice(1); // ★ v0310形式の1行目(Data type)を読み飛ばす
     if (!rows.length) return [];
     let cols=null, dataRows=rows;
@@ -62121,6 +62154,8 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
       if (!g.insured_no && !g.evaluate_date) return;
       const ino = lifeZero10(g.insured_no);
       const pat = (appData.patients||[]).find(p => lifeZero10(p.insuranceNo) === ino);
+      // ★ trial776: Excel で日付の形になっていたセルは通し番号(例 46357)で来る → 年月日に直す
+      if (/^\d{5}$/.test(String(g.evaluate_date||'')) && Number(g.evaluate_date) > 30000 && Number(g.evaluate_date) < 80000) { const dt = new Date(Date.UTC(1899, 11, 30) + Number(g.evaluate_date) * 864e5); g.evaluate_date = `${dt.getUTCFullYear()}${String(dt.getUTCMonth()+1).padStart(2,'0')}${String(dt.getUTCDate()).padStart(2,'0')}`; }
       const ed = String(g.evaluate_date||'').replace(/\D/g,'');
       const evalDate = ed.length===8 ? `${ed.slice(0,4)}-${ed.slice(4,6)}-${ed.slice(6,8)}` : '';
       const items={};
@@ -62450,8 +62485,8 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
         </>}
         <div className="flex-1"/>
         {/* ★ 2026-10-14: 「一括評価」は「利用者ごと」の「評価・計画を始める」に統一。CSV取込(移行)は LIFE提出 だけ */}
-        {_isSubmit && !editing && <label title="まるっとLIFE等の提出用CSV(TIFI2024/AINT2024)を読み込み、ADL評価と科学的介護推進の項目を移行します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95 cursor-pointer">CSV取込(移行)
-          <input type="file" accept=".csv,.txt" multiple className="hidden" onChange={e=>{ const fs=[...(e.target.files||[])]; e.target.value=''; if(fs.length) startLifeImport(fs); }}/>
+        {_isSubmit && !editing && <label title="まるっとLIFE等の提出用CSV、または Excel(最後のシートを読みます)を読み込み、ADL評価・科学的介護推進・生活機能チェック・個別機能訓練計画書を移行します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95 cursor-pointer">CSV取込(移行)
+          <input type="file" data-testid="life-import-file" accept=".csv,.txt,.xlsx,.xlsm,.xls" multiple className="hidden" onChange={e=>{ const fs=[...(e.target.files||[])]; e.target.value=''; if(fs.length) startLifeImport(fs); }}/>
         </label>}
         {!_isSubmit && !editing && <button data-testid="life-new" onClick={()=>setEditing(blank())} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">＋ {_evTitle}を新しく作る</button>}
         {editing && <>
