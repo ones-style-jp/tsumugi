@@ -27647,7 +27647,7 @@ export default function App() {
         // ★ 重複チェック: 既に同じ名前 + 役職のスタッフがあれば追加しない
         const _normName = normalizeName(memberLike.name).trim();
         const dupStoreMember = (appData.storeMembers || []).some(x => normalizeName(x.name).trim() === _normName && (x.roleLabel||'') === (memberLike.roleLabel||''));
-        const dupDiaryStaff = (appData.diarySettings?.staff || []).some(x => normalizeName(x.name).trim() === _normName && (x.role||'') === diaryRole && !x._tempHelp && tsuStaffActiveOn(x)); // ★ trial778: 在籍の終わった行は重なりに数えない
+        const dupDiaryStaff = (appData.diarySettings?.staff || []).some(x => normalizeName(x.name).trim() === _normName && (x.role||'') === diaryRole && !x._tempHelp && tsuStaffActiveOn(x)); // ★ trial778 / 1219a: ヘルプの行・在籍の終わった行は重なりに数えない
         if (dupStoreMember && dupDiaryStaff) {
           alert(`「${memberLike.name} (${memberLike.roleLabel||''})」は既に登録されています`);
           return;
@@ -27659,7 +27659,7 @@ export default function App() {
             ...(prev.diarySettings || {staff:[],cars:[],scheduleAM:[],schedulePM:[]}),
             staff: [
               ...(prev.diarySettings?.staff || []),
-              { id: `ds_sync_${m.id}`, _syncedFromMemberId: m.id, role: diaryRole, name: memberLike.name, ampm: 'both', ...((prev.diarySettings?.staff || []).some(x => x && !x._tempHelp && normalizeName(x.name || '').trim() === _normName) ? { _from: tsuTodayIso() } : {}) } // ★ trial778: 前に在籍していた方を足し直すときは いつから=今日(過去の日誌に二重に出ない)
+              { id: `ds_sync_${m.id}`, _syncedFromMemberId: m.id, role: diaryRole, name: memberLike.name, ampm: 'both', ...((prev.diarySettings?.staff || []).some(x => x && normalizeName(x.name || '').trim() === _normName) ? { _from: tsuTodayIso() } : {}) } // ★ trial778 / 1219a: 前にいた方・ヘルプで入った方を足し直すときは いつから=今日(過去の日誌に二重に出ない)
             ]
           },
         }));

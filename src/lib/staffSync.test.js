@@ -18,8 +18,9 @@ describe('スタッフ切替で選んだ方を日誌の担当職員へ', () => {
     expect(out[1]).toEqual({ id: 'ds123', _syncedFromMemberId: 'mem1', role: '介護職員', name: '検査 職員Z', ampm: 'both', _from: T });
   });
   it('この日だけ(ヘルプ)の行は在籍に数えない・名前なしは何もしない', () => {
-    const out = diaryStaffAddOnSelect([{ id: 'h', name: '検査 職員Z', _tempHelp: true }], m, '介護職員', T);
-    expect(out.length).toBe(2); expect(out[1].id).toBe('ds_sync_mem1');
+    // 12/19 本部の SQL: この日だけ(ヘルプ)の行しか無い方 → 在籍の行を いつから=今日 で足す(ヘルプの日の日誌に二重に出ない)
+    const out = diaryStaffAddOnSelect([{ id: 'h', name: '検査 職員Z', _tempHelp: true }], m, '介護職員', T, 77);
+    expect(out.length).toBe(2); expect(out[1]).toEqual({ id: 'ds77', _syncedFromMemberId: 'mem1', role: '介護職員', name: '検査 職員Z', ampm: 'both', _from: T });
     expect(diaryStaffAddOnSelect([], { id: 'x', name: ' ' }, '介護職員', T)).toBe(null);
   });
 });
