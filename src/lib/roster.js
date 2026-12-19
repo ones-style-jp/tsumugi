@@ -111,3 +111,53 @@ export function rosterMergeDraft(draft, latest, baseIds, edited) {
   const extra = l.filter(r => r && r.id != null && !have.has(String(r.id)) && !baseIds.has(String(r.id)));
   return extra.length ? [...d, ...extra] : d;
 }
+
+// ★ 2026-12-19 trial781(本部「同じ名前の人がいたら そっちでも同期するように」): 同じ名前の行 = 同じ方として扱う。
+//   名前の鍵: 空白を除く + よく打ち分けられる字(髙 / 高・﨑 / 崎)は同じに見る
+export const rosterNameKey = (s) => norm(s).replace(/髙/g, '高').replace(/﨑/g, '崎');
+
+// PIN のある本人のログイン(accounts)を、番号でも名前でも引けるようにする。
+//   結び先の番号(member_id)が いまの一覧に出ていない(役職ちがいの行・作り直した行)ときも、同じ名前なら その方の PIN として扱う
+export function rosterPinIndex(accounts, members, staff) {
+  const idName = new Map();
+  (Array.isArray(members) ? members : []).forEach(m => { if (m && m.id != null && String(m.name || '').trim()) idName.set(String(m.id), m.name); });
+  (Array.isArray(staff) ? staff : []).forEach(s => { if (s && s.id != null && !s._tempHelp && !idName.has(String(s.id)) && String(s.name || '').trim()) idName.set(String(s.id), s.name); });
+  const ids = new Set(); const byName = new Map();
+  (Array.isArray(accounts) ? accounts : []).forEach(a => {
+    if (!a || a.is_active === false || !a.has_pin || !a.member_id) return;
+    const id = String(a.member_id); ids.add(id);
+    const k = rosterNameKey(idName.has(id) ? idName.get(id) : a.name); // 一覧に居る方は いまの名前・居ない方は 登録したときの名前
+    if (k && !byName.has(k)) byName.set(k, id);
+  });
+  return { ids, byName };
+}
+// その方の PIN が結ばれている番号(無ければ '')
+export function rosterPinIdOf(idx, m) {
+  if (!idx || !m) return '';
+  const id = String(m.id);
+  if (idx.ids.has(id)) return id;
+  return idx.byName.get(rosterNameKey(m.name)) || '';
+}
+
+// 在籍(いつから・いつまで)・区分は 人にひもづく → いま名簿に出ている同じ名前の行にも同じ値を入れる。
+//   在籍の終わった前の行(履歴)と「この日だけ」の行は触らない
+export function rosterSetSameName(staff, i, field, val, today) {
+  const a = Array.isArray(staff) ? [...staff] : []; const cur = a[i]; if (!cur) return a;
+  a[i] = { ...cur, [field]: val };
+  const k = rosterNameKey(cur.name); if (!k) return a;
+  a.forEach((s, j) => {
+    if (j === i || !s || s._tempHelp || rosterNameKey(s.name) !== k) return;
+    if (s._to && today && s._to < today) return;
+    a[j] = { ...s, [field]: val };
+  });
+  return a;
+}
+
+// 同じ名前の行がほかにあるか(いま名簿に出ている行どうし)。返り値 = ほかの行の役職の一覧
+export function rosterSameNameRoles(staff, i, today) {
+  const cur = (Array.isArray(staff) ? staff : [])[i]; if (!cur) return [];
+  const k = rosterNameKey(cur.name); if (!k) return [];
+  const out = [];
+  staff.forEach((s, j) => { if (j === i || !s || s._tempHelp || rosterNameKey(s.name) !== k) return; if (s._to && today && s._to < today) return; out.push(s.role || ''); });
+  return out;
+}

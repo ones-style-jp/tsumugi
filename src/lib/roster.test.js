@@ -120,3 +120,37 @@ describe('従業員名簿の決まり(trial780)', () => {
     expect(rosterMergeDraft(draft, latest, null, true)).toBe(draft);
   });
 });
+
+import { rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles } from './roster.js';
+describe('trial781 同じ名前 = 同じ方', () => {
+  it('名前の鍵: 空白と 髙 / 高 を同じに見る', () => {
+    expect(rosterNameKey('髙橋　太郎')).toBe(rosterNameKey('高橋 太郎'));
+    expect(rosterNameKey('山﨑花子')).toBe(rosterNameKey('山崎 花子'));
+    expect(rosterNameKey('検 介護')).not.toBe(rosterNameKey('検 看護'));
+  });
+  it('PIN: 結び先の番号が一覧に出ていなくても 同じ名前なら その方の PIN', () => {
+    const members = [{ id: 'm1', name: '検 管理' }, { id: 'm9', name: '検 管理' }, { id: 'm2', name: '検 介護' }];
+    const idx = rosterPinIndex([{ member_id: 'm9', has_pin: true, is_active: true, name: '検 管理' }, { member_id: 'm2', has_pin: false, is_active: true }, { member_id: 'gone', has_pin: true, is_active: true, name: '検　前の方' }, { member_id: 'm3', has_pin: true, is_active: false, name: '検 退職' }], members, []);
+    expect(rosterPinIdOf(idx, { id: 'm9', name: '検 管理' })).toBe('m9');
+    expect(rosterPinIdOf(idx, { id: 'm1', name: '検 管理' })).toBe('m9');       // 役職ちがいの行
+    expect(rosterPinIdOf(idx, { id: 'ds_x', name: '検 前の方' })).toBe('gone'); // 作り直した行(登録したときの名前で)
+    expect(rosterPinIdOf(idx, { id: 'm2', name: '検 介護' })).toBe('');         // PIN なし
+    expect(rosterPinIdOf(idx, { id: 'm3', name: '検 退職' })).toBe('');         // 止めたログイン
+  });
+  it('在籍: いま出ている同じ名前の行にも入る・前の行とこの日だけの行は触らない', () => {
+    const staff = [
+      { id: 'a', name: '検 管理', role: '管理者' },
+      { id: 'b', name: '検　管理', role: '生活相談員', _from: '2026-10-01' },
+      { id: 'c', name: '検 管理', role: '介護職員', _from: '2026-01-01', _to: '2026-06-30' },
+      { id: 'h', name: '検 管理', role: '介護職員', _tempHelp: true, _helpDate: '2026-12-19' },
+      { id: 'd', name: '検 介護', role: '介護職員' },
+    ];
+    const r = rosterSetSameName(staff, 0, '_from', '2026-04-01', '2026-12-19');
+    expect(r[0]._from).toBe('2026-04-01'); expect(r[1]._from).toBe('2026-04-01');
+    expect(r[2]._from).toBe('2026-01-01'); expect(r[3]._from).toBeUndefined(); expect(r[4]._from).toBeUndefined();
+    const r2 = rosterSetSameName(staff, 1, '_to', '2026-12-31', '2026-12-19');
+    expect(r2[0]._to).toBe('2026-12-31'); expect(r2[2]._to).toBe('2026-06-30');
+    expect(rosterSameNameRoles(staff, 0, '2026-12-19')).toEqual(['生活相談員']);
+    expect(rosterSameNameRoles(staff, 4, '2026-12-19')).toEqual([]);
+  });
+});
