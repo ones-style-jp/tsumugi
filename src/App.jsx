@@ -55590,7 +55590,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const first = cur.firstName ?? ((cur.name||'').split(/[ 　]+/).slice(1).join(' ')||'');
                       const combined = [last, first].filter(Boolean).join(' ');
-                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md();
+                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="姓"
                     className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
@@ -55600,7 +55600,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const last = cur.lastName ?? ((cur.name||'').split(/[ 　]+/)[0]||'');
                       const combined = [last, first].filter(Boolean).join(' ');
-                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md();
+                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="名"
                     className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
@@ -55694,7 +55694,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const first = cur.firstName ?? ((cur.name||'').split(/[ 　]+/).slice(1).join(' ')||'');
                       const combined = [last, first].filter(Boolean).join(' ');
-                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md();
+                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="姓"
                     className="w-[84px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
@@ -55704,7 +55704,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const last = cur.lastName ?? ((cur.name||'').split(/[ 　]+/)[0]||'');
                       const combined = [last, first].filter(Boolean).join(' ');
-                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md();
+                      _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="名"
                     className="w-[84px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>

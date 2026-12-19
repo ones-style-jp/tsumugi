@@ -31,6 +31,14 @@ await goSettings();
 r.same_notice_on_both = (await page.getByTestId('staff-same-stA').count()) === 1 && (await page.getByTestId('staff-same-stA2').count()) === 1 && /生活相談員/.test(await page.getByTestId('staff-same-stA').innerText());
 r.same_notice_not_on_others = (await page.getByTestId('staff-same-stB').count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0;
 
+// ③' 名前を打った直後にも知らせが出る(前は ほかの操作をするまで出なかった)
+await page.getByTestId('staff-add-機能訓練指導員').click(); await w(500);
+{ const row = page.locator('[data-testid="staff-group-機能訓練指導員"] [data-testid^="staff-row-"]').last(); await row.locator('input[placeholder="姓"]').type('検'); await row.locator('input[placeholder="名"]').type('看護'); await row.locator('input[placeholder="名"]').blur(); await w(500);
+  const nid = (await row.getAttribute('data-testid')).replace('staff-row-', '');
+  r.same_notice_right_after_typing = (await page.getByTestId('staff-same-' + nid).count()) === 1 && (await page.getByTestId('staff-same-stC').count()) === 1;
+  await row.locator('input[placeholder="名"]').fill('機能'); await row.locator('input[placeholder="名"]').blur(); await w(500);
+  r.same_notice_gone_after_rename = (await page.getByTestId('staff-same-' + nid).count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0; }
+
 // ① 副の役職
 const sel = page.getByTestId('staff-row-stB').getByTestId('staff-role2');
 await sel.selectOption('生活相談員'); await w(400); await page.getByTestId('staff-role-ask-ok').click(); await w(500);
