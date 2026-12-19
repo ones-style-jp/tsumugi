@@ -150,7 +150,41 @@ describe('trial781 同じ名前 = 同じ方', () => {
     expect(r[2]._from).toBe('2026-01-01'); expect(r[3]._from).toBeUndefined(); expect(r[4]._from).toBeUndefined();
     const r2 = rosterSetSameName(staff, 1, '_to', '2026-12-31', '2026-12-19');
     expect(r2[0]._to).toBe('2026-12-31'); expect(r2[2]._to).toBe('2026-06-30');
+    // 一緒に外した 2 行は、復帰(いつまでを空に)でも一緒に戻る。前から終わっていた行(別の日)は戻さない
+    const out2 = rosterSetSameName(staff, 0, '_to', '2026-12-18', '2026-12-19');
+    expect(out2[0]._to).toBe('2026-12-18'); expect(out2[1]._to).toBe('2026-12-18');
+    const back = rosterSetSameName(out2, 1, '_to', '', '2026-12-19');
+    expect(back[0]._to).toBe(''); expect(back[1]._to).toBe(''); expect(back[2]._to).toBe('2026-06-30');
     expect(rosterSameNameRoles(staff, 0, '2026-12-19')).toEqual(['生活相談員']);
     expect(rosterSameNameRoles(staff, 4, '2026-12-19')).toEqual([]);
+  });
+});
+
+import { rosterPeople, rosterRoleEntry } from './roster.js';
+describe('trial782 最初の画面・スタッフ切替は 1 人 1 つ', () => {
+  it('同じ名前の候補を 1 つに: 主 = 管理者の行・ほかは roles', () => {
+    const p = rosterPeople([
+      { id: 'm2', name: '検 管理', roleLabel: '生活相談員' },
+      { id: 'm1', name: '検　管理', roleLabel: '管理者', role2: '生活相談員', isAdmin: true },
+      { id: 'm3', name: '検 介護', roleLabel: '介護職員', role2: '看護師' },
+      { id: 'm4', name: '検 看護', roleLabel: '看護師' },
+      { id: 'm5', name: '検 看護', roleLabel: '看護師' }, // 同じ役職の重なり
+    ]);
+    expect(p.map(x => x.id)).toEqual(['m1', 'm3', 'm4']);
+    expect(p[0].roleLabel).toBe('管理者'); expect(p[0].roles).toEqual(['管理者', '生活相談員']); expect(p[0].isAdmin).toBe(true);
+    expect(p[1].roles).toEqual(['介護職員', '看護師']); expect(p[1].role2).toBe('看護師');
+    expect(p[2].roles).toBeUndefined(); expect(p[2].role2).toBeUndefined();
+  });
+  it('管理者の行が無ければ 先頭の候補が主', () => {
+    const p = rosterPeople([{ id: 'a', name: '検 兼務', roleLabel: '看護師' }, { id: 'b', name: '検 兼務', roleLabel: '機能訓練指導員' }]);
+    expect(p).toHaveLength(1); expect(p[0].id).toBe('a'); expect(p[0].roles).toEqual(['看護師', '機能訓練指導員']);
+  });
+  it('副の役職で入る 1 件: 番号は同じ・管理者の権限は付かない', () => {
+    const p = rosterPeople([{ id: 'm1', name: '検 管理', roleLabel: '管理者', role2: '生活相談員', isAdmin: true }])[0];
+    const e = rosterRoleEntry(p, '生活相談員');
+    expect(e.id).toBe('m1'); expect(e.roleLabel).toBe('生活相談員'); expect(e.isAdmin).toBe(false); expect(e.subOf).toBe('管理者'); expect(e.role2).toBeUndefined();
+    expect(rosterRoleEntry(p, '管理者')).toBe(p);
+    const d = rosterPeople([{ id: 'x', name: '検 代行', roleLabel: '生活相談員', role2: '管理者' }])[0];
+    expect(d.isAdmin).toBe(false); expect(rosterRoleEntry(d, '管理者').isAdmin).toBe(true);
   });
 });

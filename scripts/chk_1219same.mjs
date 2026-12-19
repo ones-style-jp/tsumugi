@@ -20,6 +20,7 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
     { id: 'stA2', role: '生活相談員', name: '検　管理', _from: '2026-10-01' },          // 同じ方の役職ちがいの行(空白のちがい)
     { id: 'stA0', role: '介護職員', name: '検 管理', _from: '2026-01-01', _to: '2026-06-30' }, // 在籍の終わった前の行
     { id: 'stB', role: '介護職員', name: '検 介護' },
+    { id: 'stB2', role: '介護職員', name: '検 介護' },                                   // 同じ役職の重なり(画面に出ない行)→ 知らせない(trial782)
     { id: 'stC', role: '看護師', name: '検 看護' },
   ];
   d.storeMembers = [ { id: 'm1', name: '検 管理', roleLabel: '管理者', isAdmin: true, _savedAt: 1 }, { id: 'm2', name: '検 介護', roleLabel: '介護職員', _savedAt: 1 }, { id: 'm3', name: '検 看護', roleLabel: '看護師', _savedAt: 1 } ];
@@ -71,9 +72,28 @@ const y = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate(
 await page.getByTestId('staff-to-stA2').fill(y); await page.getByTestId('staff-to-stA2').blur(); await w(600);
 const d2draft = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="staff-row-"]')].map(e => e.dataset.testid));
 r.retire_hides_both_rows = !d2draft.includes('staff-row-stA') && !d2draft.includes('staff-row-stA2');
-// 保存しない(管理者を外したままにしない)
+// 復帰: 一緒に外した 2 行は一緒に戻る(前から終わっていた stA0 は戻らない)
+await page.locator('[data-testid="staff-past"] summary').click().catch(() => {}); await w(400);
+await page.getByTestId('staff-return-stA2').click(); await w(600);
+{ const ids = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="staff-row-"]')].map(e => e.dataset.testid)); r.return_restores_both = ids.includes('staff-row-stA') && ids.includes('staff-row-stA2') && !ids.includes('staff-row-stA0'); }
+await save();
+// ④ trial782: 1 行にまとめる → 主の役職 + 副の役職・ほかの行は きのうまで・最初の画面の一覧は 1 人 1 つ・スタッフ切替で ご自身の副の役職へ(PIN なし)
+await goSettings();
+r.merge_button_on_both = (await page.getByTestId('staff-merge-stA').count()) === 1 && (await page.getByTestId('staff-merge-stA2').count()) === 1 && (await page.getByTestId('staff-merge-stB').count()) === 0;
+await page.getByTestId('staff-merge-stA2').click(); await w(700);
+r.merge_one_row_in_ui = (await page.locator('[data-testid="staff-row-stA"]').count()) === 1 && (await page.locator('[data-testid="staff-row-stA2"]').count()) === 0 && (await page.getByTestId('staff-same-stA').count()) === 0 && (await page.getByTestId('staff-row-stA').getByTestId('staff-role2').inputValue()) === '生活相談員';
+await save();
+const d3 = await data(); const g3 = (id) => d3.staff.find(s => s.id === id) || {};
+r.merge_saved = g3('stA').role === '管理者' && g3('stA').role2 === '生活相談員' && g3('stA2')._to === y && g3('stA2')._mergedInto === 'stA' && g3('stA0')._to === '2026-06-30';
+r.merge_role2_from_today = Array.isArray(g3('stA')._roles) && g3('stA')._roles.some(x => x.until === y && !x.role2); // 前の日の日誌に二重に出さない
+await page.locator('button', { hasText: 'スタッフ切替' }).first().click(); await w(600);
+const side2 = (await page.evaluate(() => { const el = document.querySelector('[data-testid="side-open-roster"]'); const box = el && el.parentElement; return box ? box.innerText : ''; })).replace(/\n/g, ' | ');
+r.switch_one_per_person = (side2.match(/検[ 　]管理/g) || []).length === 2 && /役職を切り替える（ご自身）/.test(side2) && /検 管理\s*\(管理者／生活相談員\)/.test(side2.replace(/ \| /g, ' '));
+await page.getByTestId('side-myrole-生活相談員').locator('button').first().click(); await w(700);
+const rec = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder') || 'null'));
+r.switch_to_my_sub_role = !!rec && rec.roleLabel === '生活相談員' && rec.subOf === '管理者' && rec.isAdmin === false && rec.id === 'm1';
 r.no_pageerror = errs.length === 0;
-const txt = r.switch_text; delete r.switch_text;
+const txt = r.switch_text + '\n  after merge: ' + side2.slice(0, 300); delete r.switch_text;
 console.log(JSON.stringify(r, null, 1)); if (errs.length) console.log(errs); console.log('switch:', txt);
 console.log(Object.values(r).every(v => v === true) ? 'ALL PASS' : 'FAIL');
 await b.close();
