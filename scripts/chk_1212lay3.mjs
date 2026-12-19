@@ -90,11 +90,11 @@ const everyDay = (page) => page.evaluate(() => { const d = JSON.parse(localStora
   try {
     await go('settings'); await w(page, 600);
     const openTab = async (re) => { await page.locator('button:visible', { hasText: re }).first().click({ timeout: 4000 }).catch(() => {}); await w(page, 900); };
-    await openTab(/^日誌$/); await shot('D_set_diary_390');
+    await openTab(/^従業員名簿$/); await shot('D_set_diary_390'); // ★ trial780: 担当職員の表は「従業員名簿」へ
     const r2 = await page.evaluate(() => [...document.querySelectorAll('[data-testid="staff-role2"]')].map(e => Math.round(e.getBoundingClientRect().width)).slice(0, 3));
     ok(r2.length > 0 && r2.every(x => x >= 150), `D 副の役職の選ぶ欄 150px 以上 (${r2.join(',')})`);
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    ok(over <= 1, `D 日誌の設定: 画面が横にはみ出さない (${over})`);
+    ok(over <= 1, `D 従業員名簿: 画面が横にはみ出さない (${over})`);
     await openTab(/運動|サービス提供内容/); await shot('D_set_ex_390');
     const g = await page.evaluate(() => [...document.querySelectorAll('[data-testid="ex-graphtype"]')].map(e => Math.round(e.getBoundingClientRect().width)).slice(0, 3));
     if (g.length) ok(g.every(x => x >= 110), `D 運動のグラフの選ぶ欄 110px 以上 (${g.join(',')})`); else console.log('NOTE D: グラフの選ぶ欄が見つからない(タブの名前が違う)');
