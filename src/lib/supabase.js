@@ -3,6 +3,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer, cmCardsPreferStored } from './logic.js';
 import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
+import { mergeAsmtRecs } from './asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { msPickPid } from './msMerge.js'; // ★ 2026-12-02 1202b: 月間の予定の消した行を戻さない
 import { tsuDeviceSigOf, tsuWhoHash, deviceNameSameGuess } from './deviceSame.js'; // ★ 2026-12-08 trial703: 同じ端末の別のブラウザを見分ける手がかり
 
@@ -1409,7 +1410,7 @@ export async function supabaseMergeAndSyncStateForStore(storeId, localData, opts
           const _lpf = (lpArg.personalFile && typeof lpArg.personalFile === 'object') ? lpArg.personalFile : {};
           const _cpf = (cpArg.personalFile && typeof cpArg.personalFile === 'object') ? cpArg.personalFile : {};
           new Set([...Object.keys(_lpf), ...Object.keys(_cpf)]).forEach(kk => {
-            if (kk === 'assessment') return;
+            if (kk === 'assessment' || kk === 'assessments') return; // ★ trial778: assessments(保存した回)は下で回ごとに付き合わせる
             const lft = Number(_lFts['pf:' + kk]) || 0, cft = Number(_cFts['pf:' + kk]) || 0;
             if (lft || cft) mo[kk] = (lft >= cft) ? _lpf[kk] : _cpf[kk];
           });
@@ -1425,6 +1426,8 @@ export async function supabaseMergeAndSyncStateForStore(storeId, localData, opts
           const newer = (String(ca.updatedAt || '') > String(la.updatedAt || '')) ? ca : la;
           mo.assessment = { ...la, ...ca, ...newer, files: [...byId.values()] };
         }
+        // ★ 2026-12-19 trial778: アセスメントの保存した回(personalFile.assessments)は回(id)ごとに新しい方(2 台で別の回を足しても両方残る)
+        if (k === 'personalFile' && (Array.isArray(lo.assessments) || Array.isArray(co.assessments))) mo.assessments = mergeAsmtRecs(lo.assessments, co.assessments);
         out[k] = mo; return;
       }
       // 配列: スカラー配列(pickupTimes/scheduleAmPm 等)は index 単位で空欄補完。 オブジェクト配列(履歴系)はローカル優先。

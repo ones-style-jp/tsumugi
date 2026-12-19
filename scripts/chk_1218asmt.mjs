@@ -58,7 +58,7 @@ await page.getByTestId('asmt-download').click(); await page.waitForTimeout(800);
 const html = await page.evaluate(() => (window.__tsuLastDlDoc && window.__tsuLastDlDoc.html) || '');
 r.dl = /課題分析標準項目/.test(html) && /今回のアセスメントの理由/.test(html) && /その他留意すべき事項/.test(html) && /見本の留意事項/.test(html) && /見本のまとめ/.test(html) && /見本の主訴/.test(html);
 // ③' 作成予定の ① に印
-r.tab_done = await page.evaluate(() => { const t = [...document.querySelectorAll('button,a')].find(x => /アセスメントシート/.test(x.textContent || '')); return !!t && !/未/.test(t.textContent || ''); });
+r.tab_done = (await page.getByTestId('kk-tab-tsusho_assess').getAttribute('data-done')) === '1'; // ★ trial778: タブの名前が「フェイスシート・アセスメント」に
 // ⑤
 await go('tsusho_assess', ids.B);
 r.none_for_b = (await page.getByTestId('asmt-prefilled').count()) === 0 && (await sel('adl')) === '' && (await page.getByTestId('asmt-dirty').count()) === 0;

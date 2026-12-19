@@ -26,7 +26,7 @@ const body = await page.locator('body').innerText();
 r.side_items = ['通所介護計画書', '個別機能訓練計画書', 'LIFE', 'ADL維持等加算', '加算'].every(t => body.includes(t)) && /科学的介護\s*推進体制加算/.test(body);
 r.no_old_group = !body.includes('個別機能訓練・LIFE');
 r.no_inner_side = (await page.getByTestId('kk-side').count()) === 0;
-r.tsusho_tabs = (await page.getByTestId('kk-tab-tsusho_assess').count()) === 1 && (await page.getByTestId('kk-tab-tsusho_face').count()) === 1 && (await page.getByTestId('kk-tab-kyomi_kanshin').count()) === 0;
+r.tsusho_tabs = (await page.getByTestId('kk-tab-tsusho_assess').count()) === 1 && (await page.getByTestId('kk-tab-tsusho_face').count()) === 0 /* ★ trial778: ① と ② を 1 つに */ && (await page.getByTestId('kk-tab-kyomi_kanshin').count()) === 0;
 r.flow_card = (await page.getByTestId('kk-flow').count()) === 1;
 r.no_new_btn = (await page.locator('button:visible', { hasText: '＋ 新規作成' }).count()) === 0;
 await page.getByTestId('kk-flow-start').click(); await page.waitForTimeout(800);
