@@ -190,3 +190,37 @@ export function rosterRoleEntry(p, role) {
   delete out.role2;
   return out;
 }
+
+// ★ 2026-12-19 trial784(本部「応援の方には 何日まで使える PIN を つむぎが自動で」): 保存してある名簿と、サーバーにある応援用の PIN を比べて、することを決める。
+//   pins = { 行の番号: { pin, until } }。own(st) = その方に ご自身のログインがある(応援用の PIN は作らない)。
+//   issue  = 応援・いつまで が今日以降・PIN がまだ無い行(同じ名前の行は 1 つだけ)
+//   extend = PIN の期限が 行の「いつまで」と違う(番号はそのまま 期限だけ合わせる)
+//   revoke = 行が無い・応援でなくなった・「いつまで」を過ぎた
+//   「いつまで」が空の応援の行は そのまま(PIN は 出したときの期限まで)
+export function rosterOuenPinPlan(staff, pins, today, own) {
+  const list = (Array.isArray(staff) ? staff : []).filter(s => s && !s._tempHelp);
+  const pm = (pins && typeof pins === 'object') ? pins : {};
+  const issue = [], extend = [], revoke = [];
+  Object.keys(pm).forEach(id => {
+    const st = list.find(s => String(s.id) === String(id));
+    if (!st || !st._ouen || (st._to && st._to < today)) { revoke.push(String(id)); return; }
+    if (st._to && st._to !== (pm[id] && pm[id].until)) extend.push({ id: String(id), name: String(st.name || '').trim(), until: st._to });
+  });
+  const seen = new Set(Object.keys(pm).map(id => { const st = list.find(s => String(s.id) === String(id)); return st ? rosterNameKey(st.name) : ''; }).filter(Boolean));
+  list.forEach(st => {
+    const k = rosterNameKey(st.name); if (!k || !st._ouen || !st._to || st._to < today) return;
+    if (st._from && st._from > st._to) return;
+    if (pm[String(st.id)] || seen.has(k)) return;
+    if (typeof own === 'function' && own(st)) return;
+    seen.add(k); issue.push({ id: String(st.id), name: String(st.name || '').trim(), until: st._to });
+  });
+  return { issue, extend, revoke };
+}
+// その行に見せる応援用の PIN(同じ名前の行に結ばれているものも)。無ければ null
+export function rosterOuenPinOf(staff, pins, st) {
+  const pm = (pins && typeof pins === 'object') ? pins : {}; if (!st) return null;
+  if (pm[String(st.id)]) return { id: String(st.id), ...pm[String(st.id)] };
+  const k = rosterNameKey(st.name); if (!k) return null;
+  const hit = Object.keys(pm).find(id => { const o = (Array.isArray(staff) ? staff : []).find(s => s && String(s.id) === String(id)); return o && rosterNameKey(o.name) === k; });
+  return hit ? { id: String(hit), ...pm[hit] } : null;
+}

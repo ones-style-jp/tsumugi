@@ -32,11 +32,13 @@ await goSettings();
 r.same_notice_on_both = (await page.getByTestId('staff-same-stA').count()) === 1 && (await page.getByTestId('staff-same-stA2').count()) === 1 && /生活相談員/.test(await page.getByTestId('staff-same-stA').innerText());
 r.same_notice_not_on_others = (await page.getByTestId('staff-same-stB').count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0;
 
+const openName = async (row) => { const b = row.locator('[data-testid^="staff-name-"]:not([data-testid^="staff-name-edit-"])'); if (await b.count()) { await b.first().click(); await new Promise(r => setTimeout(r, 250)); } }; // ★ trial784: 名前は ふだん 1 つの文字。押すと 姓 / 名 の欄
 // ③' 名前を打った直後にも知らせが出る(前は ほかの操作をするまで出なかった)
 await page.getByTestId('staff-add-機能訓練指導員').click(); await w(500);
 { const row = page.locator('[data-testid="staff-group-機能訓練指導員"] [data-testid^="staff-row-"]').last(); await row.locator('input[placeholder="姓"]').type('検'); await row.locator('input[placeholder="名"]').type('看護'); await row.locator('input[placeholder="名"]').blur(); await w(500);
   const nid = (await row.getAttribute('data-testid')).replace('staff-row-', '');
   r.same_notice_right_after_typing = (await page.getByTestId('staff-same-' + nid).count()) === 1 && (await page.getByTestId('staff-same-stC').count()) === 1;
+  await openName(row);
   await row.locator('input[placeholder="名"]').fill('機能'); await row.locator('input[placeholder="名"]').blur(); await w(500);
   r.same_notice_gone_after_rename = (await page.getByTestId('staff-same-' + nid).count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0; }
 

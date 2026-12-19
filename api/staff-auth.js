@@ -263,6 +263,23 @@ async function pinSelfCheck(storeId, selfId, hash) {
   if (Array.isArray(pd) && pd.some(x => String(x.id) !== String(selfId))) return { code: 409, error: PIN_NG };
   return null;
 }
+// ★ 2026-12-19 trial784(本部「応援の方には、何日まで使える PIN を つむぎが自動で。期間中は同じ番号を出しておきたい。管理者が休みの日も困らないように」):
+//   応援の方の PIN。本人のログイン(ID・パスワード)は作らず、PIN だけの行(staff・username は ouen.<乱数>・パスワードは誰も知らない乱数)を作る。
+//   番号と期限は app_secrets(サーバーだけが読める)に控え、管理者のログインと本部にだけ返す(期間中は同じ番号を見せられる)。期限を過ぎた番号は通さない
+const OUEN_KEY = (sid) => 'ouen_pin_' + String(sid);
+const OUEN_MAX_DAYS = 93;
+const jstDay = (ms) => new Date((ms == null ? Date.now() : ms) + 9 * 3600 * 1000).toISOString().slice(0, 10);
+const isOuenRow = (row) => /^ouen\./.test(String((row && row.username) || ''));
+async function ouenOff(staffId) { try { await sb(`staff?id=eq.${encodeURIComponent(staffId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ is_active: false, pin_hash: null }) }); } catch {} }
+// PIN が合ったあとに呼ぶ: 応援用の行なら期限を確かめる。使えるなら null・使えないなら { code, error }
+async function ouenGate(sid, st) {
+  if (!isOuenRow(st)) return null;
+  let kv; try { kv = await kvLoadStrict(OUEN_KEY(sid)); } catch { return { code: 503, error: '応援用の PIN の期限を確かめられませんでした。少し待ってからもう一度お試しください' }; }
+  const e = kv[String(st.member_id || '')];
+  if (e && String(e.staff_id) === String(st.id) && e.until && e.until >= jstDay()) return null;
+  await ouenOff(st.id);
+  return { code: 401, error: 'この PIN は期限が切れています。管理者に出し直してもらってください', ouen_expired: true };
+}
 async function genStorePin(storeId, exceptId) {
   for (let i = 0; i < 60; i++) {
     const pin = String(crypto.randomInt(0, 10000)).padStart(4, '0'); if (pinWeak(pin)) continue; const h = pinHashOf(pin);
@@ -553,8 +570,9 @@ export default async function handler(req, res) {
     }
     if (action === 'pin_reset') {
       // ★ 2026-11-01(10/23 ユーザー決定): PIN を忘れた職員には、管理者が新しい乱数4桁を作る(返事で一度だけ渡す・本人は変えられない)
-      const target = await sb(`staff?select=id,store_id,kind,is_active,deleted_at,display_name&id=eq.${encodeURIComponent(String(body.staff_id || ''))}&limit=1`); const row = Array.isArray(target) ? target[0] : null;
+      const target = await sb(`staff?select=id,store_id,kind,is_active,deleted_at,display_name,username&id=eq.${encodeURIComponent(String(body.staff_id || ''))}&limit=1`); const row = Array.isArray(target) ? target[0] : null;
       if (!row || !canManageStore(row.store_id) || row.kind !== 'person') return res.status(403).json({ error: '権限がありません' });
+      if (isOuenRow(row)) return res.status(409).json({ error: '応援用の PIN は、従業員名簿のその方の行の「出し直す」から作り直してください' }); // ★ trial784
       if (row.is_active === false || row.deleted_at) return res.status(409).json({ error: '退職にしている方の PIN は作れません(先に復帰させてください)' });
       let gp; try { gp = await genStorePin(row.store_id, row.id); } catch (e) { return res.status(503).json({ error: (e && e.message) || 'PIN を作れませんでした' }); }
       await sb(`staff?id=eq.${encodeURIComponent(row.id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ pin_hash: gp.hash }) });
@@ -596,6 +614,7 @@ export default async function handler(req, res) {
       const st = Array.isArray(rows) ? rows[0] : null;
       if (!st) { const lk = await pinGuardFail(sid); return res.status(lk === 'hard' ? 423 : 401).json({ error: lk === 'hard' ? 'PIN の間違いが続いたため停止しました。管理者が解除するまで PIN は使えません' : 'PIN が違います', hard: lk === 'hard' }); }
       await pinGuardOk(sid);
+      { const og = await ouenGate(sid, st); if (og) return res.status(og.code).json({ error: og.error, ouen_expired: !!og.ouen_expired }); } // ★ trial784: 応援用の PIN は期限まで
       await logLogin(st, 'pin', body.device);
       return res.status(200).json({ ok: true, staff: strip(st) });
     }
@@ -607,6 +626,7 @@ export default async function handler(req, res) {
       const rows = await sb(`staff?select=${SAFE_COLS},member_id,kind&store_id=eq.${encodeURIComponent(sid)}&kind=eq.person&pin_hash=eq.${encodeURIComponent(pin)}&is_active=eq.true&deleted_at=is.null&limit=2`);
       if (!Array.isArray(rows) || rows.length !== 1 || !rows[0].member_id) { const lk = await pinGuardFail(sid); return res.status(lk === 'hard' ? 423 : 401).json({ error: lk === 'hard' ? 'PIN の間違いが続いたため停止しました。管理者が解除するまで PIN は使えません' : 'PIN が違います', hard: lk === 'hard' }); }
       await pinGuardOk(sid);
+      { const og = await ouenGate(sid, rows[0]); if (og) return res.status(og.code).json({ error: og.error, ouen_expired: !!og.ouen_expired }); } // ★ trial784
       await logLogin(rows[0], 'pin', body.device);
       return res.status(200).json({ ok: true, staff: strip(rows[0]) });
     }
@@ -618,12 +638,50 @@ export default async function handler(req, res) {
       const sid = String(body.store_id || t.store_id || ''); if (!sid) return res.status(400).json({ error: 'store_id' });
       const lk = await pinGuardCheck(sid); return res.status(200).json({ hard: lk === -1, minutes: lk > 0 ? lk : 0 });
     }
+    // ★ trial784: 応援用の PIN(出す・期限を合わせる・出し直す / 一覧 / 止める)。管理者のログインと本部だけ
+    if (action === 'ouen_pin_issue' || action === 'ouen_pin_list' || action === 'ouen_pin_revoke') {
+      const sid = String(body.store_id || t.store_id || ''); if (!sid || !canManageStore(sid)) return res.status(403).json({ error: '応援用の PIN は、管理者のログインで開いたときに扱えます' });
+      let kv; try { kv = await kvLoadStrict(OUEN_KEY(sid)); } catch { return res.status(503).json({ error: '応援用の PIN の控えを読めませんでした。少し待ってからもう一度お試しください' }); }
+      const today = jstDay();
+      if (action === 'ouen_pin_list') {
+        let ch = false; for (const k of Object.keys(kv)) { const e = kv[k]; if (!e || !e.until || e.until < today) { if (e && e.staff_id) await ouenOff(e.staff_id); delete kv[k]; ch = true; } }
+        if (ch) await kvSave(OUEN_KEY(sid), kv);
+        return res.status(200).json({ pins: Object.keys(kv).map(k => ({ member_id: k, name: kv[k].name || '', pin: kv[k].pin, until: kv[k].until })) });
+      }
+      const mid = String(body.member_id || '').trim(); if (!mid) return res.status(400).json({ error: '従業員名簿の行が分かりません' });
+      if (action === 'ouen_pin_revoke') {
+        const e = kv[mid]; if (e) { if (e.staff_id) await ouenOff(e.staff_id); delete kv[mid]; await kvSave(OUEN_KEY(sid), kv); }
+        return res.status(200).json({ ok: true });
+      }
+      const name = String(body.name || '').trim(); const until = String(body.until || '').trim();
+      if (!name) return res.status(400).json({ error: '名前を入れて保存してから、PIN を出してください' });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) return res.status(400).json({ error: '「いつまで」を入れてから、PIN を出してください' });
+      if (until < today) return res.status(400).json({ error: '「いつまで」が過ぎています。日付を直してから、PIN を出してください' });
+      if (until > jstDay(Date.now() + OUEN_MAX_DAYS * 86400000)) return res.status(400).json({ error: `応援用の PIN は ${OUEN_MAX_DAYS} 日先までです。長く来る方は、ご自身のログイン（招待）を作ってください` });
+      const rows = await sb(`staff?select=id,username,is_active,pin_hash&store_id=eq.${encodeURIComponent(sid)}&member_id=eq.${encodeURIComponent(mid)}&kind=eq.person&deleted_at=is.null&order=created_at`);
+      const list = Array.isArray(rows) ? rows : [];
+      if (list.some(r => !isOuenRow(r) && r.is_active !== false)) return res.status(409).json({ error: 'この方には ご自身のログインがあります。PIN は「ログイン・PIN」から扱ってください', own: true });
+      const cur = kv[mid]; let row = (cur && list.find(r => String(r.id) === String(cur.staff_id))) || list.find(r => isOuenRow(r)) || null;
+      let pin = (cur && !body.renew && row && row.is_active !== false && row.pin_hash && row.pin_hash === pinHashOf(cur.pin)) ? String(cur.pin) : '';
+      if (!pin) {
+        let gp; try { gp = await genStorePin(sid, row ? row.id : null); } catch (e) { return res.status(503).json({ error: (e && e.message) || 'PIN を作れませんでした' }); }
+        const sp = name.split(/[\s\u3000]+/);
+        if (row) await sb(`staff?id=eq.${encodeURIComponent(row.id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ pin_hash: gp.hash, is_active: true, last_name: sp[0] || name, first_name: sp.slice(1).join(' ') || '' }) });
+        else { const rec = { store_id: sid, username: 'ouen.' + crypto.randomBytes(8).toString('hex'), password_hash: pwStore(crypto.randomBytes(32).toString('hex')), role: 'staff', last_name: sp[0] || name, first_name: sp.slice(1).join(' ') || '', email: null, is_active: true, kind: 'person', member_id: mid, pin_hash: gp.hash };
+          const created = await sb('staff?select=id,username', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(rec) }); row = Array.isArray(created) ? created[0] : created; }
+        pin = gp.pin;
+      }
+      kv[mid] = { pin, until, name, staff_id: row.id, at: new Date().toISOString(), by: String(t.sid) };
+      await kvSave(OUEN_KEY(sid), kv);
+      return res.status(200).json({ ok: true, pin, until });
+    }
     if (action === 'members_status') {
       const sid = String(body.store_id || t.store_id || ''); if (!sid || !(canManageStore(sid) || (t.store_id && String(t.store_id) === String(sid)))) return res.status(403).json({ error: '権限がありません' });
       let accounts = [], invites = [];
       try {
         const rows = await sb(`staff?select=id,member_id,display_name,last_name,first_name,username,role,is_active,last_login,pin_hash,kind&store_id=eq.${encodeURIComponent(sid)}&kind=eq.person&deleted_at=is.null&order=created_at`);
-        accounts = (rows || []).map(r => ({ staff_id: r.id, member_id: r.member_id, name: r.display_name || `${r.last_name || ''} ${r.first_name || ''}`.trim(), username: r.username, role: r.role, is_active: r.is_active !== false, has_pin: !!r.pin_hash, last_login: r.last_login }));
+        const _ok = await kvLoad(OUEN_KEY(sid)); const _td = jstDay(); const _oLive = (r) => { const e = _ok[String(r.member_id || '')]; return !!(e && String(e.staff_id) === String(r.id) && e.until && e.until >= _td); }; // ★ trial784: 応援用の行は 期限のうちだけ PIN あり
+        accounts = (rows || []).map(r => { const ou = isOuenRow(r); const live = !ou || _oLive(r); return { staff_id: r.id, member_id: r.member_id, name: r.display_name || `${r.last_name || ''} ${r.first_name || ''}`.trim(), username: r.username, role: r.role, is_active: r.is_active !== false && live, has_pin: !!r.pin_hash && live, last_login: r.last_login, ...(ou ? { ouen: true } : {}) }; });
         const iv = await sb(`staff_invites?select=member_id,name,role,code,expires_at,used_by,email&store_id=eq.${encodeURIComponent(sid)}&used_by=is.null&order=created_at.desc`);
         invites = (iv || []).filter(i => !i.expires_at || new Date(i.expires_at) > new Date()).map(i => ({ member_id: i.member_id, name: i.name, role: i.role, code: i.code, expires_at: i.expires_at, email: i.email || '' }));
       } catch (e) { return res.status(200).json({ accounts: [], invites: [], not_ready: true }); }
