@@ -41,6 +41,7 @@ import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCa
 import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDrafts, tsuPendingAdds, tsuGuardShort } from './lib/unsavedGuard.js'; // ★ 2026-12-11 trial727: 保存せずに閉じる前の確かめ(変えたところの一覧)
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
+import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -27619,19 +27620,12 @@ export default function App() {
         setAppData(prev => {
           const validRoles = ['管理者','生活相談員','機能訓練指導員','看護師','介護職員'];
           const diaryRole = validRoles.includes(m.roleLabel) ? m.roleLabel : '介護職員';
-          const _norm = normalizeName(m.name).trim();
-          const exists = (prev.diarySettings?.staff || []).some(s => normalizeName(s.name).trim() === _norm);
-          if (exists) return prev;
-          return {
-            ...prev,
-            diarySettings: {
-              ...(prev.diarySettings || {staff:[],cars:[],scheduleAM:[],schedulePM:[]}),
-              staff: [
-                ...(prev.diarySettings?.staff || []),
-                { id: `ds_sync_${m.id}`, _syncedFromMemberId: m.id, role: diaryRole, name: m.name, ampm: 'both' }
-              ]
-            },
-          };
+          // ★ 2026-12-19 1219a(本部「最初の画面で選べる職員が、各種設定の日誌の担当職員にいない」・扇橋店):
+          //   前は同じ名前の行があれば足さなかった。「この日だけ(ヘルプ)」の行や「いつまで」の過ぎた行しか無い方は、日誌の一覧に出ないままだった。
+          //   今日在籍している行が無ければ在籍の行を足す(前の行・過去の日誌はそのまま・lib/staffSync.js)
+          const _st2 = diaryStaffAddOnSelect(prev.diarySettings?.staff || [], m, diaryRole, tsuTodayIso());
+          if (!_st2) return prev;
+          return { ...prev, diarySettings: { ...(prev.diarySettings || {staff:[],cars:[],scheduleAM:[],schedulePM:[]}), staff: _st2 } };
         });
       }}
       onAddMember={(memberLike) => {
@@ -27642,7 +27636,7 @@ export default function App() {
         // ★ 重複チェック: 既に同じ名前 + 役職のスタッフがあれば追加しない
         const _normName = normalizeName(memberLike.name).trim();
         const dupStoreMember = (appData.storeMembers || []).some(x => normalizeName(x.name).trim() === _normName && (x.roleLabel||'') === (memberLike.roleLabel||''));
-        const dupDiaryStaff = (appData.diarySettings?.staff || []).some(x => normalizeName(x.name).trim() === _normName && (x.role||'') === diaryRole);
+        const dupDiaryStaff = (appData.diarySettings?.staff || []).some(x => normalizeName(x.name).trim() === _normName && (x.role||'') === diaryRole && !x._tempHelp && tsuStaffActiveOn(x)); // ★ 1219a: ヘルプの行・在籍の終わった行は重なりに数えない
         if (dupStoreMember && dupDiaryStaff) {
           alert(`「${memberLike.name} (${memberLike.roleLabel||''})」は既に登録されています`);
           return;
@@ -27654,7 +27648,7 @@ export default function App() {
             ...(prev.diarySettings || {staff:[],cars:[],scheduleAM:[],schedulePM:[]}),
             staff: [
               ...(prev.diarySettings?.staff || []),
-              { id: `ds_sync_${m.id}`, _syncedFromMemberId: m.id, role: diaryRole, name: memberLike.name, ampm: 'both' }
+              { id: `ds_sync_${m.id}`, _syncedFromMemberId: m.id, role: diaryRole, name: memberLike.name, ampm: 'both', ...((prev.diarySettings?.staff || []).some(x => x && normalizeName(x.name || '').trim() === _normName) ? { _from: tsuTodayIso() } : {}) } // ★ 1219a: 前にいた方・ヘルプで入った方は いつから=今日
             ]
           },
         }));
