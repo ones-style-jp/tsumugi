@@ -600,7 +600,7 @@ ${body}</body></html>`;
                     <div style="font-size:26px;font-weight:bold;margin-top:8px;line-height:1.1;">${pat.name} <span style="font-size:18px;font-weight:normal;">様</span></div>
                   </div>
                   <div style="font-size:10px;color:#475569;text-align:right;line-height:1.5;">
-                    <div>提供責任者: <b>${facility.serviceResponsible||'—'}</b>　　実施時間: <b>${jisshiTime}</b></div>
+                    <div>実施時間: <b>${jisshiTime}</b></div>
                     <div style="color:#1d4ed8;font-weight:bold;margin-top:2px;">通所曜日: ${schedText||'—'}</div>
                   </div>
                 </div>
@@ -38605,7 +38605,7 @@ function buildAllPeriodTicketHtml(appData, patient) {
       const emptyRows = Math.max(0, PER_PAGE - rows.length);
       const emptyRowsHtml = Array.from({length: emptyRows}).map(() => `<tr style="height:38px;"><td rowspan="2" style="border:1px solid #475569;background:#f8fafc;height:74px;"></td>${Array.from({length: 5 + exerciseItems.length + 1}).map(() => '<td style="border:1px solid #94a3b8;"></td>').join('')}</tr><tr style="height:30px;"><td style="border:1px solid #94a3b8;background:#f1f5f9;text-align:center;font-size:10px;color:#cbd5e1;padding:1px;">特記</td><td colspan="${(_kOnP ? 5 : 4) - (_showEnP ? 0 : 1) + exerciseItems.length + 1}" style="border:1px solid #94a3b8;"></td></tr>`).join('');
       return `<div class="tp" style="width:297mm;min-height:210mm;box-sizing:border-box;padding:4mm 6mm;page-break-after:always;display:flex;flex-direction:column;">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;"><div><div style="font-size:17px;font-weight:bold;letter-spacing:0.1em;line-height:1.1;">${tY}年${tM}月 サービス提供記録</div><div style="font-size:26px;font-weight:bold;margin-top:8px;line-height:1.1;">${patient.name} <span style="font-size:18px;font-weight:normal;">様</span></div></div><div style="font-size:10px;color:#475569;text-align:right;line-height:1.5;"><div>提供責任者: <b>${facility.serviceResponsible||'—'}</b>　　実施時間: <b>${jisshiTime}</b></div><div style="color:#1d4ed8;font-weight:bold;margin-top:2px;">通所曜日: ${schedText||'—'}</div></div></div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;"><div><div style="font-size:17px;font-weight:bold;letter-spacing:0.1em;line-height:1.1;">${tY}年${tM}月 サービス提供記録</div><div style="font-size:26px;font-weight:bold;margin-top:8px;line-height:1.1;">${patient.name} <span style="font-size:18px;font-weight:normal;">様</span></div></div><div style="font-size:10px;color:#475569;text-align:right;line-height:1.5;"><div>実施時間: <b>${jisshiTime}</b></div><div style="color:#1d4ed8;font-weight:bold;margin-top:2px;">通所曜日: ${schedText||'—'}</div></div></div>
         <table style="width:100%;border-collapse:collapse;margin-bottom:0;table-layout:fixed;"><colgroup><col style="width:5%;"/><col style="width:45%;"/><col style="width:5%;"/><col style="width:45%;"/></colgroup><tbody><tr><th style="border:1px solid #475569;background:white;color:black;font-size:10px;font-weight:normal;padding:1px 4px;text-align:center;">既往歴</th><td style="border:1px solid #475569;font-size:10px;padding:1px 6px;vertical-align:top;">${patient.kiou||''}</td><th style="border:1px solid #475569;background:white;color:black;font-size:10px;font-weight:normal;padding:1px 4px;text-align:center;">留意点</th><td style="border:1px solid #475569;font-size:10px;padding:1px 6px;vertical-align:top;">${patient.ryui||''}</td></tr></tbody></table>
         <table style="width:100%;border-collapse:collapse;font-size:11px;margin-bottom:4px;table-layout:fixed;"><tbody><tr><th style="border:1px solid #475569;background:white;color:black;font-size:10px;font-weight:normal;padding:1px 4px;text-align:center;width:8%;">マッサージ</th><td style="border:1px solid #475569;font-size:11px;font-weight:bold;padding:1px 6px;width:42%;">${patient.massageNeed||'—'}</td><th style="border:1px solid #475569;background:white;color:black;font-size:10px;font-weight:normal;padding:1px 4px;text-align:center;width:8%;">温浴時電療</th><td style="border:1px solid #475569;font-size:11px;font-weight:bold;padding:1px 6px;width:42%;">${patient.onyokuDenryo||'—'}</td></tr></tbody></table>
         <table style="width:100%;border-collapse:collapse;table-layout:fixed;flex:1;"><thead><tr style="background:#1e293b;color:white;"><th style="border:1px solid #475569;padding:3px 1px;font-size:10px;width:50px;">日付</th><th style="border:1px solid #475569;padding:3px 1px;font-size:10px;width:34px;">状態</th>${_kOnP ? '<th style="border:1px solid #475569;padding:3px 1px;font-size:9px;width:60px;">体調</th>' : ''}<th style="border:1px solid #475569;padding:3px 1px;font-size:10px;width:48px;">体温</th><th style="border:1px solid #475569;padding:3px 1px;font-size:10px;width:58px;">開始 血圧(脈)</th>${_showEnP ? `<th style="border:1px solid #475569;padding:3px 1px;font-size:10px;width:58px;">${secondBpLabel(appData)} 血圧(脈)</th>` : ''}${exerciseItems.map(it => `<th style="border:1px solid #475569;padding:2px 1px;font-size:${String(it.name||'').length>10?7:String(it.name||'').length>7?8:9}px;line-height:1.1;white-space:normal;word-break:break-all;vertical-align:middle;">${it.name}</th>`).join('')}<th style="border:1px solid #475569;padding:3px 1px;font-size:10px;width:42px;">介護整体</th></tr></thead><tbody>${tableRows}${emptyRowsHtml}</tbody></table>
@@ -39001,7 +39001,7 @@ function TicketView({ appData, targetPatientId, onSave, navigateTo, onPatientCha
                 <div style={{fontSize:26,fontWeight:'bold',marginTop:8,lineHeight:1.1}}>{sp.name} <span style={{fontSize:18,fontWeight:'normal'}}>様</span></div>
               </div>
               <div className="text-[10px] text-slate-600 text-right leading-tight">
-                <div style={{fontSize:12}}>提供責任者: <b>{fi.serviceResponsible||'ー'}　　実施時間:</b> <b>{(()=>{
+                <div style={{fontSize:12}}><b>実施時間:</b> <b>{(()=>{
                   const h=sp?tsuSchedMonthEnd(sp, tY, tM):[];
                   const hasAM=h.some(s=>s==='AM'||s==='1日');
                   const hasPM=h.some(s=>s==='PM'||s==='1日');
@@ -53772,17 +53772,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     <div><label className="block text-sm font-bold text-slate-600 mb-1.5">定員（1〜18名）</label><div className="flex items-center gap-2"><input type="number" min={0} max={18} value={facilityInfo.capacity||''} placeholder="0" onChange={e=>{const v=Math.min(18,Math.max(0,parseInt(e.target.value)||0));setFacilityInfo({...facilityInfo,capacity:v});}} className="w-24 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none focus:border-blue-400 text-center"/><span className="text-sm font-bold text-slate-500">名</span></div></div>
                   </div>
                 </div>
-                {/* ★ サービス提供責任者: 従業員名簿から選ぶ(trial786・本部「従業員の中から選ぶ形なら プルダウンで」)。名簿に無い今の名前は 上に残す。ふりがなは名簿の方に入る */}
-                <div>
-                  <label className="flex items-center gap-1 text-sm font-bold text-slate-600 mb-1.5" style={{justifyContent:'flex-start'}}>サービス提供責任者<TsuHint>サービス提供記録の「提供責任者」に出る名前です。従業員名簿の方から選びます（管理者と別の方でもかまいません）。名簿にいない方は、先に従業員名簿に追加してください。</TsuHint></label>
-                  {(() => { const _t = tsuTodayIso(); const _seen = new Set(); const _ppl = tsuStaffAsOf(appData.diarySettings?.staff || [], _t).filter(x => x && !x._tempHelp && String(x.name||'').trim()).filter(x => { const k = tsuPersonKey(x.name); if (_seen.has(k)) return false; _seen.add(k); return true; });
-                    const _cur = String(facilityInfo.serviceResponsible || '').trim().replace(/[\s　]+/g, ' '); const _hit = _ppl.find(x => tsuPersonKey(x.name) === tsuPersonKey(_cur));
-                    return (
-                    <TsuSearchPick testid="fi-sr-pick" title="サービス提供責任者を選ぶ" unit="名" value={_hit ? String(_hit.name).trim().replace(/[\s　]+/g, ' ') : _cur} noneLabel="選んでください"
-                      options={[...((_cur && !_hit) ? [{ value: _cur, label: _cur, note: '従業員名簿にありません', pin: true }] : []), ..._ppl.map(x => { const nm = String(x.name).trim().replace(/[\s　]+/g, ' '); return { value: nm, label: nm, kana: tsuStaffKanaParts(x).filter(Boolean).join(' '), sub: [x.role, x.role2].filter(Boolean).join('・') }; })]}
-                      onChange={v => { const nm = String(v || '').trim(); const pp = nm.split(/[\s　]+/).filter(Boolean); setFacilityInfo({ ...facilityInfo, serviceResponsible: nm, serviceResponsibleLast: pp[0] || '', serviceResponsibleFirst: pp.slice(1).join('') }); }}
-                      className="w-full sm:w-1/2 px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none text-left" style={{minHeight:40}}/>); })()}
-                </div>
+                {/* ★ trial787: サービス提供責任者の欄は外した(本部 12/20「訪問介護の職種・地域密着型通所介護には無いので なしに」)。サービス提供記録の紙からも外した。前に入った値(facilityInfo.serviceResponsible)は消さずに残す */}
                 {/* ★ 個別機能訓練加算: 取得有無 (提供記録の担当判定用) */}
                 <div className="border-t border-slate-200 pt-4">
                   <label className="flex items-start gap-3 cursor-pointer">
