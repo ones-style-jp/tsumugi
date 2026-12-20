@@ -45139,12 +45139,12 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                   const rows = [...ms.map(m => ({ ...m, _rm: false })), ...rmHere.map(m => ({ ...m, _rm: true }))].sort((a, b) => _mins(a.t) - _mins(b.t));
                   return (
                   <div key={c.id}>
-                    <div className="px-3 py-1 flex items-center gap-x-3 gap-y-1 flex-wrap text-[16px] font-bold text-slate-800 bg-slate-100 border-y border-slate-200"><span>{c.name}{!ms.length && !rmHere.length ? <span className="ml-1 text-[12px] font-normal text-slate-500">（送りだけ）</span> : null}</span>{drv ? <span className="text-[15px] text-slate-800"><span className="text-[12px] font-normal text-slate-500 mr-1">運転</span>{drv}</span> : null}
-                      <span className="ml-auto inline-flex items-center gap-2">
+                    <div data-testid={`tp-dl-carhead-${iso}-${sl}-${c.id}`} className="px-2 py-1 flex items-center gap-2 text-[16px] font-bold text-slate-800 bg-slate-100 border-y border-slate-200">{/* ★ trial785(本部「車と運転手の名前が 2 行になる」): 折り返さない 1 行に(長い名前は … で切る・ボタンは切らない) */}<span className="shrink-0 truncate" style={{maxWidth:'42%'}}>{c.name}{!ms.length && !rmHere.length ? <span className="ml-1 text-[12px] font-normal text-slate-500">（送りだけ）</span> : null}</span>{drv ? <span data-testid={`tp-dl-drv-${iso}-${sl}-${c.id}`} className="min-w-0 truncate text-[15px] text-slate-800"><span className="text-[12px] font-normal text-slate-500 mr-1">運転</span>{drv}</span> : null}
+                      <span className="ml-auto shrink-0 inline-flex items-center gap-1.5">
                         {/* ★ 2026-11-10 trial546(ユーザー「1日版のスマホにもナビを」): 週の表と同じ(この車の乗車順で Google マップの経路案内) */}
                         {!!ms.length && <button type="button" data-testid={`tp-navi-day-${iso}-${sl}-${c.id}`} onClick={() => openNavi(iso, sl, c.id)} aria-label="ナビ（この車の乗車順で経路案内）" className="shrink-0 inline-flex items-center gap-0.5 h-8 px-2 rounded-lg border border-blue-300 bg-white text-blue-700 text-[13px] font-bold"><Navigation size={14} />ナビ</button>}
                         {_dropMs.length ? <button type="button" data-testid={`tp-dl-seat-${iso}-${sl}-${c.id}`} onClick={() => setSeatView({ iso, sl, cid: c.id })} className="shrink-0 text-[13px] font-bold text-white bg-indigo-600 rounded-lg px-2.5 py-1">送りの座席</button> : null}
-                        {_dropMs.length ? <button type="button" data-testid={`tp-navi-drop-day-${iso}-${sl}-${c.id}`} onClick={() => openNaviDrop(iso, sl, c.id)} aria-label="送りのナビ（送りの順番で経路案内）" className="shrink-0 inline-flex items-center gap-0.5 h-8 px-2 rounded-lg border border-blue-300 bg-white text-blue-700 text-[13px] font-bold"><Navigation size={14} />送りのナビ</button> : null}
+                        {/* ★ 2026-12-20 trial785(本部「車と運転手の名前が 2 行になる。送りのナビは 送りの座席の画面で」): この一覧からは外した(「送りの座席」を開くと 上に「送りのナビ」がある) */}
                       </span></div>
                     {rows.map(m => <Row key={`${m._rm?'rm-':''}${m.pid}`} m={m} pl={pl} sl={sl} rm={m._rm} />)}
                     {/* ★ 2026-10-28(ユーザー要望「スマホの施設に到着(目安)は不要。編集はiPad・パソコンで」): スマホの1日表示から「施設に到着」を外した(週の表・iPad・パソコンはそのまま) */}
@@ -55465,6 +55465,8 @@ const _DSPSection = ({title, children}) => (
 );
 // ★ 2026-12-19 trial780(本部「従業員の追加・変更・削除は 各種設定の 1 か所だけ。事業所情報のすぐ下に」): part='staff' = 従業員名簿(前の「担当職員」の枠。応援の区分・ログイン/PIN の入口・最初の画面にだけいる方の取り込みを足した)。
 //   part なし = 日誌の設定(送迎車両・スケジュール・体温)。担当職員の枠は 従業員名簿への入口だけ。どちらも同じ下書き(dsRef)を使う
+// ★ 2026-12-20 trial785: 従業員の ふりがな。[セイ, メイ]。行には kanaLast / kanaFirst / kana(「セイ メイ」・半角の空白 1 つ)を持つ
+const tsuStaffKanaParts = (st) => { if (!st) return ['', '']; if (st.kanaLast != null || st.kanaFirst != null) return [String(st.kanaLast || ''), String(st.kanaFirst || '')]; const a = String(st.kana || '').split(/[\s　]+/).filter(Boolean); return [a[0] || '', a.slice(1).join('')]; };
 function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMembers, helpMembers, onStaffAccount, onOpenRoster, noPinNames, ouenCtx }) {
   const initDs = appData.diarySettings || { staff:[], cars:[], scheduleAM:[], schedulePM:[] };
   // ★ タブ再訪でも未保存の編集を破棄しない(2026-08-19): 従来はマウントの度に無条件で
@@ -55602,7 +55604,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
       </SC>)}
       {part === 'staff' && (
       <SC title="従業員名簿">
-        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。従業員は 1 人 1 行です。兼務の方は「副の役職」を選びます（最初の画面には主の役職で出て、スタッフ切替で副の役職に切り替えられます）。同じ名前の行が 2 つあるときは「1 行にまとめる」でまとめられます。名前は、押すと 姓 と 名 に分けて直せます。応援の方は、区分を「応援」にして「いつまで」を入れて保存すると、その日まで使える PIN を つむぎが自動で決めて、行に出します（見られるのは 管理者と本部だけ・93 日先まで）。その日を過ぎると、名簿から外れて PIN も使えなくなります。</TsuHint></div>
+        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。従業員は 1 人 1 行です。兼務の方は「副の役職」を選びます（最初の画面には主の役職で出て、スタッフ切替で副の役職に切り替えられます）。同じ名前の行が 2 つあるときは「1 行にまとめる」でまとめられます。名前は、押すと 姓・名 と ふりがな（セイ・メイ）に分けて直せます。応援の方は、区分を「応援」にして「いつまで」を入れて保存すると、その日まで使える PIN を つむぎが自動で決めて、行に出します（見られるのは 管理者と本部だけ・93 日先まで）。その日を過ぎると、名簿から外れて PIN も使えなくなります。</TsuHint></div>
         {ouenMsg && <div data-testid="roster-ouen-msg" className="mb-3 rounded-xl border border-orange-300 bg-orange-50 p-3 text-sm font-bold text-orange-900 leading-6">応援用の PIN: {ouenMsg}</div>}
         {(() => { const orph = rosterOrphans(ds.staff, appData.storeMembers || []); if (!orph.length) return null; return (
           <div data-testid="roster-orphans" className="mb-3 rounded-xl border border-orange-300 bg-orange-50 p-3">
@@ -55629,22 +55631,22 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
               {_roles.map(role => (
                 <div key={role} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-2" data-testid={`staff-group-${role}`}>{/* ★ trial783: 役職の見出しに色 */}
                   {/* ★ trial784(本部「ぱっと見、役職が見づらい」): 役職の見出しを 緑の帯に(大きい字・人数は丸い札・「追加」は白いボタン) */}
-                  <div className="tsu-sr-head flex items-center justify-between gap-2 mb-2 px-3 py-1.5 rounded-lg bg-emerald-600" data-testid={`staff-head-${role}`}>
-                    <span className="flex items-center gap-2 text-[17px] font-bold text-white tracking-wide">{role}<span className="text-[12px] font-bold text-emerald-800 bg-white rounded-full px-2 py-0.5 tracking-normal">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
-                    <button type="button" data-testid={`staff-add-${role}`} onClick={(e)=>{ if (!tsuAdminClick(e, '従業員の追加')) return; _addStaff(role); }} className="text-[13px] font-bold text-emerald-800 bg-white hover:bg-emerald-50 rounded-lg px-2.5 py-1 flex items-center gap-1 shrink-0" style={{minHeight:32}}><Plus size={14}/>{role}を追加</button>
+                  <div className="tsu-sr-head flex items-center justify-between gap-2 mb-1.5 px-3 py-0.5 rounded-lg bg-emerald-600" data-testid={`staff-head-${role}`}>{/* ★ trial785(本部「字が大きすぎて 1 画面に入る人数が少ない。左の項目の名前と同じくらいに」): 帯の字は 左の項目と同じ 14px・行の余白も詰めた */}
+                    <span className="flex items-center gap-2 text-sm font-bold text-white">{role}<span className="text-[11px] font-bold text-emerald-800 bg-white rounded-full px-2 py-px">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
+                    <button type="button" data-testid={`staff-add-${role}`} onClick={(e)=>{ if (!tsuAdminClick(e, '従業員の追加')) return; _addStaff(role); }} className="text-[12px] font-bold text-emerald-800 bg-white hover:bg-emerald-50 rounded-lg px-2.5 flex items-center gap-1 shrink-0" style={{minHeight:30}}><Plus size={13}/>{role}を追加</button>
                   </div>
                   <div className="space-y-2">
                     {_rows.filter(x=>(x.rn.role||'')===role).map(({s, i, rn}) => (
-                <div key={s.id} className="bg-white border border-slate-200 rounded-xl p-2">
+                <div key={s.id} className="bg-white border border-slate-200 rounded-xl px-2 py-1">
                 {/* ★ 2026-09-28 ユーザー指示: 役職 ｜ 氏名 ｜ 資格(右側) を縦線で区切って1行に */}
                 {/* ★ 2026-10-08(ユーザー要望: スマホで「資格」の見出しだけ別の行になり見づらい): スマホは 1行目=役職・副の役職 / 2行目=氏名 / 3行目=資格1・資格2(×は右上) */}
                 {/* ★ 2026-11-04 trial520(ユーザー「役職が見出しと被る・資格が2行になる・見づらい」): 役職は枠の見出しにあるので行には書かない。
                     1行目 = 氏名(姓・名)・副の役職・資格1・資格2・×／2行目(小さく) = 在籍の期間・役職を変える */}
-                <div className="tsu-sr flex flex-col gap-1.5" data-testid={`staff-row-${s.id}`}>
+                <div className="tsu-sr flex flex-col gap-0.5" data-testid={`staff-row-${s.id}`}>
                   <div className="tsu-sr-main flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>{/* 各種設定の狭い幅では右寄せの共通 CSS が効くので左寄せに戻す */}
                   {/* ★ trial784: ふだんは「姓 名」を 1 つの文字で(半角の空白)。押すと 姓 / 名 の欄。名前がまだ無い行・足したばかりの行は 欄のまま */}
                   {(nameEdit === s.id || !String(s.name||'').trim()) ? (
-                  <div className="flex items-center gap-1.5 shrink-0" data-testid={`staff-name-edit-${s.id}`} onFocus={()=>{ if (nameEdit !== s.id) setNameEdit(s.id); }}
+                  <div className="grid gap-1 shrink-0" style={{gridTemplateColumns:'92px 92px'}} data-testid={`staff-name-edit-${s.id}`} onFocus={()=>{ if (nameEdit !== s.id) setNameEdit(s.id); }}
                     onBlur={e=>{ const box = e.currentTarget; if (e.relatedTarget && box.contains(e.relatedTarget)) return; setTimeout(()=>{ try { if (box.isConnected && box.contains(document.activeElement)) return; } catch {} setNameEdit(c => c === s.id ? null : c); }, 0); }}>
                   <input autoFocus={nameEdit === s.id} defaultValue={s.lastName ?? ((s.name||'').split(/[ 　]+/)[0]||'')}
                     onBlur={e=>{
@@ -55655,7 +55657,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="姓"
-                    className="w-[88px] px-2 py-2 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
+                    className="w-full px-2 py-1.5 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
                   <input defaultValue={s.firstName ?? ((s.name||'').split(/[ 　]+/).slice(1).join(' ')||'')}
                     onBlur={e=>{
                       const first = e.target.value.trim();
@@ -55665,11 +55667,21 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="名"
-                    className="w-[88px] px-2 py-2 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
+                    className="w-full px-2 py-1.5 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
+                  {/* ★ trial785(本部「従業員名簿でも ふりがなを。名前は 漢字とふりがなで枠を分けて」): セイ / メイ(カタカナにそろえる)。同じ名前の行にも同じ ふりがな */}
+                  {[0,1].map(ki => { const kk = tsuStaffKanaParts(s); return (
+                  <KanaInput key={ki} data-testid={`staff-kana-${ki ? 'mei' : 'sei'}-${s.id}`} aria-label={ki ? 'メイ（名のふりがな）' : 'セイ（姓のふりがな）'} value={kk[ki]} placeholder={ki ? 'メイ' : 'セイ'}
+                    onChangeText={v=>{ const cur = dsRef.current.staff[i] || {}; const k2 = tsuStaffKanaParts(cur); k2[ki] = String(v||'').replace(/[\s　]/g,''); _markEd('staff');
+                      let a = rosterSetSameName(dsRef.current.staff, i, 'kanaLast', k2[0], _todayIsoS); a = rosterSetSameName(a, i, 'kanaFirst', k2[1], _todayIsoS); a = rosterSetSameName(a, i, 'kana', [k2[0], k2[1]].filter(Boolean).join(' '), _todayIsoS);
+                      dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); }}
+                    className="w-full px-2 py-1 bg-white border border-slate-400 rounded-lg text-[13px] font-bold text-slate-700 outline-none focus:border-emerald-500"/>); })}
                   </div>
                   ) : (
-                  <button type="button" data-testid={`staff-name-${s.id}`} onClick={()=>setNameEdit(s.id)} title="名前を直す（姓と名に分けて入れます）" className="shrink-0 inline-flex items-center gap-2 pl-2 pr-2.5 py-1 rounded-lg border-2 border-transparent hover:border-emerald-400 hover:bg-emerald-50 text-left" style={{minHeight:44, minWidth:150}}>
-                    <span className="text-[19px] font-bold text-slate-900 leading-tight whitespace-nowrap">{String(s.name||'').trim().replace(/[\s　]+/g, ' ')}</span><Edit3 size={14} className="text-slate-400 shrink-0"/>
+                  <button type="button" data-testid={`staff-name-${s.id}`} onClick={()=>setNameEdit(s.id)} title="名前・ふりがなを直す（姓と名に分けて入れます）" className="shrink-0 inline-flex items-center gap-2 pl-2 pr-2.5 rounded-lg border-2 border-transparent hover:border-emerald-400 hover:bg-emerald-50 text-left" style={{minHeight:40, minWidth:150}}>
+                    <span className="flex flex-col min-w-0">
+                      {tsuStaffKanaParts(s).some(Boolean) ? <span data-testid={`staff-kana-${s.id}`} className="text-[10px] font-normal text-slate-500 leading-tight whitespace-nowrap">{tsuStaffKanaParts(s).filter(Boolean).join(' ')}</span> : null}
+                      <span className="text-base font-bold text-slate-900 leading-tight whitespace-nowrap">{String(s.name||'').trim().replace(/[\s　]+/g, ' ')}</span>
+                    </span><Edit3 size={13} className="text-slate-400 shrink-0"/>
                   </button>)}
                   <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className={`w-[158px] sm:w-[128px] px-2 py-2 border rounded-lg text-xs outline-none focus:border-emerald-500 shrink-0 ${rn.role2 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-white border-slate-200 text-slate-400'}`}>
                     <option value="">副の役職: なし</option>
@@ -55686,7 +55698,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                   </div>
                   <button type="button" data-testid={`staff-retire-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, 'スタッフの削除')) return; _retireStaff(i); }} className="text-slate-400 hover:text-orange-600 shrink-0 ml-auto p-1" aria-label="いつまでを決めて外す" title="いつまで在籍かを入れて名簿から外します（過去の日誌・送迎表には残ります）"><X size={16}/></button>
                   </div>
-                  <div className="tsu-sr-sub flex items-center gap-x-4 gap-y-2 flex-wrap text-[12px] font-bold text-slate-500 mt-1 px-2.5 py-2 rounded-lg bg-slate-100/80" style={{justifyContent:'flex-start'}}>
+                  <div className="tsu-sr-sub flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[12px] font-bold text-slate-500 px-2 py-1 rounded-lg bg-slate-100/80" style={{justifyContent:'flex-start'}}>
                     {/* ★ trial519: いつから・いつまで(空なら制限なし)・役職の変更は日付つき */}
                     <span className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap sm:whitespace-nowrap" title="この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）。空なら制限なし。同じ名前の行にも同じ日付が入ります">在籍
                       <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className={`px-2 py-1.5 bg-white border rounded-lg text-sm w-[176px] sm:w-[150px] ${s._from ? 'border-slate-300 text-slate-900 font-bold' : 'border-slate-200 text-slate-400 font-normal'}`} style={{minHeight:36}} title="いつから（この日から担当の一覧に出ます）"/>〜
@@ -66861,13 +66873,14 @@ async function tsuRelCardJoin(a, b) {
 //   ・さわっていない名前は書きかえない(3 語以上の名前などを勝手に詰めない)
 const _tsuSmSplit = (t) => { const a = String(t || '').split(/[\s　]+/).filter(Boolean); return [a[0] || '', a.slice(1).join('')]; };
 const _tsuSmJoin = (a, b) => { a = String(a || '').trim(); b = String(b || '').replace(/[\s　]/g, ''); if (!b && /[\s　]/.test(a)) { const x = _tsuSmSplit(a); return x[1] ? `${x[0]} ${x[1]}` : x[0]; } a = a.replace(/[\s　]/g, ''); return a && b ? `${a} ${b}` : (a || b || ''); }; // 姓の欄にまとめて打ったときは、打っているあいだも「姓 名」で持つ
-function TsuSeiMei({ value, onChange, testid = 'seimei', className, style, disabled, phSei = '姓', phMei = '名', gap = 6 }) {
+function TsuSeiMei({ value, onChange, testid = 'seimei', className, style, disabled, phSei = '姓', phMei = '名', gap = 6, kana = false }) { // kana = ふりがなの欄(欄を離れたときに カタカナにそろえる・trial785)
   const [loc, setLoc] = useState(() => _tsuSmSplit(value));
   const dirty = useRef(false);
   const cur = _tsuSmJoin(loc[0], loc[1]) === String(value || '') ? loc : _tsuSmSplit(value);
   const set = (i, v) => { const n = i === 0 ? [v, cur[1]] : [cur[0], v]; dirty.current = true; setLoc(n); onChange(_tsuSmJoin(n[0], n[1])); };
   const blur = () => { if (!dirty.current) return; dirty.current = false;
-    const a = String(cur[0] || '').trim(), b = String(cur[1] || '').trim();
+    const _k = (t) => kana ? toKatakana(t) : t;
+    const a = _k(String(cur[0] || '').trim()), b = _k(String(cur[1] || '').trim());
     const n = (/[\s　]/.test(a) && !b) ? _tsuSmSplit(a) : [a.replace(/[\s　]/g, ''), b.replace(/[\s　]/g, '')];
     setLoc(n); const j = _tsuSmJoin(n[0], n[1]); if (j !== String(value || '')) onChange(j); };
   return (
@@ -67019,7 +67032,7 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 8px', background: 'white' }}>
           <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b', flex: 1, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>{ed ? (ed.isNew ? '関係者を新しく登録' : '関係者を直す') : 'その他の関係者（ヘルパー・他のデイ・福祉用具など）'}
             {!ed && <TsuHint>利用者のフェイスシートの「その他関係者」に入っている方を、種別ごとにまとめた一覧です。「＋ 新しく登録」から足せます（入れる利用者を選びます）。利用者のフェイスシートからも足せます。ここで直すと、その関係者が入っている利用者ぜんぶに反映されます。</TsuHint>}</div>
-          {!ed && <button type="button" data-testid="rel-list-new" onClick={() => setEd({ isNew: true, key: '', name: '', relation: '', office: '', phone: '', fax: '', cards: [], pids: [] })} style={{ flexShrink: 0, minHeight: 44, padding: '0 14px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 14, cursor: 'pointer', whiteSpace: 'nowrap' }}>＋ 新しく登録</button>}
+          {!ed && <button type="button" data-testid="rel-list-new" onClick={() => setEd({ isNew: true, key: '', name: '', kana: '', relation: '', office: '', phone: '', fax: '', cards: [], pids: [] })} style={{ flexShrink: 0, minHeight: 44, padding: '0 14px', borderRadius: 10, border: 'none', background: '#16a34a', color: 'white', fontWeight: 'bold', fontSize: 14, cursor: 'pointer', whiteSpace: 'nowrap' }}>＋ 新しく登録</button>}
           <button type="button" aria-label="閉じる" data-testid="rel-list-close" onClick={() => { if (ed) setEd(null); else onClose(); }} style={{ width: 44, height: 44, border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
         </div>
         {!ed && <div style={{ padding: '0 16px 10px', background: 'white', borderBottom: '1px solid #e2e8f0' }}>
@@ -67034,13 +67047,15 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
             <input data-testid="rel-edit-office" value={ed.office} onChange={e => setEd(x => ({ ...x, office: e.target.value }))} style={inp} />
             <div style={lb}>関係者名（担当の方・姓 / 名）</div>
             <TsuSeiMei testid="rel-edit-name" value={ed.name} onChange={v => setEd(x => ({ ...x, name: v }))} style={inp} phSei="姓 例: 山田" phMei="名 例: 花子" gap={8} />
+            <div style={lb}>ふりがな（セイ / メイ）</div>{/* ★ trial785(本部「すべての名前は 漢字とふりがなで枠を分けて」) */}
+            <TsuSeiMei kana testid="rel-edit-kana" value={ed.kana || ''} onChange={v => setEd(x => ({ ...x, kana: v }))} style={inp} phSei="セイ 例: ヤマダ" phMei="メイ 例: ハナコ" gap={8} />
             {ed.isNew && (() => { const same = relFindSame(all, ed, { prefix: true }).slice(0, 4); if (!same.length) return null; const exact = relFindSame(all, ed).length > 0; return (
               <div data-testid="rel-edit-same" style={{ marginTop: 8, border: '1px solid #fdba74', background: '#fff7ed', borderRadius: 10, padding: '8px 10px' }}>
                 <div style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412' }}>{exact ? `同じ${String(ed.name || '').trim() ? '名前の方' : '事業所の方'}が、すでに入っています` : 'すでに入っている方（この方なら「この方を開く」）'}</div>
                 {same.map(e => (
                   <div key={e.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
                     <div style={{ flex: '1 1 200px', minWidth: 0, fontSize: 13, color: '#1e293b' }}><b>{tsuRelRowText(e)}</b><span style={{ color: '#64748b' }}>{[e.relation, e.phone ? `電話 ${e.phone}` : '', `${e.pids.length}名の利用者`].filter(Boolean).map(t => `・${t}`).join('')}</span></div>
-                    <button type="button" data-testid="rel-edit-same-open" onClick={() => setEd({ key: e.key, name: e.name, relation: e.relation, office: e.office, phone: e.phone, fax: e.fax, cards: e.cards, pids: e.pids })} style={{ flexShrink: 0, minHeight: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>この方を開く</button>
+                    <button type="button" data-testid="rel-edit-same-open" onClick={() => setEd({ key: e.key, name: e.name, kana: e.kana || '', relation: e.relation, office: e.office, phone: e.phone, fax: e.fax, cards: e.cards, pids: e.pids })} style={{ flexShrink: 0, minHeight: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #fdba74', background: 'white', color: '#9a3412', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>この方を開く</button>
                   </div>))}
               </div>); })()}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -67076,6 +67091,7 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
                     <div key={e.key} data-testid="rel-list-row" style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 12, padding: '10px 12px' }}>
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
+                          {e.kana ? <div data-testid="rel-list-kana" style={{ fontSize: 11, color: '#64748b', lineHeight: 1.3 }}>{e.kana}</div> : null}{/* ★ trial785: ふりがな */}
                           <div style={{ fontSize: 16, fontWeight: 'bold', color: '#1e293b', wordBreak: 'break-word' }}>{tsuRelRowText(e)}</div>
                           <div style={{ fontSize: 13, color: '#475569', marginTop: 2, display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
                             {e.relation ? <span>{e.relation}</span> : null}
@@ -67084,7 +67100,7 @@ function TsuRelListModal({ appData, onSave, navigateTo, onClose }) {
                           </div>
                           {e.mixed && <div data-testid="rel-list-mixed" style={{ fontSize: 12, color: '#9a3412', marginTop: 2 }}>利用者によって、種別・電話・FAX が違っています（「直す」でそろえられます）</div>}
                         </div>
-                        <button type="button" data-testid="rel-list-edit" onClick={() => setEd({ key: e.key, name: e.name, relation: e.relation, office: e.office, phone: e.phone, fax: e.fax, cards: e.cards, pids: e.pids })} style={{ flexShrink: 0, minHeight: 40, padding: '0 14px', borderRadius: 10, border: '1px solid #6ee7b7', background: 'white', color: '#047857', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>直す</button>
+                        <button type="button" data-testid="rel-list-edit" onClick={() => setEd({ key: e.key, name: e.name, kana: e.kana || '', relation: e.relation, office: e.office, phone: e.phone, fax: e.fax, cards: e.cards, pids: e.pids })} style={{ flexShrink: 0, minHeight: 40, padding: '0 14px', borderRadius: 10, border: '1px solid #6ee7b7', background: 'white', color: '#047857', fontWeight: 'bold', fontSize: 13, cursor: 'pointer' }}>直す</button>
                       </div>
                       {e.cards.length > 0 && <div style={{ marginTop: 8 }}><TsuRelCards testid="rel-list-cards" cards={e.cards} size={72} /></div>}
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start', marginTop: 8 }}>
@@ -70905,6 +70921,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                       <button type="button" onClick={()=>update('relatedParties',(fs.relatedParties||[]).filter((_,i)=>i!==ri))} className="absolute top-2 right-2 text-red-400 hover:text-red-600" title="削除"><Trash2 size={14}/></button>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-6">
                         <TsuSeiMei testid={`fs-rp-name-${ri}`} value={rp.name||''} onChange={v=>{ setRelTyping(ri); setRp('name',v); }} className={inputCls} phSei="関係者の姓 (例: 山田)" phMei="名 (例: 花子)"/>
+                        <TsuSeiMei kana testid={`fs-rp-kana-${ri}`} value={rp.kana||''} onChange={v=>setRp('kana',v)} className={inputCls} phSei="セイ (例: ヤマダ)" phMei="メイ (例: ハナコ)"/>{/* ★ trial785: ふりがな */}
                         <input value={rp.relation||''} onChange={e=>setRp('relation',e.target.value)} placeholder="関係・種別 (例: 訪問看護)" className={inputCls}/>
                         <input value={rp.office||''} onChange={e=>setRp('office',e.target.value)} placeholder="事業所名" className={inputCls}/>
                         <div className="grid grid-cols-2 gap-2">

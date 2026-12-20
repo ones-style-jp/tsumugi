@@ -38,6 +38,7 @@ export function relCleanCards(cards, keepData = false) {
   });
   return out;
 }
+const _kata = (v) => _s(v).normalize('NFKC').replace(/[\u3041-\u3096]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));
 const _cardsOf = (rp) => (Array.isArray(rp && rp.cards) ? rp.cards.filter(c => c && (c.storagePath || c.data)) : []);
 // 全部の利用者の その他関係者 を、同じ関係者ごとに 1 行へ。空でない最初の値を採り、名刺は重ねずに合わせる
 //   返り値 = [{ key, name, office, relation, kind, phone, fax, cards, pids, mixed }](mixed = 利用者によって電話・FAX・種別が違う)
@@ -50,7 +51,8 @@ export function relAggregate(patients, opts = {}) {
       if (!relHasName(rp)) return;
       const k = relKey(rp);
       let e = m.get(k);
-      if (!e) { e = { key: k, name: _s(rp.name), office: _s(rp.office), relation: '', phone: '', fax: '', cards: [], pids: [], mixed: false, _seen: new Set() }; m.set(k, e); }
+      if (!e) { e = { key: k, name: _s(rp.name), office: _s(rp.office), relation: '', phone: '', fax: '', kana: '', cards: [], pids: [], mixed: false, _seen: new Set() }; m.set(k, e); }
+      { const kv = _s(rp.kana); if (kv && !e.kana) e.kana = kv; } // ★ trial785: ふりがな(空でない最初の値)
       ['relation', 'phone', 'fax'].forEach(f => { const v = _s(rp[f]); if (!v) return; if (!e[f]) e[f] = v; else if (e[f] !== v) e.mixed = true; });
       _cardsOf(rp).forEach(c => { const ck = c.storagePath || String(c.id); if (e._seen.has(ck)) return; e._seen.add(ck); e.cards.push(c); });
       if (!e.pids.some(x => String(x) === String(p.id))) e.pids.push(p.id);
@@ -68,11 +70,12 @@ export function relGroupByKind(list) {
 }
 export function relSearchHit(e, q) {
   const t = _s(q).toLowerCase(); if (!t) return true;
-  return [e.name, e.office, e.relation, e.kind && e.kind.label, e.phone, e.fax].some(v => _s(v).toLowerCase().includes(t));
+  if ([e.name, e.office, e.relation, e.kind && e.kind.label, e.phone, e.fax].some(v => _s(v).toLowerCase().includes(t))) return true;
+  const kq = _kata(t).replace(/[\s\u3000]/g, ''); return !!kq && _kata(e.kana).replace(/[\s\u3000]/g, '').includes(kq); // ★ trial785: ふりがなでも(ひらがなで打っても)
 }
 // ほかの利用者に同じ関係者を足すときの写し
 export function relCopyFor(e) {
-  return { name: _s(e && e.name), relation: _s(e && e.relation), office: _s(e && e.office), phone: _s(e && e.phone), fax: _s(e && e.fax), ...(_cardsOf(e).length ? { cards: _cardsOf(e).map(c => ({ ...c })) } : {}) };
+  return { name: _s(e && e.name), relation: _s(e && e.relation), office: _s(e && e.office), phone: _s(e && e.phone), fax: _s(e && e.fax), ...(_s(e && e.kana) ? { kana: _s(e.kana) } : {}), ...(_cardsOf(e).length ? { cards: _cardsOf(e).map(c => ({ ...c })) } : {}) };
 }
 // 一覧で直した内容を、その関係者が入っている利用者ぜんぶへ(名前・事業所・種別・電話・FAX・名刺)。ほかの項目(登録したアカウントの印など)は残す
 //   返り値 = { patients, changed }(変わった利用者だけ新しい物に = 保存のとき、その利用者の relatedParties にだけ時刻が刻まれる)
@@ -80,13 +83,14 @@ export function relApplyEdit(patients, key, next) {
   let changed = 0;
   const nx = { name: _s(next && next.name), relation: _s(next && next.relation), office: _s(next && next.office), phone: _s(next && next.phone), fax: _s(next && next.fax) };
   const cards = Array.isArray(next && next.cards) ? next.cards : null;
+  const hasKana = !!next && next.kana !== undefined; const kana = hasKana ? _s(next.kana) : ''; // ★ trial785: ふりがな(渡されたときだけ書く = 前の版の呼び方では消さない)
   if (!nx.name && !nx.office) return { patients, changed: 0 };
   const out = (Array.isArray(patients) ? patients : []).map(p => {
     if (!p || !Array.isArray(p.relatedParties) || !p.relatedParties.some(rp => relHasName(rp) && relKey(rp) === key)) return p;
     let hit = false; const edited = new Set(); let kept = false;
     const arr = p.relatedParties.map(rp => {
       if (!relHasName(rp) || relKey(rp) !== key) return rp;
-      const n = { ...rp, ...nx }; if (cards) { if (cards.length) n.cards = cards.map(c => ({ ...c })); else delete n.cards; }
+      const n = { ...rp, ...nx }; if (hasKana && kana !== _s(rp.kana)) { if (kana) n.kana = kana; else delete n.kana; } if (cards) { if (cards.length) n.cards = cards.map(c => ({ ...c })); else delete n.cards; }
       if (JSON.stringify(n) !== JSON.stringify(rp)) hit = true;
       edited.add(n); return n;
     }).filter(rp => { // 直した結果 同じ人が 2 行になったら、直した行を 1 つだけ残す

@@ -128,3 +128,25 @@ describe('relFindSame の prefix(名前を打っているあいだの候補)', (
   it('prefix なしでは、同じ名前のときだけ', () => { expect(relFindSame(all, { name: '検査' })).toEqual([]); });
   it('同じ名前の方が先に並ぶ', () => { const p2 = [...pts, { id: 3, relatedParties: [{ name: '検査 花', office: 'X' }] }]; expect(relFindSame(relAggregate(p2), { name: '検査花' }, { prefix: true })[0].name).toBe('検査 花'); });
 });
+
+// ★ 2026-12-20 trial785(本部「すべての名前は 漢字とふりがなで枠を分けて」): その他関係者の ふりがな
+describe('その他関係者の ふりがな', () => {
+  const PK = () => [
+    { id: 1, relatedParties: [{ name: '検査 花子', office: '見本ヘルパー', relation: '訪問介護', phone: '', fax: '' }] },
+    { id: 2, relatedParties: [{ name: '検査 花子', office: '見本ヘルパー', relation: '訪問介護', phone: '', fax: '', kana: 'ケンサ ハナコ', memo: '残す' }] },
+    { id: 3, relatedParties: [{ name: '検査 次郎', office: '見本用具', relation: '福祉用具' }] },
+  ];
+  it('一覧は 空でない最初の ふりがなを採る', () => { const a = relAggregate(PK()); expect(a.find(e => e.name === '検査 花子').kana).toBe('ケンサ ハナコ'); expect(a.find(e => e.name === '検査 次郎').kana).toBe(''); });
+  it('ふりがなでも探せる(ひらがなで打っても・空白なしでも)', () => { const e = relAggregate(PK()).find(x => x.name === '検査 花子'); expect(relSearchHit(e, 'けんさ')).toBe(true); expect(relSearchHit(e, 'ケンサハナ')).toBe(true); expect(relSearchHit(e, 'やまだ')).toBe(false); expect(relSearchHit(relAggregate(PK()).find(x => x.name === '検査 次郎'), 'けんさ')).toBe(false); });
+  it('写しに ふりがなが付く(無ければ持たない)', () => { const a = relAggregate(PK()); expect(relCopyFor(a.find(e => e.name === '検査 花子')).kana).toBe('ケンサ ハナコ'); expect('kana' in relCopyFor(a.find(e => e.name === '検査 次郎'))).toBe(false); });
+  it('直すと 入っている利用者ぜんぶに ふりがなが入る・ほかの項目は残す', () => {
+    const ps = PK(); const r = relApplyEdit(ps, relKey(ps[0].relatedParties[0]), { name: '検査 花子', office: '見本ヘルパー', relation: '訪問介護', phone: '', fax: '', kana: 'ケンサ ハナコ' });
+    expect(r.changed).toBe(1); expect(r.patients[0].relatedParties[0].kana).toBe('ケンサ ハナコ'); expect(r.patients[1]).toBe(ps[1]); expect(r.patients[1].relatedParties[0].memo).toBe('残す'); expect(r.patients[2]).toBe(ps[2]);
+  });
+  it('ふりがなを渡さない呼び方(前の版)では 消さない・空で渡せば消す・無い方に空を渡しても変わらない', () => {
+    const ps = PK(); const k = relKey(ps[1].relatedParties[0]); const base = { name: '検査 花子', office: '見本ヘルパー', relation: '訪問介護', phone: '', fax: '' };
+    const r0 = relApplyEdit(ps, k, base); expect(r0.changed).toBe(0); expect(r0.patients).toBe(ps);
+    const r1 = relApplyEdit(ps, k, { ...base, kana: '' }); expect(r1.changed).toBe(1); expect('kana' in r1.patients[1].relatedParties[0]).toBe(false); expect(r1.patients[0]).toBe(ps[0]);
+  });
+  it('一覧から足すときも ふりがなが付く', () => { const ps = PK(); const r = relAddTo(ps, [3], { name: '検査 花子', office: '見本ヘルパー', relation: '訪問介護', kana: 'ケンサ ハナコ' }); expect(r.patients[2].relatedParties[1].kana).toBe('ケンサ ハナコ'); });
+});
