@@ -37,13 +37,14 @@ for (const [k, vp] of [['ipad', { width: 1180, height: 820 }], ['pc', { width: 1
   // ⑤ 検索
   await page.getByTestId('settings-search-input').fill('端末名'); await page.waitForTimeout(300); await page.getByTestId('settings-search-hit-0').dispatchEvent('mousedown'); await page.waitForTimeout(1000);
   const cur = await page.locator('[data-testid^="settings-vtab-"][aria-current="page"]').innerText().catch(() => ''); console.log(k, '検索で移った先', cur); r[`${k}_search`] = /システム/.test(cur);
-  // (trial452〜) 開いた項目は、ほかを選んでも開いたまま・選んでいる項目をもう一度押すと閉じる・この端末に覚える
+  // (trial786〜・本部 12/20「ほかを押したら 下に出ている項目は毎回閉じて」) 開くのは 今 選んでいる項目だけ・選んでいる項目をもう一度押すと閉じる(trial452 の「ほかを選んでも開いたまま」は やめた)
   const sysOpen = (await page.getByTestId('settings-secnav-system').count()) === 1; const facStill = (await page.getByTestId('settings-secnav-facility').count()) === 1;
   await page.getByTestId('settings-vtab-system').click(); await page.waitForTimeout(300); const sysClosed = (await page.getByTestId('settings-secnav-system').count()) === 0;
   await page.getByTestId('settings-vtab-system').click(); await page.waitForTimeout(300); const sysReopen = (await page.getByTestId('settings-secnav-system').count()) === 1;
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('tsumugiSettingsOpenTabs') || '[]'));
-  console.log(k, '開いたまま', { sysOpen, facStill, sysClosed, sysReopen, stored }); r[`${k}_keepOpen`] = sysOpen && facStill && sysClosed && sysReopen && stored.includes('facility') && stored.includes('system');
+  console.log(k, '開いたまま', { sysOpen, facStill, sysClosed, sysReopen, stored }); r[`${k}_keepOpen`] = sysOpen && !facStill && sysClosed && sysReopen && stored.includes('system');
   // 選んでいない項目の見出しを押すと、その項目に切り替えてその見出しへ
+  await page.getByTestId('settings-vtab-facility').click(); await page.waitForTimeout(600); r[`${k}_otherCloses`] = (await page.getByTestId('settings-secnav-system').count()) === 0 && (await page.getByTestId('settings-secnav-facility').count()) === 1;
   await page.getByTestId('settings-sec-facility-2').click(); await page.waitForTimeout(1200);
   const cur2 = await page.locator('[data-testid^="settings-vtab-"][aria-current="page"]').innerText().catch(() => ''); const pos2 = await page.evaluate(() => { const el = [...document.querySelectorAll('[data-sec-title]')].find(x => x.getAttribute('data-sec-title') === '施設休業日の設定'); const bar = document.querySelector('[data-testid="settings-topbar"]'); const sc = document.querySelector('[data-testid="settings-content"]'); return el ? { card: Math.round(el.getBoundingClientRect().top), bar: Math.round(bar.getBoundingClientRect().bottom), atEnd: sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2 } : null; });
   console.log(k, 'ほかの項目の見出しへ', cur2, pos2); r[`${k}_pickOther`] = /事業所情報/.test(cur2) && !!pos2 && pos2.card >= pos2.bar - 2 && (pos2.card < pos2.bar + 60 || pos2.atEnd);
