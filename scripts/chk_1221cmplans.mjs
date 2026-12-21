@@ -19,7 +19,8 @@ const vis = async (page, tid) => (await page.getByTestId(tid).filter({ visible: 
 const signs = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).planSigns || []));
 const pats = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).patients || []).filter(x => x.status === '利用中').map(x => x.id));
 const draw = async (page) => { const bx = await page.getByTestId('sign-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; await page.mouse.move(bx.x + bx.width * P[0][0], bx.y + bx.height * P[0][1]); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(bx.x + bx.width * q[0], bx.y + bx.height * q[1], { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); };
-const toPreview = async (page, pid, kind) => { await page.evaluate(([pid, kind]) => sessionStorage.setItem('tsumugiPreviewJump', JSON.stringify({ pid, kind })), [pid, kind]); await nav(page, 'family_admin'); await page.locator('button:visible', { hasText: /^通所記録$/ }).first().click(); await page.waitForTimeout(1500); };
+const drawFull = async (page) => { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const rot = await page.getByTestId('sign-full').getAttribute('data-rot'); const bx = await page.getByTestId('sign-full-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; const xy = (q) => rot === '1' ? [bx.x + bx.width * (1 - q[1]), bx.y + bx.height * q[0]] : [bx.x + bx.width * q[0], bx.y + bx.height * q[1]]; await page.mouse.move(...xy(P[0])); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(...xy(q), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); }; // trial795: スマホは 横向きの画面いっぱいの枠
+const toPreview = async (page, pid, kind) => { await page.evaluate(([pid, kind]) => sessionStorage.setItem('tsumugiPreviewJump', JSON.stringify({ pid, kind })), [pid, kind]); await nav(page, 'family_admin'); /* trial795: ケアマネは「計画書」のタブ */ if (kind === 'caremanager') await page.getByTestId('fp-tab-plans').click(); else await page.locator('button:visible', { hasText: /^通所記録$/ }).first().click(); await page.waitForTimeout(1500); };
 const toPlan = async (page) => { await side(page, /^実績・モニタリング/).catch(() => {}); };
 
 for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
@@ -37,8 +38,8 @@ for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
   R(/署名済み 1 件/.test(await page.getByTestId('cm-plans-count').innerText().catch(() => '')), '② 「署名済み 1 件」');
   const row = page.locator('[data-testid^="cm-plan-row-"]').first(); const rowTxt = await row.innerText().catch(() => '');
   R(/通所介護計画書/.test(rowTxt) && /説明・同意日 令和\d+年\d+月\d+日/.test(rowTxt) && /ご本人/.test(rowTxt) && /職員A/.test(rowTxt), '② 行に 題名・作成日・説明と同意の日・署名した方・説明した職員', rowTxt.replace(/\n/g, ' / ').slice(0, 120));
-  const order = await page.evaluate(() => { const m = document.getElementById('sec-monitoring'), p = document.getElementById('sec-plans'), d = document.getElementById('sec-detail'); return !!(m && p && d) && (m.compareDocumentPosition(p) & 4) > 0 && (p.compareDocumentPosition(d) & 4) > 0; });
-  R(order, '② 枠の場所は モニタリングのあと・詳細記録の前(モニタリングとは別の枠)');
+  const sep = await page.evaluate(() => ({ mon: !!document.getElementById('sec-monitoring'), plans: !!document.getElementById('sec-plans'), detail: !!document.getElementById('sec-detail') }));
+  R(sep.plans && !sep.mon && !sep.detail, '② 「計画書」のタブには 計画書だけ(trial795: モニタリング・通所記録とは別のタブ)', sep);
   await page.locator('[data-testid^="cm-plan-open-"]').first().click(); await page.waitForTimeout(1500);
   const fr = page.frameLocator('[data-testid="plan-paper-frame"]');
   const paper = { svg: await fr.locator('[data-tk-sign] svg[data-plan-sign]').count(), txt: (await fr.locator('body').innerText().catch(() => '')) };
@@ -90,7 +91,7 @@ for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
 { const { ctx, page } = await mk(390, 844, true); const [pid] = await pats(page);
   await nav(page, 'tsusho_keikaku', pid);
   await page.getByTestId('kk-flow-start').first().click(); await page.waitForTimeout(900); await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
-  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
+  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await drawFull(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
   R(((await signs(page))[0] || {}).snap > 0, '⑤ スマホ: 署名のあと 紙を控える');
   await ctx.close(); }
 await b.close(); console.log(`\n${ok} OK / ${ng} NG`); process.exit(ng ? 1 : 0);

@@ -99,15 +99,16 @@ for (const [view, saveId, area, cell, label] of [['kinou_keikaku', 'kk-save-clos
       R(h0 > 0 && p.cellH === h0, `④ ${label}: 署名を入れても 行の高さは変わらない`, [h0, p.cellH]); } }
   await ctx.close(); }
 
+const drawFull = async (page) => { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const rot = await page.getByTestId('sign-full').getAttribute('data-rot'); const bx = await page.getByTestId('sign-full-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; const xy = (q) => rot === '1' ? [bx.x + bx.width * (1 - q[1]), bx.y + bx.height * q[0]] : [bx.x + bx.width * q[0], bx.y + bx.height * q[1]]; await page.mouse.move(...xy(P[0])); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(...xy(q), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); }; // trial795: スマホは 横向きの画面いっぱいの枠
 // ⑤ スマホ
 { const { ctx, page } = await mk(390, 844, true); const pid = await pidOf(page); await go(page, 'tsusho_keikaku', pid);
   await newPlan(page); if (await vis(page, 'tk-save-close')) { await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500); }
   const can = await vis(page, 'plan-sign-open') === 1 && !(await page.getByTestId('plan-sign-open').isDisabled());
   R(can, '⑤ スマホ: 保存した計画書に「署名をもらう」');
   if (can) { await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400);
-    const g = await page.evaluate(() => { const m = document.querySelector('[data-testid="plan-sign-modal"] > div'); const bx = m.getBoundingClientRect(); const pad = document.querySelector('[data-testid="sign-pad"]').getBoundingClientRect(); const sv = document.querySelector('[data-testid="sign-save"]').getBoundingClientRect(); return { w: Math.round(bx.width), right: Math.round(bx.right), vw: window.innerWidth, padW: Math.round(pad.width), padH: Math.round(pad.height), saveH: Math.round(sv.height), sx: document.documentElement.scrollWidth }; });
-    R(g.right <= g.vw && g.padW >= 300 && g.padH >= 90 && g.saveH >= 44 && g.sx <= g.vw, '⑤ スマホ: 署名の画面が 幅に収まる・書く欄が十分な大きさ・ボタン 44px', g);
-    await draw(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
+    const g = await page.evaluate(() => { const m = document.querySelector('[data-testid="plan-sign-modal"] > div'); const bx = m.getBoundingClientRect(); const pad = document.querySelector('[data-testid="sign-full-open"]').getBoundingClientRect(); const sv = document.querySelector('[data-testid="sign-save"]').getBoundingClientRect(); return { w: Math.round(bx.width), right: Math.round(bx.right), vw: window.innerWidth, padW: Math.round(pad.width), padH: Math.round(pad.height), saveH: Math.round(sv.height), sx: document.documentElement.scrollWidth }; });
+    R(g.right <= g.vw && g.padW >= 300 && g.padH >= 90 && g.saveH >= 44 && g.sx <= g.vw, '⑤ スマホ: 署名の画面が 幅に収まる・署名を書く入口が十分な大きさ・ボタン 44px(trial795: 書くのは 横向きの画面いっぱいの枠)', g);
+    await drawFull(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
     R((await signs(page)).length === 1, '⑤ スマホ: 書いて保存できる'); }
   await ctx.close(); }
 await b.close(); console.log(`\n${ok} OK / ${ng} NG`); process.exit(ng ? 1 : 0);

@@ -13,7 +13,7 @@ export function tkNeedFields(shien) {
     ['longGoal', '長期目標'], ['longSetDate', '長期目標の設定日'], ['longDueDate', '長期目標の達成予定日'],
     ['shortGoal', '短期目標'], ['shortSetDate', '短期目標の設定日'], ['shortDueDate', '短期目標の達成予定日'],
     ['services.0', 'サービス提供内容 ①'],
-    ['setsumeisha', '説明者'], ['setsumeiDate', shien ? '説明・同意・交付日' : '説明・同意日'],
+    // ★ 2026-12-22 trial795: 説明者・説明・同意日は 署名をもらうときに入れる欄になった(作るときの「入力が必要な欄」から外した)
   ];
 }
 
