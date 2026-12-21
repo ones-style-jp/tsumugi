@@ -3384,9 +3384,9 @@ const rejectVideos = (files) => {
 };
 
 // ★ 利用者IDに紐づく全データ (patientId を持つ配列)。 削除時にまとめて除去する。
-const PATIENT_LINKED_ARRAYS = ['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','familyPersonalAnnouncements','familyPhotos','scheduleEvents','familyAccounts','familyInvites'];
+const PATIENT_LINKED_ARRAYS = ['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','familyPersonalAnnouncements','familyPhotos','scheduleEvents','familyAccounts','familyInvites'];
 // ★ クラウド同期で id 和集合マージされる配列 (supabase.js の ARRAY_KEYS と一致)。 削除時は墓石(deletedIds)を残さないと復活する。
-const PATIENT_LINKED_TOMB_KEYS = new Set(['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','familyPersonalAnnouncements','familyPhotos','scheduleEvents']);
+const PATIENT_LINKED_TOMB_KEYS = new Set(['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','familyPersonalAnnouncements','familyPhotos','scheduleEvents']);
 // 指定した利用者ID群に紐づく記録・気分・写真・お知らせ等を全て除去し、墓石を付与したパッチを返す。
 // → 削除後にCSV等で同じIDが再利用されても、前の利用者の記録が誤って表示されない。
 function stripPatientData(appData, idSet) {
@@ -3642,6 +3642,7 @@ function createBlankAppData(storeRecord, staffSession) {
     kinouKeikakuRecords: [],
     tsushoKeikakuRecords: [],
     undoukiRecords: [], // ★ 2026-11-22 trial612: 運動器機能向上計画書(要支援)
+    planSigns: [], // ★ 2026-12-21: 計画書の 画面での署名(lib/planSign.js・足すだけの並び)
     seikatsuKinouRecords: [],
     kyomiKanshinRecords: [],
     systemSettings: {
@@ -24818,7 +24819,7 @@ export default function App() {
             // ★ 2026-09-07 定型文消失対応: 各種連絡の定型文(generalFaxTemplates)がこの保持リストに無く、
             //   保存→push完了前のpullで消えていた。同様に漏れていた id持ち配列を一括追加
             //   (familyAnnouncements/familyPersonalAnnouncements/familyPhotos/adlRecords/trashedAnnouncements。storeMembersは削除経路に墓石が無く復活リスクがあるため対象外)。
-            const _RK = ['fitnessRecords','monitoringRecords','dailyLogs','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','scheduleEvents','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements','familyAnnouncements','familyPersonalAnnouncements','familyPhotos'];
+            const _RK = ['fitnessRecords','monitoringRecords','dailyLogs','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','scheduleEvents','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements','familyAnnouncements','familyPersonalAnnouncements','familyPhotos'];
             _RK.forEach(_key => {
               const _prevArr = prev[_key];
               if (!Array.isArray(_prevArr) || !_prevArr.length) return;
@@ -26688,7 +26689,7 @@ export default function App() {
           ['ticketRecords','提供記録'], ['dailyLogs','日誌'], ['fitnessRecords','体力測定'],
           ['monitoringRecords','モニタリング'], ['faxHistory','連絡'], ['patients','利用者マスタ'],
           ['scheduleEvents','スケジュール'], ['tsushoKeikakuRecords','通所計画書'],
-          ['kinouKeikakuRecords','機能訓練計画書'], ['undoukiRecords','運動器計画書'], ['seikatsuKinouRecords','生活機能'],
+          ['kinouKeikakuRecords','機能訓練計画書'], ['undoukiRecords','運動器計画書'], ['planSigns','計画書の署名'], ['seikatsuKinouRecords','生活機能'],
           ['systemSettings','各種設定'], ['contactBookConfig','連絡帳設定'], ['holidays','施設休業日'], // ★ 2026-10-28: 休業日の変更も残す(消えたときに、いつ・どの端末かが分かるように)
         ];
         const _alEntries = [];
@@ -26860,7 +26861,7 @@ export default function App() {
       const _obsStat = { rows:0, un:0, mis:0, unEx:'', misEx:'' };   // ★ 観察モード集計(ticketRecordsのみ・挙動不変)
       // ★ 2026-09-07 定型文消失対応: generalFaxTemplates/adlRecords/storeMembers/trashedAnnouncements/familyPhotos も
       //   _savedAt を刻む(マージ・pull保持の対象にするため。id持ち配列であることを確認済み)
-      ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','familyPhotos','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','scheduleEvents','dailyLogs','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements'].forEach(_key => {
+      ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','familyPhotos','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','scheduleEvents','dailyLogs','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements'].forEach(_key => {
         if (!Array.isArray(newData[_key]) || !Array.isArray(prev[_key])) return;
         const _pm = new Map(prev[_key].map(r => [String(r && r.id), r]));
         const _fieldLevel = _FIELD_TS_KEYS.has(_key);
@@ -55128,7 +55129,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             const now = syncNow();
                             const d = { ...appData };
                             const _FTKEYS = new Set(['ticketRecords','dailyLogs']);
-                            ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','scheduleEvents','dailyLogs','faxHistory'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].map(r => { if(!(r && r.id!=null)) return r;
+                            ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','scheduleEvents','dailyLogs','faxHistory'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].map(r => { if(!(r && r.id!=null)) return r;
                               if (!_FTKEYS.has(k)) return { ...r, _savedAt: now };
                               // ★ 記録(提供記録/日誌)は全項目の _fieldTs=now を刻み、この端末の記録を確実に最新にする。
                               const _fts = { ...(r._fieldTs||{}) }; Object.keys(r).forEach(fk => { if(fk!=='_savedAt'&&fk!=='_fieldTs'&&fk!=='id') _fts[fk]=now; });
