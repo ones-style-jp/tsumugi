@@ -1,6 +1,6 @@
 // 2026-10-18 データ保護(段階3.5): ポータルの計算部品(ブラウザ・サーバー共通)
 import { describe, it, expect } from 'vitest';
-import { portalSliceState, portalAppendDocUpdate, portalMarkDocUpdatesRead, portalMergePatientFromFamily, portalMergePatientDocsFromCM, portalMergeFaceSheetFromCM, PORTAL_SETTINGS_KEYS, mergeEmergencyContacts } from './portalLogic.js';
+import { portalSliceState, portalAppendDocUpdate, portalMarkDocUpdatesRead, portalMergePatientFromFamily, portalMergePatientDocsFromCM, portalMergeFaceSheetFromCM, PORTAL_SETTINGS_KEYS, mergeEmergencyContacts, portalPlanSigns } from './portalLogic.js';
 
 const cloud = () => ({
   patients: [
@@ -286,5 +286,28 @@ describe('ポータルの名簿に名刺とメールが無くても、店舗の�
     expect(cm.map(c => c.name)).toEqual(['担当 甲', '担当 乙']);
     expect(cm[0].email).toBe('kou@example.com'); expect(cm[0].businessCard.length).toBe(1);
     expect(cm[1].email).toBe('otsu@example.com');
+  });
+});
+
+describe('ケアマネの画面の「計画書」(署名済みの計画書の一覧)', () => {
+  const sg = (o) => ({ id: 'ps_' + o.planId + '_' + o.at, kind: 'tsusho', patientId: 1, date: '2026-12-21', signer: 'self', path: 'M1 1L2 2', hash: 'h', ...o });
+  const cloud = { tsushoKeikakuRecords: [{ id: 'tk_1_1', patientId: 1 }, { id: 'tk_2_1', patientId: 2 }], kinouKeikakuRecords: [{ id: 'kk_1_1', patientId: 1 }], undoukiRecords: [],
+    planSigns: [sg({ planId: 'tk_1_1', at: 100, snap: 150, title: '通所介護計画書', planDate: '令和8年12月1日' }), sg({ planId: 'kk_1_1', at: 200, kind: 'kinou' }), sg({ planId: 'tk_2_1', at: 300, patientId: 2, snap: 310 }), sg({ planId: 'tk_gone', at: 400, snap: 410 })] };
+  it('紙を控えてある署名だけ・その利用者の分だけ・消した計画書の分は出さない・署名の線は渡さない', () => {
+    const r = portalPlanSigns(cloud, ['1']);
+    expect(r.map(x => x.planId)).toEqual(['tk_1_1']); expect(r[0].path).toBeUndefined(); expect(r[0].hash).toBeUndefined(); expect(r[0].title).toBe('通所介護計画書'); expect(r[0].planDate).toBe('令和8年12月1日');
+    expect(portalPlanSigns(cloud, ['2']).map(x => x.planId)).toEqual(['tk_2_1']); expect(portalPlanSigns(cloud, [])).toEqual([]); expect(portalPlanSigns(null, ['1'])).toEqual([]);
+  });
+  it('計画書ごとに いちばん新しい署名 1 つ(いちばん新しい署名の紙がまだなら その計画書は出さない)', () => {
+    const c2 = { ...cloud, planSigns: [sg({ planId: 'tk_1_1', at: 100, snap: 150 }), sg({ planId: 'tk_1_1', at: 500, snap: 510, date: '2026-12-25' })] };
+    const r = portalPlanSigns(c2, [1]); expect(r.length).toBe(1); expect(r[0].at).toBe(500);
+    const c3 = { ...cloud, planSigns: [sg({ planId: 'tk_1_1', at: 100, snap: 150 }), sg({ planId: 'tk_1_1', at: 500 })] };
+    expect(portalPlanSigns(c3, [1])).toEqual([]);
+  });
+  it('ポータルが受け取った後の形(計画書の並びなし)でも そのまま出る・切り出しは ケアマネだけ', () => {
+    const cm = portalSliceState({ ...cloud, patients: [{ id: 1 }] }, ['1'], { cm: true }); expect(cm.planSigns.map(x => x.planId)).toEqual(['tk_1_1']);
+    expect(portalPlanSigns(cm, ['1']).map(x => x.planId)).toEqual(['tk_1_1']);
+    expect(portalSliceState({ ...cloud, patients: [{ id: 1 }] }, ['1'], {}).planSigns).toEqual([]);
+    expect(cm.tsushoKeikakuRecords).toBeUndefined();
   });
 });

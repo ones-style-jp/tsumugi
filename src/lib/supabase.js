@@ -127,6 +127,12 @@ export async function portalApi(body) {
   if (!r.ok) { const e = new Error((j && j.error) || `ポータルの通信に失敗しました(${r.status})`); e.status = r.status; e.expired = !!(j && j.expired); if (e.expired) setPortalToken(null); throw e; }
   return j || {};
 }
+// ★ 2026-12-21 段 ②: 署名済みの計画書の紙(署名のときの控え)を 1 件。ケアマネの証だけ・その利用者の分だけ
+export async function portalPlanPaper(storeId, patientId, signId) {
+  if (!_portalToken || !storeId) return null;
+  const j = await portalApi({ action: 'plan_paper', store_id: String(storeId), patient_id: String(patientId), sign_id: String(signId) });
+  return { html: String((j && j.html) || ''), title: String((j && j.title) || '') };
+}
 // その利用者の分だけの店舗データ { data, updated_at } (証が無ければ null → 呼び出し側で従来処理)
 export async function portalLoadState(storeId) {
   if (!_portalToken || !storeId) return null;

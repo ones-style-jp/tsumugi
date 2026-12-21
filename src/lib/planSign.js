@@ -89,3 +89,11 @@ export function planSignWho(sign) {
   if (sign.signer !== 'proxy') return 'ご本人';
   return `代筆 ${sign.signerName || ''}${sign.relation ? `（${sign.relation}）` : ''}`.trim();
 }
+
+// ★ 2026-12-21 段 ②(ケアマネの画面の「計画書」の枠): 署名をもらったときの紙を そのまま控える(あとで計画書を直しても、署名した紙は変わらない)。
+//   置き場は store_items(種類 plansnap・店舗データの中には入れない = 重くしない)。鍵は「利用者の番号_署名の id」(利用者ごとに探せる・消せる)
+export const PLAN_SNAP_KIND = 'plansnap';
+export const planSnapPrefix = (pid) => `${pid}_`;
+export const planSnapId = (pid, signId) => `${pid}_${signId}`;
+export const PLAN_KIND_LABEL = { tsusho: '通所介護計画書', kinou: '個別機能訓練計画書', undouki: '運動器機能向上計画書' };
+export const planSignTitle = (sign) => String((sign && sign.title) || PLAN_KIND_LABEL[sign && sign.kind] || '計画書');
