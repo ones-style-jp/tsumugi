@@ -47,9 +47,21 @@ export function strokesToPath(strokes, srcW, srcH) {
 }
 // 道すじは 数字と M L と空白だけ(同期で届いた文字を そのまま紙の HTML に入れるので、ほかの文字は落とす)
 export const planSignPathSafe = (d) => String(d || '').replace(/[^ML0-9 ]/g, '');
+// 書いた線の入る範囲(余白つき)。紙の署名の欄は低い(10mm ほど)ので、書いた範囲に合わせて大きく出す
+export function planSignBox(d) {
+  const n = (String(d || '').match(/[0-9.]+/g) || []).map(Number).filter(x => isFinite(x));
+  if (n.length < 2) return [0, 0, PLAN_SIGN_W, PLAN_SIGN_H];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i + 1 < n.length; i += 2) { if (n[i] < x0) x0 = n[i]; if (n[i] > x1) x1 = n[i]; if (n[i + 1] < y0) y0 = n[i + 1]; if (n[i + 1] > y1) y1 = n[i + 1]; }
+  const pad = 6; let w = x1 - x0 + pad * 2, h = y1 - y0 + pad * 2; let x = x0 - pad, y = y0 - pad;
+  // 点や短い線だけのときに 大きく引きのばさない
+  if (w < 90) { x -= (90 - w) / 2; w = 90; } if (h < 30) { y -= (30 - h) / 2; h = 30; }
+  const r = (v) => Math.round(v * 10) / 10; return [r(x), r(y), r(w), r(h)];
+}
 export function planSignSvg(sign, style) {
   const d = planSignPathSafe(sign && sign.path); if (!d) return '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PLAN_SIGN_W} ${PLAN_SIGN_H}" preserveAspectRatio="xMidYMid meet" data-plan-sign="1" style="${style || 'height:100%;max-width:100%;display:block;margin:0 auto;'}"><path d="${d}" fill="none" stroke="#111827" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const bx = planSignBox(d);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bx.join(' ')}" preserveAspectRatio="xMidYMid meet" data-plan-sign="1" style="${style || 'height:100%;max-width:100%;display:block;margin:0 auto;'}"><path d="${d}" fill="none" stroke="#111827" stroke-width="${Math.round(bx[3] * 0.035 * 10) / 10}" stroke-linecap="round" stroke-linejoin="round"/></svg>`; // 線の太さは 出す高さの 3.5%(紙の 10mm の欄で 0.35mm ほど)
 }
 // その計画書の いちばん新しい署名(取り消したものは 並びから外れている)
 export function planSignOf(signs, planId) {

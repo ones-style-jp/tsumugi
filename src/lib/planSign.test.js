@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planSignHash, strokesToPath, planSignPathSafe, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho } from './planSign.js';
+import { planSignHash, strokesToPath, planSignPathSafe, planSignSvg, planSignBox, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho } from './planSign.js';
 
 const plan = () => ({ id: 'tk_1_100', patientId: 1, createdDate: '令和8年12月21日', longGoal: '自宅で入浴を続ける', items: [{ t: '歩行訓練', n: 10 }, { t: '', n: '' }], setsumeiDate: '', setsumeisha: '', draft: false, _savedAt: 5 });
 
@@ -27,4 +27,10 @@ describe('署名の記録', () => {
   it('いちばん新しい署名', () => { expect(planSignOf([s1, s2, { ...s2, planId: 'other', at: 9999 }], rec.id).id).toBe(s2.id); expect(planSignOf([], rec.id)).toBe(null); expect(planSignOf(null, rec.id)).toBe(null); });
   it('今の中身の署名だけを出す', () => { expect(planSignValid(s1, rec)).toBe(true); expect(planSignFor([s1], rec).id).toBe(s1.id); const ch = { ...rec, longGoal: '別の目標' }; expect(planSignValid(s1, ch)).toBe(false); expect(planSignFor([s1], ch)).toBe(null); expect(planSignFor([s1], null)).toBe(null); });
   it('日付と 書いた方', () => { expect(planSignDateJp('2026-12-21')).toBe('令和8年12月21日'); expect(planSignDateJp('2019-05-01')).toBe('令和元年5月1日'); expect(planSignDateJp('')).toBe(''); expect(planSignWho(s1)).toBe('ご本人'); expect(planSignWho(s2)).toBe('代筆 見本 花子（長女）'); expect(planSignWho(null)).toBe(''); });
+  it('紙には 書いた範囲に合わせて大きく出す(余白つき・点だけのときは引きのばさない)', () => {
+    expect(planSignBox('M100 40L200 90L300 50')).toEqual([94, 34, 212, 62]);
+    expect(planSignBox('M200 60L201 61')).toEqual([155.5, 45.5, 90, 30]);
+    expect(planSignBox('')).toEqual([0, 0, 400, 130]);
+    const svg = planSignSvg({ path: 'M100 40L200 90L300 50' }); expect(svg).toContain('viewBox="94 34 212 62"'); expect(svg).toContain('data-plan-sign="1"'); expect(svg).toContain('stroke-width="2.2"');
+  });
 });
