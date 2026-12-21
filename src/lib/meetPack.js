@@ -49,6 +49,7 @@ export function buildMeetPackData(appData, pid, ticketRows, now = Date.now()) {
     tsushoKeikakuRecords: _byPid(d.tsushoKeikakuRecords, p.id),
     kinouKeikakuRecords: _byPid(d.kinouKeikakuRecords, p.id),
     undoukiRecords: _byPid(d.undoukiRecords, p.id),
+    planSigns: _byPid(d.planSigns, p.id),
     transportPlans: tp, monthlyShifts: ms, familyTokkiOverrides: fto,
     systemSettings: meetPackSettings(d.systemSettings),
     diarySettings: { staff: Array.isArray(ds.staff) ? ds.staff.map(s => s && ({ id: s.id, name: s.name, role: s.role, role2: s.role2, _from: s._from, _to: s._to, _roles: s._roles })) : [] },

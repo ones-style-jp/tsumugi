@@ -1,0 +1,30 @@
+import { describe, it, expect } from 'vitest';
+import { planSignHash, strokesToPath, planSignPathSafe, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho } from './planSign.js';
+
+const plan = () => ({ id: 'tk_1_100', patientId: 1, createdDate: '令和8年12月21日', longGoal: '自宅で入浴を続ける', items: [{ t: '歩行訓練', n: 10 }, { t: '', n: '' }], setsumeiDate: '', setsumeisha: '', draft: false, _savedAt: 5 });
+
+describe('計画書の中身の印', () => {
+  it('同じ中身なら同じ・鍵の並び順は見ない', () => { const a = plan(); const b = { longGoal: a.longGoal, items: [{ n: 10, t: '歩行訓練' }, { n: '', t: '' }], createdDate: a.createdDate, patientId: 1, id: a.id }; expect(planSignHash(a)).toBe(planSignHash(b)); });
+  it('保存の時刻・一時保存の印・説明者・同意日・空の項目は見ない', () => { const a = plan(); const b = { ...plan(), _savedAt: 999, draft: true, setsumeiDate: '令和8年12月21日', setsumeisha: '職員A', newEmpty: '', emptyArr: [], _x: { y: 1 } }; expect(planSignHash(a)).toBe(planSignHash(b)); });
+  it('中身が変わると変わる', () => { const b = plan(); b.longGoal = '自宅で入浴を続ける。'; expect(planSignHash(b)).not.toBe(planSignHash(plan())); const c = plan(); c.items[0].n = 11; expect(planSignHash(c)).not.toBe(planSignHash(plan())); });
+  it('空でも落ちない', () => { expect(planSignHash(null)).toBe(''); expect(typeof planSignHash({})).toBe('string'); });
+});
+
+describe('線の道すじ', () => {
+  it('画面の大きさから 400×130 に直す・近い点は間引く', () => {
+    const d = strokesToPath([[[0, 0], [1, 0], [400, 130], [800, 260]], [[100, 100]]], 800, 260);
+    expect(d).toBe('M0 0L200 65 400 130M50 50L50 50');
+  });
+  it('道すじは 数字と M L だけ', () => { expect(planSignPathSafe('M1 2L3 4"><script>')).toBe('M1 2L3 4'); expect(planSignSvg({ path: '' })).toBe(''); expect(planSignSvg({ path: 'M1 2L3 4"/><b>' })).toContain('d="M1 2L3 4"'); expect(planSignSvg({ path: 'M1 2L3 4' })).not.toContain('<b>'); });
+  it('空の線', () => { expect(strokesToPath([], 400, 130)).toBe(''); expect(strokesToPath(null)).toBe(''); });
+});
+
+describe('署名の記録', () => {
+  const rec = plan(); const h = planSignHash(rec);
+  const s1 = planSignNew({ planId: rec.id, kind: 'tsusho', patientId: 1, signer: 'self', staffName: '職員A', date: '2026-12-21', path: 'M1 2L3 4', hash: h, now: 1000 });
+  const s2 = planSignNew({ planId: rec.id, kind: 'tsusho', patientId: 1, signer: 'proxy', signerName: '見本 花子', relation: '長女', staffName: '職員A', date: '2026-12-22', path: 'M5 6L7 8', hash: h, now: 2000 });
+  it('形', () => { expect(s1.id).toBe('ps_tk_1_100_1000'); expect(s1.signer).toBe('self'); expect(s1.relation).toBe(''); expect(s2.relation).toBe('長女'); expect(s2._savedAt).toBe(2000); });
+  it('いちばん新しい署名', () => { expect(planSignOf([s1, s2, { ...s2, planId: 'other', at: 9999 }], rec.id).id).toBe(s2.id); expect(planSignOf([], rec.id)).toBe(null); expect(planSignOf(null, rec.id)).toBe(null); });
+  it('今の中身の署名だけを出す', () => { expect(planSignValid(s1, rec)).toBe(true); expect(planSignFor([s1], rec).id).toBe(s1.id); const ch = { ...rec, longGoal: '別の目標' }; expect(planSignValid(s1, ch)).toBe(false); expect(planSignFor([s1], ch)).toBe(null); expect(planSignFor([s1], null)).toBe(null); });
+  it('日付と 書いた方', () => { expect(planSignDateJp('2026-12-21')).toBe('令和8年12月21日'); expect(planSignDateJp('2019-05-01')).toBe('令和元年5月1日'); expect(planSignDateJp('')).toBe(''); expect(planSignWho(s1)).toBe('ご本人'); expect(planSignWho(s2)).toBe('代筆 見本 花子（長女）'); expect(planSignWho(null)).toBe(''); });
+});

@@ -45,7 +45,8 @@ import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b
 import { diaryStaffAddOnSelect } from './lib/staffSync.js';
 import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
-import { autoDeleteSoon } from './lib/autoDeleteNotice.js'; // ★ 2026-12-21: 退所後の自動削除の前の知らせ
+import { autoDeleteSoon } from './lib/autoDeleteNotice.js';
+import { planSignHash, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -3389,9 +3390,9 @@ const rejectVideos = (files) => {
 };
 
 // ★ 利用者IDに紐づく全データ (patientId を持つ配列)。 削除時にまとめて除去する。
-const PATIENT_LINKED_ARRAYS = ['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','familyPersonalAnnouncements','familyPhotos','scheduleEvents','familyAccounts','familyInvites'];
+const PATIENT_LINKED_ARRAYS = ['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','familyPersonalAnnouncements','familyPhotos','scheduleEvents','familyAccounts','familyInvites'];
 // ★ クラウド同期で id 和集合マージされる配列 (supabase.js の ARRAY_KEYS と一致)。 削除時は墓石(deletedIds)を残さないと復活する。
-const PATIENT_LINKED_TOMB_KEYS = new Set(['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','familyPersonalAnnouncements','familyPhotos','scheduleEvents']);
+const PATIENT_LINKED_TOMB_KEYS = new Set(['ticketRecords','dailyLogs','monitoringRecords','fitnessRecords','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','familyPersonalAnnouncements','familyPhotos','scheduleEvents']);
 // 指定した利用者ID群に紐づく記録・気分・写真・お知らせ等を全て除去し、墓石を付与したパッチを返す。
 // → 削除後にCSV等で同じIDが再利用されても、前の利用者の記録が誤って表示されない。
 function stripPatientData(appData, idSet) {
@@ -3647,6 +3648,7 @@ function createBlankAppData(storeRecord, staffSession) {
     kinouKeikakuRecords: [],
     tsushoKeikakuRecords: [],
     undoukiRecords: [], // ★ 2026-11-22 trial612: 運動器機能向上計画書(要支援)
+    planSigns: [], // ★ 2026-12-21: 計画書の 画面での署名(lib/planSign.js・足すだけの並び)
     seikatsuKinouRecords: [],
     kyomiKanshinRecords: [],
     systemSettings: {
@@ -24853,7 +24855,7 @@ export default function App() {
             // ★ 2026-09-07 定型文消失対応: 各種連絡の定型文(generalFaxTemplates)がこの保持リストに無く、
             //   保存→push完了前のpullで消えていた。同様に漏れていた id持ち配列を一括追加
             //   (familyAnnouncements/familyPersonalAnnouncements/familyPhotos/adlRecords/trashedAnnouncements。storeMembersは削除経路に墓石が無く復活リスクがあるため対象外)。
-            const _RK = ['fitnessRecords','monitoringRecords','dailyLogs','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','scheduleEvents','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements','familyAnnouncements','familyPersonalAnnouncements','familyPhotos'];
+            const _RK = ['fitnessRecords','monitoringRecords','dailyLogs','initialReports','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','scheduleEvents','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements','familyAnnouncements','familyPersonalAnnouncements','familyPhotos'];
             _RK.forEach(_key => {
               const _prevArr = prev[_key];
               if (!Array.isArray(_prevArr) || !_prevArr.length) return;
@@ -25663,6 +25665,7 @@ export default function App() {
         });
       });
       [...variants].sort((a, b) => b.length - a.length).forEach(v => { out = out.split(v).join(mask(v)); });
+      out = out.replace(/<svg[^>]*data-plan-sign="1"[\s\S]*?<\/svg>/g, ''); // ★ 2026-12-21: 名前を伏せて出すときは 手書きの署名も出さない
       return out;
     } catch { return html; }
   }, [appData?.patients]);
@@ -26750,7 +26753,7 @@ export default function App() {
           ['ticketRecords','提供記録'], ['dailyLogs','日誌'], ['fitnessRecords','体力測定'],
           ['monitoringRecords','モニタリング'], ['faxHistory','連絡'], ['patients','利用者マスタ'],
           ['scheduleEvents','スケジュール'], ['tsushoKeikakuRecords','通所計画書'],
-          ['kinouKeikakuRecords','機能訓練計画書'], ['undoukiRecords','運動器計画書'], ['seikatsuKinouRecords','生活機能'],
+          ['kinouKeikakuRecords','機能訓練計画書'], ['undoukiRecords','運動器計画書'], ['planSigns','計画書の署名'], ['seikatsuKinouRecords','生活機能'],
           ['systemSettings','各種設定'], ['contactBookConfig','連絡帳設定'], ['holidays','施設休業日'], // ★ 2026-10-28: 休業日の変更も残す(消えたときに、いつ・どの端末かが分かるように)
         ];
         const _alEntries = [];
@@ -26922,7 +26925,7 @@ export default function App() {
       const _obsStat = { rows:0, un:0, mis:0, unEx:'', misEx:'' };   // ★ 観察モード集計(ticketRecordsのみ・挙動不変)
       // ★ 2026-09-07 定型文消失対応: generalFaxTemplates/adlRecords/storeMembers/trashedAnnouncements/familyPhotos も
       //   _savedAt を刻む(マージ・pull保持の対象にするため。id持ち配列であることを確認済み)
-      ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','familyPhotos','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','scheduleEvents','dailyLogs','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements'].forEach(_key => {
+      ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','familyPhotos','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','scheduleEvents','dailyLogs','faxHistory','generalFaxTemplates','adlRecords','trashedAnnouncements'].forEach(_key => {
         if (!Array.isArray(newData[_key]) || !Array.isArray(prev[_key])) return;
         const _pm = new Map(prev[_key].map(r => [String(r && r.id), r]));
         const _fieldLevel = _FIELD_TS_KEYS.has(_key);
@@ -55107,7 +55110,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                             const now = syncNow();
                             const d = { ...appData };
                             const _FTKEYS = new Set(['ticketRecords','dailyLogs']);
-                            ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','scheduleEvents','dailyLogs','faxHistory'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].map(r => { if(!(r && r.id!=null)) return r;
+                            ['ticketRecords','monitoringRecords','fitnessRecords','initialReports','familyAnnouncements','familyPersonalAnnouncements','kinouKeikakuRecords','seikatsuKinouRecords','kyomiKanshinRecords','tsushoKeikakuRecords','undoukiRecords','planSigns','scheduleEvents','dailyLogs','faxHistory'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].map(r => { if(!(r && r.id!=null)) return r;
                               if (!_FTKEYS.has(k)) return { ...r, _savedAt: now };
                               // ★ 記録(提供記録/日誌)は全項目の _fieldTs=now を刻み、この端末の記録を確実に最新にする。
                               const _fts = { ...(r._fieldTs||{}) }; Object.keys(r).forEach(fk => { if(fk!=='_savedAt'&&fk!=='_fieldTs'&&fk!=='id') _fts[fk]=now; });
@@ -58723,6 +58726,94 @@ const ukFitAuto = (appData, pid) => {
   const su = byName.standup; const suSec = su ? (String(su.name || '').match(/(\d+)\s*秒/) || [])[1] : '';
   return { date: recs[0]?.date || '', height: pick(byName.height), weight: pick(byName.weight), gripR: pick(byName.gripR), gripL: pick(byName.gripL), standup: pick(byName.standup), standupLabel: suSec ? `回/${suSec}秒` : (su ? `回` : '回/10秒'), oneLegR: pick(byName.oneLegR), oneLegL: pick(byName.oneLegL), walk5m: pick(byName.walk5m) };
 };
+// ★ 2026-12-21(本部「計画書は つむぎで全部。署名も つむぎでできたら。写しも すぐ出せるように」): 計画書の 画面での署名。決まりは lib/planSign.js
+//   TsuSignPad = 指・ペンで書く欄(線の道すじで持つ・画像にしない) / TsuPlanSign = 計画書の上の帯に出す「署名をもらう」「署名済み」と 書く小窓
+function TsuSignPad({ onChange }) {
+  const ref = React.useRef(null); const strokes = React.useRef([]); const cur = React.useRef(null);
+  const [n, setN] = React.useState(0);
+  const redraw = () => { const cv = ref.current; if (!cv) return; const ctx = cv.getContext('2d'); const r = window.devicePixelRatio || 1; ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cv.clientWidth, cv.clientHeight);
+    ctx.lineWidth = Math.max(2.2, cv.clientWidth / 160); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
+    strokes.current.forEach(st => { if (!st.length) return; ctx.beginPath(); ctx.moveTo(st[0][0], st[0][1]); if (st.length === 1) ctx.lineTo(st[0][0] + 0.1, st[0][1] + 0.1); st.slice(1).forEach(q => ctx.lineTo(q[0], q[1])); ctx.stroke(); }); };
+  const fit = () => { const cv = ref.current; if (!cv || !cv.clientWidth) return; const r = window.devicePixelRatio || 1; cv.width = Math.round(cv.clientWidth * r); cv.height = Math.round(cv.clientHeight * r); redraw(); };
+  React.useEffect(() => { fit(); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit); }, []);
+  const pos = (e) => { const b = ref.current.getBoundingClientRect(); return [Math.round((e.clientX - b.left) * 10) / 10, Math.round((e.clientY - b.top) * 10) / 10]; };
+  const emit = () => { const cv = ref.current; setN(strokes.current.length); if (onChange) onChange(strokes.current.length ? strokesToPath(strokes.current, cv.clientWidth, cv.clientHeight) : ''); };
+  const down = (e) => { e.preventDefault(); try { ref.current.setPointerCapture(e.pointerId); } catch {} cur.current = [pos(e)]; strokes.current.push(cur.current); redraw(); };
+  const move = (e) => { if (!cur.current) return; e.preventDefault(); cur.current.push(pos(e)); redraw(); };
+  const up = () => { if (!cur.current) return; cur.current = null; emit(); };
+  const clear = () => { strokes.current = []; cur.current = null; redraw(); emit(); };
+  return (<div>
+    <div style={{ position: 'relative', border: '2px solid #86c08f', borderRadius: 12, background: 'white', overflow: 'hidden' }}>
+      <canvas ref={ref} data-testid="sign-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ display: 'block', width: '100%', aspectRatio: '400 / 130', touchAction: 'none', cursor: 'crosshair' }}/>
+      {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 16, fontWeight: 'bold', pointerEvents: 'none', textAlign: 'center', padding: '0 12px' }}>ここに 指かペンで お名前を書いてください</div>}
+      <div style={{ position: 'absolute', left: '6%', right: '6%', bottom: '16%', borderBottom: '1px dashed #cbd5e1', pointerEvents: 'none' }}/>
+    </div>
+    <div style={{ textAlign: 'right', marginTop: 6 }}><button type="button" data-testid="sign-clear" onClick={clear} disabled={n === 0} style={{ fontSize: 13, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', opacity: n === 0 ? 0.5 : 1 }}>書き直す</button></div>
+  </div>);
+}
+function TsuPlanSign({ appData, onSave, kind, rec, saved, patient, docTitle, editing }) {
+  const [open, setOpen] = React.useState(false); const [see, setSee] = React.useState(false);
+  const [signer, setSigner] = React.useState('self'); const [signerName, setSignerName] = React.useState(''); const [relation, setRelation] = React.useState('');
+  const [staffName, setStaffName] = React.useState(''); const [date, setDate] = React.useState(''); const [path, setPath] = React.useState(''); const [told, setTold] = React.useState(false);
+  if (!rec || !patient || !onSave) return null;
+  // スマホで 入力の画面を開いているあいだは出さない(上の段が増える)。保存して閉じると 一覧の画面の上に出る
+  if (editing && !open && !see && typeof window !== 'undefined' && window.innerWidth < 640) return null;
+  const signs = appData.planSigns || [];
+  const last = planSignOf(signs, rec.id); const valid = planSignValid(last, rec);
+  // 署名は 保存してある(一時保存でない)計画書に、開いている中身が 保存した中身と同じときだけ
+  const canSign = !!saved && !saved.draft && planSignHash(saved) === planSignHash(rec);
+  const start = () => { setSigner('self'); setSignerName(''); setRelation(''); setStaffName(rec.setsumeisha || _activeStaffName() || rec.author || ''); setDate(tsuTodayIso()); setPath(''); setTold(false); setOpen(true); };
+  const ready = !!path && !!date && told && (signer === 'self' || !!signerName.trim());
+  const save = () => { if (!ready || !canSign) return;
+    const sg = planSignNew({ planId: rec.id, kind, patientId: patient.id, signer, signerName: signer === 'proxy' ? signerName : (patient.name || ''), relation, staffName, date, path, hash: planSignHash(saved) });
+    onSave({ ...appData, planSigns: [...(appData.planSigns || []), sg] }, { manual: true, message: '✓ 署名を保存しました' }); setOpen(false); };
+  const cancelSign = () => { if (!last) return; if (!tsuAdminGate(cancelSign, '署名の取り消し')) return; if (!window.confirm('この署名を取り消します。よろしいですか？（元に戻せません）')) return;
+    onSave({ ...appData, planSigns: (appData.planSigns || []).filter(x => x.id !== last.id), deletedIds: addTombstone(appData, 'planSigns', last.id) }, { manual: true, message: '署名を取り消しました' }); setSee(false); };
+  const _md = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}月${+m[2]}日` : ''; };
+  const lbl = { display: 'block', fontSize: 13, fontWeight: 'bold', color: '#475569', marginBottom: 4 }; const inp = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, fontWeight: 'bold', background: 'white', boxSizing: 'border-box', userSelect: 'text' };
+  const seg = (on) => ({ flex: '1 1 0', padding: '10px 8px', borderRadius: 10, fontSize: 15, fontWeight: 'bold', cursor: 'pointer', border: on ? '2px solid #3c8d47' : '1px solid #cbd5e1', background: on ? '#eaf5ec' : 'white', color: on ? '#1f5c2b' : '#475569' });
+  const shade = { position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(30,41,59,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 };
+  const box = { background: '#f8fafc', borderRadius: 16, width: '100%', maxWidth: 720, maxHeight: '96vh', overflowY: 'auto', boxShadow: '0 12px 40px rgba(0,0,0,0.25)', padding: 16, boxSizing: 'border-box' };
+  return (<>
+    {valid ? (<>
+      <span data-testid="plan-sign-done" title={`説明・同意日 ${planSignDateJp(last.date)}`} style={{ display: 'inline-flex', alignItems: 'center', fontSize: 13, fontWeight: 'bold', color: '#1f5c2b', background: '#eaf5ec', border: '1px solid #86c08f', borderRadius: 999, padding: '6px 12px', whiteSpace: 'nowrap' }}>署名済み {_md(last.date)}（{planSignWho(last)}）</span>
+      <button type="button" data-testid="plan-sign-see" onClick={() => setSee(true)} className="px-3 py-2 rounded-lg text-sm font-bold active:scale-95" style={{ background: 'white', color: '#2f7a3d', border: '1px solid #86c08f', whiteSpace: 'nowrap' }}>署名を見る</button>
+    </>) : (<>
+      {last && <span data-testid="plan-sign-stale" style={{ display: 'inline-flex', alignItems: 'center', fontSize: 13, fontWeight: 'bold', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 999, padding: '6px 12px' }}>署名のあとに内容が変わりました</span>}
+      <button type="button" data-testid="plan-sign-open" disabled={!canSign} onClick={start} title={canSign ? '画面に書いてもらって、説明と同意の記録にします' : '保存（一時保存でなく）してから、署名をもらえます'} className="px-4 py-2 rounded-lg text-sm font-bold shadow active:scale-95" style={{ background: canSign ? '#3c8d47' : '#e2e8f0', color: canSign ? 'white' : '#64748b', border: 'none', whiteSpace: 'nowrap', cursor: canSign ? 'pointer' : 'not-allowed' }}>{last ? 'もう一度 署名をもらう' : '署名をもらう'}</button>
+      {!canSign && <span data-testid="plan-sign-needsave" style={{ fontSize: 12, fontWeight: 'bold', color: '#64748b' }}>保存すると 署名をもらえます</span>}
+    </>)}
+    {open && ReactDOM.createPortal(<div style={shade} data-testid="plan-sign-modal"><div style={box} onClick={e => e.stopPropagation()}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-start', flexWrap: 'wrap', gap: '2px 12px', marginBottom: 8 }}><div style={{ fontSize: 18, fontWeight: 'bold', color: '#1e293b' }}>説明と同意（署名）</div><div style={{ fontSize: 14, fontWeight: 'bold', color: '#475569' }}>{docTitle}　{patient.name} 様</div></div>
+      <div style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 10, fontSize: 15, lineHeight: 1.7, color: '#1e293b' }}>この計画書の内容について説明を受け、同意しました。</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+        <div style={{ flex: '1 1 240px', minWidth: 0 }}><span style={lbl}>署名する方</span><div style={{ display: 'flex', gap: 8 }}><button type="button" data-testid="sign-who-self" onClick={() => setSigner('self')} style={seg(signer === 'self')}>ご本人</button><button type="button" data-testid="sign-who-proxy" onClick={() => setSigner('proxy')} style={seg(signer === 'proxy')}>ご家族（代筆）</button></div></div>
+        <div style={{ flex: '1 1 160px', minWidth: 0 }}><span style={lbl}>説明・同意日</span><input type="date" data-testid="sign-date" value={date} onChange={e => setDate(e.target.value)} style={inp}/></div>
+        <div style={{ flex: '1 1 160px', minWidth: 0 }}><span style={lbl}>説明した職員</span><input type="text" data-testid="sign-staff" value={staffName} onChange={e => setStaffName(e.target.value)} autoComplete="off" style={inp}/></div>
+      </div>
+      {signer === 'proxy' && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+        <div style={{ flex: '2 1 220px', minWidth: 0 }}><span style={lbl}>代筆する方のお名前</span><input type="text" data-testid="sign-proxy-name" value={signerName} onChange={e => setSignerName(e.target.value)} autoComplete="off" style={inp}/></div>
+        <div style={{ flex: '1 1 120px', minWidth: 0 }}><span style={lbl}>続柄</span><input type="text" data-testid="sign-proxy-rel" value={relation} onChange={e => setRelation(e.target.value)} autoComplete="off" placeholder="長女 など" style={inp}/></div>
+      </div>}
+      <span style={lbl}>{signer === 'proxy' ? '代筆する方の署名' : 'ご本人の署名'}</span>
+      <TsuSignPad onChange={setPath}/>
+      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '8px 0 12px', fontSize: 14, fontWeight: 'bold', color: '#334155', cursor: 'pointer' }}><input type="checkbox" data-testid="sign-told" checked={told} onChange={e => setTold(e.target.checked)} style={{ width: 22, height: 22, marginTop: 1, flexShrink: 0, accentColor: '#3c8d47' }}/><span>紙の代わりに 画面での署名を 同意の記録にすることを お伝えし、承諾をいただきました</span></label>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+        <button type="button" data-testid="sign-cancel" onClick={() => setOpen(false)} style={{ fontSize: 15, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 10, padding: '12px 20px', cursor: 'pointer' }}>やめる</button>
+        <button type="button" data-testid="sign-save" disabled={!ready} onClick={save} style={{ fontSize: 15, fontWeight: 'bold', color: ready ? 'white' : '#64748b', background: ready ? '#3c8d47' : '#e2e8f0', border: 'none', borderRadius: 10, padding: '12px 24px', cursor: ready ? 'pointer' : 'not-allowed' }}>署名を保存する</button>
+      </div>
+    </div></div>, document.body)}
+    {see && last && ReactDOM.createPortal(<div style={shade} data-testid="plan-sign-view" onClick={() => setSee(false)}><div style={{ ...box, maxWidth: 560 }} onClick={e => e.stopPropagation()}>
+      <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1e293b', marginBottom: 8 }}>署名　{docTitle}　{patient.name} 様</div>
+      <div style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 12, padding: 8 }} dangerouslySetInnerHTML={{ __html: planSignSvg(last, 'width:100%;display:block;') }}/>
+      <div style={{ fontSize: 14, color: '#334155', lineHeight: 1.8, margin: '8px 2px' }}>説明・同意日　{planSignDateJp(last.date)}<br/>署名した方　{planSignWho(last)}<br/>説明した職員　{last.staffName || '—'}</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <button type="button" data-testid="plan-sign-remove" onClick={cancelSign} style={{ fontSize: 13, fontWeight: 'bold', color: '#9a3412', background: 'white', border: '1px solid #fdba74', borderRadius: 10, padding: '10px 14px', cursor: 'pointer' }}>署名を取り消す</button>
+        <button type="button" data-testid="plan-sign-close" onClick={() => setSee(false)} style={{ fontSize: 15, fontWeight: 'bold', color: 'white', background: '#3c8d47', border: 'none', borderRadius: 10, padding: '10px 24px', cursor: 'pointer' }}>閉じる</button>
+      </div>
+    </div></div>, document.body)}
+  </>);
+}
 function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPreview, navigateTo, targetPatientId, navFocus, onFocusHandled }) {
   const markDirty = () => { if (dirtyRef) dirtyRef.current = true; };
   // 要支援・事業対象者(介護度が未登録の方も出す)
@@ -58861,7 +58952,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
 <div style="font-size:11px;font-weight:bold;margin:5px 0 2px">【運動メニュー】</div>
 <table style="width:100%;border-collapse:collapse;table-layout:fixed">${menuRows.join('')}</table>
 <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:6px"><tr>
-<td style="width:50%;vertical-align:top;padding-right:6mm;font-size:9.5px"><div>${esc(rec.consentDate ? toReiwa(rec.consentDate) : '令和　　年　　月　　日')}</div><div style="margin:2px 0 4px">上記の内容について説明を受け、同意の上交付を受けました。</div><table style="width:100%;border-collapse:collapse;table-layout:fixed"><tr><td style="${th}width:30%">ご本人氏名</td><td style="${td}height:8mm;vertical-align:middle">${esc(rec.consentName || '')}</td></tr><tr><td style="${th}">ご家族<br>氏名</td><td style="${td}height:8mm;vertical-align:middle">${esc(rec.familyName || '')}<span style="float:right;font-size:8px">続柄　${esc(rec.relation || '')}　様</span></td></tr></table></td>
+<td style="width:50%;vertical-align:top;padding-right:6mm;font-size:9.5px"><div>${esc(rec.consentDate ? toReiwa(rec.consentDate) : ((planSignFor(appData.planSigns, rec) || {}).date ? planSignDateJp(planSignFor(appData.planSigns, rec).date) : '令和　　年　　月　　日'))}</div><div style="margin:2px 0 4px">上記の内容について説明を受け、同意の上交付を受けました。</div><table style="width:100%;border-collapse:collapse;table-layout:fixed"><tr><td style="${th}width:30%">ご本人氏名</td><td data-uk-sign="self" style="${td}height:8mm;vertical-align:middle">${(() => { const g = planSignFor(appData.planSigns, rec); const sg = g && g.signer !== 'proxy' ? g : null; return sg ? `<div style="display:flex;align-items:center;gap:8px;height:6.4mm;overflow:hidden;"><span style="white-space:nowrap;">${esc(rec.consentName || '')}</span>${planSignSvg(sg, 'height:6.4mm;flex:1 1 0;min-width:0;display:block;')}</div>` : esc(rec.consentName || ''); })()}</td></tr><tr><td style="${th}">ご家族<br>氏名</td><td data-uk-sign="proxy" style="${td}height:8mm;vertical-align:middle">${(() => { const g = planSignFor(appData.planSigns, rec); const px = g && g.signer === 'proxy' ? g : null; return px ? `<div style="display:flex;align-items:center;gap:8px;height:6.4mm;overflow:hidden;"><span style="white-space:nowrap;">${esc(rec.familyName || px.signerName || '')}</span>${planSignSvg(px, 'height:6.4mm;flex:1 1 0;min-width:0;display:block;')}<span style="font-size:8px;white-space:nowrap;">続柄　${esc(rec.relation || px.relation || '')}　様</span></div>` : `${esc(rec.familyName || '')}<span style="float:right;font-size:8px">続柄　${esc(rec.relation || '')}　様</span>`; })()}</td></tr></table></td>
 <td style="width:50%;vertical-align:top;font-size:9px"><div style="line-height:1.5">　上記計画書に基づきサービスを実施し、評価させて頂きましたのでご報告申し上げます。<br>　サービス継続が不要と判断される場合はご連絡お願い致します。</div><div style="border:${B};height:18mm;margin-top:3px;padding:2px 4px;font-size:9px;position:relative"><div style="text-align:right">${esc(rec.reportDate ? toReiwa(rec.reportDate) : '令和　　年　　月　　日')}</div><div style="position:absolute;left:4px;bottom:2px;font-size:8px">${rec.cpAuthor ? 'ケアプラン作成者：' + esc(rec.cpAuthor) : ''}</div><div style="position:absolute;right:4px;bottom:2px">${esc(rec.reportTo || '')}　様</div></div></td></tr></table>
 <div style="text-align:center;font-size:10px;font-weight:bold;margin-top:7px">${esc(facility.name || '')}${officeNo ? `　　総合事業　${esc(officeNo)}` : ''}</div>
 <div style="text-align:center;font-size:8.5px;margin-top:2px">${esc(addr)}${tel ? `　　${esc(tel)}` : ''}</div>
@@ -58887,6 +58978,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
           <button data-testid="uk-save" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="undouki"/>}
+        {printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="undouki" rec={printRec} saved={(appData.undoukiRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={(printRec && printRec.title) || UK_TITLE_DEFAULT} editing={!!editing}/>}
         {printRec && <button data-testid="uk-print" onClick={()=>onShowPrintPreview(tsuDocName((printRec && printRec.title) || UK_TITLE_DEFAULT, patient),'A4','uk-print-area')} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
@@ -59230,6 +59322,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           <button data-testid="kk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="kinou"/>}
+        {printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="kinou" rec={printRec} saved={(appData.kinouKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle="個別機能訓練計画書" editing={!!editing}/>}
         {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('個別機能訓練計画書', patient),'A4','kk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
         {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('ケアマネ送付セット（個別機能訓練計画書）', patient),'A4','kk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
       </div>
@@ -59661,8 +59754,8 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           <table className="kkfix" style={{width:'100%',borderCollapse:'collapse',marginTop:'4px'}}><tbody>
             <tr><td style={cell}>{/要支援|事業対象者/.test(String(patient?.careLevel||''))?'（総合事業）通所型サービス':'（地域密着型）通所介護'}　{facility.name||'○○○'}　事業所No.{facility.officeNo||'　　　　　　　　　　'}<br/>住所{facility.addressFull||'○○○'}　電話番号{facility.phone||'○○○'}</td><td style={{...cell,width:'48%',padding:0}} data-testid="kk-print-sign">{/* ★ 2026-12-18 trial774(本部「個別機能訓練計画書にも署名の欄を」): 説明者・説明日の下に利用者(本人)の署名欄 */}
               <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed'}}><tbody>
-                <tr><td style={{...lab,width:'20%',fontSize:'8px',borderTop:0,borderLeft:0}}>説明者</td><td style={{...cell,width:'28%',borderTop:0}}>{pr.setsumeisha||''}</td><td style={{...lab,width:'14%',fontSize:'8px',borderTop:0}}>説明・<br/>同意日</td><td style={{...cell,borderTop:0,borderRight:0,whiteSpace:'nowrap'}}>{pr.setsumeiDate||'令和　　年　　月　　日'}</td></tr>
-                <tr><td style={{...lab,fontSize:'7.5px',borderLeft:0,borderBottom:0,whiteSpace:'nowrap'}}>利用者（本人）<br/>署名</td><td colSpan={3} style={{...cell,height:'11mm',borderRight:0,borderBottom:0}}></td></tr>
+                <tr><td style={{...lab,width:'20%',fontSize:'8px',borderTop:0,borderLeft:0}}>説明者</td><td style={{...cell,width:'28%',borderTop:0}}>{pr.setsumeisha||(planSignFor(appData.planSigns, pr)||{}).staffName||''}</td><td style={{...lab,width:'14%',fontSize:'8px',borderTop:0}}>説明・<br/>同意日</td><td style={{...cell,borderTop:0,borderRight:0,whiteSpace:'nowrap'}}>{pr.setsumeiDate||planSignDateJp((planSignFor(appData.planSigns, pr)||{}).date)||'令和　　年　　月　　日'}</td></tr>
+                <tr><td style={{...lab,fontSize:'7.5px',borderLeft:0,borderBottom:0,whiteSpace:'nowrap'}}>利用者（本人）<br/>署名</td><td data-kk-sign="1" colSpan={3} style={{...cell,height:'11mm',borderRight:0,borderBottom:0}}>{(() => { const _sg = planSignFor(appData.planSigns, pr); /* ★ 2026-12-21: 画面での署名 */ return _sg ? <div style={{display:'flex',alignItems:'center',justifyContent:'center',height:'9mm',overflow:'hidden'}}><span dangerouslySetInnerHTML={{__html: planSignSvg(_sg, 'height:9mm;max-width:100%;display:block;')}}/>{_sg.signer === 'proxy' && <span style={{fontSize:'8px',marginLeft:6,whiteSpace:'nowrap'}}>{planSignWho(_sg)}</span>}</div> : null; })()}</td></tr>
               </tbody></table></td></tr>
           </tbody></table>
         </div>
@@ -60833,6 +60926,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           <button data-testid="tk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="tsusho"/>}
+        {printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="tsusho" rec={printRec} saved={(appData.tsushoKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={_docTitle(printRec)} editing={!!editing}/>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(_docTitle(printRec), patient),'A4','tk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(`ケアマネ送付セット（${_docTitle(printRec)}）`, patient),'A4','tk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95"><span className="hidden sm:inline">ケアマネ</span>送付セット</button>}
       </div>
@@ -61274,9 +61368,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         // ★ trial762(12/15 本部「手書きなので年・月・日の間を空けて・署名の印鑑のマークは不要」): 日付の欄を広げて間を空ける・印を外す・行を高く
         const _douiBlank='　　　　年　　　月　　　日';
         // ★ 2026-12-18 trial774(本部「署名の欄が小さい。横を大きく。日付は署名欄の上に」): 説明者と説明・同意日を上の 1 行に、その下に横いっぱいの署名欄
+        const _sg = planSignFor(appData.planSigns, rec); // ★ 2026-12-21: 画面での署名(今の中身のものだけ)。説明者・同意日が空なら 署名のときの値
         const _douiRows=(ttl,dateLbl)=>`<tr><td colspan="4" style="${lab}font-size:8.5px;">${ttl}</td></tr>`
-          +`<tr><td style="${lab}font-size:8px;">説明者</td><td style="${csm}text-align:center;vertical-align:middle;height:6mm;font-size:10px;">${esc(rec.setsumeisha)}</td><td style="${lab}font-size:8px;">${dateLbl}</td><td data-tk-doui-date="1" style="${csm}text-align:center;vertical-align:middle;font-size:9px;white-space:nowrap;">${esc(rec.setsumeiDate)||_douiBlank}</td></tr>`
-          +`<tr><td style="${lab}font-size:8px;">利用者（本人）<br/>署名</td><td data-tk-sign="1" colspan="3" style="${csm}height:12mm;"></td></tr>`;
+          +`<tr><td style="${lab}font-size:8px;">説明者</td><td style="${csm}text-align:center;vertical-align:middle;height:6mm;font-size:10px;">${esc(rec.setsumeisha || (_sg ? _sg.staffName : ''))}</td><td style="${lab}font-size:8px;">${dateLbl}</td><td data-tk-doui-date="1" style="${csm}text-align:center;vertical-align:middle;font-size:9px;white-space:nowrap;">${esc(rec.setsumeiDate || (_sg ? planSignDateJp(_sg.date) : ''))||_douiBlank}</td></tr>`
+          +`<tr><td style="${lab}font-size:8px;">利用者（本人）<br/>署名</td><td data-tk-sign="1" colspan="3" style="${csm}height:12mm;">${_sg ? `<div style="display:flex;align-items:center;justify-content:center;height:10mm;overflow:hidden;">${planSignSvg(_sg, 'height:10mm;max-width:72%;display:block;')}${_sg.signer === 'proxy' ? `<span style="font-size:8px;margin-left:6px;white-space:nowrap;">${esc(planSignWho(_sg))}</span>` : ''}</div>` : ''}</td></tr>`;
         const douiTbl=`<table style="width:100%;border-collapse:collapse;table-layout:fixed;">${cg(15,25,15,45)}`
           +_douiRows('利用者・家族に対する本計画の説明者及び同意日・署名','説明・<br/>同意日')
           +`</table>`;

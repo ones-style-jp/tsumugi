@@ -1,0 +1,79 @@
+// ★ 2026-12-21(本部「計画書は つむぎで全部。署名も つむぎでできたら」): 計画書の 画面での署名(説明・同意)。
+//   - 署名は 計画書の記録の中ではなく 別の並び appData.planSigns に 1 件ずつ足す(消すときは墓石)。
+//     計画書の記録は 保存のたびに丸ごと置きかわる(新しい _savedAt が勝つ)ので、記録の中に入れると 古い画面の保存で署名が消える。足すだけの並びなら消えない
+//   - 絵は 画像ではなく 線の道すじ(path・400×130 のます目・1 件 1〜3 KB)。店舗データを重くしない・紙にそのまま線で出る・電波が無くても書ける
+//   - 署名したときの計画書の中身の印(hash)を控える。あとで中身が変わったら「署名のあとに内容が変わりました」= 紙に署名を出さない(変わった内容に 前の署名が乗らないように)
+//   通信・React は使わない(単体テストあり)
+export const PLAN_SIGN_W = 400, PLAN_SIGN_H = 130;
+// 中身の印に入れない項目(同意の日付・説明者・状態の印など。署名のあとに書き足しても「内容が変わった」としない)
+const HASH_SKIP = new Set(['draft', 'setsumeiDate', 'setsumeisha', 'doui', 'consentDate', 'consentName', 'familyName', 'relation', 'reportDate', 'aiDraft', 'seals']);
+const _empty = (v) => v == null || v === '' || v === false || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0);
+function _stable(v, top) {
+  if (Array.isArray(v)) return '[' + v.map(x => _stable(x, false)).join(',') + ']';
+  if (v && typeof v === 'object') {
+    const ks = Object.keys(v).filter(k => !k.startsWith('_') && !(top && HASH_SKIP.has(k))).sort();
+    const parts = [];
+    ks.forEach(k => { const s = _stable(v[k], false); if (s !== '' && s !== '[]' && s !== '{}') parts.push(JSON.stringify(k) + ':' + s); });
+    return '{' + parts.join(',') + '}';
+  }
+  if (_empty(v)) return '';
+  return JSON.stringify(typeof v === 'number' ? v : String(v));
+}
+// 計画書の中身の印(鍵の並び順・空の項目・_ で始まる時刻の項目は見ない)
+export function planSignHash(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  const s = _stable(rec, true);
+  let h1 = 5381, h2 = 52711;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = ((h1 << 5) + h1 + c) | 0; h2 = ((h2 << 5) + h2 ^ c) | 0; }
+  return (h1 >>> 0).toString(36) + '-' + (h2 >>> 0).toString(36) + '-' + s.length.toString(36);
+}
+// 書いた線(画面の点)→ 400×130 のます目の道すじ。近すぎる点は間引く
+export function strokesToPath(strokes, srcW, srcH) {
+  const w = Number(srcW) || PLAN_SIGN_W, h = Number(srcH) || PLAN_SIGN_H; const kx = PLAN_SIGN_W / w, ky = PLAN_SIGN_H / h;
+  const out = [];
+  (Array.isArray(strokes) ? strokes : []).forEach(st => {
+    const pts = []; let lx = null, ly = null;
+    (Array.isArray(st) ? st : []).forEach((p, i, arr) => {
+      const x = Math.max(0, Math.min(PLAN_SIGN_W, Math.round(Number(p[0]) * kx))), y = Math.max(0, Math.min(PLAN_SIGN_H, Math.round(Number(p[1]) * ky)));
+      if (isNaN(x) || isNaN(y)) return;
+      if (lx != null && i !== arr.length - 1 && Math.abs(x - lx) + Math.abs(y - ly) < 2) return;
+      if (lx === x && ly === y) return;
+      pts.push(x + ' ' + y); lx = x; ly = y;
+    });
+    if (pts.length === 1) pts.push(pts[0]);            // 点だけ(「、」など)も残す
+    if (pts.length) out.push('M' + pts[0] + 'L' + pts.slice(1).join(' '));
+  });
+  return out.join('');
+}
+// 道すじは 数字と M L と空白だけ(同期で届いた文字を そのまま紙の HTML に入れるので、ほかの文字は落とす)
+export const planSignPathSafe = (d) => String(d || '').replace(/[^ML0-9 ]/g, '');
+export function planSignSvg(sign, style) {
+  const d = planSignPathSafe(sign && sign.path); if (!d) return '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PLAN_SIGN_W} ${PLAN_SIGN_H}" preserveAspectRatio="xMidYMid meet" data-plan-sign="1" style="${style || 'height:100%;max-width:100%;display:block;margin:0 auto;'}"><path d="${d}" fill="none" stroke="#111827" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+// その計画書の いちばん新しい署名(取り消したものは 並びから外れている)
+export function planSignOf(signs, planId) {
+  let best = null;
+  (Array.isArray(signs) ? signs : []).forEach(s => { if (s && String(s.planId) === String(planId) && (!best || (Number(s.at) || 0) > (Number(best.at) || 0))) best = s; });
+  return best;
+}
+// 署名が 今の中身のものか
+export const planSignValid = (sign, rec) => !!(sign && rec && sign.hash && sign.hash === planSignHash(rec));
+// 紙・画面に出してよい署名(今の中身のものだけ)。無ければ null
+export const planSignFor = (signs, rec) => { const s = rec ? planSignOf(signs, rec.id) : null; return planSignValid(s, rec) ? s : null; };
+export function planSignNew({ planId, kind, patientId, signer, signerName, relation, staffName, date, path, hash, now }) {
+  const t = Number(now) || Date.now();
+  return { id: `ps_${planId}_${t}`, planId: String(planId), kind: String(kind || ''), patientId, signer: signer === 'proxy' ? 'proxy' : 'self',
+    signerName: String(signerName || '').trim(), relation: signer === 'proxy' ? String(relation || '').trim() : '', staffName: String(staffName || '').trim(),
+    date: String(date || '').slice(0, 10), at: t, path: planSignPathSafe(path), hash: String(hash || ''), _savedAt: t };
+}
+export function planSignDateJp(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (!m) return '';
+  const y = +m[1]; return `${y >= 2019 ? '令和' + (y - 2018 === 1 ? '元' : y - 2018) : y}年${+m[2]}月${+m[3]}日`;
+}
+// 「ご本人」/「代筆 〇〇（長女）」
+export function planSignWho(sign) {
+  if (!sign) return '';
+  if (sign.signer !== 'proxy') return 'ご本人';
+  return `代筆 ${sign.signerName || ''}${sign.relation ? `（${sign.relation}）` : ''}`.trim();
+}
