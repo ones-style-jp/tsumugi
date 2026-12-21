@@ -15355,6 +15355,41 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const events = (appData.scheduleEvents || []).filter(e => !tsuIsMemo(e)); // 保存に使う一覧。管理者だけの予定(trial670)もここでは絞らない(出すところ evOf で絞る)
   const _schAdmin = tsuIsAdminNow(true); // ★ trial670: 「見せる範囲」を選べるのは管理者だけ
   const save = (list, msg) => onSave({ ...appData, scheduleEvents: [...list, ..._memoAll] }, msg ? { manual:true, message: msg } : undefined);
+  // ★ 2026-12-22 trial796(本部「カレンダーに URL を載せられるなら、写真も載せられると嬉しい」): 予定・タスクに写真(4 枚まで)。
+  //   写真そのものは 店舗データに入れない(重くなる)。写真の置き場(misc/cal/ = サーバーが受け付ける置き場の中)に置いて、予定には 場所(storagePath)だけを持つ。見本(クラウドなし)だけ 絵をそのまま持つ
+  const EV_PHOTO_MAX = 4;
+  const _evAppRef = React.useRef(appData); _evAppRef.current = appData;
+  const [evPhBusy, setEvPhBusy] = useState(false);
+  const _evPhNew = React.useRef([]);          // この小窓を開いているあいだに 置き場へ上げた写真(保存しないで閉じたら消す)
+  const _evPhKept = React.useRef(new Set());  // 保存した予定に入った写真(消さない)
+  // どの予定からも使われなくなった写真を 置き場から消す。複製・「この日だけ」で分けた予定は 同じ写真を指すので、使われているあいだは消さない。
+  //   保存が店舗データに入るのを待ってから見る・そのあいだに店舗が切り替わったら何もしない(ほかの店舗のデータで「使われていない」と見ないように)
+  const _evPhotoGc = (paths) => { const ps = [...new Set((paths || []).filter(Boolean))]; if (!ps.length || !isSupabaseEnabled) return; const sid = appData._sbStoreId || '';
+    setTimeout(() => { try { const cur = _evAppRef.current || {}; if ((cur._sbStoreId || '') !== sid) return; const ref = JSON.stringify(cur.scheduleEvents || []);
+      ps.forEach(pt => { if (!_evPhKept.current.has(pt) && !tsuStoragePathInUse(ref, pt)) supabaseDeleteFile(pt).catch(() => {}); }); } catch {} }, 2500); };
+  const _evModalOpen = !!modal;
+  React.useEffect(() => { if (_evModalOpen) return; const ps = _evPhNew.current; _evPhNew.current = []; _evPhotoGc(ps); }, [_evModalOpen]);
+  const addEvPhotos = async (e) => {
+    const inp = e.target; const files = rejectVideos(inp.files).filter(f => /^image\//.test(f.type || '') || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(f.name || ''));
+    const room = EV_PHOTO_MAX - ((modal && modal.photos) || []).length;
+    if (!files.length) { inp.value = ''; return; }
+    if (room <= 0) { alert(`写真は ${EV_PHOTO_MAX} 枚までです`); inp.value = ''; return; }
+    if (isSupabaseEnabled && typeof navigator !== 'undefined' && navigator.onLine === false) { alert('電波が届いていないため、写真を付けられません。電波のあるところで、もう一度お試しください。'); inp.value = ''; return; }
+    setEvPhBusy(true);
+    try { const added = []; let failed = 0;
+      for (const f of files.slice(0, room)) {
+        let dataUrl = ''; try { const r = await processUploadFile(f, 1600, 0.7, 0); dataUrl = (r && r.dataUrl) || ''; } catch {}
+        if (!dataUrl) { failed++; continue; }
+        const id = `evp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        if (isSupabaseEnabled) { const blob = dataUrlToBlob(dataUrl); const stored = blob ? await supabaseUploadFile(blob, { name: 'photo.jpg', contentType: blob.type, prefix: 'misc/cal' }) : null;
+          if (stored && stored.path) { _evPhNew.current.push(stored.path); added.push({ id, storagePath: stored.path }); } else failed++; }
+        else added.push({ id, url: dataUrl });
+      }
+      if (added.length) setModal(m => m ? { ...m, photos: [...(m.photos || []), ...added].slice(0, EV_PHOTO_MAX) } : m);
+      if (failed) alert(`${failed} 枚の写真を付けられませんでした。通信の状態を確かめて、もう一度お試しください。`);
+      else if (files.length > room) alert(`写真は ${EV_PHOTO_MAX} 枚までです。${room} 枚だけ付けました。`);
+    } finally { setEvPhBusy(false); try { inp.value = ''; } catch {} }
+  };
   const _memoByDate = {}; _memoAll.forEach(m => { const _end = tsuMemoEndOf(m); let _d = m.date, _n = 0; while (_d && String(_d) <= String(_end) && _n < 62) { if (!tsuSkipOn(m, _d)) { if (!_memoByDate[_d]) _memoByDate[_d] = []; _memoByDate[_d].push(m); } _d = tsuIsoAdd(_d, 1); _n++; } }); // ★ trial574: いつまで表示 の各日に
   const memosOf = (ds) => (_memoByDate[ds] || []).slice().sort(tsuMemoSort);
   const [memoEd, setMemoEd] = useState(null);
@@ -15402,6 +15437,10 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     if (ev.kind === 'task' && String(ckNew || '').trim()) ev.checklist = [...(ev.checklist || []), { id: `c${Date.now().toString(36)}`, text: String(ckNew).trim() }]; // ★ 2026-12-11 1211a(総点検): チェック項目の欄に打って「足す」を押さずに保存すると、その項目が入らなかった → 保存のときに足す
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; delete ev._endNote; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
+    // ★ trial796: 写真。外した写真は(ほかの予定が使っていなければ)置き場から消す
+    if (Array.isArray(ev.photos) && ev.photos.length) ev.photos = ev.photos.slice(0, EV_PHOTO_MAX).map(pt => ({ id: pt.id, ...(pt.storagePath ? { storagePath: pt.storagePath } : { url: pt.url }) })); else delete ev.photos;
+    { const _keep = new Set((ev.photos || []).map(pt => pt.storagePath).filter(Boolean)); _keep.forEach(pt => _evPhKept.current.add(pt)); const _b0 = modal.id ? events.find(x => x.id === modal.id) : null;
+      const _gone = ((_b0 && _b0.photos) || []).map(pt => pt.storagePath).filter(pt => pt && !_keep.has(pt)); _gone.forEach(pt => _evPhKept.current.delete(pt)); _evPhotoGc(_gone); }
     // ★ trial702: 担当者会議の予定でなければ、記録に入れる内容は持たない。★ trial704: 利用者がまだでも内容は持つ(予定に出す)・場所を押していなければ画面に出ていた「事業所」
     if (!tsuIsMeetKind(ev) || !ev.meet || !Object.values(ev.meet).some(v => v)) delete ev.meet; else if (!ev.meet.locationType) ev.meet = { ...ev.meet, locationType: TSU_MEET_LOC_DEFAULT }; // ★ trial733: 画面に出ていた最初の場所は「自宅」
     if (ev.meetWith !== true || tsuMeetTitleHit(ev.title)) delete ev.meetWith; // ★ trial704: 印は、題名に担当者会議が無い予定(契約など)だけが持つ
@@ -15460,6 +15499,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   };
   const del = (id, _o) => {
     if(!(_o && _o.silent) && !window.confirm('この予定を削除しますか？')) return; // ★ trial625: 小窓で「すべて消す」を選んだあとは聞き直さない
+    { const _gone = (((events.find(x => x.id === id) || {}).photos) || []).map(pt => pt.storagePath).filter(Boolean); _gone.forEach(pt => _evPhKept.current.delete(pt)); _evPhotoGc(_gone); } // ★ trial796: 予定の写真(ほかの予定が使っていなければ 置き場から消す)
     // ★ 端末間の id 単位マージで削除済み予定が復活しないよう、墓石(tombstone)を記録する ★ 1202b: ご家族へのお知らせの墓石も
     const _annIds = (appData.familyPersonalAnnouncements || []).filter(a => _schAnnOf(a, id)).map(a => a.id);
     const _td0 = _annIds.length ? _schAnnTomb(_annIds) : (appData.deletedIds || {});
@@ -15799,6 +15839,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                           {p.cmOffice?`（${p.cmOffice}${p.cmName?` ${p.cmName}様`:''}）`:''}</div> : null; })()}
                         {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid={`sch-meet-lines-${_bid}`} style={{fontSize:12,color:'#047857',fontWeight:'bold',whiteSpace:'pre-wrap'}}>{ml.join('　')}</div> : null; })()}{/* ★ trial704: 担当者会議の場所・開催理由 */}
                         {e.note && <div data-testid={`sch-note-${_bid}`} style={{fontSize:12,color:'#64748b',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><TsuLinkText text={e.note}/></div>}{/* ★ trial744: メモの中の URL は押せる */}
+                        {Array.isArray(e.photos) && e.photos.length > 0 && <div data-testid={`sch-photo-count-${_bid}`} style={{fontSize:12,color:'#047857',fontWeight:'bold'}}>写真 {e.photos.length} 枚</div>}{/* ★ trial796 */}
                       </div>
                       {tsuIsMeetEvent(e) && <button data-testid={`sch-to-meeting-${_bid}`} onClick={()=>_goMeeting(e.patientId, e)} title="個人ファイルの担当者会議記録を開く"
                         style={{background:'#2563eb',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'white',cursor:'pointer',whiteSpace:'nowrap'}}>担当者会議を記録</button>}
@@ -15867,6 +15908,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 {(()=>{const p=(appData.patients||[]).find(x=>x.id===e.patientId); return p?.cmName?`（担当CM: ${p.cmName}）`:'';})()}</div>}
               {(() => { const ml = tsuMeetEvLines(e); return ml.length ? <div data-testid="sch-evd-meet" style={{fontSize:15,color:'#065f46',fontWeight:'bold',marginTop:10,background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:10,padding:'8px 12px',lineHeight:1.7}}>{ml.map((t, i) => <div key={i}>{t}</div>)}</div> : null; })()}{/* ★ trial704 */}
               {e.note && <div data-testid="sch-evd-note" style={{fontSize:15,color:'#334155',marginTop:10,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:10,padding:'10px 12px',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.6}}><TsuLinkText text={e.note}/></div>}{/* ★ trial744 */}
+              {Array.isArray(e.photos) && e.photos.length > 0 && <div data-testid="sch-evd-photos" style={{display:'flex',gap:8,flexWrap:'wrap',justifyContent:'flex-start',marginTop:10}}>{e.photos.map((pt,i)=>(<StoredFileLink key={pt.id||i} file={pt} className="block"><StoredImage file={pt} alt="" style={{width:104,height:104,objectFit:'cover',borderRadius:10,border:'1px solid #cbd5e1',display:'block',cursor:'pointer'}}/></StoredFileLink>))}</div>}{/* ★ trial796: 写真(押すと大きく) */}
             </div>
             {/* ★ ボタンは横一列(2026-08-28): 左に担当者会議を記録・右に削除/編集/閉じる。★ trial764(ユーザー): 担当者会議の予定(分類・題名・「担当者会議も一緒に行う」)のときだけ出す */}
             <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 20px 18px',flexWrap:'wrap'}}>
@@ -16048,6 +16090,17 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             <div style={{...card,padding:'10px 14px'}}>
               <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:4}}>メモ</div>
               <textarea data-testid="sch-note" value={modal.note||''} onChange={e=>setModal(m=>({...m,note:e.target.value}))} rows={3} placeholder={isTask ? '手順・気をつけること・URL など' : '場所・持ち物・URL など'} style={{width:'100%',boxSizing:'border-box',padding:'8px 10px',border:'none',borderRadius:10,fontSize:15,outline:'none',resize:'vertical',background:'#eceff3',fontFamily:'inherit'}}/>
+            </div>
+            {/* ★ trial796: 写真(4 枚まで) */}
+            <div style={{...card,padding:'10px 14px'}} data-testid="sch-photos">
+              <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:8,display:'flex',alignItems:'center',justifyContent:'flex-start',gap:4}}>写真<TsuHint>写真は {EV_PHOTO_MAX} 枚まで付けられます。予定を開くと、メモの下に出ます。端末のカレンダー（iPhone・Google）には出ません。</TsuHint></div>
+              <div style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'center',justifyContent:'flex-start'}}>
+                {(modal.photos||[]).map((pt,i)=>(<div key={pt.id||i} data-testid={`sch-photo-${i}`} style={{position:'relative',width:76,height:76}}>
+                  <StoredImage file={pt} alt="" style={{width:76,height:76,objectFit:'cover',borderRadius:10,border:'1px solid #cbd5e1',display:'block'}}/>
+                  <button type="button" className="tsu-tap" data-testid={`sch-photo-del-${i}`} aria-label="この写真を外す" title="この写真を外す" onClick={()=>setModal(m=>({...m,photos:(m.photos||[]).filter((_,j)=>j!==i)}))} style={{position:'absolute',top:-9,right:-9,width:28,height:28,borderRadius:14,border:'1px solid #94a3b8',background:'white',color:'#475569',fontSize:16,fontWeight:'bold',lineHeight:1,cursor:'pointer',padding:0}}>×</button>
+                </div>))}
+                {(modal.photos||[]).length < EV_PHOTO_MAX && <label data-testid="sch-photo-add-btn" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',minHeight:44,padding:'0 16px',borderRadius:10,border:'1px solid #86c08f',background:'white',color:'#2f7a3d',fontSize:14,fontWeight:'bold',cursor:evPhBusy?'wait':'pointer',opacity:evPhBusy?0.6:1,whiteSpace:'nowrap'}}>{evPhBusy ? '写真を入れています…' : '写真を足す'}<input data-testid="sch-photo-add" type="file" accept="image/*" multiple disabled={evPhBusy} onChange={addEvPhotos} style={{display:'none'}}/></label>}
+              </div>
             </div>
             {/* 色・分類 */}
             {!isTask && <div style={{...card,padding:'10px 14px'}}>
