@@ -32,6 +32,15 @@ describe('portalSliceState: その利用者の分だけ', () => {
     expect(s.systemSettings.careManagers[0]).toEqual({ office: 'A事業所', name: '担当 甲', kana: 'タントウ コウ', phone: '03-0000-0000' });
     expect(s.ticketRecords).toBeUndefined();
   });
+  it('体力測定は その利用者の分・モニタリングは ケアマネだけ 確定した分だけ(2026-12-21)', () => {
+    const c = { ...cloud(), fitnessRecords: [{ id: 'f1', patientId: 1, date: '2026-12-01' }, { id: 'f2', patientId: 2, date: '2026-12-02' }],
+      monitoringRecords: [{ id: 'm1', patientId: 2, confirmed: true, period: '2026年11月' }, { id: 'm2', patientId: 2, confirmed: false }, { id: 'm3', patientId: 1, confirmed: true }] };
+    const fam = portalSliceState(c, ['2']);
+    expect(fam.fitnessRecords.map(r => r.id)).toEqual(['f2']); expect(fam.monitoringRecords).toEqual([]);
+    const cm = portalSliceState(c, ['2'], { cm: true });
+    expect(cm.fitnessRecords.map(r => r.id)).toEqual(['f2']); expect(cm.monitoringRecords.map(r => r.id)).toEqual(['m1']);   // 下書き(m2)・ほかの方(m3)は渡さない
+    expect(portalSliceState(cloud(), ['2'], { cm: true }).monitoringRecords).toEqual([]);                                   // 店舗データに無くても落ちない
+  });
   it('複数の利用者(切替先)をまとめて', () => {
     const s = portalSliceState(cloud(), ['1', '3']);
     expect(s.patients.map(p => p.id)).toEqual([1, 3]);

@@ -421,7 +421,7 @@ export function portalCleanConsents(c) {
   return { version: v, termsVersion: s(c.termsVersion) || v, privacyVersion: s(c.privacyVersion) || v, acceptedAt: /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? at : new Date().toISOString(), ...(c.src === 'device' ? { src: 'device' } : {}) };
 }
 export const PORTAL_SETTINGS_KEYS = ['facilityInfo', 'cmOffices', 'careManagers', 'policies']; // ポータル画面が参照する項目(2026-10-18 調査: facilityInfo/cmOffices/careManagers/policies)
-export function portalSliceState(cloud, pids) {
+export function portalSliceState(cloud, pids, opt) {
   if (!cloud || typeof cloud !== 'object') return null;
   const allow = new Set((pids || []).map(String));
   const pick = (arr) => (Array.isArray(arr) ? arr : []).filter(x => x && allow.has(String(x.patientId != null ? x.patientId : x.pid)));
@@ -437,6 +437,10 @@ export function portalSliceState(cloud, pids) {
     familyAnnouncements: Array.isArray(cloud.familyAnnouncements) ? cloud.familyAnnouncements : [],
     familyPersonalAnnouncements: pick(cloud.familyPersonalAnnouncements),
     familyPhotos: pick(cloud.familyPhotos),
+    // ★ 2026-12-21: 10/18 にサーバー経由へ変えたとき、分析(個人)が使う 体力測定 と モニタリング を渡し忘れていた(本物のケアマネ・ご家族の画面では 空のまま。職員の画面のプレビューは 店舗データを全部見るので気づけなかった)。
+    //   体力測定 = その利用者の分。モニタリング = ケアマネだけ・確定した分だけ(下書きは渡さない。ご家族の画面には この欄が無い)
+    fitnessRecords: pick(cloud.fitnessRecords),
+    monitoringRecords: (opt && opt.cm) ? pick(cloud.monitoringRecords).filter(r => r.confirmed) : [],
     _lastSync: cloud._lastSync || null,
     __clock: cloud.__clock || 0,
   };
