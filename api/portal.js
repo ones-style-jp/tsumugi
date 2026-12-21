@@ -54,7 +54,9 @@ async function sb(path, init) {
 // ---- 証 ----
 function makeToken(acc, linked) {
   const links = (linked || []).map(a => ({ s: a.store_id ? String(a.store_id) : null, p: String(a.patient_id), a: String(a.id) }));
-  const payload = b64u(JSON.stringify({ acc: String(acc.id), k: String(acc.kind || 'family'), links, exp: Date.now() + TOKEN_TTL_MS }));
+  // ★ 2026-12-21: cm = ケアマネのアカウントか(kind が family のまま登録された行もあるので 続柄も見る)。モニタリングを渡すかどうかに使う
+  const cm = (String(acc.kind || '') === 'caremanager' || /ケアマネ/.test(String(acc.relation || ''))) ? 1 : 0;
+  const payload = b64u(JSON.stringify({ acc: String(acc.id), k: String(acc.kind || 'family'), cm, links, exp: Date.now() + TOKEN_TTL_MS }));
   return payload + '.' + sign(payload);
 }
 function readToken(token) {
@@ -175,7 +177,7 @@ export default async function handler(req, res) {
       if (sid) { // 以後は証で見られるよう、アカウントに店舗IDを控え、店舗入りの証を返す
         try { await sb(`family_accounts?id=eq.${enc(t.acc)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ store_id: sid }) }); } catch {}
         const links = t.links.map(l => (l.s ? l : { ...l, s: sid }));
-        const payload = b64u(JSON.stringify({ acc: t.acc, k: t.k, links, exp: t.exp })); token = payload + '.' + sign(payload);
+        const payload = b64u(JSON.stringify({ acc: t.acc, k: t.k, cm: t.cm ? 1 : 0, links, exp: t.exp })); token = payload + '.' + sign(payload);
       }
       return res.status(200).json({ store_id: sid, candidates: cands.map(c => ({ storeId: c.storeId })), token });
     }
@@ -185,7 +187,7 @@ export default async function handler(req, res) {
       if (!canStore(t, storeId)) return res.status(403).json({ error: 'この店舗のデータは見られません' });
       const row = await loadState(storeId);
       if (!row) return res.status(200).json({ data: null, updated_at: null });
-      return res.status(200).json({ data: portalSliceState(row.data, pidsFor(t, storeId)), updated_at: row.updated_at });
+      return res.status(200).json({ data: portalSliceState(row.data, pidsFor(t, storeId), { cm: t.cm === 1 || t.k === 'caremanager' }), updated_at: row.updated_at });
     }
     if (action === 'records') {
       if (!canStore(t, storeId)) return res.status(403).json({ error: 'この店舗のデータは見られません' });
