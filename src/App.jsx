@@ -41,6 +41,7 @@ import { tsuBpCarry, tsuBpCarryClear, tsuBpCarryLabel, tsuBpTicketCells, tsuBpCa
 import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDrafts, tsuPendingAdds, tsuGuardShort } from './lib/unsavedGuard.js'; // ★ 2026-12-11 trial727: 保存せずに閉じる前の確かめ(変えたところの一覧)
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
+import { cbNextYear, cbNextIso } from './lib/cbNextYear.js'; // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -11565,13 +11566,13 @@ const tsuCbTimeToTransport = (plans, pat, forDate, selectedDate, timeStr, appDat
   pl._cbT = { ...(pl._cbT || {}), [pat.id]: t }; pl._cbTAt = { ...(pl._cbTAt || {}), [pat.id]: now };
   return { ...plans, [k]: pl };
 };
-const getTransportTimeFor = (patientId, nextDateDisplay, yearHint, appData) => {
+// ★ 2026-12-21(本部「1 月に入るところで、送迎表はできているのに 連絡帳に時間が出ない・未入力と出る」): 年は 連絡帳の日付(baseIso)から決める(lib/cbNextYear.js)。
+//   前は 記録の年(無ければ今年)をそのまま当てていて、12 月の連絡帳の次回 1 月・先の 1 月の連絡帳で 前の年の送迎表を探していた
+const getTransportTimeFor = (patientId, nextDateDisplay, yearHint, appData, baseIso) => {
   if (!tsumugiTransportOn(appData)) return '';
   try {
-    const m = String(nextDateDisplay || '').match(/(\d+)月(\d+)日/);
-    if (!m) return '';
-    const y = Number(yearHint) || new Date().getFullYear();
-    const iso = `${y}-${String(+m[1]).padStart(2,'0')}-${String(+m[2]).padStart(2,'0')}`;
+    const iso = cbNextIso(nextDateDisplay, baseIso, yearHint);
+    if (!iso) return '';
     const tp = appData.transportPlans || {};
     for (const sl of ['AM','PM']) {
       const plan = tp[`${iso}_${sl}`];
@@ -39930,15 +39931,15 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
               //   印刷側(連絡帳)の表示条件と揃え、「入力欄には8時と出るのに印刷は空欄」の食い違いを解消。
               if (info.isFurikae) {
                   const _tf = String(r.nextTimeOverrideFor || '').trim();
-                  _dispTime = (_hasNum(r.nextTimeOverride) && _tf && _tf === String(_dispDate || '').trim()) ? r.nextTimeOverride : (getTransportTimeFor(r.patientId, _dispDate, r.year, appData) || '');
+                  _dispTime = (_hasNum(r.nextTimeOverride) && _tf && _tf === String(_dispDate || '').trim()) ? r.nextTimeOverride : (getTransportTimeFor(r.patientId, _dispDate, r.year, appData, selectedDate) || '');
                   if (_dispTime === '徒歩') _dispTime = '';
               }
               else if (_hasNum(r.nextTimeOverride)) _dispTime = r.nextTimeOverride;
-              else if ((()=>{ const _tt = getTransportTimeFor(r.patientId, _dispDate, r.year, appData); return _tt && _tt !== '徒歩'; })()) _dispTime = getTransportTimeFor(r.patientId, _dispDate, r.year, appData);
+              else if ((()=>{ const _tt = getTransportTimeFor(r.patientId, _dispDate, r.year, appData, selectedDate); return _tt && _tt !== '徒歩'; })()) _dispTime = getTransportTimeFor(r.patientId, _dispDate, r.year, appData, selectedDate);
               else {
                   const _dm = String(_dispDate || '').match(/(\d+)月(\d+)日/);
                   if (_dm && p) {
-                      const _y = r.year || new Date(selectedDate).getFullYear();
+                      const _y = cbNextYear(_dm[1], _dm[2], selectedDate, r.year); // ★ 2026-12-21: 12 月 → 1 月は次の年(曜日がずれていた)
                       _dispTime = getPickupTimeForDow(p, new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay(), appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info.time;
                   } else _dispTime = info.time;
               }
@@ -40003,9 +40004,9 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     if (_ndS === '未定') return false;
     if (!/\d/.test(_ndS)) return true;               // 次回日付が空欄
     // ★ 2026-09-12d(試験版): 送迎表で時間が決まっていれば入力済み扱い(徒歩も可)
-    { const _tt = getTransportTimeFor(r.patientId, _ndS, r.year, appData); if (_tt === '徒歩' || _fullTime(_tt)) return false; }
+    { const _tt = getTransportTimeFor(r.patientId, _ndS, r.year, appData, selectedDate); if (_tt === '徒歩' || _fullTime(_tt)) return false; }
     // ★ 送迎表で「その他(家族送迎など)」の方はお迎え時間不要=入力済み扱い(2026-09-12f)
-    { try { const _m2 = _ndS.match(/(\d+)月(\d+)日/); if (_m2) { const _y2 = r.year || new Date(selectedDate).getFullYear(); const _iso2 = `${_y2}-${String(+_m2[1]).padStart(2,'0')}-${String(+_m2[2]).padStart(2,'0')}`; for (const _sl2 of ['AM','PM']) { const _pl2 = (appData.transportPlans||{})[`${_iso2}_${_sl2}`]; if (_pl2 && (_pl2.others||[]).some(x=>x && x.pid===r.patientId)) return false; } } } catch {} }
+    { try { const _m2 = _ndS.match(/(\d+)月(\d+)日/); if (_m2) { const _iso2 = cbNextIso(_ndS, selectedDate, r.year); /* ★ 2026-12-21: 年は連絡帳の日付から */ for (const _sl2 of ['AM','PM']) { const _pl2 = (appData.transportPlans||{})[`${_iso2}_${_sl2}`]; if (_pl2 && (_pl2.others||[]).some(x=>x && x.pid===r.patientId)) return false; } } } catch {} }
     if (info.isFurikae) {                              // 振替: その振替日向けの手入力のみ有効
       const _tf = String(r.nextTimeOverrideFor || '').trim();
       return !(_fullTime(r.nextTimeOverride) && _tf && _tf === _ndS);
@@ -40015,7 +40016,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     if (/\d/.test(String(r.nextTimeOverride ?? ''))) return true;  // 時か分の片方だけ→未入力扱い
     const _dm = _ndS.match(/(\d+)月(\d+)日/);
     if (_dm) {
-      const _y = r.year || new Date(selectedDate).getFullYear();
+      const _y = cbNextYear(_dm[1], _dm[2], selectedDate, r.year); // ★ 2026-12-21
       const _dow = new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay();
       if (_fullTime(getPickupTimeForDow(patient, _dow, appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info.time || '')) return false;
     } else if (_fullTime(info.time)) return false;
@@ -40748,9 +40749,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                           const _baseT = (_ovBaseRef.current[r.id] || {}).nextTimeOverride;
                           const _handEdited = String(cur.nextTimeOverride ?? '') !== String(_baseT ?? '');
                           if (!_handEdited && !/\d/.test(String(r.nextTimeOverride ?? ''))) {
-                            const _y = new Date().getFullYear();
-                            const _cand = new Date(_y, +m-1, +d); const _td = new Date(); _td.setHours(0,0,0,0);
-                            const _tgt = _cand < _td ? new Date(_y+1, +m-1, +d) : _cand;
+                            const _tgt = new Date(cbNextYear(m, d, selectedDate), +m-1, +d); // ★ 2026-12-21: 年は 今日ではなく連絡帳の日付から
                             const _t = getPickupTimeForDow(_rp, _tgt.getDay(), appData, _isoOf(_tgt));
                             if (_t) { patch.nextTimeOverride = _t; _ovBaseRef.current[r.id] = { ...(_ovBaseRef.current[r.id]||{}), nextTimeOverride: _t }; }
                           }
@@ -40795,13 +40794,13 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                         <div className="flex-1 min-w-[250px]">
                           {/* ★ 2026-10-02(試験版・ユーザー決定「基本は送迎表で変更」): お迎え時間はここでは打たず、送迎表の時間を表示。
                                  変えるときは「送迎表で変更」でその日の送迎表へ。振替の曜日や時間が未定のときは「未定（空欄で渡す）」で連絡帳を空欄にする */}
-                          {(() => { const _dStr = String(localData.nextDateOverride || '').trim(); const _tp = _dStr ? (getTransportTimeFor(r.patientId, _dStr, r.year, appData) || '') : ''; const _undec = String(localData.nextTimeOverride || '').trim() === '未定';
+                          {(() => { const _dStr = String(localData.nextDateOverride || '').trim(); const _tp = _dStr ? (getTransportTimeFor(r.patientId, _dStr, r.year, appData, selectedDate) || '') : ''; const _undec = String(localData.nextTimeOverride || '').trim() === '未定';
                             const _old = /\d/.test(String(r.nextTimeOverride ?? '')) && !_undec ? String(r.nextTimeOverride) : '';
                             const _goTp = () => { try { const dm = _dStr.match(/(\d+)月(\d+)日/); if (dm) { const y = (() => { const yy = new Date(selectedDate).getFullYear(); const cand = new Date(yy, +dm[1]-1, +dm[2]); const sd = new Date(selectedDate); sd.setHours(0,0,0,0); return cand < sd ? yy + 1 : yy; })(); setSelectedDate(`${y}-${String(+dm[1]).padStart(2,'0')}-${String(+dm[2]).padStart(2,'0')}`); } } catch {} if (navigateTo) navigateTo('transport'); };
                             return (<>
                           {!tsumugiTransportOn(appData) ? (<>
                           {/* ★ 2026-10-06: 送迎表を使わない店舗は、ここで時間を入れる(空なら利用者マスタのお迎え時間) */}
-                          <div className="text-[10px] font-bold text-slate-400 mb-1">お迎え時間{(() => { const _dm = _dStr.match(/(\d+)月(\d+)日/); if (!_dm || !_rp) return null; const _y = new Date().getFullYear(); const _c = new Date(_y, +_dm[1]-1, +_dm[2]); const _base = getPickupTimeForDow(_rp, _c.getDay(), appData); return _base ? <span className="ml-1 font-normal text-slate-500">（空欄なら利用者マスタの {_base}）</span> : null; })()}</div>
+                          <div className="text-[10px] font-bold text-slate-400 mb-1">お迎え時間{(() => { const _dm = _dStr.match(/(\d+)月(\d+)日/); if (!_dm || !_rp) return null; const _y = cbNextYear(_dm[1], _dm[2], selectedDate); const _c = new Date(_y, +_dm[1]-1, +_dm[2]); const _base = getPickupTimeForDow(_rp, _c.getDay(), appData, _isoOf(_c)); return _base ? <span className="ml-1 font-normal text-slate-500">（空欄なら利用者マスタの {_base}）</span> : null; })()}</div>
                           <div className={`flex items-center gap-1 p-1.5 border rounded-lg ${_undec ? 'border-slate-300 bg-slate-100' : 'border-slate-300 bg-white'}`} data-testid={`cb-next-time-${r.patientId}`}>
                             <ImeSafeInput type="text" inputMode="numeric" value={_undec ? '' : curHour} maxLength={2} disabled={_undec} onChange={e=>updateOverride('time', curMonth, curDay, toHankaku(e.target.value).replace(/\D/g,''), curMin)} placeholder="—" className="w-9 px-1 py-0.5 text-center bg-transparent border-0 outline-none font-bold text-sm"/>
                             <span className="text-xs font-bold text-slate-500">時</span>
@@ -41101,7 +41100,7 @@ const tsuCbNextDisplay = (record, patient, selectedDate, appData) => {
       const info2 = getNextVisitInfo(patient, selectedDate, appData.monthlyShifts, appData);
       // ★ 2026-10-02(試験版・ユーザー決定): 優先順は 「未定(空欄で渡す)」 > 送迎表の時間 > 以前の手入力 > 自動計算。
       //   送迎表だけで時間を変える運用にし、連絡帳の古い手入力が送迎表の時間より優先されないようにする
-      const _tpT = getTransportTimeFor(patient.id, nextDateDisplay, record.year, appData);
+      const _tpT = getTransportTimeFor(patient.id, nextDateDisplay, record.year, appData, selectedDate);
       if (String(record.nextTimeOverride || '').trim() === '未定') {
           nextTimeDisplay = "　時　分";
       } else if (_tpT && _tpT !== '徒歩') {
@@ -41121,7 +41120,7 @@ const tsuCbNextDisplay = (record, patient, selectedDate, appData) => {
           //   従来は自動候補日(例: 休止スキップ後の水曜AM)の時間が出てしまい「月曜なのに8時台」になっていた。
           const _dm = String(nextDateDisplay || '').match(/(\d+)月(\d+)日/);
           if (_dm) {
-              const _y = record.year || new Date(selectedDate).getFullYear();
+              const _y = cbNextYear(_dm[1], _dm[2], selectedDate, record.year); // ★ 2026-12-21: 12 月 → 1 月は次の年
               const _dow = new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)).getDay();
               nextTimeDisplay = getPickupTimeForDow(patient, _dow, appData, _isoOf(new Date(_y, parseInt(_dm[1],10)-1, parseInt(_dm[2],10)))) || info2.time || "　時　分";
           } else {
