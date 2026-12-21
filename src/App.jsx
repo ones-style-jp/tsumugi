@@ -28519,15 +28519,40 @@ export default function App() {
             {/* スタッフ切替 (一番下) — ドロップダウン形式でホーム画面のままスタッフを切り替え */}
             {/* ★ 2026-12-09 trial714(本部「個人のメールアドレスで入ったときは、スタッフ切替は要らないので なしに」): 本人のログイン(kind=person)は名前だけ出す。
                 ほかの方が使うときは ログアウト(または 管理者の「この端末をみんなで使う」)。スタッフの追加・編集は 各種設定 → 従業員名簿 */}
-            {activeRecorder && _personOnly && (
-              <div data-testid="side-recorder-fixed" className="px-4 py-2 bg-emerald-900/40 border-b border-emerald-700/50 text-[11px] font-bold text-emerald-200 truncate">{activeRecorder.name} さん{activeRecorder.roleLabel && <span className="text-[9px] opacity-70 ml-1">({activeRecorder.roleLabel})</span>}</div>
-            )}
+            {/* ★ 2026-12-21 trial788(本部「名前のうしろの『さん』は不要」「管理者と 副の役職(生活相談員)を持っているが、ここでは切り替えられない」):
+                名前は「さん」なしで。本人のログインでも、従業員名簿で副の役職を入れてある方は ここから ご自身の役職だけ切り替えられる(ほかの方へは切り替えられない = trial714 のまま)。
+                ご自身のログインで入っているので、管理者の役職へ戻るときも 入ったときと同じく そのまま */}
+            {activeRecorder && _personOnly && (() => {
+              const _meP = activeRecorder.id !== 'hq_viewer' ? mergedStaffMembers.find(x => rosterNameKey(x.name) === rosterNameKey(activeRecorder.name)) : null;
+              const _roles = _meP && Array.isArray(_meP.roles) ? _meP.roles.filter(Boolean) : [];
+              const _label = <span className="truncate">{activeRecorder.name}{activeRecorder.roleLabel && <span className="text-[9px] opacity-70 ml-1">({activeRecorder.roleLabel})</span>}</span>;
+              if (_roles.length < 2) return <div data-testid="side-recorder-fixed" className="px-4 py-2 bg-emerald-900/40 border-b border-emerald-700/50 text-[11px] font-bold text-emerald-200 truncate">{_label}</div>;
+              return (
+                <div className="border-b border-emerald-700/50">
+                  <button type="button" data-testid="side-myrole-toggle" aria-expanded={staffDropdownOpen} onClick={() => setStaffDropdownOpen(v => !v)} className="w-full px-4 py-2 bg-emerald-900/40 hover:bg-emerald-900/60 flex items-center justify-between gap-2 transition-colors" style={{ minHeight: 44 }}>
+                    <span data-testid="side-recorder-fixed" className="text-[11px] font-bold text-emerald-200 truncate">{_label}</span>
+                    <span className="text-[10px] font-bold text-emerald-300 px-2 py-1 rounded whitespace-nowrap bg-emerald-800/50">{staffDropdownOpen ? '▲' : '▼'} 役職切替</span>
+                  </button>
+                  {staffDropdownOpen && (
+                    <div className="bg-emerald-900/30 border-t border-emerald-700/30">
+                      <div className="px-3 py-1 text-[9px] font-bold text-emerald-200 bg-emerald-950/40 border-b border-emerald-700/30 tracking-wider">役職を切り替える（ご自身）</div>
+                      {_roles.map(r => { const m = rosterRoleEntry(_meP, r); const isCurrent = (activeRecorder.roleLabel || '') === r;
+                        return (
+                          <button key={r} type="button" data-testid={`side-myrole-${r}`} onClick={() => { setStaffDropdownOpen(false); if (!isCurrent) commitRecorder(m); }}
+                            className={`w-full text-left px-4 py-2 text-[11px] font-bold flex items-center justify-between border-b border-emerald-700/20 ${isCurrent ? 'bg-emerald-700/60 text-white cursor-default' : 'hover:bg-emerald-800/60 text-emerald-100'}`} style={{ minHeight: 44 }}>
+                            <span className="truncate">{r}</span>
+                            <span className="text-[9px] opacity-70 ml-1 whitespace-nowrap">{isCurrent ? '✓ 現在' : '切替 →'}</span>
+                          </button>); })}
+                    </div>
+                  )}
+                </div>);
+            })()}
             {activeRecorder && !_personOnly && (
               <div className="border-b border-emerald-700/50">
                 <button onClick={()=>setStaffDropdownOpen(v=>!v)} className="w-full px-4 py-2 bg-emerald-900/40 hover:bg-emerald-900/60 flex items-center justify-between gap-2 transition-colors">
                   <span className="text-[11px] font-bold text-emerald-200 truncate flex items-center gap-1.5">
                     <span className="text-[14px]"></span>
-                    <span className="truncate">{activeRecorder.name} さん{activeRecorder.roleLabel && <span className="text-[9px] opacity-70 ml-1">({activeRecorder.roleLabel})</span>}</span>
+                    <span className="truncate">{activeRecorder.name}{activeRecorder.roleLabel && <span className="text-[9px] opacity-70 ml-1">({activeRecorder.roleLabel})</span>}</span>
                   </span>
                   <span className="text-[10px] font-bold text-emerald-300 px-2 py-1 rounded whitespace-nowrap bg-emerald-800/50">
                     {staffDropdownOpen ? '▲' : '▼'} スタッフ切替
@@ -28536,8 +28561,8 @@ export default function App() {
                 {staffDropdownOpen && (() => {
                   const members = [...mergedStaffMembers, ...helpMembersToday]; // ★ trial780: 今日の「この日だけ」の方も
                   const _meP = activeRecorder && activeRecorder.id !== 'hq_viewer' ? mergedStaffMembers.find(x => rosterNameKey(x.name) === rosterNameKey(activeRecorder.name)) : null;
-                  const _myRoles = _meP && Array.isArray(_meP.roles) ? _meP.roles.filter(r => r && r !== (activeRecorder.roleLabel || '') && r !== (_meP.roleLabel || '')) : []; // ★ trial782: 主の役職は下の一覧に出ている
-                  const _swGroups = [...(_myRoles.length ? [{ label: '役職を切り替える（ご自身）', members: _myRoles.map(r => rosterRoleEntry(_meP, r)) }] : []), ...groupStaffByRole(mergedStaffMembers.filter(m => !m.ouen)),
+                  const _myRoles = _meP && Array.isArray(_meP.roles) ? _meP.roles.filter(r => r && r !== (activeRecorder.roleLabel || '')) : []; // ★ trial782 → trial788: いまの役職のほか全部(副の役職で入っているときは 主の役職へ戻る行も ここに)
+                  const _swGroups = [...(_myRoles.length ? [{ label: '役職を切り替える（ご自身）', mine: true, members: _myRoles.map(r => rosterRoleEntry(_meP, r)) }] : []), ...groupStaffByRole(mergedStaffMembers.filter(m => !m.ouen)),
                     ...(mergedStaffMembers.some(m => m.ouen) ? [{ label: '応援', members: mergedStaffMembers.filter(m => m.ouen) }] : []),
                     ...(helpMembersToday.length ? [{ label: 'この日だけ', members: helpMembersToday }] : [])];
                   const _nn = (n)=>normalizeName(n||'').trim();
@@ -28551,7 +28576,7 @@ export default function App() {
                           ...g.members.map(m => {
                           const isCurrent = _nn(m.name)===_nn(activeRecorder.name) && (m.roleLabel||'')===(activeRecorder.roleLabel||'');
                           return (
-                            <div key={`${m.id}_${m.subOf ? m.roleLabel : ''}`} data-testid={m.subOf ? `side-myrole-${m.roleLabel}` : undefined} className={`flex items-stretch border-b border-emerald-700/20 ${isCurrent ? 'bg-emerald-700/60' : 'hover:bg-emerald-800/60'}`}>
+                            <div key={`${g.mine ? 'mine_' : ''}${m.id}_${m.subOf ? m.roleLabel : ''}`} data-testid={g.mine ? `side-myrole-${m.roleLabel}` : undefined} className={`flex items-stretch border-b border-emerald-700/20 ${isCurrent ? 'bg-emerald-700/60' : 'hover:bg-emerald-800/60'}`}>
                               <button
                                 onClick={() => {
                                   setStaffDropdownOpen(false);
@@ -28573,7 +28598,7 @@ export default function App() {
                                 className={`flex-1 min-w-0 text-left px-4 py-2 text-[11px] font-bold flex items-center justify-between ${isCurrent ? 'text-white cursor-default' : 'text-emerald-100'}`}>
                                 <span className="flex items-center gap-1.5 truncate">
                                   <span></span>
-                                  <span className="truncate">{m.name}{m.roleLabel && <span className="text-[9px] opacity-70 ml-1">({staffRoleText(m)})</span>}</span>
+                                  <span className="truncate">{m.name}{m.roleLabel && <span className="text-[9px] opacity-70 ml-1">({g.mine ? m.roleLabel : staffRoleText(m)})</span>}</span>
                                 </span>
                                 <span className="text-[9px] opacity-70 ml-1 whitespace-nowrap">
                                   {isCurrent ? '✓ 現在' : '切替 →'}
