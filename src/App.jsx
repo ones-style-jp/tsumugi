@@ -44,7 +44,9 @@ import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { diaryStaffAddOnSelect } from './lib/staffSync.js';
 import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
-import { cbNextYear, cbNextIso } from './lib/cbNextYear.js'; // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
+import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
+import { autoDeleteSoon } from './lib/autoDeleteNotice.js'; // ★ 2026-12-21: 退所後の自動削除の前の知らせ
+import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -1223,8 +1225,7 @@ const getActiveRecorderName = () => {
 //   - 既存記録 (year 無し) は「どの年にも一致」させて従来通り表示 (後方互換・非破壊)。
 //   - 新規/再保存した記録には year を持たせ、その年でのみ一致するようにする (= その年で確定)。
 //   これにより、未対応の箇所が残っても従来挙動に degrade するだけで壊れない。
-const recMatchesDateYear = (r, dateStr, year) =>
-  r && r.date === dateStr && (r.year == null || year == null || r.year === year);
+const recMatchesDateYear = (r, dateStr, year) => !!r && recOnDay(r, dateStr, year); // ★ 2026-12-21: 年は数で比べる・year の無い記録は番号(tr_…_年_月_日)から(lib/mdYear.js)
 
 // ★ 確定モニタリングを分析（個人）へ反映してよいか。
 //   2026-09-30(試験版・ユーザー指示): 確定した時点で反映する(確定と同時にケアマネのお知らせにも配信)。
@@ -3203,7 +3204,7 @@ const parseJpMonth = (s) => {
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, 1);
   return parseJpDate(t);
 };
-const addMonths = (d, n) => { const x = new Date(d.getTime()); x.setMonth(x.getMonth() + n); return x; };
+const addMonths = (d, n) => addMonthsClamp(d, n); // ★ 2026-12-21: 月の終わりの日で 次の月に飛ばない(8/31 の 6 か月後は 2/28)
 const ymKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
 
 // ★ 計画書・加算の「次に作成すべき時期」を利用者ごとに算出する。
@@ -11332,7 +11333,7 @@ const getNextVisitInfo = (patient, currentDateStr, monthlyShifts, appData) => {
         if (!r || r.patientId !== patient.id) return;
         const mm = String(r.date || '').match(/(\d+)月(\d+)日/);
         if (!mm) return;
-        _recMap.set(`${r.year ?? ''}|${parseInt(mm[1],10)}|${parseInt(mm[2],10)}`, r);
+        _recMap.set(`${recYearOf(r) ?? ''}|${parseInt(mm[1],10)}|${parseInt(mm[2],10)}`, r); // ★ 2026-12-21: year の無い記録は番号から
     });
     const _recOn = (y, m, d) => _recMap.get(`${y}|${m}|${d}`) || _recMap.get(`|${m}|${d}`) || null;
     // ★ 施設休業日(夏季休暇・年末年始等)は来所日にならない。 これを見ていなかったため、
@@ -11879,7 +11880,7 @@ const tsuFitDueThisMonth = (appData, p, now = new Date()) => {
   if (!fr.length) return true;
   const nd = new Date(fr[0].date); if (isNaN(nd)) return true;
   const n = fitCycleNumFor(cyc, p), u = cyc?.unit || 'ヶ月';
-  if (u === 'ヶ月') nd.setMonth(nd.getMonth() + n); else if (u === '週') nd.setDate(nd.getDate() + n * 7); else if (u === '年') nd.setFullYear(nd.getFullYear() + n);
+  if (u === 'ヶ月') nd.setTime(addMonthsClamp(nd, n).getTime()); else if (u === '週') nd.setDate(nd.getDate() + n * 7); else if (u === '年') nd.setFullYear(nd.getFullYear() + n);
   return (nd.getFullYear() - now.getFullYear()) * 12 + (nd.getMonth() - now.getMonth()) <= 0;
 };
 const isAbsentFromTokki = (tokkiText) => {
@@ -13304,7 +13305,7 @@ function FamilyPreviewTab({ patients, appData, onSave, previewPid, setPreviewPid
   // ★ 2026-10-03(ユーザー要望「閲覧管理で家族・ケアマネの閲覧期間(当月以外)も選べるように」): 家族・ケアマネ画面と同じ期間の選択
   const [pvPeriod, setPvPeriod] = useState('1'); // '1','3','6','12','all','custom'
   const [pvMode, setPvMode] = useState('daily'); // 'daily' | 'auto'
-  const [pvFrom, setPvFrom] = useState(() => { const d = new Date(); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
+  const [pvFrom, setPvFrom] = useState(() => { const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   const [pvTo, setPvTo] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   // ★ 2026-09-30(試験版): 見る人の切り替え(ご家族/ケアマネ)。お知らせは見る人向けのものだけ、通所記録はケアマネ画面(モニタリング表あり)を表示
   const [viewer, setViewer] = useState(initialViewer === 'caremanager' ? 'caremanager' : 'family');  const [patDropOpen, setPatDropOpen] = useState(false);
@@ -14026,6 +14027,29 @@ const DashTile = ({icon, label, sub, color, view, navigateTo}) => ( // eslint-di
 // ★ 2026-11-12 trial566(ユーザー「ホームに休みが出たときに、本日の休み連絡をしたのかどうかが出るように。タップすれば休み連絡へ」):
 //   今日お休み(提供記録が欠席・または月間表のその時間帯が欠席)の方を並べ、休み連絡の状態(faxDataStore[日付_利用者].status: printed/both/faxed=連絡済・edited/pdf=作成中・なし=未連絡)を添える。
 //   押すとその方の送付状を開く(tsumugiOpenFax と同じ合図)。ホームの表示設定 homeTasks.absence で出す/出さない。お休みが居なければ枠ごと出さない
+// ★ 2026-12-21(本部「退所して 2 年・5 年で自動削除を設定している方は、1 週間前などに『すべて削除されます』と ひとこと あるとよい」):
+//   消える 30 日前から ホームのいちばん上に出す(消すと戻せないので 1 週間より早めに)。残り 7 日からは 言葉を強く。該当の方がいなければ何も出さない
+function TsuHomeAutoDelete({ appData, navigateTo }) {
+  const rows = autoDeleteSoon(appData && appData.patients, tsuTodayIso());
+  if (!rows.length) return null;
+  const _md = (iso) => { const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : iso; };
+  return (
+    <div data-testid="home-autodel" data-count={rows.length} style={{ width: '100%', background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 12, padding: '10px 12px' }}>
+      <div style={{ fontSize: 14, fontWeight: 'bold', color: '#9a3412' }}>退所後の自動削除が近づいています（{rows.length}名）</div>
+      <div style={{ fontSize: 12, color: '#7c2d12', margin: '2px 0 8px', lineHeight: 1.5 }}>その日を過ぎると、記録・写真・書類が すべて削除され、元に戻せません。残すときは、利用者マスタの「退所後の自動削除」を「削除しない」に変えてください。</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {rows.map(x => (
+          <div key={x.id} data-testid="home-autodel-row" data-days={x.daysLeft} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', flexWrap: 'wrap', gap: '4px 12px', background: 'white', border: `1px solid ${x.daysLeft <= 7 ? '#fb923c' : '#fed7aa'}`, borderRadius: 10, padding: '8px 10px' }}>
+            <span style={{ fontSize: 14, fontWeight: 'bold', color: '#1e293b' }}>{x.name} 様</span>
+            <span style={{ fontSize: 12, color: '#475569' }}>退所日 {_md(x.endDate)}（{x.years}年後に削除）</span>
+            <span data-testid="home-autodel-when" style={{ fontSize: 13, fontWeight: 'bold', color: '#c2410c' }}>{x.daysLeft <= 0 ? `保存の期間が終わりました。次に開いたときに すべて削除されます` : x.daysLeft <= 7 ? `あと ${x.daysLeft} 日（${_md(x.delIso)}）で すべて削除されます` : `${_md(x.delIso)}（あと ${x.daysLeft} 日）に すべて削除されます`}</span>
+            {navigateTo && <button type="button" data-testid="home-autodel-open" className="tsu-tap" onClick={() => navigateTo('master', x.id)} style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 'bold', color: '#2f7a3d', background: 'white', border: '1px solid #86c08f', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>利用者マスタを開く</button>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 function TsuHomeAbsence({ appData, navigateTo }) {
   const [fold, setFold] = useState(() => { try { return localStorage.getItem('tsuFold_homeAbs') === '1'; } catch { return false; } });
   const togFold = () => setFold(v => { const nv = !v; try { localStorage.setItem('tsuFold_homeAbs', nv ? '1' : '0'); } catch {} return nv; });
@@ -14193,6 +14217,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
     //   これにより transform 内の入れ子スクロールで起きる iOS/一部環境のタップ座標ズレを根本回避。
     <div data-testid="home-scroll" style={{height:'100%',overflow:'auto',background:'#f0f4f9',overscrollBehavior:'contain',WebkitOverflowScrolling:'touch'}}>{/* ★ 2026-10-23(iPadで上が白くなる): 端まで引っぱっても外(body)へ連鎖しない */}
       <div className="tsu-ph-cards tsu-wide" style={{maxWidth:1040,margin:'0 auto',padding:16,display:'flex',flexDirection:'column',gap:16}}>{/* ★ 2026-10-21: 大きい画面では広く(index.css tsu-wide) */}
+        <TsuHomeAutoDelete appData={appData} navigateTo={navigateTo}/>{/* ★ 2026-12-21: 退所後の自動削除の前の知らせ(該当の方がいるときだけ) */}
         {/* ★ 2026-10-23(ユーザー要望「稼働率などもろもろ一目で分かるものをホームに」→「予定は午前/午後で分けて・本日/今週/今月の業務を」→「マス目状で見にくい。今日の予定など大元が分かるデザインに」):
               1枚の「今日」の板: 上の帯=日付・挨拶・今日の予定(午前/午後)・今月の稼働率、下=本日の業務(大)・今週/今月の業務(小) */}
         {(() => { const _greet = <div data-testid="home-greet" style={{display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'4px 14px'}}>{/* ★ 2026-11-12 trial567(ユーザー「日付は見出しのホームの横に・挨拶は不要・誰が入っているかだけ」): 日付は上の見出し(ホーム 11月12日（木）)へ。ここは記録者だけ */}<div style={{fontSize:14,fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap'}}>{activeRecorder?.name ? <><span style={{fontSize:11,color:'#64748b',marginRight:6}}>記録者</span>{activeRecorder.name}</> : <span style={{color:'#94a3b8'}}>記録者が選ばれていません</span>}</div></div>;
@@ -14286,7 +14311,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           // 体力測定: 当月の測定対象(未測定の方・前回測定＋周期が今月以前)。今日来る方=本日、今週来る方=今週、それ以外=今月
           if (!ss.fitnessCycle?.disabled && !ss.sidebarHidden?.fitness) {
             const cyc = ss.fitnessCycle; const unit = cyc?.unit || 'ヶ月';
-            const addC = (d, p) => { const nd = new Date(d); const n = fitCycleNumFor(cyc, p); if (unit === 'ヶ月') nd.setMonth(nd.getMonth() + n); else if (unit === '週') nd.setDate(nd.getDate() + n * 7); else if (unit === '年') nd.setFullYear(nd.getFullYear() + n); return nd; };
+            const addC = (d, p) => { const nd = new Date(d); const n = fitCycleNumFor(cyc, p); if (unit === 'ヶ月') nd.setTime(addMonthsClamp(nd, n).getTime()); else if (unit === '週') nd.setDate(nd.getDate() + n * 7); else if (unit === '年') nd.setFullYear(nd.getFullYear() + n); return nd; };
             const isDue = (p) => { void addC; return tsuFitDueThisMonth(appData, p, t0); }; // ★ 1203a: 体力測定の画面の「当月」と同じ決まり
             const duePats = pats.filter(p => isPatientListable(p) && isDue(p));
             const comingToday = new Set([...pats.filter(p => slotOf(p)).map(p => p.id), ...recs.filter(r => r.status === '振替' || r.status === '臨時').map(r => r.patientId)]); recs.forEach(r => { if (r.status === '欠席') comingToday.delete(r.patientId); });
@@ -19266,7 +19291,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
   const [familyPeriod, setFamilyPeriod] = useState('1'); // '1','3','6','12','all','custom'
   const [periodMenuOpen, setPeriodMenuOpen] = useState(false); // ★ 期間の独自ドロップダウン(2026-08-11)
   // ★ 期間を指定(custom)の年月レンジ(2026-08-10・ケアマネ要望)。既定=先月〜今月
-  const [familyCustomFrom, setFamilyCustomFrom] = useState(() => { const d=new Date(); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
+  const [familyCustomFrom, setFamilyCustomFrom] = useState(() => { const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   const [familyCustomTo, setFamilyCustomTo] = useState(() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   const [familyDisplayMode, setFamilyDisplayMode] = useState('auto'); // 'auto' (月平均) | 'daily' (日別)
   const pid = parseInt(patientId, 10);
@@ -28633,7 +28658,7 @@ export default function App() {
                 const _cycle = appData.systemSettings?.fitnessCycle;
                 const _unit = _cycle?.unit||'ヶ月';
                 const _cycleNumFor = (p) => fitCycleNumFor(_cycle, p);
-                const _addC = (d, p) => { const nd=new Date(d); const n=_cycleNumFor(p); if(_unit==='ヶ月') nd.setMonth(nd.getMonth()+n); else if(_unit==='週') nd.setDate(nd.getDate()+n*7); else if(_unit==='年') nd.setFullYear(nd.getFullYear()+n); return nd; };
+                const _addC = (d, p) => { const nd=new Date(d); const n=_cycleNumFor(p); if(_unit==='ヶ月') nd.setTime(addMonthsClamp(nd, n).getTime()); else if(_unit==='週') nd.setDate(nd.getDate()+n*7); else if(_unit==='年') nd.setFullYear(nd.getFullYear()+n); return nd; };
                 const _getNextDue = (p) => {
                   const pr=(appData.fitnessRecords||[]).filter(r=>r.patientId===p.id).sort((a,b)=>b.date.localeCompare(a.date));
                   // ★ 未測定は「当月対象」(due=null → badge側で対象扱い)。 測定済みは最後の測定日 + 周期
@@ -28648,6 +28673,7 @@ export default function App() {
                 const _presentIds = new Set((appData.ticketRecords||[]).filter(r=>{
                   const mm=r.date.match(/(\d+)月(\d+)日/);
                   if(!mm) return false;
+                  { const _ry = recYearOf(r); if (_ry && _ry !== _d.getFullYear()) return false; } // ★ 2026-12-21: 前の年の同じ日の記録を数えない
                   if(!(parseInt(mm[1])===_d.getMonth()+1 && parseInt(mm[2])===_d.getDate() && (r.status==='出席'||r.status==='振替'||r.status==='臨時'))) return false; // ★ 振替・臨時も出席(2026-09-24)
                   return _badgeMatchAmpm((appData.patients||[]).find(pp=>pp.id===r.patientId));
                 }).map(r=>r.patientId));
@@ -29528,7 +29554,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const _famTokkiOf = (p) => {
     const pid = p.patientId || p.id; const recId = p.recordId || p.id;
     const _dObj = new Date(selectedDate); const dateKey = p.date || `${_dObj.getMonth()+1}月${_dObj.getDate()}日`;
-    const ftoPid = (appData.familyTokkiOverrides||{})[pid] || {}; const ov = ftoPid[dateKey] || ftoPid[recId] || {};
+    const ftoPid = (appData.familyTokkiOverrides||{})[pid] || {}; const ov = famTokkiOvOf(ftoPid, dateKey, recId, recYearOf({ year: p.year, id: p.recordId, date: dateKey }) ?? _dObj.getFullYear()); // ★ 2026-12-21: 前の年の同じ日の印を効かせない
     const isVisible = ov.visible !== false;
     const toggle = () => { const fto = appData.familyTokkiOverrides || {}; const cur = fto[pid] || {}; const newOv = {...ov, visible: !isVisible, at: Date.now()}; /* ★ 1119e: 時刻 */ const next = {...cur, [dateKey]: newOv}; if (p.recordId) next[p.recordId] = newOv; onSave({...appData, familyTokkiOverrides: {...fto, [pid]: next}}); };
     // 欠席・休止の特記=休みの理由はご家族へ必ず表示(2026-08-21)なのでボタンを出さない
@@ -30273,7 +30299,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     const _dow = dObj.getDay();
     const _base = getScheduleOnDate(_p, selectedDate)?.[_dow] || '';
     const _isBaseDay = _base==='AM'||_base==='PM'||_base==='1日';
-    const rec = recs.find(r => r.patientId === id && r.date === thisDateStr);
+    const rec = recs.find(r => r.patientId === id && recMatchesDateYear(r, thisDateStr, yr)); // ★ 2026-12-21: 年も見る(前の年の同じ日の記録を拾わない)
     let destDateStr = '', srcDateStr = '', destAmpm = 'AM', destAny = false;
     if (rec && rec.status === '振替') {
       // この日が振替先。 振替元は tokki「M月D日…分振替」から逆引き
@@ -30292,26 +30318,27 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       // ★ 基本利用日でない日に出席等で残っている(振替の残骸など) → この日から外す。
       //   この日を振替先とする欠席(振替元)があれば出席に戻す。
       destDateStr = thisDateStr; destAny = true; destAmpm = '1日';
-      const srcRec = recs.find(r => r.patientId===id && r.status==='欠席' && (r.tokki||'').includes(thisDateStr) && (r.tokki||'').includes('へ振替'));
+      const srcRec = recs.find(r => { if (!(r.patientId===id && r.status==='欠席' && new RegExp(`(^|[^0-9])${thisDateStr}`).test(r.tokki||'') && (r.tokki||'').includes('へ振替'))) return false; const _ry = recYearOf(r); const _rm = String(r.date||'').match(/(\d+)月(\d+)日/); return _ry == null || !_rm || mdNearYear(_rm[1], _rm[2], selectedDate) === _ry; }); // ★ 2026-12-21: この日の前後の欠席だけ(前の年の同じ日・「11月5日」を「1月5日」と読まない)
       if (srcRec) srcDateStr = srcRec.date;
     } else {
       return; // 基本利用日の通常の出席等は取り消し対象外
     }
-    const _mk = (mdStr) => { const mm = String(mdStr).match(/(\d+)月(\d+)日/); return mm ? { mk: `${yr}-${String(+mm[1]).padStart(2,'0')}`, day: +mm[2] } : null; };
+    // ★ 2026-12-21: 相手の日(振替の元・先)の年は、この日にいちばん近い年(12/28 の欠席 → 1/5 へ振替 は次の年。前は この日の年のまま = 月間表の別の年の月を見ていた)
+    const _mk = (mdStr) => { const mm = String(mdStr).match(/(\d+)月(\d+)日/); if (!mm) return null; const y2 = mdStr === thisDateStr ? yr : mdNearYear(+mm[1], +mm[2], selectedDate); return { mk: `${y2}-${String(+mm[1]).padStart(2,'0')}`, day: +mm[2], y: y2 }; };
     const dMK = _mk(destDateStr), sMK = _mk(srcDateStr);
     // 墓石にする記録id(振替先/この日の記録 + 振替元の欠席)を収集。
     // ★ バイタル等のデータがある記録は墓石にしない(取り消しで入力が消えるのを防ぐ)。 空枠だけ削除対象。
     const _removedIds = [];
     recs.forEach(r => {
       if (r.patientId !== id) return;
-      const _isDest = destDateStr && r.date === destDateStr && (destAny || r.status === '振替');
-      const _isSrc = srcDateStr && r.date === srcDateStr && r.status === '欠席';
+      const _isDest = destDateStr && recMatchesDateYear(r, destDateStr, dMK?.y) && (destAny || r.status === '振替');
+      const _isSrc = srcDateStr && recMatchesDateYear(r, srcDateStr, sMK?.y) && r.status === '欠席';
       if ((_isDest || _isSrc) && r.id != null && !ticketHasClinicalData(r)) _removedIds.push(String(r.id));
     });
     setPendingCancellations(prev => [...prev, {
       patientId: id,
-      destDateStr, destMK: dMK?.mk, destDay: dMK?.day, destAmpm, destAny,
-      srcDateStr, srcMK: sMK?.mk, srcDay: sMK?.day,
+      destDateStr, destMK: dMK?.mk, destDay: dMK?.day, destYear: dMK?.y, destAmpm, destAny,
+      srcDateStr, srcMK: sMK?.mk, srcDay: sMK?.day, srcYear: sMK?.y,
       removedIds: _removedIds,
       restore: true, // 振替元を出席に戻す
     }]);
@@ -30325,7 +30352,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     const row = (filterMode==='single' ? localPatients : localTicketRecords).find(x => x.id === id);
     if (filterMode === 'single') return { iso: _isoOf(new Date(selectedDate)), pid: (row && row.patientId) || id };
     const m = String((row && row.date) || '').match(/(\d+)月\s*(\d+)日/); if (!row || !m || row.patientId == null) return null;
-    return { iso: `${row.year || new Date().getFullYear()}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`, pid: row.patientId };
+    return { iso: `${recYearGuess(row)}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`, pid: row.patientId };
   } catch { return null; } };
   const applyStatusChange = (id, newStatus, reason, furikaeDate, substituteReason, furikaeAmpm='AM', pauseFromDate='', pauseToDate='', opt=null) => {
     { const _mkPid = (localPatients.find(p=>p.id===id)?.patientId) || id; ['status','tokki','furikaeAmpm'].forEach(f=>obsMarkRecEdit(_mkPid, selectedDate, f)); }   // ★ 案A: 状態モーダル経由の変更も実編集として記録
@@ -30408,7 +30435,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       // 振替先のチケットレコード作成
       const destDateStr = `${destD.getMonth()+1}月${destD.getDate()}日`;
       const destDowStr = dayNames[destD.getDay()];
-      const existIdx = updatedRecords.findIndex(r=>r.patientId===id&&r.date===destDateStr);
+      const existIdx = updatedRecords.findIndex(r=>r.patientId===id&&recMatchesDateYear(r, destDateStr, destD.getFullYear())); // ★ 2026-12-21: 年も見る(前の年の同じ日の記録を書きかえない)
       const _existDest = existIdx>=0 ? updatedRecords[existIdx] : null;
       const _furiTokki = `${srcLabel}${furikaeAmpm!=='1日'?furikaeAmpm:''}分振替`;
       // ★ 振替先の日に既に入力済みの記録がある場合は、体温/血圧/脈/気分/運動/整体などを保持したまま
@@ -30442,19 +30469,19 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       const destLabel = `${destD.getMonth()+1}月${destD.getDate()}日`;
       const ampmSuffix = furikaeAmpm !== '1日' ? furikaeAmpm : '';
       const srcTokki = `${destLabel}${ampmSuffix}へ振替${substituteReason?'（'+substituteReason+'）':''}`;
-      const srcIdx = updatedRecords.findIndex(r=>r.patientId===id&&r.date===srcDateStr);
+      const srcIdx = updatedRecords.findIndex(r=>r.patientId===id&&recMatchesDateYear(r, srcDateStr, srcD.getFullYear()));
       const _existSrc = srcIdx>=0 ? updatedRecords[srcIdx] : null;
       // ★ 振替元(欠席)も既存の入力を保持したまま状態だけ変更。 取り消しで出席に戻せば元の記録が戻る。
       const srcRecord = _existSrc ? {
         ..._existSrc,
         patientId:id, name:srcPatient?.name||_existSrc.name||'', kana:srcPatient?.kana||_existSrc.kana||'',
-        date:srcDateStr, dayOfWeek:srcDowStr,
+        date:srcDateStr, year: srcD.getFullYear(), dayOfWeek:srcDowStr,
         status:'欠席', tokki:srcTokki,
         _savedAt: syncNow()
       } : {
         id: `tr_${id}_${srcD.getFullYear()}_${srcD.getMonth()+1}_${srcD.getDate()}`,
         patientId:id, name:srcPatient?.name||'', kana:srcPatient?.kana||'',
-        date:srcDateStr, dayOfWeek:srcDowStr,
+        date:srcDateStr, year: srcD.getFullYear(), dayOfWeek:srcDowStr,
         status:'欠席', tokki:srcTokki,
         temp:'',bpUpSt:'',bpDnSt:'',plSt:'',bpUpEn:'',bpDnEn:'',plEn:'',
         massage:'',exercises:{},actualTime:'',
@@ -30469,20 +30496,20 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       setShift(id, srcD, newStatus);
       const srcDateStr = `${srcD.getMonth()+1}月${srcD.getDate()}日`;
       const srcDowStr = dayNames[srcD.getDay()];
-      const srcIdx = updatedRecords.findIndex(r=>r.patientId===id&&r.date===srcDateStr);
+      const srcIdx = updatedRecords.findIndex(r=>r.patientId===id&&recMatchesDateYear(r, srcDateStr, srcD.getFullYear()));
       const _existAbs = srcIdx>=0 ? updatedRecords[srcIdx] : null;
       // ★ 欠席/休業に変更しても、その日に入力済みのバイタル・気分・運動・整体・特記は保持する(状態と理由だけ変更)。
       //   間違えて欠席にしても記録が消えず、出席に戻せば元どおりになる(データ消失防止)。
       const absRecord = _existAbs ? {
         ..._existAbs,
         patientId:id, name:srcPatient?.name||_existAbs.name||'', kana:srcPatient?.kana||_existAbs.kana||'',
-        date:srcDateStr, dayOfWeek:srcDowStr,
+        date:srcDateStr, year: srcD.getFullYear(), dayOfWeek:srcDowStr,
         status:newStatus, tokki: reason || _existAbs.tokki || '',
         _savedAt: syncNow()
       } : {
         id: `tr_${id}_${srcD.getFullYear()}_${srcD.getMonth()+1}_${srcD.getDate()}`,
         patientId:id, name:srcPatient?.name||'', kana:srcPatient?.kana||'',
-        date:srcDateStr, dayOfWeek:srcDowStr,
+        date:srcDateStr, year: srcD.getFullYear(), dayOfWeek:srcDowStr,
         status:newStatus, tokki:reason||'',
         temp:'',bpUpSt:'',bpDnSt:'',plSt:'',bpUpEn:'',bpDnEn:'',plEn:'',
         massage:'',exercises:{},actualTime:'',
@@ -30782,12 +30809,12 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       let newShifts = JSON.parse(JSON.stringify(appData.monthlyShifts || {}));
       // ★ 振替の取り消し(保留分): 振替先=記録/シフト削除、振替元=出席に戻す(欠席の記録/シフトも削除)。 削除idは墓石へ。
       const _cancelTomb = [];
-      pendingCancellations.forEach(({patientId, destDateStr, destDay, destMK, destAmpm, srcDateStr, srcMK, srcDay, restore, removedIds, destAny}) => {
+      pendingCancellations.forEach(({patientId, destDateStr, destDay, destMK, destYear, destAmpm, srcDateStr, srcMK, srcDay, srcYear, restore, removedIds, destAny}) => {
           (removedIds||[]).forEach(rid => _cancelTomb.push(String(rid)));
           // 振替先(またはこの日)の記録。 ★ バイタル等のデータがあれば消さずに残す(出席として保持・振替の目印は消す)。
           //   空枠だけ削除(削除idは上の removedIds に入っている=墓石になる)。
           updatedTicketRecords = updatedTicketRecords.map(r => {
-            if (!(r.patientId === patientId && r.date === destDateStr && (destAny || r.status === '振替'))) return r;
+            if (!(r.patientId === patientId && recMatchesDateYear(r, destDateStr, destYear) && (destAny || r.status === '振替'))) return r; // ★ 2026-12-21: 年も見る
             if (ticketHasClinicalData(r)) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(r, f)); return { ...r, status: '出席', furikaeAmpm: '', tokki: '', _savedAt: syncNow() }; } // ★ 1202b: undefined はサーバーの表へ送られない → 空の文字
             return null;
           }).filter(Boolean);
@@ -30800,7 +30827,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               if (restore) {
                   // ★ 振替元を出席に戻す。 データがあれば出席として保持(振替の目印tokkiは消す)、無ければ削除(記録なし=基本の出席)。
                   updatedTicketRecords = updatedTicketRecords.map(r => {
-                    if (!(r.patientId === patientId && r.date === srcDateStr && r.status === '欠席')) return r;
+                    if (!(r.patientId === patientId && recMatchesDateYear(r, srcDateStr, srcYear) && r.status === '欠席')) return r;
                     if (ticketHasClinicalData(r)) { ['status','tokki'].forEach(f=>obsMarkRecEditRec(r, f)); return { ...r, status: '出席', tokki: '', _savedAt: syncNow() }; } // ★ 1202b: 直した印
                     return null;
                   }).filter(Boolean);
@@ -30810,7 +30837,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               } else {
                   // 従来: 欠席は維持、tokki から振替先情報だけ除去
                   updatedTicketRecords = updatedTicketRecords.map(r => {
-                      if (r.patientId === patientId && r.date === srcDateStr && r.status === '欠席') {
+                      if (r.patientId === patientId && recMatchesDateYear(r, srcDateStr, srcYear) && r.status === '欠席') {
                           const t = r.tokki || '';
                           const subM = t.match(/^\d+月\d+日(?:AM|PM|1日)?へ振替(?:（(.+)）)?$/);
                           return { ...r, tokki: subM ? (subM[1] || '') : t };
@@ -31231,12 +31258,15 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     }).filter(g => g.days.length);
   }, [searchActive, searchQuery, selectedDate, appData.patients, appData.ticketRecords, appData.monthlyShifts, appData.systemSettings]);
 
+  // ★ 2026-12-21(本部「Windows・24 インチで 介護整体の『ヘルプ』が ヘル / プ と折り返す」): 字の間を広げる指定(tracking)が Windows の字体だと欄からはみ出して折り返していた。
+  //   名前は折り返さない + 入りきらないときは字を小さく(_massageName)。ここは字の大きさの目安だけ
   const getMassageFontSize = (name) => {
     if (!name) return "text-sm";
-    if (name.length <= 3) return "text-sm tracking-widest";
-    if (name.length <= 4) return "text-xs tracking-wider";
+    if (name.length <= 3) return "text-sm";
+    if (name.length <= 4) return "text-xs";
     return "text-[10px]";
   };
+  const _massageName = (name, empty) => (<span data-testid="massage-name" style={{display:'block',flex:'1 1 0',minWidth:0,width:'100%',overflow:'hidden',whiteSpace:'nowrap',textAlign:'center',lineHeight:1.2}}><AutoFitText text={name || empty} max={!name ? 14 : name.length <= 3 ? 14 : name.length <= 4 ? 12 : 10} min={7} bold/></span>);
 
   const attCountChips = attCounts ? (() => {
     // 出席=青 / 欠席=赤 / 休止=橙 / 振替=緑 / 休業=灰。 人数が0の状態は表示しない(いる状態だけ)。
@@ -31661,7 +31691,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                                 </td>
                               );
                             })}
-                            <td className={`px-1 py-2 text-center border border-slate-300 font-bold ${getMassageFontSize(rec?.massage)}`}>{rec?.massage||''}</td>
+                            <td className={`px-1 py-2 text-center border border-slate-300 font-bold ${getMassageFontSize(rec?.massage)}`}>{rec?.massage ? _massageName(rec.massage, '') : ''}</td>
                             <td className="px-2 py-2 border border-slate-300 text-xs text-slate-600 truncate" title={rec?.tokki||''}>{rec?.tokki||''}</td>
                           </tr>
                         );
@@ -32250,7 +32280,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
 
                   <td className={`px-0.5 py-0 align-middle border border-slate-300 ${(isAbsent || isPause) ? 'bg-slate-100' : 'bg-white'}`} style={{height:32,overflow:'hidden',verticalAlign:'middle',padding:2}}>
                     {isReadOnly ? (
-                       <div style={p.done ? {backgroundColor:'#fff7ed',color:'#1e293b',border:'2px solid #fb923c',borderRadius:8,padding:'2px 4px'} : {}} className={`w-full py-1 text-center font-bold ${getMassageFontSize(p.massage)}`}>{p.massage || "-"}</div>
+                       <div style={p.done ? {backgroundColor:'#fff7ed',color:'#1e293b',border:'2px solid #fb923c',borderRadius:8,padding:'2px 4px'} : {}} className={`w-full py-1 text-center font-bold ${getMassageFontSize(p.massage)}`}>{_massageName(p.massage, '-')}</div>
                     ) : (() => {
                       const pid = p.patientId || p.id;
                       // ★ 2026-09-09 案2: セル全体を1つの大きなタップ領域に。タップで吹き出しメニュー
@@ -32270,7 +32300,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                               : p.massage ? {backgroundColor:'white',color:'#1e293b',border:'1px solid #cbd5e1',borderRadius:8}
                               : {backgroundColor:'#f8fafc',color:'#94a3b8',border:'1px dashed #cbd5e1',borderRadius:8})}}
                           className={`font-bold disabled:opacity-40 ${_mmOpen ? 'ring-2 ring-amber-300' : ''} ${getMassageFontSize(p.massage)}`}>
-                          {p.massage || '選ぶ'}
+                          {_massageName(p.massage, '選ぶ')}
                         </button>
                       );
                     })()}
@@ -32287,7 +32317,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                       const dateKey = p.date || `${_dObj.getMonth()+1}月${_dObj.getDate()}日`;
                       const ftoPid = (appData.familyTokkiOverrides||{})[pid] || {};
                       // 新キー(dateKey)優先、旧キー(recId)はフォールバック
-                      const ov = ftoPid[dateKey] || ftoPid[recId] || {};
+                      const ov = famTokkiOvOf(ftoPid, dateKey, recId, recYearOf({ year: p.year, id: p.recordId, date: dateKey }) ?? _dObj.getFullYear()); // ★ 2026-12-21: 前の年の同じ日の印を効かせない
                       const isVisible = ov.visible !== false;
                       const hasTokki = (p.tokki||'').trim().length > 0;
                       const toggleVisible = () => {
@@ -32414,7 +32444,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         const staffList = appData?.systemSettings?.massageStaff || appSettings.massageStaff;
         // ★ id は文字列(tr_...)で Number 化すると NaN になり並ばないため、実日付で判定する。未来日は除外。
         const _mhToday = new Date(); _mhToday.setHours(23,59,59,999);
-        const _mhDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y=r.year||new Date().getFullYear(); return new Date(y, +m[1]-1, +m[2]); };
+        const _mhDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y=recYearGuess(r); return new Date(y, +m[1]-1, +m[2]); };
         // ★ 2026-10-22(ユーザー報告「西馬込店の直近の実施に扇橋店の実施が出る」): 利用者の番号(1,2,3…)は店舗の中だけの番号で、
         //   以前の店舗切替の事故のころに紛れ込んだ別の店舗の記録が同じ番号で出ていた。直近の実施には
         //   「この店舗の担当の一覧にいる人」かつ「名前が同じ利用者」の記録だけを出す。
@@ -33110,7 +33140,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   // ★ 期間を指定(custom)の年月レンジも親から同期(2026-08-10・家族/ケアマネの自由期間選択)
   React.useEffect(() => { if (externalCustomFrom) setCustomFrom(externalCustomFrom); }, [externalCustomFrom]);
   React.useEffect(() => { if (externalCustomTo) setCustomTo(externalCustomTo); }, [externalCustomTo]);
-  const [customFrom, setCustomFrom] = useState(() => { const d=new Date(); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
+  const [customFrom, setCustomFrom] = useState(() => { const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   const [customTo, setCustomTo]   = useState(() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   // セクション選択（プレビュー用） [id, label, size]
   // ★ ご家族向け (familyMode) は項目を大幅に簡略化:
@@ -33195,7 +33225,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
     //   ・出席/欠席/休業/休止 は その日が基本利用曜日(getScheduleOnDate)のときだけ有効
     //   ・未来日(今日以降の未到来日)は除外
     const _todayEnd = new Date(); _todayEnd.setHours(23,59,59,999);
-    const _recDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y=r.year||new Date().getFullYear(); return new Date(y, parseInt(m[1],10)-1, parseInt(m[2],10)); };
+    const _recDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y=recYearGuess(r); return new Date(y, parseInt(m[1],10)-1, parseInt(m[2],10)); };
     const _sp = (appData.patients||[]).find(p => p.id === selectedPatientId || String(p.id) === String(selectedPatientId));
     return (appData.ticketRecords || []).filter(r => {
         if (r.patientId !== selectedPatientId) return false;
@@ -33209,13 +33239,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
         }
         return true;
       })
-      .sort((a,b)=>{
-        const _ad=(a&&a.date)||'', _bd=(b&&b.date)||'';
-        const m1=_ad.match(/(\d+)月/),m2=_bd.match(/(\d+)月/);
-        const d1=_ad.match(/(\d+)日/),d2=_bd.match(/(\d+)日/);
-        const mv=parseInt(m1?.[1]||0,10)-parseInt(m2?.[1]||0,10);
-        return mv!==0?mv:parseInt(d1?.[1]||0,10)-parseInt(d2?.[1]||0,10);
-      });
+      .sort((a,b)=> recDayNum(a) - recDayNum(b)); // ★ 2026-12-21: 年 → 月 → 日 の順(前は 月 → 日 だけ = 年をまたぐと 1 月が 11・12 月より前に来ていた)
   }, [appData.ticketRecords, appData.patients, selectedPatientId]);
 
   const records = useMemo(() => {
@@ -33225,7 +33249,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
       if (!mM) return false;
       const rm = parseInt(mM[1], 10);
       // 新記録 (year あり): その年・その月のみ。 旧記録 (year 無し): 月だけで判定 (後方互換)。
-      if (r.year != null) return targetYearMonths.has(`${r.year}-${rm}`);
+      { const _ry = recYearOf(r); if (_ry != null) return targetYearMonths.has(`${_ry}-${rm}`); } // ★ 2026-12-21: year の無い記録も 番号から年が分かれば その年で
       return targetMonths !== null && targetMonths.includes(rm);
     });
   }, [allRecords, targetYearMonths, targetMonths]);
@@ -33246,8 +33270,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
     const map = {};
     (records||[]).forEach(r => {
       const mM=r.date?r.date.match(/(\d+)月/):null; if(!mM) return;
-      const m=parseInt(mM[1],10);
-      if(!map[m]) map[m]={month:m,tusho:0,kesseki:0,kyugyo:0,furikae:0,kyushi:0,temps:[],bpUps:[],bpDns:[],pulses:[]};
+      const _mo=parseInt(mM[1],10); const m=recYmKey(r) || String(_mo); // ★ 2026-12-21: 鍵は 年-月(前は 月の数字だけ = 1 年を超える期間で 去年と今年の同じ月が混ざっていた)
+      if(!map[m]) map[m]={month:_mo,tusho:0,kesseki:0,kyugyo:0,furikae:0,kyushi:0,temps:[],bpUps:[],bpDns:[],pulses:[]};
       // ★ 振替=出席扱い(別行で表示)、振替済みの欠席(tokkiに「へ振替」)は相殺してカウントしない
       if(r.status==='出席') map[m].tusho++;
       else if(r.status==='振替'||r.status==='臨時') map[m].furikae++;
@@ -33269,12 +33293,12 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
       const [fY,fM] = _customRange.from.split('-').map(Number);
       const [tY3,tM3] = _customRange.to.split('-').map(Number);
       let y=fY, m=fM, g=0;
-      while ((y<tY3 || (y===tY3 && m<=tM3)) && g<24) { result.push({ ...(map[m] || _emptyM(m)), _ym: `${y}-${String(m).padStart(2,'0')}` }); m++; if(m>12){m=1;y++;} g++; }
+      while ((y<tY3 || (y===tY3 && m<=tM3)) && g<24) { result.push({ ...(map[`${y}-${String(m).padStart(2,'0')}`] || _emptyM(m)), _ym: `${y}-${String(m).padStart(2,'0')}` }); m++; if(m>12){m=1;y++;} g++; }
     } else {
       const n2 = parseInt(period,10)||12;
       for(let i=n2-1; i>=0; i--){
         let m = bM2 - i, y = bY2; while(m<=0){ m+=12; y--; }
-        result.push({ ...(map[m] || _emptyM(m)), _ym: `${y}-${String(m).padStart(2,'0')}` });
+        result.push({ ...(map[`${y}-${String(m).padStart(2,'0')}`] || _emptyM(m)), _ym: `${y}-${String(m).padStart(2,'0')}` });
       }
     }
     // ★ 利用開始前の月は表示しない(2026-08-11): 利用開始日より前の月を除外し、除外した数を
@@ -33727,7 +33751,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                         const [cBY,cBM] = chunks[ci].split('-').map(Number);
                         const cMonths = []; for(let i=0;i<3;i++){let m=cBM-i;while(m<=0)m+=12;cMonths.push(m);}
                         const cAllRecs = (appData.ticketRecords||[]).filter(r=>r.patientId===selectedPatientId);
-                        const cRecs = cAllRecs.filter(r=>{const mM=r.date?r.date.match(/(\d+)月/):null;return mM?cMonths.includes(parseInt(mM[1],10)):false;});
+                        const cYms = []; for(let i=0;i<3;i++){let m=cBM-i,y=cBY;while(m<=0){m+=12;y--;}cYms.push(`${y}-${String(m).padStart(2,'0')}`);}
+                        const cRecs = cAllRecs.filter(r=>cYms.includes(recYmKey(r))).sort((a,b)=>recDayNum(a)-recDayNum(b)); // ★ 2026-12-21: 年-月 で絞って 日付順に(前は 月の数字だけ = 去年の同じ月も入り、並びも入力順)
                         const cValid = cRecs.filter(r=>r.status==='出席'||r.status==='振替'||r.status==='臨時');
                         // 運動トレンド: 3ヶ月モードはグラフで描画（全項目を半分ずつ 2 ページに分割）
                         const exSec = perClone.querySelector('#sec-exercise');
@@ -33751,7 +33776,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                             }
                             if (raw==null||raw===''||raw==='×'||raw==='✕'||raw==='x'||raw==='ー'||raw==='-') return null;
                             if (raw==='○'||raw==='◯') {
-                              const mm=(r.date||'').match(/(\d+)月/); const ry=r.year||new Date().getFullYear();
+                              const mm=(r.date||'').match(/(\d+)月/); const ry=recYearGuess(r);
                               raw=getPlannedExercisesForMonth(selectedPatient, ry, mm?+mm[1]:1)[exItem.id];
                               if(!raw||raw==='ー') return null;
                             }
@@ -34280,6 +34305,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
             const m = (rec.date||'').match(/(\d+)月(\d+)日/);
             if (!m) return null;
             const mm = parseInt(m[1], 10), dd = parseInt(m[2], 10);
+            { const _ry = recYearOf(rec); if (_ry) return new Date(_ry, mm - 1, dd); } // ★ 2026-12-21: 記録の年があれば それ(前は 月日から年を当てていた)
             if (typeof rec.id === 'number' && rec.id > 1e12) {
               const created = new Date(rec.id);
               return new Date(created.getFullYear(), mm - 1, dd);
@@ -34297,7 +34323,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           if (_latest.status === '欠席' || _latest.status === '休業' || _latest.status === '休止') return null;
           // 特記取得 (override 優先)
           const _ftoPid = (appData.familyTokkiOverrides||{})[selectedPatientId] || {};
-          const _ov = _ftoPid[_latest.date] || _ftoPid[_latest.id] || {};
+          const _ov = famTokkiOvOf(_ftoPid, _latest.date, _latest.id, recYearOf(_latest)); // ★ 2026-12-21: 前の年の同じ日の印を効かせない
           // ★ 「家族非表示」は利用者家族にだけ効かせる(2026-08-17)。 ケアマネ(cmViewerMode)には常に表示
           const _showTokki = cmViewerMode || _ov.visible !== false;
           const _tokkiText = _ov.text || _latest.tokki || '';
@@ -34331,6 +34357,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
             if (!m) return null;
             const mm = parseInt(m[1], 10);
             const dd = parseInt(m[2], 10);
+            { const _ry = recYearOf(rec); if (_ry) return new Date(_ry, mm - 1, dd); } // ★ 2026-12-21: 記録の年があれば それ
             // 1. id がタイムスタンプ (作成日時を保持) → その年を使う
             if (typeof rec.id === 'number' && rec.id > 1e12) {
               const created = new Date(rec.id);
@@ -34350,7 +34377,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           if (!latest) return null;
           const MOODS = {'excellent':'🤩 とても良い','good':'😊 良い','normal':'😐 普通','bad':'😞 良くない','terrible':'😫 とても良くない'};
           const _ftoPid = (appData.familyTokkiOverrides||{})[selectedPatientId] || {};
-          const tokkiOv = _ftoPid[latest.date] || _ftoPid[latest.id] || {};
+          const tokkiOv = famTokkiOvOf(_ftoPid, latest.date, latest.id, recYearOf(latest)); // ★ 2026-12-21
           // ★ 「家族非表示」はケアマネには効かせない(常に表示・2026-08-17)
           const showTokki = cmViewerMode || tokkiOv.visible !== false;
           const tokkiText = tokkiOv.text || latest.tokki || '';
@@ -34477,7 +34504,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                           return val || null;
                         }
                         if (v==null||v===''||v==='×'||v==='✕'||v==='x'||v==='ー'||v==='-') return null;
-                        if (v==='○'||v==='◯') { const mm=(rec.date||'').match(/(\d+)月/); const ry=rec.year||new Date().getFullYear(); v=getPlannedExercisesForMonth(selectedPatient, ry, mm?+mm[1]:1)[it.id]; if(!v||v==='ー') return null; }
+                        if (v==='○'||v==='◯') { const mm=(rec.date||'').match(/(\d+)月/); const ry=recYearGuess(rec); v=getPlannedExercisesForMonth(selectedPatient, ry, mm?+mm[1]:1)[it.id]; if(!v||v==='ー') return null; }
                         return v;
                       };
                       const doneEx = exItems.filter(it => resolveEx(latest, it) != null);
@@ -34855,6 +34882,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               const keyToLabel=Object.fromEntries(MOOD_DEF.map(m=>[m.key,m.label]));
               const kibunData=records.filter(r=>r.kibunArrival||r.kibunDeparture)
                 .map(r=>({
+                  ym:recYmKey(r), // ★ 2026-12-21: 月平均は 年-月 ごとに
                   label:r.date.replace(/(\d+)月(\d+)日/,'$1/$2'),
                   arrV:r.kibunArrival&&keyToV[r.kibunArrival]!==undefined?keyToV[r.kibunArrival]:null,
                   depV:r.kibunDeparture&&keyToV[r.kibunDeparture]!==undefined?keyToV[r.kibunDeparture]:null,
@@ -34869,7 +34897,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               const kibunMonthly = useMonthly ? (()=>{
                 const mMap={};
                 kibunData.forEach(d=>{
-                  const mm=d.label.split('/')[0]||'?';
+                  const mm=d.ym||'?';
                   if(!mMap[mm]) mMap[mm]={label:`${mm}月`,arrs:[],deps:[]};
                   if(d.arrV!==null) mMap[mm].arrs.push(d.arrV);
                   if(d.depV!==null) mMap[mm].deps.push(d.depV);
@@ -34880,8 +34908,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                 const n3=parseInt(period,10)||12;
                 const result=[];
                 for(let i=n3-1;i>=0;i--){
-                  let m=bM3-i; while(m<=0) m+=12;
-                  const k=String(m);
+                  let m=bM3-i, y3=bY3; while(m<=0){ m+=12; y3--; }
+                  const k=`${y3}-${String(m).padStart(2,'0')}`;
                   const v=mMap[k];
                   result.push({label:`${m}月`,arrV:v?avg(v.arrs):null,depV:v?avg(v.deps):null,arrKey:null,depKey:null,arrR:'',depR:''});
                 }
@@ -35011,6 +35039,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
         {validRecs.length > 0 && (()=>{
           // 全期間は月別平均、それ以外は日別
           const rawData = validRecs.map(r=>({
+            ym:recYmKey(r), // ★ 2026-12-21: 月平均は 年-月 ごとに
             date:r.date, label:r.date.replace(/(\d+)月(\d+)日/,'$1/$2'),
             temp:r.temp?Number(r.temp):null,
             bpUp:r.bpUpSt?Number(r.bpUpSt):null,
@@ -35027,8 +35056,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           const dailyData = (displayMode==='daily' || (period !== 'all' && parseInt(period,10) < 6)) ? rawData : (()=>{
             const monthMap = {};
             rawData.forEach(d=>{
-              const m = d.date.match(/(\d+)月/);
-              const key = m ? m[1].padStart(2,'0') : '?';
+              const key = d.ym || '?';
               if(!monthMap[key]) monthMap[key]={key, temps:[],bpUps:[],bpDns:[],pulses:[],bpUpsEn:[],bpDnsEn:[],pulsesEn:[]};
               if(d.temp!=null) monthMap[key].temps.push(d.temp);
               if(d.bpUp!=null) monthMap[key].bpUps.push(d.bpUp);
@@ -35044,8 +35072,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
             const n4=parseInt(period,10)||12;
             const vResult=[];
             for(let i=n4-1;i>=0;i--){
-              let m2=bM4-i; while(m2<=0) m2+=12;
-              const key=String(m2).padStart(2,'0');
+              let m2=bM4-i, y4=bY4; while(m2<=0){ m2+=12; y4--; }
+              const key=`${y4}-${String(m2).padStart(2,'0')}`;
               const mv=monthMap[key];
               vResult.push({
               date: `${m2}月平均`,
@@ -35444,7 +35472,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               if (raw == null || raw === '' || raw === '×' || raw === '✕' || raw === 'x' || raw === 'ー' || raw === '-') return '';
               if (raw === '○' || raw === '◯') {
                 const mm = (r.date||'').match(/(\d+)月(\d+)日/);
-                const ry = r.year || new Date().getFullYear();
+                const ry = recYearGuess(r);
                 // ★ 規定値は「その記録の“実日付”時点」で引く。 月初(1日)で引いてはいけない。
                 //   規定値を月の途中(例:7/17)に設定すると履歴は from='2026-07-17' で積まれるため、
                 //   月初(7/1)基準だと まだ有効でない=古い(空の)値が返り、○ が数値に置き換わらず
@@ -35468,14 +35496,14 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               //   月ごと／日ごとは上の帯の「月平均／毎日」(半年以上のとき)に従う。1ヶ月・3ヶ月は日ごと(ユーザー 2026-10-23: まとめ内の切替はなし)
               const sumMonthly = displayMode !== 'daily' && (parseInt(period, 10) >= 6 || period === 'all');
               const months = monthlyData.map(d => d.month);
-              const _dOf = (r) => { const mm = (r.date || '').match(/(\d+)月(\d+)日/); return mm ? new Date(r.year || new Date().getFullYear(), +mm[1] - 1, +mm[2]).getTime() : 0; };
+              const _dOf = (r) => { const mm = (r.date || '').match(/(\d+)月(\d+)日/); return mm ? new Date(recYearGuess(r), +mm[1] - 1, +mm[2]).getTime() : 0; };
               const asc = [...validRecs].sort((a, b) => _dOf(a) - _dOf(b));
               const rows = allExItems.map(ex => {
                 const f = _exMonthValOf(ex); const vals = validRecs.map(r => f(r)).filter(Boolean);
                 const first = vals.find(Boolean) || ''; const isTog = !first || first === '○' || first === 'ー';
                 const num = (v) => { if (!v || v === 'ー') return null; if (v === '○') return isTog ? 1 : null; const m = String(v).match(/(\d+(?:\.\d+)?)/); return m ? +m[1] : null; };
                 const unitL = isTog ? '' : (ex.defaultUnit || ((String(first).match(/^[\d.]+(.+)$/) || [])[1] || '').trim());
-                const cells = months.map(mo => { const recs = validRecs.filter(r => { const mm = r && r.date ? r.date.match(/(\d+)月/) : null; return mm && +mm[1] === mo; }); const ns = recs.map(r => num(f(r))).filter(v => v !== null); if (!ns.length) return null; const avg = ns.reduce((a, b) => a + b, 0) / ns.length; return isTog ? { v: avg * 100, t: `${Math.round(avg * 100)}%`, s: `${ns.filter(v => v === 1).length}/${recs.length}` } : { v: avg, t: `${Math.round(avg * 10) / 10}${unitL}`, s: `${ns.length}回` }; });
+                const cells = monthlyData.map(d0 => { const recs = validRecs.filter(r => recYmKey(r) === d0._ym); /* ★ 2026-12-21: 年-月 で */ const ns = recs.map(r => num(f(r))).filter(v => v !== null); if (!ns.length) return null; const avg = ns.reduce((a, b) => a + b, 0) / ns.length; return isTog ? { v: avg * 100, t: `${Math.round(avg * 100)}%`, s: `${ns.filter(v => v === 1).length}/${recs.length}` } : { v: avg, t: `${Math.round(avg * 10) / 10}${unitL}`, s: `${ns.length}回` }; });
                 const daily = asc.map(r => { const v = num(f(r)); return v === null ? null : { d: r.date.replace(/(\d+)月(\d+)日/, '$1/$2'), v: isTog ? v * 100 : v }; }).filter(Boolean);
                 return { ex, name: _indName(ex), cells, daily, any: cells.some(Boolean), isTog, unitL };
               });
@@ -35557,7 +35585,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
             }).filter(d=>d.val!==null);
 
             const monthlyEx = monthlyData.map(d=>{
-              const recs=validRecs.filter(r=>{const mm=r&&r.date?r.date.match(/(\d+)月/):null;return mm&&+mm[1]===d.month;});
+              const recs=validRecs.filter(r=>recYmKey(r)===d._ym); /* ★ 2026-12-21: 年-月 で */
               const nums=recs.map(r=>toNum(_exMonthVal(r))).filter(v=>v!==null);
               const dens=recs.map(r=>toDen(_exMonthVal(r))).filter(v=>v!==null);
               return {month:d.month,avg:nums.length?nums.reduce((a,b)=>a+b,0)/nums.length:null,max:nums.length?Math.max(...nums):null,min:nums.length?Math.min(...nums):null,denAvg:dens.length?dens.reduce((a,b)=>a+b,0)/dens.length:null,count:nums.length,hasData:nums.length>0};
@@ -36075,7 +36103,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           //   ①未来日は除外(その日を過ぎてから表示) ②非利用日に残った「空の出席」記録は除外
           //   (例: 火曜が基本利用日の人の月曜に、空の出席記録が残っていて表示されてしまう不具合)。
           const _detTodayEnd = new Date(); _detTodayEnd.setHours(23,59,59,999);
-          const _detRecDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y = r.year || new Date().getFullYear(); return new Date(y, parseInt(m[1],10)-1, parseInt(m[2],10)); };
+          const _detRecDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y = recYearGuess(r); return new Date(y, parseInt(m[1],10)-1, parseInt(m[2],10)); };
           const _detHasData = (r) => !!(r.temp||r.bpUpSt||r.bpDnSt||r.plSt||r.bpUpEn||r.bpDnEn||r.plEn||r.massage||r.tokki||r.kibunArrival||r.kibunDeparture||r.actualTime||(r.exercises&&Object.keys(r.exercises).length));
           const detailRecs = records.filter(r => {
             const d = _detRecDate(r);
@@ -36166,7 +36194,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                         }
                         // ★ ○ はその月の設定数値(例:10分)に置き換えて表示。 設定が無ければ○のまま。 ×/ー/数値はそのまま。
                         if (rawV === '○' || rawV === '◯') {
-                          const _mm = (r.date||'').match(/(\d+)月/); const _ry = r.year || new Date().getFullYear();
+                          const _mm = (r.date||'').match(/(\d+)月/); const _ry = recYearGuess(r);
                           const _planned = getPlannedExercisesForMonth(selectedPatient, _ry, _mm?+_mm[1]:1)[ex.id];
                           rawV = (_planned && _planned !== 'ー') ? _planned : rawV;
                         }
@@ -37399,7 +37427,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
   };
   const [salesEditModal, setSalesEditModal] = React.useState(null); // { month: '2025-06' }
   const [period, setPeriod] = React.useState('1');
-  const [customFrom, setCustomFrom] = React.useState(() => { const d=new Date(); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
+  const [customFrom, setCustomFrom] = React.useState(() => { const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
   const [customTo, setCustomTo] = React.useState(() => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
 
   const tY = parseInt(baseMonth.split('-')[0]);
@@ -37824,7 +37852,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     recsAP.forEach(r => {
       if (r.status !== '振替') return;
       const rsn = _bracketReason(r.tokki);
-      if (rsn) furiReasonByKey[`${r.patientId}|${String(r.date||'').trim()}`] = rsn;
+      if (rsn) furiReasonByKey[`${r.patientId}|${String(r.date||'').trim()}|${recYearGuess(r)}`] = rsn; // ★ 2026-12-21: 年も
     });
     const m = {};
     recsAP.filter(r=>r.status==='欠席'&&r.tokki?.trim()).forEach(r=>{
@@ -37836,7 +37864,8 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       // 欠席側の理由が「振替」に丸められた(=理由未記入の振替)なら、対の振替側レコードの理由を使う
       if (key === '振替') {
         const dm = String(r.tokki||'').match(/^(\d+月\d+日)(?:AM|PM|1日)?へ振替/);
-        const rsn = dm ? furiReasonByKey[`${r.patientId}|${dm[1]}`] : '';
+        const _bx = dm ? recYmd(r) : null; const _by = _bx ? mdNearIso(dm[1], `${_bx.y}-${String(_bx.m).padStart(2,'0')}-${String(_bx.d).padStart(2,'0')}`).slice(0,4) : '';
+        const rsn = dm ? furiReasonByKey[`${r.patientId}|${dm[1]}|${_by}`] : '';
         if (rsn) { key = normalizeAbsenceReason(rsn); raw = rsn; }
       }
       if (!key) return;
@@ -38095,7 +38124,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
                 const m2 = r.date?.match(/(\d+)月/);
                 if (!(m2 && parseInt(m2[1]) === mo)) return false;
                 // ★ 年がある記録は該当年だけを対象に (別年の同月が混ざるのを防ぎ、左上の稼働率と一致させる)
-                if (r.year && Number(r.year) !== yr) return false;
+                { const _ry = recYearOf(r); if (_ry && _ry !== yr) return false; }
                 // ★ 当月は「現時点(今日)まで」で稼働率を算出。未来の予定日を分母に入れない(現段階の稼働率)
                 if (_isCurMonth) { const d = _dayOf(r); if (d != null && d > _now.getDate()) return false; }
                 return true;
@@ -38115,9 +38144,8 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
               const prevRate = (() => {
                 const prevMRecs = allTicketRecs.filter(r => {
                   if (!r.date) return false;
-                  const full = r.date.match(/(\d{4})[年\-](\d{1,2})月/);
-                  if (full) return parseInt(full[1]) === yr-1 && parseInt(full[2]) === mo;
-                  return false;
+                  const _pm = r.date.match(/(\d+)月/); // ★ 2026-12-21: 記録の年で 前の年の同じ月を見る(前は 日付の文字に年がある形だけを探していて いつも 0 件)
+                  return !!_pm && parseInt(_pm[1]) === mo && recYearOf(r) === yr-1;
                 });
                 if (prevMRecs.length === 0) return null;
                 const _pW = prevMRecs.reduce((a,r)=>a+_recWeight(r),0);
@@ -38133,7 +38161,8 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
               // 前月稼働率（月番号のみで照合、rateの算出方法に合わせる）
               const pmRecs = allTicketRecs.filter(r => {
                 const m2 = r.date?.match(/(\d+)月/);
-                return m2 && parseInt(m2[1]) === pmM;
+                if (!(m2 && parseInt(m2[1]) === pmM)) return false;
+                const _ry = recYearOf(r); return !(_ry && _ry !== pmY); // ★ 2026-12-21: 前月も年を見る(1 月の前月は 前の年の 12 月)
               });
               const _pmW = pmRecs.reduce((a,r)=>a+_recWeight(r),0);
               const _pmS = calcMonthSlots(pmY, pmM, false);
@@ -39748,7 +39777,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
       if (!hasT && !hasD) return;
       const p = (appData.patients || []).find(pt => pt.id === r.patientId); if (!p) return;
       const mm = String(r.date || '').match(/(\d+)月(\d+)日/); if (!mm) return;
-      const y = r.year || new Date().getFullYear();
+      const y = recYearGuess(r);
       const iso = `${y}-${String(mm[1]).padStart(2,'0')}-${String(mm[2]).padStart(2,'0')}`;
       const auto = getNextVisitInfo(p, iso, appData.monthlyShifts, appData);
       const diffT = hasT && String(r.nextTimeOverride).trim() !== String(auto.time).trim();
@@ -40171,7 +40200,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
           else { month = parseInt(input.substring(0, 2), 10); day = parseInt(input.substring(2, 4), 10); }
       }
       if (month && day && !isNaN(month) && !isNaN(day) && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-          const currentYear = new Date(selectedDate).getFullYear();
+          const currentYear = cbNextYear(month, day, selectedDate); // ★ 2026-12-21: 12 月の連絡帳で 1 月の日付 → 次の年の曜日
           const dd = new Date(currentYear, month - 1, day);
           const dayNames = ['日', '月', '火', '水', '木', '金', '土'];
           return `${month}月${day}日（${dayNames[dd.getDay()]}）`;
@@ -40222,10 +40251,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
   const _skipClosedLabel = (label, pid) => {
     const mm = String(label||'').match(/(\d+)月(\d+)日/);
     if (!mm) return label;
-    const y0 = new Date().getFullYear();
-    let cand = new Date(y0, +mm[1]-1, +mm[2]);
-    const td = new Date(); td.setHours(0,0,0,0);
-    if (cand < td) cand = new Date(y0+1, +mm[1]-1, +mm[2]);
+    const cand = new Date(cbNextYear(mm[1], mm[2], selectedDate), +mm[1]-1, +mm[2]); // ★ 2026-12-21: 年は 連絡帳の日付から(前は 今日が基準 = 前の日の連絡帳を直すと 次の年の日として休業を見ていた)
     const iso = _isoOf(cand);
     const closed = (appData.systemSettings?.facilityInfo?.closedDays||[0]);
     // ★ 2026-10-28 半日休業: その方の基本の時間帯がその休業にふさがるときだけ休業扱い(1日の方・もう半日の方・臨時はその日のまま)
@@ -40680,10 +40706,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
                       //   「日付の数字を打っても何も表示されない(入力できない)」状態だった(時間側と同じバグ)。
                       if (!m || !d) return `${m||''}月${d||''}日`;
                       const dow = ['日','月','火','水','木','金','土'];
-                      const y = new Date().getFullYear();
-                      const candidate = new Date(y, +m-1, +d);
-                      const today = new Date(); today.setHours(0,0,0,0);
-                      const target = (candidate < today) ? new Date(y+1, +m-1, +d) : candidate;
+                      const target = new Date(cbNextYear(m, d, selectedDate), +m-1, +d); // ★ 2026-12-21: 年は 連絡帳の日付から
                       return `${m}月${d}日（${dow[target.getDay()]}）`;
                     };
                     const composeTime = (h, mi) => {
@@ -43803,10 +43826,10 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
         let m = cell.match(/^振\((\d+)\/(\d+)\)/);
         if (!m && srcRec) m = String(srcRec.tokki || '').match(/^(\d+)月(\d+)日/) && [null, ...String(srcRec.tokki).match(/^(\d+)月(\d+)日/).slice(1)];
         if (m) {
-          const oy = (+m[1] > fD.getMonth() + 1) ? fD.getFullYear() - 1 : fD.getFullYear();
+          const oy = mdNearYear(+m[1], +m[2], `${fD.getFullYear()}-${String(fD.getMonth()+1).padStart(2,'0')}-${String(fD.getDate()).padStart(2,'0')}`); // ★ 2026-12-21: この日にいちばん近い年(前は 元の月のほうが大きいときだけ前の年 = 元が次の年の 1 月のとき外れた)
           origIso = `${oy}-${String(+m[1]).padStart(2,'0')}-${String(+m[2]).padStart(2,'0')}`;
           const oD = new Date(origIso); const oLabel = `${oD.getMonth()+1}月${oD.getDate()}日`;
-          const oRec = (appData.ticketRecords||[]).find(r => r.patientId === pid && r.date === oLabel && (r.year ? r.year === oD.getFullYear() : true));
+          const oRec = (appData.ticketRecords||[]).find(r => r.patientId === pid && recMatchesDateYear(r, oLabel, oD.getFullYear()));
           const oTok = String((oRec && oRec.tokki) || ''); const sm = oTok.match(/へ振替（(.+)）\s*$/);
           const oAmpm = oTok.match(/(AM|PM)へ振替/); origSl = oAmpm ? '' : ''; // 元の休みの時間帯は記録の furikaeAmpm/基本曜日から(下で算出)
           const oBase = getScheduleOnDate(pt, origIso)?.[oD.getDay()] || ''; origSl = oBase === 'PM' ? 'PM' : 'AM';
@@ -46006,7 +46029,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
     if (!patRecs.length) return 0;
     const baseDate = new Date(patRecs[0].date);
     let nextDue = new Date(baseDate);
-    if (unit2 === 'ヶ月') nextDue.setMonth(nextDue.getMonth() + cycleNum2);
+    if (unit2 === 'ヶ月') nextDue.setTime(addMonthsClamp(nextDue, cycleNum2).getTime());
     else if (unit2 === '週') nextDue.setDate(nextDue.getDate() + cycleNum2 * 7);
     else if (unit2 === '年') nextDue.setFullYear(nextDue.getFullYear() + cycleNum2);
     // ★ オフセットは「カレンダー月の差」で算出 (30日換算だと9月予定が8月にズレる不具合を解消)
@@ -46180,6 +46203,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
                   const rDate = r.date; // e.g. "1月5日"
                   const mMatch = rDate.match(/(\d+)月(\d+)日/);
                   if(!mMatch) return false;
+                  { const _ry = recYearOf(r); if (_ry && _ry !== d2.getFullYear()) return false; } // ★ 2026-12-21: 前の年の同じ日の記録を数えない
                   return parseInt(mMatch[1])===d2.getMonth()+1 && parseInt(mMatch[2])===d2.getDate() && (r.status==='出席'||r.status==='振替'||r.status==='臨時'); // ★ 振替・臨時も出席(2026-09-24)
                 }).filter(r=>{
                   const _slot = fitAmpm; // ★ 2026-10-28: 全員のときは絞らない(上の _matchAmpm と同じ)
@@ -46238,7 +46262,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
               // ★ 2026-10-14(不具合修正): 次回予定は利用者の介護度の周期で(従来は全員 事業対象・要支援の周期だった)
               const addCycle = (d, p) => {
                 const nd = new Date(d); const cycleNum = fitCycleNumFor(cycle, p);
-                if (unit==='ヶ月') nd.setMonth(nd.getMonth()+cycleNum);
+                if (unit==='ヶ月') nd.setTime(addMonthsClamp(nd, cycleNum).getTime());
                 else if (unit==='週') nd.setDate(nd.getDate()+cycleNum*7);
                 else if (unit==='年') nd.setFullYear(nd.getFullYear()+cycleNum);
                 return nd;
@@ -46269,6 +46293,7 @@ function FitnessView({ appData, onSave, selectedDate, sharedAmpm, setSharedAmpm,
               const todayPresentIds = new Set((appData.ticketRecords||[]).filter(r=>{
                 const mm=r.date.match(/(\d+)月(\d+)日/);
                 if(!mm) return false;
+                { const _ry = recYearOf(r); if (_ry && _ry !== _sd.getFullYear()) return false; } // ★ 2026-12-21: 前の年の同じ日の記録を数えない
                 if(!(parseInt(mm[1])===_sd.getMonth()+1 && parseInt(mm[2])===_sd.getDate() && (r.status==='出席'||r.status==='振替'||r.status==='臨時'))) return false; // ★ 振替・臨時も出席(2026-09-24)
                 const _p = (appData.patients||[]).find(pp=>pp.id===r.patientId);
                 return _matchAmpm(_p);
@@ -48361,7 +48386,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       _mSchedRecReason[parseInt(dm[2])] = `${r.status}理由: ${_rs || '（未入力）'}${_fm ? `　※${_fm[1]}` : ''}`;
     } else if (r.status === '振替') {
       const _sm = String(r.tokki||'').match(/(\d+)月(\d+)日(?:AM|PM|1日)?分振替/);
-      const _src = _sm ? (appData.ticketRecords||[]).find(x => x.patientId === localPatient.id && x.status === '欠席' && (x.date||'') === `${parseInt(_sm[1])}月${parseInt(_sm[2])}日` && (x.year || currentMonth.getFullYear()) === ry) : null;
+      const _src = _sm ? (appData.ticketRecords||[]).find(x => x.patientId === localPatient.id && x.status === '欠席' && recMatchesDateYear(x, `${parseInt(_sm[1])}月${parseInt(_sm[2])}日`, mdNearYear(_sm[1], _sm[2], `${ry}-${String(dm[1]).padStart(2,'0')}-${String(dm[2]).padStart(2,'0')}`))) : null; // ★ 2026-12-21: 元の欠席が前の年(12月)でも理由を出す
       const _rs = _src ? absReasonFromTokki(_src.tokki) : '';
       _mSchedRecReason[parseInt(dm[2])] = `${_sm ? `${parseInt(_sm[1])}月${parseInt(_sm[2])}日分の振替` : '振替'}${_rs ? `　欠席理由: ${_rs}` : '　欠席理由: （未入力）'}`;
     }
@@ -48379,14 +48404,15 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     if (typeof cu !== 'string' || !cu.startsWith('振')) return;
     const mSrc = cu.match(/^振\((\d+)\/(\d+)\)$/);
     const destDateStr = `${currentMonth.getMonth()+1}月${day}日`;
+    const _cy = currentMonth.getFullYear(); const _destIso = `${_cy}-${String(currentMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; // ★ 2026-12-21: 記録は年も見る・元の日の年は この日にいちばん近い年
     const _now = Date.now();
     const _removedIds = []; // ★ 削除した記録は墓石(deletedIds)に登録 → クラウドマージで復活させない
     // ★ 2026-10-21: 同じ日の振替(振(M/D) が同じ日)を「元を欠席のまま」で取り消す → 記録はこの日の欠席(理由つき)、元の時間帯の欠席の印は残す
     //   (提供記録・送迎表で作った同じ日の振替はセルが「振替」だけ → もう一方の時間帯が欠席で、記録の特記がこの日なら同じ日の振替)
-    const _isSdM = mSrc ? (parseInt(mSrc[1]) === currentMonth.getMonth() + 1 && parseInt(mSrc[2]) === day) : (() => { const o = sh[`${day}_${ap === 'AM' ? 'PM' : 'AM'}`]; const r0 = (effTickets||[]).find(r => r && r.patientId === localPatient.id && r.date === destDateStr && r.status === '振替'); return o === '欠席' && !!r0 && String(r0.tokki || '').startsWith(destDateStr); })();
+    const _isSdM = mSrc ? (parseInt(mSrc[1]) === currentMonth.getMonth() + 1 && parseInt(mSrc[2]) === day) : (() => { const o = sh[`${day}_${ap === 'AM' ? 'PM' : 'AM'}`]; const r0 = (effTickets||[]).find(r => r && r.patientId === localPatient.id && recMatchesDateYear(r, destDateStr, _cy) && r.status === '振替'); return o === '欠席' && !!r0 && String(r0.tokki || '').startsWith(destDateStr); })();
     if (_isSdM && srcAction !== 'restore') {
       const _rsAbs = (t) => { const mm = String(t || '').match(/分振替（(.*)）$/); return mm ? mm[1] : ''; };
-      const upd2 = (effTickets||[]).map(r => (r && r.patientId === localPatient.id && r.date === destDateStr && r.status === '振替') ? (obsMarkRecEditRec(r,'status'), obsMarkRecEditRec(r,'furikaeAmpm'), obsMarkRecEditRec(r,'tokki'), { ...r, status: '欠席', furikaeAmpm: '', tokki: _rsAbs(r.tokki), _savedAt: _now }) : r);
+      const upd2 = (effTickets||[]).map(r => (r && r.patientId === localPatient.id && recMatchesDateYear(r, destDateStr, _cy) && r.status === '振替') ? (obsMarkRecEditRec(r,'status'), obsMarkRecEditRec(r,'furikaeAmpm'), obsMarkRecEditRec(r,'tokki'), { ...r, status: '欠席', furikaeAmpm: '', tokki: _rsAbs(r.tokki), _savedAt: _now }) : r);
       const ns3 = JSON.parse(JSON.stringify(effShifts)); if (ns3[mKey]?.[localPatient.id]) delete ns3[mKey][localPatient.id][`${day}_${ap}`];
       setPendingShifts(null); setPendingTickets(null); if (dirtyRef) dirtyRef.current = false;
       onSave({ ...appData, monthlyShifts: ns3, ticketRecords: upd2 }, { manual: true, message: '✓ 振替を取り消しました（欠席のまま）' });
@@ -48394,7 +48420,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     }
     // ★ 振替先の記録: バイタル等のデータがあれば消さずに残す(出席として保持・振替の目印tokkiは消す)。空枠だけ削除。
     let updated = (effTickets||[]).map(r => {
-      if (!(r && r.patientId === localPatient.id && r.date === destDateStr && r.status === '振替')) return r;
+      if (!(r && r.patientId === localPatient.id && recMatchesDateYear(r, destDateStr, _cy) && r.status === '振替')) return r;
       if (ticketHasClinicalData(r)) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(r,f)); return { ...r, status: '出席', furikaeAmpm: '', tokki: '', _savedAt: _now }; }
       if (r.id != null) _removedIds.push(String(r.id));
       return null;
@@ -48410,13 +48436,15 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       const srcDateStr = `${srcMonth}月${srcDay}日`;
       // 元の日のシフトキー (mKey 配下) を探す
       // 月をまたぐ場合: srcMonth が currentMonth と一致するかで判定
-      const srcSameMonth = srcMonth === (currentMonth.getMonth() + 1);
-      const srcMKey = mKey; // 表示中の月の shift store を扱う
+      // ★ 2026-12-21: 元の日が別の月・別の年(12/28 → 1/5)でも、その月の欠席の印を消す(前は 同じ月のときだけで、月・年をまたぐ振替は 元の月に欠席の印が残った)
+      const _srcYear = mdNearYear(srcMonth, srcDay, _destIso);
+      const srcSameMonth = true;
+      const srcMKey = `${_srcYear}-${String(srcMonth).padStart(2,'0')}`;
       if (srcAction === 'restore') {
         // ★ 元の欠席を出席に戻す:
         // 1. ticketRecord の '欠席' 記録を出席へ戻す(振替の目印tokkiは消す)。 データがあれば保持、無ければ削除。
         updated = (updated||[]).map(r => {
-          if (!(r && r.patientId === localPatient.id && r.date === srcDateStr && r.status === '欠席')) return r;
+          if (!(r && r.patientId === localPatient.id && recMatchesDateYear(r, srcDateStr, _srcYear) && r.status === '欠席')) return r;
           if (ticketHasClinicalData(r)) { ['status','tokki'].forEach(f=>obsMarkRecEditRec(r,f)); return { ...r, status: '出席', tokki: '', _savedAt: _now }; }
           if (r.id != null) _removedIds.push(String(r.id));
           return null;
@@ -48434,7 +48462,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       } else {
         // 元の欠席は維持、tokki から振替先情報だけ削除 (_savedAt 更新でマージ上書き防止)
         updated = updated.map(r => {
-          if (r.patientId === localPatient.id && r.date === srcDateStr && r.status === '欠席') {
+          if (r.patientId === localPatient.id && recMatchesDateYear(r, srcDateStr, _srcYear) && r.status === '欠席') {
             const t = r.tokki || '';
             const subM = t.match(/^\d+月\d+日(?:AM|PM|1日)?へ振替(?:(.+))?$/);
             const cleaned = subM ? (subM[1] || '') : t;
@@ -48518,13 +48546,15 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
         // ★ 取り消すセルが「振替元の欠席」なら、対になる振替先(特記の「◯月◯日へ振替」)の記録とシフトも
         //   一緒に取り消す(2026-08-25)。 これまで欠席側だけ消え、振替先の「振替」記録・特記・シフト表示が
         //   残骸として残り、提供記録入力と月間スケジュールの表示が食い違っていた。
-        const _srcRec = (effTickets||[]).find(t => t.patientId === localPatient.id && t.date === dateStr);
+        const _cyS = currentMonth.getFullYear(); // ★ 2026-12-21: 記録は年も見る・対の振替先の年は この日にいちばん近い年(12/28 の欠席 → 1/5 へ振替)
+        const _srcRec = (effTickets||[]).find(t => t.patientId === localPatient.id && recMatchesDateYear(t, dateStr, _cyS));
         const _pairM = String(_srcRec?.tokki||'').match(/(\d+)月(\d+)日(?:AM|PM|1日)?へ振替/);
         const _pairLabel = _pairM ? `${parseInt(_pairM[1])}月${parseInt(_pairM[2])}日` : null;
+        const _pairY = _pairM ? mdNearYear(_pairM[1], _pairM[2], `${_cyS}-${String(currentMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`) : null;
         const filteredTickets = (effTickets||[]).map(t => {
           if (t.patientId !== localPatient.id) return t;
-          const _isSelf = t.date === dateStr;
-          const _isPair = _pairLabel && t.date === _pairLabel && t.status === '振替';
+          const _isSelf = recMatchesDateYear(t, dateStr, _cyS);
+          const _isPair = _pairLabel && recMatchesDateYear(t, _pairLabel, _pairY) && t.status === '振替';
           if (!_isSelf && !_isPair) return t;
           if (ticketHasClinicalData(t)) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(t,f)); return { ...t, status: '出席', furikaeAmpm: '', tokki: '', _savedAt: syncNow() }; }
           removed.push(t); return null;
@@ -48533,7 +48563,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
         if (_srcRec && _srcRec.status === '振替' && ns2[mKey]?.[localPatient.id]) { const _ok = `${day}_${ap === 'AM' ? 'PM' : 'AM'}`; if (String(ns2[mKey][localPatient.id][_ok] || '').startsWith('振')) delete ns2[mKey][localPatient.id][_ok]; }
         // ★ 振替先セルのシフト表示「振(x/x)」も削除(同年内の月として扱う)
         if (_pairM) {
-          const _pKey = `${currentMonth.getFullYear()}-${String(parseInt(_pairM[1])).padStart(2,'0')}`;
+          const _pKey = `${_pairY}-${String(parseInt(_pairM[1])).padStart(2,'0')}`; // ★ 2026-12-21: 前は「同じ年の月」として扱い、1 月の振替先の印が残った
           if (ns2[_pKey]?.[localPatient.id]) {
             ['AM','PM'].forEach(a => { const k = `${parseInt(_pairM[2])}_${a}`; if (String(ns2[_pKey][localPatient.id][k]||'').startsWith('振')) delete ns2[_pKey][localPatient.id][k]; });
           }
@@ -48582,7 +48612,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
     // ★ 2026-09-11(店舗要望): 出席へ戻したら、その日の提供記録の欠席/休業/休止と理由もクリア(振替リンクは温存)
     if (newStatus === '出席') {
       const _dstr = `${currentMonth.getMonth()+1}月${day}日`;
-      const _ex = effTickets.find(t => t.patientId === localPatient.id && t.date === _dstr && (t.status==='欠席'||t.status==='休業'||t.status==='休止') && !/へ振替/.test(t.tokki||''));
+      const _ex = effTickets.find(t => t.patientId === localPatient.id && recMatchesDateYear(t, _dstr, currentMonth.getFullYear()) && (t.status==='欠席'||t.status==='休業'||t.status==='休止') && !/へ振替/.test(t.tokki||''));
       if (_ex) {
         ['status','tokki'].forEach(f=>obsMarkRecEditRec(_ex,f));
         setPendingTickets(effTickets.map(t => t === _ex ? { ...t, status: '出席', tokki: '', _savedAt: syncNow() } : t));
@@ -48974,7 +49004,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               .master-detail-content select { max-width: 360px; }
             }
           `}</style>
-            {isResigned && (()=>{ const _ay = localPatient.autoDeleteYears != null ? localPatient.autoDeleteYears : (localPatient.autoDeleteAfter5Years ? 5 : 0); const _del = (()=>{ if(!_ay||!localPatient.endDate) return null; const d=new Date(localPatient.endDate); d.setFullYear(d.getFullYear()+_ay); return d; })(); return (<div className={`rounded-xl border-2 p-4 flex items-center justify-between flex-wrap gap-3 ${isEditingResigned ? 'border-blue-300 bg-blue-50' : 'border-slate-300 bg-slate-100'}`}><div className="flex items-center gap-3"><CalendarOff size={20} className="text-slate-500" /><div><div className="text-sm font-bold text-slate-700">退所日: {fD(localPatient.endDate)}</div><div className="text-xs text-slate-500">{dTxt(dBtw(localPatient.endDate, new Date()))}経過{_del && `／自動削除予定: ${fD(_del.toISOString().slice(0,10))}`}</div></div></div><div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">退所後の自動削除</span><select value={_ay} disabled={isOff} onChange={e=>{ const v=Number(e.target.value); updateLPFields({ autoDeleteYears: v, autoDeleteAfter5Years: v===5 }); }} className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"><option value={0}>削除しない</option><option value={2}>2年後に自動削除</option><option value={5}>5年後に自動削除</option></select></div></div>); })()}
+            {isResigned && (()=>{ const _ay = localPatient.autoDeleteYears != null ? localPatient.autoDeleteYears : (localPatient.autoDeleteAfter5Years ? 5 : 0); const _del = (()=>{ if(!_ay||!localPatient.endDate) return null; const d=new Date(localPatient.endDate); d.setFullYear(d.getFullYear()+_ay); return d; })(); return (<div className={`rounded-xl border-2 p-4 flex items-center justify-between flex-wrap gap-3 ${isEditingResigned ? 'border-blue-300 bg-blue-50' : 'border-slate-300 bg-slate-100'}`}><div className="flex items-center gap-3"><CalendarOff size={20} className="text-slate-500" /><div><div className="text-sm font-bold text-slate-700">退所日: {fD(localPatient.endDate)}</div><div className="text-xs text-slate-500">{dTxt(dBtw(localPatient.endDate, new Date()))}経過{_del && `／自動削除予定: ${fD(_del.toISOString().slice(0,10))}`}{(() => { const _s = autoDeleteSoon([localPatient], tsuTodayIso())[0]; /* ★ 2026-12-21: 消える 30 日前から 残りの日数も */ return _s ? <span data-testid="pm-autodel-soon" style={{color:'#c2410c',fontWeight:'bold'}}>（{_s.daysLeft <= 0 ? '次に開いたときに すべて削除されます' : `あと ${_s.daysLeft} 日で すべて削除されます`}）</span> : null; })()}</div></div></div><div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">退所後の自動削除</span><select value={_ay} disabled={isOff} onChange={e=>{ const v=Number(e.target.value); updateLPFields({ autoDeleteYears: v, autoDeleteAfter5Years: v===5 }); }} className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"><option value={0}>削除しない</option><option value={2}>2年後に自動削除</option><option value={5}>5年後に自動削除</option></select></div></div>); })()}
 
             {activeDetailTab === 'basic' && (<>
               {/* ① 状態・利用開始日・利用終了日 (文字数に合わせた幅で横並び・折り返し) */}
@@ -51439,7 +51469,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   const _fd0 = new Date(pauseFromCellModal.fromDate);
                   const _dstr = `${_fd0.getMonth()+1}月${_fd0.getDate()}日`;
                   const _rsn = pauseFromCellModal.reason.trim();
-                  const _ex = effTickets.find(t => t.patientId === localPatient.id && t.date === _dstr);
+                  const _ex = effTickets.find(t => t.patientId === localPatient.id && recMatchesDateYear(t, _dstr, _fd0.getFullYear())); // ★ 2026-12-21: 年も見る
                   if (_ex) {
                     ['status','tokki'].forEach(f=>obsMarkRecEditRec(_ex,f));
                     setPendingTickets(effTickets.map(t => t === _ex ? { ...t, status: '休止', tokki: (_rsn || (((t.status==='欠席'||t.status==='休業') && !/へ振替/.test(t.tokki||'')) ? '' : t.tokki)), _savedAt: syncNow() } : t));
@@ -53892,7 +53922,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 <button type="button" onClick={addHolidayRange} className="px-5 py-2 bg-slate-800 text-white rounded-lg font-bold text-sm active:scale-95 flex items-center"><CalendarRange size={16} className="mr-1.5"/>登録</button>
               </div>
               {(() => {
-                const groups = _groupHolidays(appData.holidays).filter(g => g.start.startsWith(`${holidayYear}-`));
+                const groups = _groupHolidays(appData.holidays).filter(g => (g.dates || [g.start]).some(ds => String(ds).startsWith(`${holidayYear}-`))); // ★ 2026-12-21: 年をまたぐ休み(12/29〜1/3)は 始まりの年にしか出ていなかった
                 if (!groups.length) return <div className="text-slate-400 text-sm font-bold bg-slate-50 p-4 rounded-xl border text-center">{holidayYear}年の休業はまだありません</div>;
                 const _fmtJ = (ds) => { const [y,m,d]=ds.split('-'); return `${y}年${+m}月${+d}日`; };
                 return (
@@ -55130,7 +55160,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                         <button type="button" onClick={()=>{
                           const _todayEnd = new Date(); _todayEnd.setHours(23,59,59,999);
                           const patMap = new Map((appData.patients||[]).map(p=>[String(p.id), p]));
-                          const _recDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y=r.year||new Date().getFullYear(); return new Date(y, +m[1]-1, +m[2]); };
+                          const _recDate = (r) => { const m=(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return null; const y=recYearGuess(r); return new Date(y, +m[1]-1, +m[2]); };
                           const _dowJp = ['日','月','火','水','木','金','土'];
                           const _hasData = (r) => !!(r.temp||r.bpUpSt||r.bpDnSt||r.plSt||r.bpUpEn||r.bpDnEn||r.plEn||r.massage||(r.tokki&&String(r.tokki).trim())||r.kibunArrival||r.kibunDeparture||r.actualTime||(r.exercises&&Object.keys(r.exercises).length));
                           const stray = [];
@@ -60942,7 +60972,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       {/* ★ 達成予定日の自動入力(2026-09-08 店舗要望): 設定日(未入力なら今日)から加算。一般的には短期=3か月・長期=6か月〜1年 */}
                       {[[3,'+3か月'],[6,'+6か月'],[12,'+1年']].map(([m,l])=>(
                         <button key={m} type="button" title="設定日(未入力なら今日)から自動計算します"
-                          onClick={()=>{const base=parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(base);d.setMonth(d.getMonth()+m);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}}
+                          onClick={()=>{const base=parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=addMonthsClamp(new Date(base), m);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}}
                           className="tsu-tap-h px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-bold text-slate-500 hover:bg-slate-100">{l}</button>
                       ))}
                       {/* ★ 2026-10-27(店舗要望): 達成予定日をその月の末日に(未入力なら設定日/今日の月の末日) */}
@@ -62985,7 +63015,7 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
                   )}
                 </div>
                 {addons.kasan_adl && patient?.startDate && (() => {
-                  const d=new Date(patient.startDate); const im=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; const d6=new Date(d); d6.setMonth(d6.getMonth()+6); const sm=`${d6.getFullYear()}-${String(d6.getMonth()+1).padStart(2,'0')}`;
+                  const d=new Date(patient.startDate); const im=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; const d6=addMonthsClamp(d, 6); const sm=`${d6.getFullYear()}-${String(d6.getMonth()+1).padStart(2,'0')}`;
                   return <div className="text-[10px] text-slate-400 -mt-1">ADL維持等の目安：利用開始 {patient.startDate} → 初月 {im}／6か月後 {sm}（実際の評価月に合わせて区分を選択）</div>;
                 })()}
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
@@ -64224,18 +64254,18 @@ ${TSU_MON_TIME_RULE}
     // ★ 運動の記録(運動メニュー)と前月からの変化を集計 (体力測定に依存せず評価できるように)
     const _exItems = effExerciseItems(appData.systemSettings);
     const _allInd = appData.systemSettings?.individualExerciseItems || [];
-    const _monthAttended = (mm) => (appData.ticketRecords||[]).filter(r => { const _m=r.date?.match(/(\d+)月/); return r.patientId===patient.id && _m && parseInt(_m[1])===mm && (r.status==='出席'||(r.status&&r.status.startsWith('振'))); });
+    const _monthAttended = (mm, yy) => (appData.ticketRecords||[]).filter(r => { const _m=r.date?.match(/(\d+)月/); return r.patientId===patient.id && _m && parseInt(_m[1])===mm && recYmKey(r)===`${yy}-${String(mm).padStart(2,'0')}` /* ★ 2026-12-21: 年も(1 月の前月は 前の年の 12 月) */ && (r.status==='出席'||(r.status&&r.status.startsWith('振'))); });
     const _exDoneNames = (recs) => { const s=new Set(); recs.forEach(r=>_exItems.forEach(it=>{ const v=r.exercises?.[it.id]; let nm=it.name, has=false; if(v&&typeof v==='object'){ const _v=String(v.value??'').trim(); has=(_v&&!['×','✕','x','ー','-'].includes(_v))||!!v.itemId; const sel=_allInd.find(x=>x.id===v.itemId); if(sel)nm=`${it.name}(${sel.name})`; } else { const _v=String(v??'').trim(); has=!!_v&&!['×','✕','x','ー','-'].includes(_v); } if(has)s.add(nm); })); return s; };
-    const _nowRecs = _monthAttended(tM);
-    const _prevM = tM===1?12:tM-1;
-    const _nowSet = _exDoneNames(_nowRecs), _prevSet = _exDoneNames(_monthAttended(_prevM));
+    const _nowRecs = _monthAttended(tM, tY);
+    const _prevM = tM===1?12:tM-1; const _prevY = tM===1?tY-1:tY;
+    const _nowSet = _exDoneNames(_nowRecs), _prevSet = _exDoneNames(_monthAttended(_prevM, _prevY));
     const _baseName = (x)=>x.split('(')[0];
     const _added = [...(_nowSet)].filter(x=>![..._prevSet].some(p=>_baseName(p)===_baseName(x)));
     const _removed = [..._prevSet].filter(x=>![..._nowSet].some(n=>_baseName(n)===_baseName(x)));
     const exerciseNowText = [..._nowSet].join('、') || '記録なし';
     // ★ 量の変化も検出(2026-08-30 店舗要望): 種目の増減だけでなく「バイク: 3分→5分」のような時間・回数の伸びをAIに渡す
     const _exVals = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { let v = r.exercises?.[it.id]; let nm = it.name; if (v && typeof v === 'object') { const sel = _allInd.find(ii => ii.id === v.itemId); if (!sel) return; nm = sel.name; v = v.value; } if (v == null || String(v).trim() === '') return; const sv = String(v).trim(); if (/^[○×◯✕－ー\-]+$/.test(sv)) return; m.set(nm, sv); })); return m; };
-    const _nowV = _exVals(_nowRecs), _prevV = _exVals(_monthAttended(_prevM));
+    const _nowV = _exVals(_nowRecs), _prevV = _exVals(_monthAttended(_prevM, _prevY));
     const _valChanged = [..._nowV.keys()].filter(k => _prevV.has(k) && _prevV.get(k) !== _nowV.get(k)).map(k => `${k}: ${_prevV.get(k)}→${_nowV.get(k)}`);
     const exerciseChangeText = (_added.length||_removed.length||_valChanged.length)
       ? [ _added.length ? '今月から追加/再開: '+_added.join('、') : '', _removed.length ? '今月は実施なし: '+_removed.join('、') : '', _valChanged.length ? '量の変化(前月→今月): '+_valChanged.join('、') : '' ].filter(Boolean).join(' / ')
@@ -65340,7 +65370,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     if (!pat || !t.date) return;
     const dd = new Date(t.date);
     const dstr = `${dd.getMonth()+1}月${dd.getDate()}日`;
-    const rec = (appData.ticketRecords||[]).find(r => r.patientId === pat.id && r.date === dstr && r.status === '欠席');
+    const rec = (appData.ticketRecords||[]).find(r => r.patientId === pat.id && recMatchesDateYear(r, dstr, dd.getFullYear()) && r.status === '欠席'); // ★ 2026-12-21: 年も見る
     setCurrentMonth(new Date(dd.getFullYear(), dd.getMonth(), 1));
     setSelectedEntry({ date: t.date, patient: pat, tokki: rec?.tokki || '' });
   }, []);
@@ -65497,7 +65527,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
 
     const rawTokki = (() => {
       if (tokki) return tokki;
-      const rec = tickets.find(r => r.patientId === patient.id && r.date === `${parseInt(date.split('-')[1])}月${parseInt(date.split('-')[2])}日` && r.status === '欠席');
+      const rec = tickets.find(r => r.patientId === patient.id && recMatchesDateYear(r, `${parseInt(date.split('-')[1])}月${parseInt(date.split('-')[2])}日`, parseInt(date.split('-')[0])) && r.status === '欠席'); // ★ 2026-12-21: 年も見る
       return rec?.tokki || '';
     })();
     const parsed = parseFurikaeTokki(rawTokki);
@@ -65530,7 +65560,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
           const fMonth = parseInt(fm[1], 10), fDay = parseInt(fm[2], 10);
           const isPm = fm[3] === 'PM' || fm[3] === '午後';
           const timeLabel = isPm ? '午後' : '午前中';
-          const fDate = new Date(now.getFullYear(), fMonth - 1, fDay);
+          const fDate = new Date(mdNearYear(fMonth, fDay, date), fMonth - 1, fDay); // ★ 2026-12-21: 振替日の年は 休みの日にいちばん近い年(前は今年 = 12 月の休みを 1 月へ振替えると「振替いたしました」と過去形になった)
           const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
           const furiFuture = fDate >= todayMidnight;
           lines.push(`（なお、${fMonth}月${fDay}日${timeLabel}に${furiFuture ? '振替予定です' : '振替いたしました'}。）`);
@@ -67678,7 +67708,7 @@ const tsuSpAutoEvents = (appData, patient) => {
     //   欠席=休み連絡(FAX)行が無い日だけ記載(重複防止)。休止/休業=連続する日はまとめて開始日のみ。
     //   出席=特記(様子)に記入がある日だけ「特記：…」として記載。
     {
-      const _isoOfRec = (r) => { const m=String(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return ''; const y=r.year||new Date().getFullYear(); return `${y}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`; };
+      const _isoOfRec = (r) => { const m=String(r.date||'').match(/(\d+)月(\d+)日/); if(!m) return ''; const y=recYearGuess(r); return `${y}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`; };
       const _faxAbsDates = new Set(fh.filter(h=>h.type==='absence'&&(h.patientId===patient.id||h.patientName===patient.name)&&h.dateIso).map(h=>String(h.dateIso).slice(0,10)));
       const _stRecs = (appData.ticketRecords||[]).filter(r=>r&&r.patientId===patient.id&&r.id!=null)
         .map(r=>({r, iso:_isoOfRec(r)})).filter(x=>x.iso).sort((a,b)=>a.iso.localeCompare(b.iso));
@@ -68211,7 +68241,7 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   // ★ 2026-10-16: 入力画面を開いたら小窓に知らせる(片方だけ表示)
   // ★ 任意の月を指定して提供記録を作成/ダウンロードするための選択月 (既定: 先月)
   const [snapMonth, setSnapMonth] = useState(() => {
-    const d = new Date(); d.setMonth(d.getMonth() - 1);
+    const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1);
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
   });
   const [showTrash, setShowTrash] = useState(false);

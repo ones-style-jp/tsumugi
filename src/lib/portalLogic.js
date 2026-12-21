@@ -343,7 +343,8 @@ export function portalMergePatientDocsFromCM(cloud, patientId, patch, byName, no
       unionDocs('docBurden', patch.docBurden, '負担割合証');
       // 保険証・負担割合証の内容(介護度/認定有効期間/負担割合)を利用者マスタへ反映。 値変更は変更履歴にも記録。
       const m = patch.master || {};
-      const nowDay = now.split('T')[0];
+      // ★ 2026-12-21: 日本の今日(前は UTC の日付 = 朝 9 時までは前の日。1/1 の朝は 前の年の 12/31 になっていた)
+      const nowDay = (() => { const _t = new Date(now).getTime(); return isNaN(_t) ? String(now).split('T')[0] : new Date(_t + 9 * 3600 * 1000).toISOString().slice(0, 10); })();
       // ★ App.jsx の appendValueHistory と同じ規則: 値の変更に加え、値が同じでも認定有効期間の
       //   開始日が変わったら「認定更新」として1件残す(prevFrom を渡した時のみ判定)。
       // ★ 2026-11-27 1128a/trial657: 事業所の保存と同じ部品(appendValueHist)にした。同じ「値 + 開始日」が履歴のどこかにあれば足さない
