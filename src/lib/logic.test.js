@@ -99,7 +99,7 @@ describe('exercisePrimaryNumber', () => {
 });
 
 // ★ 2026-10-02 同期の穴の対策(扇橋 上野様の件)
-import { deepSame, sameStateIgnoringMeta, reconcileRemoteRecords, mergeDraftRows, tsuLastSyncOf } from './logic.js';
+import { deepSame, sameStateIgnoringMeta, reconcileRemoteRecords, mergeDraftRows, tsuLastSyncOf, backfillFaceSheetText } from './logic.js';
 describe('deepSame / sameStateIgnoringMeta', () => {
   it('キーの順番が違っても同じ・undefined のキーは無いのと同じ', () => {
     expect(deepSame({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 })).toBe(true);
@@ -893,4 +893,25 @@ describe('trial801 最終更新に 職員の名前(_lastSyncBy)', () => {
   it('_lastSync の中に名前が入っていても 出さない(置き場所は _lastSyncBy だけ)', () => {
     expect(tsuLastSyncOf({ _lastSync: { device: 'd', at: 5, staff: '職員C' } })).toEqual({ device: 'd', at: 5 });
   });
+});
+
+describe('trial802 計画書の 経緯・意向を フェイスシートの空いている欄へ', () => {
+  const P = (fs) => [{ id: 1, name: '見本 一', personalFile: { faceSheet: fs || {} } }, { id: 2, name: '見本 二' }];
+  it('空いている欄にだけ入れる', () => {
+    const out = backfillFaceSheetText(P({}), 1, { keii: '退院後、体力が落ちたため', honninKibou: '歩いて買い物に行きたい', kazokuKibou: '転ばないでほしい' });
+    expect(out[0].personalFile.faceSheet.lifeHistory).toBe('退院後、体力が落ちたため');
+    expect(out[0].personalFile.faceSheet.needs).toBe('本人：歩いて買い物に行きたい\n家族：転ばないでほしい');
+    expect(out[1]).toEqual({ id: 2, name: '見本 二' });
+  });
+  it('本人の希望だけなら 見出しを付けない・家族だけなら「家族：」', () => {
+    expect(backfillFaceSheetText(P({}), 1, { honninKibou: '歩きたい' })[0].personalFile.faceSheet.needs).toBe('歩きたい');
+    expect(backfillFaceSheetText(P({}), 1, { kazokuKibou: '元気でいてほしい' })[0].personalFile.faceSheet.needs).toBe('家族：元気でいてほしい');
+  });
+  it('入っている欄は 変えない(何も変わらなければ null)', () => {
+    expect(backfillFaceSheetText(P({ lifeHistory: '前からの文', needs: '前からの意向' }), 1, { keii: '新しい文', honninKibou: '新しい' })).toBe(null);
+    const out = backfillFaceSheetText(P({ currentSituation: '週 2 回 通っている' }), 1, { keii: '経緯の文', honninKibou: '歩きたい' });
+    expect(out[0].personalFile.faceSheet.lifeHistory).toBeUndefined(); expect(out[0].personalFile.faceSheet.needs).toBe('歩きたい');
+    expect(backfillFaceSheetText(P({}), 1, {})).toBe(null); expect(backfillFaceSheetText(P({}), 9, { keii: 'x' })).toBe(null);
+  });
+  it('400 字まで', () => { expect(backfillFaceSheetText(P({}), 1, { keii: 'あ'.repeat(500) })[0].personalFile.faceSheet.lifeHistory.length).toBe(400); });
 });

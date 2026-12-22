@@ -974,3 +974,8 @@ input[type="date"]::-webkit-date-and-time-value, input[type="month"]::-webkit-da
 input::-webkit-datetime-edit-fields-wrapper { padding: 0; }
 input::-webkit-datetime-edit, input::-webkit-datetime-edit-year-field, input::-webkit-datetime-edit-month-field, input::-webkit-datetime-edit-day-field,
 input::-webkit-datetime-edit-hour-field, input::-webkit-datetime-edit-minute-field, input::-webkit-datetime-edit-second-field, input::-webkit-datetime-edit-meridiem-field { padding-top: 0; padding-bottom: 0; }
+
+/* 2026-12-22 trial802: 署名だけの画面(sign-full)が出ているあいだは、右上の保存の知らせ(save-toast)を出さない。
+   知らせの帯が 署名の画面のボタン(一筆戻す・書き直す)の上に重なり、押しても反応しないことがあった(知らせの文が長いときほど覆う)。
+   署名の画面を閉じたあと まだ時間内なら 知らせは そのまま見える。 */
+body:has([data-testid="sign-full"]) [data-testid="save-toast"] { display: none !important; }
