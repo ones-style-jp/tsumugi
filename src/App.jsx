@@ -46,7 +46,7 @@ import { diaryStaffAddOnSelect } from './lib/staffSync.js';
 import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf, rosterDiaryAdd, rosterDiaryRowShown } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { autoDeleteSoon } from './lib/autoDeleteNotice.js';
-import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
+import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle, signPalmDown, signPalmRest } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys, portalPlanSigns } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -30738,6 +30738,16 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     }, 0); // ★ 2026-10-22(ユーザー「テンキーが消えるのと同時に」): 待たずに、押した処理のすぐ後で消す
     return () => clearTimeout(t);
   }, [keypad.isOpen, keypad.recordId, keypad.field]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ★ 2026-12-22 trial799(本部「1 つのマスを押したとき、別の利用者が横一列で色付きになったり、ずれたりすることがある」):
+  //   行の黄色(data-rv-cur)は「指で押した行」に付けていた → テンキーが次の方へ進む(右のマスの終わりから 次の行へ・Enter / Tab)と、
+  //   入力中のマスは次の方なのに 黄色は前の方の行に残った。テンキーを閉じても その行の黄色は消えなかった(消すのは 最後に入力していた行だけ)。
+  //   → 入力中のマス(activeCell)があるあいだは、黄色を その行だけに合わせ直す
+  React.useEffect(() => { if (!activeCell) return; try {
+    const rows = [...document.querySelectorAll('#record-table tr[data-rv-pid], [data-rec-card]')]; const idOf = (el) => el.getAttribute('data-rv-pid') || el.getAttribute('data-rec-card') || '';
+    let hit = ''; rows.forEach(el => { const id = idOf(el); if (id && String(activeCell).startsWith(id + '-') && id.length > hit.length) hit = id; });
+    if (!hit) return;
+    rows.forEach(el => { if (idOf(el) === hit) { if (!el.hasAttribute('data-rv-cur')) el.setAttribute('data-rv-cur', '1'); } else if (el.hasAttribute('data-rv-cur')) el.removeAttribute('data-rv-cur'); });
+  } catch {} }, [activeCell]);
   const openKeypad = (recordId, field, currentValue, isAbsent, force, reopen) => {
     if (isAbsent || (!_keypadOn && !force)) return;
     // ★ 2026-10-15(ユーザー要望): テンキーが出ているセルをもう一度押したら閉じる(閉じるボタンと同じ扱い)。reopen=開き直し(○の後など)は閉じない
@@ -32106,7 +32116,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               const isActiveRow = !!activeCell && String(activeCell).startsWith(`${p.id}-`);
 
               return (
-                <tr key={`${filterMode}-${p.id}`} data-rv-pid={p.id} data-rv-status={p.status || ''} data-rv-mark={_rvMarks.includes(p.id) ? '1' : undefined} className={`group transition-colors ${(isAbsent || isPause) ? 'text-slate-400' : isActiveRow ? '' : 'hover:bg-yellow-50/50'} ${isReadOnly ? 'readonly-row' : ''}`} style={{
+                <tr key={`${filterMode}-${p.id}`} data-rv-pid={p.id} data-rv-status={p.status || ''} data-rv-mark={_rvMarks.includes(p.id) ? '1' : undefined} className={`group transition-colors ${(isAbsent || isPause) ? 'text-slate-400' : isActiveRow ? '' : 'tsu-rv-hov'} ${isReadOnly ? 'readonly-row' : ''}`} style={{
                   // ★ 全画面時: ビューポートを直接基準にして 10 名ぴったり
                   //   100vh - 80px (title bar + scrollbar の最小) / 10
                   //   minHeight も同じ式で「行が縮まない」よう強制
@@ -32119,9 +32129,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     : 48,
                 }}>
                   {filterMode === 'month' && (
-                    <td className={`px-2 py-2 font-bold text-center border border-slate-300 sticky left-0 z-30 whitespace-nowrap text-xs ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white group-hover:bg-yellow-50'}`}>{p.date}</td>
+                    <td className={`px-2 py-2 font-bold text-center border border-slate-300 sticky left-0 z-30 whitespace-nowrap text-xs ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white tsu-rv-hovc'}`}>{p.date}</td>
                   )}
-                  <td className={`font-bold sticky z-30 ${filterMode === 'month' ? 'left-[80px]' : 'left-0'} ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white group-hover:bg-yellow-50'}`} style={{padding:'3px 6px',height:54,verticalAlign:'middle',borderTop:'1px solid #cbd5e1',borderBottom:'1px solid #cbd5e1',borderRight:'1px solid #cbd5e1',borderLeft:isActiveRow?'3px solid #2563eb':(filterMode==='month'?'none':'1px solid #cbd5e1')}}>
+                  <td className={`font-bold sticky z-30 ${filterMode === 'month' ? 'left-[80px]' : 'left-0'} ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white tsu-rv-hovc'}`} style={{padding:'3px 6px',height:54,verticalAlign:'middle',borderTop:'1px solid #cbd5e1',borderBottom:'1px solid #cbd5e1',borderRight:'1px solid #cbd5e1',borderLeft:isActiveRow?'3px solid #2563eb':(filterMode==='month'?'none':'1px solid #cbd5e1')}}>
                     {(()=>{
                       // ★ 1203a: 体力測定の画面の「当月」と同じ決まり(tsuFitDueThisMonth)。今月が期限の方は月の初めから出す
                       const _showBadge = tsuFitDueThisMonth(appData, masterData);
@@ -58942,7 +58952,7 @@ const ukFitAuto = (appData, pid) => {
   return { date: recs[0]?.date || '', height: pick(byName.height), weight: pick(byName.weight), gripR: pick(byName.gripR), gripL: pick(byName.gripL), standup: pick(byName.standup), standupLabel: suSec ? `回/${suSec}秒` : (su ? `回` : '回/10秒'), oneLegR: pick(byName.oneLegR), oneLegL: pick(byName.oneLegL), walk5m: pick(byName.walk5m) };
 };
 // ★ 2026-12-21(本部「計画書は つむぎで全部。署名も つむぎでできたら。写しも すぐ出せるように」): 計画書の 画面での署名。決まりは lib/planSign.js
-//   TsuSignPad = 指・ペンで書く欄(線の道すじで持つ・画像にしない) / TsuPlanSign = 計画書の上の帯に出す「署名をもらう」「署名済み」と 書く小窓
+//   TsuSignFull = 指・ペンで書く 署名だけの画面(線の道すじで持つ・画像にしない。trial799 で 小窓の中の枠 TsuSignPad はやめた) / TsuPlanSign = 計画書の上の帯に出す「署名をもらう」「署名済み」と 書く小窓
 // ★ 2026-12-21 段 ②(本部「署名をもらったら 計画書がケアマネに届くように。お知らせでなく、ケアマネの画面に モニタリングとは別の『計画書』の枠」):
 //   署名をもらったときの紙を そのまま控える(置き場 store_items・種類 plansnap)。ケアマネの画面は その控えを見せる(あとで計画書を直しても、署名した紙は変わらない)
 const _tsuPlanSnapMem = new Map(); // 見本(検査)と、この画面のあいだの控え
@@ -59018,43 +59028,40 @@ function TsuCmPlans({ appData, patient, loadPaper, note }) {
     </div>
   </>);
 }
-function TsuSignPad({ onChange, big }) {
-  const ref = React.useRef(null); const strokes = React.useRef([]); const cur = React.useRef(null);
-  const [n, setN] = React.useState(0);
-  const redraw = () => { const cv = ref.current; if (!cv) return; const ctx = cv.getContext('2d'); const r = window.devicePixelRatio || 1; ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cv.clientWidth, cv.clientHeight);
-    ctx.lineWidth = Math.max(2.2, cv.clientWidth / 160); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
-    strokes.current.forEach(st => { if (!st.length) return; ctx.beginPath(); ctx.moveTo(st[0][0], st[0][1]); if (st.length === 1) ctx.lineTo(st[0][0] + 0.1, st[0][1] + 0.1); st.slice(1).forEach(q => ctx.lineTo(q[0], q[1])); ctx.stroke(); }); };
-  const fit = () => { const cv = ref.current; if (!cv || !cv.clientWidth) return; const r = window.devicePixelRatio || 1; cv.width = Math.round(cv.clientWidth * r); cv.height = Math.round(cv.clientHeight * r); redraw(); };
-  React.useEffect(() => { fit(); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit); }, []);
-  const pos = (e) => { const b = ref.current.getBoundingClientRect(); return [Math.round((e.clientX - b.left) * 10) / 10, Math.round((e.clientY - b.top) * 10) / 10]; };
-  const emit = () => { const cv = ref.current; setN(strokes.current.length); if (onChange) onChange(strokes.current.length ? strokesToPath(strokes.current, cv.clientWidth, cv.clientHeight) : ''); };
-  const down = (e) => { e.preventDefault(); try { ref.current.setPointerCapture(e.pointerId); } catch {} cur.current = [pos(e)]; strokes.current.push(cur.current); redraw(); };
-  const move = (e) => { if (!cur.current) return; e.preventDefault(); cur.current.push(pos(e)); redraw(); };
-  const up = () => { if (!cur.current) return; cur.current = null; emit(); };
-  const clear = () => { strokes.current = []; cur.current = null; redraw(); emit(); };
-  // ★ trial795(本部「iPad・タブレットでも 署名欄はできるだけ大きく」): big = 小窓の幅いっぱい(画面の高さに入る大きさまで)
-  return (<div style={big ? { maxWidth: 'max(300px, calc((100vh - 496px) * 3.0769))', margin: '0 auto' } : undefined}>
-    <div style={{ position: 'relative', border: '2px solid #86c08f', borderRadius: 12, background: 'white', overflow: 'hidden' }}>
-      <canvas ref={ref} data-testid="sign-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ display: 'block', width: '100%', aspectRatio: '400 / 130', touchAction: 'none', cursor: 'crosshair' }}/>
-      {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 16, fontWeight: 'bold', pointerEvents: 'none', textAlign: 'center', padding: '0 12px' }}>ここに 指かペンで お名前を書いてください</div>}
-      <div style={{ position: 'absolute', left: '6%', right: '6%', bottom: '16%', borderBottom: '1px dashed #cbd5e1', pointerEvents: 'none' }}/>
-    </div>
-    <div style={{ textAlign: 'right', marginTop: 6 }}><button type="button" data-testid="sign-clear" onClick={clear} disabled={n === 0} style={{ fontSize: 13, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', opacity: n === 0 ? 0.5 : 1 }}>書き直す</button></div>
-  </div>);
-}
 // ★ 2026-12-22 trial795(本部「スマホは 縦のままだと枠が小さくて書きづらい。横で画面いっぱいに」): スマホの署名は 横向きの画面いっぱいで書く。
 //   縦に持っているときは 画面を 90 度回して出す(スマホを横にして書く)。端末が自分で横向きになったときは そのまま。書いた線は 枠に対する割合で持つ(向きが変わっても残る)
+// ★ 2026-12-22 trial799(本部が 利用者さんに書いてもらって:「手のひら・小指側が画面に触れると 画面が上下左右に揺れる」「ペンで長押しすると 選択された状態になる」
+//   「1 画目と 2 画目を早く書くと ダブルタップ扱いで 範囲選択になる」「署名するボタンを押したら 枠が出て、枠の外は押しても反応しないくらいがいい」「書き直すだと全部なので 一筆戻す があると」):
+//   ・iPad・PC も 小窓の中の枠をやめ、スマホと同じ「署名だけの画面」(画面いっぱい)を開く。この画面は 書く枠と 上のボタンのほかは 何も反応しない
+//     (送る・拡大・選択・長押しの小窓・ダブルタップを 画面ごと止める = touch-action / user-select / touchstart などを preventDefault)
+//   ・手のひらの見分け(planSign.js の signPalm*): ペンで書き始めたら 指・手のひらの触れは線にしない / 書いているあいだの 2 つ目の触れは線にしない /
+//     先に置いた手のひら(動かない触れ)があっても あとからの触れで書ける / 広い触れ(手のひら)・動かないまま長く触れたものは線にしない
+//   ・ボタンは 手が当たりにくい 上に置き、書いているあいだと 書き終えて 0.4 秒は 押しても反応しない(手のひらで「やめる」「これで決める」が押されない)
+//   ・「一筆戻す」= 最後の 1 画だけ消す(「書き直す」= 全部)
 const tsuSignPhone = () => { try { return window.innerWidth < 640 || Math.min(window.innerWidth, window.innerHeight) < 500; } catch { return false; } };
 function TsuSignFull({ title, onDone, onCancel }) {
-  const ref = React.useRef(null); const strokes = React.useRef([]); const cur = React.useRef(null);
+  const ref = React.useRef(null); const rootRef = React.useRef(null); const strokes = React.useRef([]);
+  const act = React.useRef(null); // いま書いている 1 画 { id, type, st, x0, y0, t0, moved }
+  const penSeen = React.useRef(false); const lastInk = React.useRef(0); const touchSt = React.useRef(new Set()); // touchSt = 指・手のひらで入った線(はじめてペンが来たら捨てる)
   const [n, setN] = React.useState(0);
   const [vp, setVp] = React.useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   React.useEffect(() => { const f = () => setVp({ w: window.innerWidth, h: window.innerHeight }); window.addEventListener('resize', f); window.addEventListener('orientationchange', f);
     const po = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    try { const a = document.activeElement; if (a && a !== document.body && typeof a.blur === 'function') a.blur(); } catch {} // キーボードを閉じる
+    try { const sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch {}
     return () => { window.removeEventListener('resize', f); window.removeEventListener('orientationchange', f); document.body.style.overflow = po; }; }, []);
-  const rot = vp.h > vp.w; const L = rot ? vp.h : vp.w, T = rot ? vp.w : vp.h; // L×T = 横長にした画面
-  const barT = 40, barB = 60, pad = 10;
-  const cw = Math.max(120, Math.floor(Math.min(L - pad * 2, (T - barT - barB - 6) * PLAN_SIGN_W / PLAN_SIGN_H))), ch = Math.floor(cw * PLAN_SIGN_H / PLAN_SIGN_W);
+  // 書く枠と ボタンのほかは 何も反応させない(React の onTouch… は preventDefault が効かないことがあるので 直に付ける)
+  React.useEffect(() => { const el = rootRef.current; if (!el) return undefined;
+    const isBtn = (t) => !!(t && t.closest && t.closest('[data-sign-btn]'));
+    const stop = (e) => { if (isBtn(e.target)) return; if (e.cancelable) e.preventDefault(); };
+    const stopAll = (e) => { if (e.cancelable) e.preventDefault(); };
+    const o = { passive: false };
+    ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(k => el.addEventListener(k, stop, o));
+    ['dblclick', 'contextmenu', 'selectstart', 'gesturestart', 'gesturechange', 'dragstart', 'wheel'].forEach(k => el.addEventListener(k, stopAll, o));
+    return () => { ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(k => el.removeEventListener(k, stop, o)); ['dblclick', 'contextmenu', 'selectstart', 'gesturestart', 'gesturechange', 'dragstart', 'wheel'].forEach(k => el.removeEventListener(k, stopAll, o)); }; }, []);
+  const rot = tsuSignPhone() && vp.h > vp.w; const L = rot ? vp.h : vp.w, T = rot ? vp.w : vp.h; // L×T = 書く向きの画面(スマホを縦に持っているときだけ 90 度回す)
+  const barT = 56, pad = 10;
+  const cw = Math.max(120, Math.floor(Math.min(L - pad * 2 - 4, (T - barT - pad - 4) * PLAN_SIGN_W / PLAN_SIGN_H))), ch = Math.floor(cw * PLAN_SIGN_H / PLAN_SIGN_W);
   const redraw = () => { const cv = ref.current; if (!cv) return; const ctx = cv.getContext('2d'); const r = window.devicePixelRatio || 1; ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
     ctx.lineWidth = Math.max(2.4, cw / 170); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
     strokes.current.forEach(st => { if (!st.length) return; ctx.beginPath(); ctx.moveTo(st[0][0] * cw, st[0][1] * ch); if (st.length === 1) ctx.lineTo(st[0][0] * cw + 0.1, st[0][1] * ch + 0.1); st.slice(1).forEach(q => ctx.lineTo(q[0] * cw, q[1] * ch)); ctx.stroke(); }); };
@@ -59062,24 +59069,41 @@ function TsuSignFull({ title, onDone, onCancel }) {
   const c01 = (v) => Math.max(0, Math.min(1, Math.round(v * 10000) / 10000));
   // 回して出しているとき: 枠の横(書く向き)= 画面の縦、枠の縦 = 画面の右から左
   const pos = (e) => { const b = ref.current.getBoundingClientRect(); return rot ? [c01((e.clientY - b.top) / b.height), c01((b.right - e.clientX) / b.width)] : [c01((e.clientX - b.left) / b.width), c01((e.clientY - b.top) / b.height)]; };
-  const down = (e) => { e.preventDefault(); try { ref.current.setPointerCapture(e.pointerId); } catch {} cur.current = [pos(e)]; strokes.current.push(cur.current); redraw(); };
-  const move = (e) => { if (!cur.current) return; e.preventDefault(); cur.current.push(pos(e)); redraw(); };
-  const up = () => { if (!cur.current) return; cur.current = null; setN(strokes.current.length); };
-  const clear = () => { strokes.current = []; cur.current = null; setN(0); redraw(); };
-  const done = () => { if (!strokes.current.length) return; onDone(strokesToPath(strokes.current, 1, 1)); };
-  const btn = { minHeight: 44, fontSize: 15, fontWeight: 'bold', borderRadius: 10, padding: '0 18px', cursor: 'pointer', whiteSpace: 'nowrap' };
-  return (<div data-testid="sign-full" data-rot={rot ? '1' : '0'} data-tsu-noswipe="1" style={{ position: 'fixed', top: 0, left: 0, width: L, height: T, zIndex: 10001, background: '#f8fafc', transformOrigin: 'top left', transform: rot ? `translateX(${vp.w}px) rotate(90deg)` : 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', boxSizing: 'border-box', padding: `0 ${pad}px`, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none', overflow: 'hidden' }}>
-    <div style={{ height: barT, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 10, fontSize: 15, fontWeight: 'bold', color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden' }}><span>{title}</span>{rot && <span style={{ fontSize: 13, color: '#475569' }}>スマホを横にして書いてください</span>}</div>
-    <div style={{ position: 'relative', width: cw, height: ch, border: '2px solid #86c08f', borderRadius: 12, background: 'white', overflow: 'hidden', boxSizing: 'content-box', flexShrink: 0 }}>
-      <canvas ref={ref} data-testid="sign-full-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ display: 'block', width: cw, height: ch, touchAction: 'none' }}/>
-      {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 18, fontWeight: 'bold', pointerEvents: 'none', textAlign: 'center', padding: '0 12px' }}>ここに 指で お名前を書いてください</div>}
-      <div style={{ position: 'absolute', left: '5%', right: '5%', bottom: '16%', borderBottom: '1px dashed #cbd5e1', pointerEvents: 'none' }}/>
+  const dropAct = () => { const a = act.current; if (!a) return; const i = strokes.current.indexOf(a.st); if (i >= 0) strokes.current.splice(i, 1); act.current = null; };
+  const down = (e) => { e.preventDefault(); e.stopPropagation();
+    const type = e.pointerType || 'mouse'; const now = Date.now(); const a = act.current;
+    const why = signPalmDown({ type, w: e.width, h: e.height, penSeen: penSeen.current, active: a ? { type: a.type, moved: a.moved, age: now - a.t0 } : null });
+    if (why === 'ignore') return;
+    if (why === 'replace') dropAct(); // 先に触れていたもの(手のひら・ペンの前の指)は線にしない
+    if (type === 'pen' && !penSeen.current) { penSeen.current = true; strokes.current = strokes.current.filter(x => !touchSt.current.has(x)); touchSt.current = new Set(); } // ペンで書く方 = それまでに入った 指・手のひらの線は 手が当たったもの
+    try { ref.current.setPointerCapture(e.pointerId); } catch {}
+    const st = [pos(e)]; strokes.current.push(st); if (type === 'touch') touchSt.current.add(st); act.current = { id: e.pointerId, type, st, x0: e.clientX, y0: e.clientY, t0: now, moved: 0 }; lastInk.current = now; redraw(); };
+  const move = (e) => { const a = act.current; if (!a || e.pointerId !== a.id) return; e.preventDefault();
+    a.moved = Math.max(a.moved, Math.hypot(e.clientX - a.x0, e.clientY - a.y0)); a.st.push(pos(e)); lastInk.current = Date.now(); redraw(); };
+  const up = (e) => { const a = act.current; if (!a || (e && e.pointerId !== a.id)) return;
+    if (signPalmRest({ type: a.type, moved: a.moved, age: Date.now() - a.t0 })) dropAct(); // 動かないまま長く触れていた = 手を置いただけ
+    act.current = null; lastInk.current = Date.now(); setN(strokes.current.length); redraw(); };
+  // 手のひらで押されないように: 書いているあいだと 書き終えて 0.4 秒は ボタンを受け付けない
+  const guard = (fn) => () => { if (act.current || Date.now() - lastInk.current < 400) return; fn(); };
+  const clear = guard(() => { strokes.current = []; act.current = null; penSeen.current = false; touchSt.current = new Set(); setN(0); redraw(); });
+  const undo = guard(() => { strokes.current.pop(); setN(strokes.current.length); redraw(); });
+  const done = guard(() => { if (!strokes.current.length) return; onDone(strokesToPath(strokes.current, 1, 1)); });
+  const cancel = guard(() => onCancel());
+  const btn = { minHeight: 44, fontSize: 15, fontWeight: 'bold', borderRadius: 10, padding: '0 12px', cursor: 'pointer', whiteSpace: 'nowrap', touchAction: 'manipulation', flexShrink: 0 };
+  const sub = { ...btn, color: '#475569', background: 'white', border: '1px solid #cbd5e1' };
+  return (<div ref={rootRef} data-testid="sign-full" data-rot={rot ? '1' : '0'} data-tsu-noswipe="1" role="dialog" aria-modal="true" onPointerDown={e => { e.stopPropagation(); }} onClick={e => e.stopPropagation()}
+    style={{ position: 'fixed', top: 0, left: 0, width: L, height: T, zIndex: 10001, background: '#eef2f6', transformOrigin: 'top left', transform: rot ? `translateX(${vp.w}px) rotate(90deg)` : 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', boxSizing: 'border-box', padding: `0 ${pad}px`, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none', WebkitTapHighlightColor: 'transparent', overscrollBehavior: 'none', overflow: 'hidden' }}>
+    <div data-testid="sign-full-bar" style={{ height: barT, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 8, flexShrink: 0 }}>
+      <span style={{ fontSize: 15, fontWeight: 'bold', color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '1 1 0' }}>{title}</span>
+      <button type="button" data-sign-btn="1" data-testid="sign-full-undo" onClick={undo} disabled={n === 0} style={{ ...sub, opacity: n === 0 ? 0.5 : 1 }}>一筆戻す</button>
+      <button type="button" data-sign-btn="1" data-testid="sign-full-clear" onClick={clear} disabled={n === 0} style={{ ...sub, opacity: n === 0 ? 0.5 : 1 }}>書き直す</button>
+      <button type="button" data-sign-btn="1" data-testid="sign-full-cancel" onClick={cancel} style={{ ...sub, marginLeft: 8 }}>やめる</button>
+      <button type="button" data-sign-btn="1" data-testid="sign-full-done" onClick={done} disabled={n === 0} style={{ ...btn, color: n ? 'white' : '#64748b', background: n ? '#3c8d47' : '#e2e8f0', border: 'none', padding: '0 20px' }}>これで決める</button>
     </div>
-    <div style={{ height: barB, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 10 }}>
-      <button type="button" data-testid="sign-full-clear" onClick={clear} disabled={n === 0} style={{ ...btn, color: '#475569', background: 'white', border: '1px solid #cbd5e1', opacity: n === 0 ? 0.5 : 1 }}>書き直す</button>
-      <span style={{ flex: '1 1 0' }}/>
-      <button type="button" data-testid="sign-full-cancel" onClick={onCancel} style={{ ...btn, color: '#475569', background: 'white', border: '1px solid #cbd5e1' }}>やめる</button>
-      <button type="button" data-testid="sign-full-done" onClick={done} disabled={n === 0} style={{ ...btn, color: n ? 'white' : '#64748b', background: n ? '#3c8d47' : '#e2e8f0', border: 'none', padding: '0 26px' }}>これで決める</button>
+    <div style={{ position: 'relative', width: cw, height: ch, border: '2px solid #86c08f', borderRadius: 12, background: 'white', overflow: 'hidden', boxSizing: 'content-box', flexShrink: 0 }}>
+      <canvas ref={ref} data-testid="sign-full-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ display: 'block', width: cw, height: ch, touchAction: 'none', cursor: 'crosshair' }}/>
+      {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 18, fontWeight: 'bold', pointerEvents: 'none', textAlign: 'center', padding: '0 12px', lineHeight: 1.6 }}><span>ここに 指かペンで お名前を書いてください</span>{rot && <span style={{ fontSize: 14 }}>スマホを横にして書いてください</span>}</div>}
+      <div style={{ position: 'absolute', left: '5%', right: '5%', bottom: '16%', borderBottom: '1px dashed #cbd5e1', pointerEvents: 'none' }}/>
     </div>
   </div>);
 }
@@ -59163,12 +59187,12 @@ function TsuPlanSign({ appData, onSave, kind, rec, saved, patient, docTitle, edi
         <div style={{ flex: '1 1 120px', minWidth: 0 }}><span style={lbl}>続柄</span><input type="text" data-testid="sign-proxy-rel" value={relation} onChange={e => setRelation(e.target.value)} autoComplete="off" placeholder="長女 など" style={inp}/></div>
       </div>}
       {how === 'screen' && <span style={lbl}>{signer === 'proxy' ? '代筆する方の署名' : 'ご本人の署名'}</span>}
-      {how === 'screen' && (phone ? (<div>
+      {how === 'screen' && (<div>
         <button type="button" data-testid="sign-full-open" onClick={() => setFull(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 104, border: '2px solid #86c08f', borderRadius: 12, background: 'white', padding: 6, cursor: 'pointer', boxSizing: 'border-box' }}>
-          {path ? <span data-testid="sign-full-preview" style={{ display: 'block', width: '100%' }} dangerouslySetInnerHTML={{ __html: planSignSvg({ path }, 'width:100%;height:88px;display:block;') }}/> : <span style={{ fontSize: 16, fontWeight: 'bold', color: '#2f7a3d', lineHeight: 1.6, textAlign: 'center' }}>ここを押して 署名を書く<br/><span style={{ fontSize: 13, color: '#475569' }}>横向きの 画面いっぱいの枠が開きます</span></span>}
+          {path ? <span data-testid="sign-full-preview" style={{ display: 'block', width: '100%' }} dangerouslySetInnerHTML={{ __html: planSignSvg({ path }, `width:100%;height:${phone ? 88 : 150}px;display:block;`) }}/> : <span style={{ fontSize: 16, fontWeight: 'bold', color: '#2f7a3d', lineHeight: 1.6, textAlign: 'center' }}>ここを押して 署名を書く<br/><span style={{ fontSize: 13, color: '#475569' }}>{phone ? '横向きの 画面いっぱいの枠が開きます' : '署名だけの画面が開きます（枠の外は 押しても反応しません）'}</span></span>}
         </button>
         {path && <div style={{ textAlign: 'right', marginTop: 6 }}><button type="button" data-testid="sign-full-redo" onClick={() => { setPath(''); setFull(true); }} style={{ minHeight: 44, fontSize: 14, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 16px', cursor: 'pointer' }}>書き直す</button></div>}
-      </div>) : <TsuSignPad big onChange={setPath}/>)}
+      </div>)}
       {full && ReactDOM.createPortal(<TsuSignFull title={signer === 'proxy' ? '代筆する方の署名' : 'ご本人の署名'} onDone={(d) => { setPath(d); setFull(false); }} onCancel={() => setFull(false)}/>, document.body)}
       {how === 'screen' && <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '8px 0 12px', fontSize: 14, fontWeight: 'bold', color: '#334155', cursor: 'pointer' }}><input type="checkbox" data-testid="sign-told" checked={told} onChange={e => setTold(e.target.checked)} style={{ width: 22, height: 22, marginTop: 1, flexShrink: 0, accentColor: '#3c8d47' }}/><span>紙の代わりに 画面での署名を 同意の記録にすることを お伝えし、承諾をいただきました</span></label>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>

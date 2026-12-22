@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planSignHash, strokesToPath, planSignPathSafe, planSignSvg, planSignBox, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho } from './planSign.js';
+import { planSignHash, strokesToPath, planSignPathSafe, planSignSvg, planSignBox, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, signPalmDown, signPalmRest } from './planSign.js';
 
 const plan = () => ({ id: 'tk_1_100', patientId: 1, createdDate: '令和8年12月21日', longGoal: '自宅で入浴を続ける', items: [{ t: '歩行訓練', n: 10 }, { t: '', n: '' }], setsumeiDate: '', setsumeisha: '', draft: false, _savedAt: 5 });
 
@@ -33,4 +33,14 @@ describe('署名の記録', () => {
     expect(planSignBox('')).toEqual([0, 0, 400, 130]);
     const svg = planSignSvg({ path: 'M100 40L200 90L300 50' }); expect(svg).toContain('viewBox="94 34 212 62"'); expect(svg).toContain('data-plan-sign="1"'); expect(svg).toContain('stroke-width="2.2"');
   });
+});
+
+describe('trial799 署名の画面: 手のひらの見分け', () => {
+  it('何も書いていないときの 指・ペン・マウスは 新しい 1 画', () => { expect(signPalmDown({ type: 'touch', w: 40, h: 44 })).toBe('start'); expect(signPalmDown({ type: 'pen', w: 1, h: 1 })).toBe('start'); expect(signPalmDown({ type: 'mouse' })).toBe('start'); expect(signPalmDown({})).toBe('start'); });
+  it('ペンで書き始めたあとの 指・手のひらは 線にしない(ペンは書ける)', () => { expect(signPalmDown({ type: 'touch', w: 40, h: 40, penSeen: true })).toBe('ignore'); expect(signPalmDown({ type: 'pen', penSeen: true })).toBe('start'); });
+  it('広い触れ(手のひら)は 線にしない', () => { expect(signPalmDown({ type: 'touch', w: 120, h: 60 })).toBe('ignore'); expect(signPalmDown({ type: 'touch', w: 50, h: 95 })).toBe('ignore'); expect(signPalmDown({ type: 'touch', w: 60, h: 60 })).toBe('start'); });
+  it('書いているあいだの 2 つ目の触れは 線にしない', () => { expect(signPalmDown({ type: 'touch', w: 40, h: 40, active: { type: 'touch', moved: 60, age: 400 } })).toBe('ignore'); expect(signPalmDown({ type: 'touch', active: { type: 'pen', moved: 0, age: 500 } })).toBe('ignore'); expect(signPalmDown({ type: 'pen', active: { type: 'pen', moved: 30, age: 100 } })).toBe('ignore'); });
+  it('ペンは いつでも勝つ(先の 指・手のひらの線は捨てる)', () => { expect(signPalmDown({ type: 'pen', active: { type: 'touch', moved: 40, age: 300 } })).toBe('replace'); });
+  it('先に置いた手のひら(動かない触れ)があっても あとの指で書ける', () => { expect(signPalmDown({ type: 'touch', w: 40, h: 40, active: { type: 'touch', moved: 2, age: 600 } })).toBe('replace'); expect(signPalmDown({ type: 'touch', w: 40, h: 40, active: { type: 'touch', moved: 2, age: 50 } })).toBe('ignore'); });
+  it('動かないまま長く触れた 指・手のひらは 点にしない(短い点・ペンの点は残す)', () => { expect(signPalmRest({ type: 'touch', moved: 1, age: 1500 })).toBe(true); expect(signPalmRest({ type: 'touch', moved: 1, age: 200 })).toBe(false); expect(signPalmRest({ type: 'touch', moved: 30, age: 1500 })).toBe(false); expect(signPalmRest({ type: 'pen', moved: 0, age: 3000 })).toBe(false); expect(signPalmRest({})).toBe(false); });
 });

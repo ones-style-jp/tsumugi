@@ -97,3 +97,23 @@ export const planSnapPrefix = (pid) => `${pid}_`;
 export const planSnapId = (pid, signId) => `${pid}_${signId}`;
 export const PLAN_KIND_LABEL = { tsusho: '通所介護計画書', kinou: '個別機能訓練計画書', undouki: '運動器機能向上計画書' };
 export const planSignTitle = (sign) => String((sign && sign.title) || PLAN_KIND_LABEL[sign && sign.kind] || '計画書');
+
+// ★ 2026-12-22 trial799(本部が 利用者さんに書いてもらって「手のひら・小指側が触れると 画面が揺れる・線が入る」): 署名の画面での 手のひらの見分け。
+//   触れ始め(pointerdown)を どう扱うか: 'start' = 新しい 1 画 / 'replace' = いま書いている 1 画を捨てて こちらを書く / 'ignore' = 線にしない
+//   ・ペンで書き始めたあと(penSeen)の 指・手のひら(touch)は 線にしない
+//   ・広い触れ(手のひら・小指のつけ根)は 線にしない(指先は 40〜50px くらい)
+//   ・書いているあいだの 2 つ目の触れは 線にしない。ただし ペンは いつでも勝つ / 先の触れが 置いたまま動いていない(手のひら)なら あとの触れで書ける
+export const SIGN_PALM_SIZE = 90, SIGN_PALM_STILL = 8, SIGN_PALM_STILL_MS = 150, SIGN_REST_MOVE = 5, SIGN_REST_MS = 800;
+export function signPalmDown({ type, w, h, penSeen, active } = {}) {
+  const t = type || 'mouse';
+  if (t === 'touch' && penSeen) return 'ignore';
+  if (t === 'touch' && Math.max(Number(w) || 0, Number(h) || 0) >= SIGN_PALM_SIZE) return 'ignore';
+  if (!active) return 'start';
+  if (t === 'pen' && active.type !== 'pen') return 'replace';
+  if (t === 'touch' && active.type === 'touch' && (Number(active.moved) || 0) < SIGN_PALM_STILL && (Number(active.age) || 0) >= SIGN_PALM_STILL_MS) return 'replace';
+  return 'ignore';
+}
+// 離したとき: 動かないまま長く触れていた 指・手のひらは 線(点)にしない(ペンの点・短い点は残す)
+export function signPalmRest({ type, moved, age } = {}) {
+  return (type || 'mouse') === 'touch' && (Number(moved) || 0) < SIGN_REST_MOVE && (Number(age) || 0) > SIGN_REST_MS;
+}

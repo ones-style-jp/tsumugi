@@ -954,3 +954,9 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
   .tsu-pd-tabs { padding-left: 8px !important; padding-right: 8px !important; gap: 2px !important; }
   .tsu-pd-tabs > button { padding: 8px 8px !important; min-height: 44px !important; flex: 1 0 auto; }
 }
+/* ★ 2026-12-22 trial799(本部「提供記録入力で、押した行と違う利用者の行が 横一列で色付きになることがある」):
+   行に合わせると薄い黄色になる飾りは、マウスのある端末だけ。iPad・スマホは 指が触れた行に :hover が残り、次の行を入力していても 前の行が色付きのままだった */
+@media (hover: hover) and (pointer: fine) {
+  #record-table tr.tsu-rv-hov:hover { background-color: rgb(254 252 232 / 0.5); }
+  #record-table tr.tsu-rv-hov:hover > td.tsu-rv-hovc { background-color: #fefce8; }
+}
