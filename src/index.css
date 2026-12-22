@@ -944,3 +944,9 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
 @media screen and (max-resolution: 1.49dppx) and (min-width: 1600px) and (pointer: fine) {
   html.tsu-win body { -webkit-text-stroke: 0.35px; }
 }
+/* ★ 2026-12-22 1221f(本部「提供記録入力で、押した行と違う利用者の行が 横一列で色付きになることがある」):
+   行に合わせると薄い黄色になる飾りは、マウスのある端末だけ。iPad・スマホは 指が触れた行に :hover が残り、次の行を入力していても 前の行が色付きのままだった */
+@media (hover: hover) and (pointer: fine) {
+  #record-table tr.tsu-rv-hov:hover { background-color: rgb(254 252 232 / 0.5); }
+  #record-table tr.tsu-rv-hov:hover > td.tsu-rv-hovc { background-color: #fefce8; }
+}

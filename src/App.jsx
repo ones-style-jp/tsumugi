@@ -21274,10 +21274,12 @@ function TsuPinChangeModal({ name, needOld, onSubmit, onClose }) {
           <div data-testid="pin-change-done" style={{fontSize:14,color:'#166534',fontWeight:'bold',background:'#f0fdf4',border:'1px solid #86efac',borderRadius:12,padding:'12px 14px',margin:'14px 0',lineHeight:1.7}}>新しい PIN にしました。次から この番号で入ります。</div>
           <button type="button" data-testid="pin-change-close" onClick={onClose} style={{width:'100%',minHeight:48,background:'#7daa3d',color:'white',border:'none',borderRadius:12,fontSize:16,fontWeight:'bold',cursor:'pointer'}}>閉じる</button>
         </>) : (<>
-          <div data-testid="pin-change-lead" style={{fontSize:14,color:'#334155',fontWeight:'bold',marginTop:6,marginBottom:12}}>{lead}</div>
+          <div data-testid="pin-change-lead" style={{fontSize:14,lineHeight:'21px',minHeight:42,color:'#334155',fontWeight:'bold',marginTop:6,marginBottom:10}}>{lead}</div>{/* ★ 1221f: 2 行ぶんの高さを取っておく(数字の表が下がっていた) */}
           <div style={{display:'flex',justifyContent:'center',gap:12,marginBottom:12}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: cur.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
-          {err && <div data-testid="pin-change-err" style={{color:'#b45309',fontSize:13,fontWeight:'bold',textAlign:'center',marginBottom:8,lineHeight:1.6}}>{err}</div>}
-          {busy && <div style={{color:'#475569',fontSize:13,textAlign:'center',marginBottom:8}}>確かめています…</div>}
+          <div data-testid="pin-change-msg" aria-live="polite" style={{minHeight:42,marginBottom:8,display:'flex',alignItems:'center',justifyContent:'center'}}>{/* ★ 1221f: 場所を取っておく(出ても消えても 数字の表は動かない) */}
+            {err ? <div data-testid="pin-change-err" style={{color:'#b45309',fontSize:13,fontWeight:'bold',textAlign:'center',lineHeight:'21px'}}>{err}</div>
+              : busy ? <div style={{color:'#475569',fontSize:13,textAlign:'center',lineHeight:'21px'}}>確かめています…</div> : null}
+          </div>
           <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
             {['1','2','3','4','5','6','7','8','9'].map(d => <K key={d} v={d}/>)}
             <K v="" onClick={() => setCur(c => c.slice(0, -1))}>⌫</K><K v="0"/><K v="" onClick={onClose}>やめる</K>
@@ -21315,9 +21317,9 @@ function TsuPinPrompt({ member, onVerify, onCancel }) {
     <div role="dialog" aria-modal="true" data-testid="pin-prompt" style={{position:'fixed',inset:0,zIndex:2000020,background:'rgba(15,23,42,0.55)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
       <div style={{width:'100%',maxWidth:340,background:'white',borderRadius:16,padding:'20px 18px',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
         <div style={{fontSize:16,fontWeight:'bold',color:'#1e293b'}}>{member?.name} さんの PIN</div>
-        <div style={{fontSize:13,color:'#64748b',marginTop:2,marginBottom:12}}>本人確認のため、4桁の番号を入力してください</div>
-        <div style={{display:'flex',justifyContent:'center',gap:12,marginBottom:12}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: pin.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
-        {err && <div style={{color:'#b91c1c',fontSize:13,fontWeight:'bold',textAlign:'center',marginBottom:8}}>{err}</div>}
+        {/* ★ 2026-12-22 1221f(本部「PIN を間違えると 注意書きが出て 数字の表が 1 つ下にずれ、また押すと消えて上に戻る。画面がぐらつく」): 注意書きは 説明の行と同じ場所に出す(2 行ぶんの高さを いつも取っておく) */}
+        <div data-testid="pin-prompt-msg" data-err={err ? '1' : '0'} aria-live="polite" style={{fontSize:13,lineHeight:'20px',minHeight:40,marginTop:2,marginBottom:10,color: err ? '#b45309' : '#64748b',fontWeight: err ? 'bold' : 'normal'}}>{err || '本人確認のため、4桁の番号を入力してください'}</div>
+        <div style={{display:'flex',justifyContent:'center',gap:12,marginBottom:14}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: pin.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
         <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
           {['1','2','3','4','5','6','7','8','9'].map(d => <K key={d} v={d}/>)}
           <K v="" onClick={() => setPin(p => p.slice(0, -1))}>⌫</K><K v="0"/><K v="" onClick={onCancel}>戻る</K>
@@ -21507,7 +21509,7 @@ function RecorderPickerGate({ storeName, storeId, members, canManage, isSuperAdm
               <div style={{flex:'1 1 220px',minWidth:0}}>
                 <div style={{fontSize:15,fontWeight:'bold',color:'#1e293b'}}>PIN で入る</div><div style={{fontSize:12,color:'#64748b'}}>4桁を入れるだけで、あなたとして記録を始めます{_pinReq ? '' : '（PIN が無い方は下の名前から）'}</div>
                 <div data-testid="quick-pin-dots" style={{display:'flex',gap:12,marginTop:12}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: quickPin.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
-                {quickErr && <div style={{color:'#b91c1c',fontSize:13,fontWeight:'bold',marginTop:8}}>{quickErr}</div>}
+                <div data-testid="quick-pin-msg" data-err={quickErr ? '1' : '0'} aria-live="polite" style={{minHeight:40,marginTop:8,color:'#b45309',fontSize:13,lineHeight:'20px',fontWeight:'bold'}}>{quickErr}</div>{/* ★ 1221f: 場所を いつも取っておく(出ても消えても 画面が動かない) */}
               </div>
               <div data-testid="quick-pin-keys" style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,flex:'0 1 300px',width:300,maxWidth:'100%'}}>
                 {['1','2','3','4','5','6','7','8','9'].map(d => <button key={d} type="button" data-testid={`quick-pin-${d}`} onClick={() => quickPress(d)} style={{minHeight:52,fontSize:22,fontWeight:'bold',background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,cursor:'pointer',color:'#1e293b',touchAction:'manipulation'}}>{d}</button>)}
@@ -30653,6 +30655,14 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     }, 0); // ★ 2026-10-22(ユーザー「テンキーが消えるのと同時に」): 待たずに、押した処理のすぐ後で消す
     return () => clearTimeout(t);
   }, [keypad.isOpen, keypad.recordId, keypad.field]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ★ 2026-12-22 1221f(本部「1 つのマスを押したとき、別の利用者の行が 横一列で色付きになる・ずれる」): テンキーが次の方へ進んでも 行の黄色(data-rv-cur)は 押したときにしか付け替えていなかった
+  //   → 入力中のマス(activeCell)があるあいだは、黄色を その行だけに合わせ直す
+  React.useEffect(() => { if (!activeCell) return; try {
+    const rows = [...document.querySelectorAll('#record-table tr[data-rv-pid], [data-rec-card]')]; const idOf = (el) => el.getAttribute('data-rv-pid') || el.getAttribute('data-rec-card') || '';
+    let hit = ''; rows.forEach(el => { const id = idOf(el); if (id && String(activeCell).startsWith(id + '-') && id.length > hit.length) hit = id; });
+    if (!hit) return;
+    rows.forEach(el => { if (idOf(el) === hit) { if (!el.hasAttribute('data-rv-cur')) el.setAttribute('data-rv-cur', '1'); } else if (el.hasAttribute('data-rv-cur')) el.removeAttribute('data-rv-cur'); });
+  } catch {} }, [activeCell]);
   const openKeypad = (recordId, field, currentValue, isAbsent, force, reopen) => {
     if (isAbsent || (!_keypadOn && !force)) return;
     // ★ 2026-10-15(ユーザー要望): テンキーが出ているセルをもう一度押したら閉じる(閉じるボタンと同じ扱い)。reopen=開き直し(○の後など)は閉じない
@@ -32021,7 +32031,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
               const isActiveRow = !!activeCell && String(activeCell).startsWith(`${p.id}-`);
 
               return (
-                <tr key={`${filterMode}-${p.id}`} data-rv-pid={p.id} data-rv-status={p.status || ''} data-rv-mark={_rvMarks.includes(p.id) ? '1' : undefined} className={`group transition-colors ${(isAbsent || isPause) ? 'text-slate-400' : isActiveRow ? '' : 'hover:bg-yellow-50/50'} ${isReadOnly ? 'readonly-row' : ''}`} style={{
+                <tr key={`${filterMode}-${p.id}`} data-rv-pid={p.id} data-rv-status={p.status || ''} data-rv-mark={_rvMarks.includes(p.id) ? '1' : undefined} className={`group transition-colors ${(isAbsent || isPause) ? 'text-slate-400' : isActiveRow ? '' : 'tsu-rv-hov'} ${isReadOnly ? 'readonly-row' : ''}`} style={{
                   // ★ 全画面時: ビューポートを直接基準にして 10 名ぴったり
                   //   100vh - 80px (title bar + scrollbar の最小) / 10
                   //   minHeight も同じ式で「行が縮まない」よう強制
@@ -32034,9 +32044,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     : 48,
                 }}>
                   {filterMode === 'month' && (
-                    <td className={`px-2 py-2 font-bold text-center border border-slate-300 sticky left-0 z-30 whitespace-nowrap text-xs ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white group-hover:bg-yellow-50'}`}>{p.date}</td>
+                    <td className={`px-2 py-2 font-bold text-center border border-slate-300 sticky left-0 z-30 whitespace-nowrap text-xs ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white tsu-rv-hovc'}`}>{p.date}</td>
                   )}
-                  <td className={`font-bold sticky z-30 ${filterMode === 'month' ? 'left-[80px]' : 'left-0'} ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white group-hover:bg-yellow-50'}`} style={{padding:'3px 6px',height:54,verticalAlign:'middle',borderTop:'1px solid #cbd5e1',borderBottom:'1px solid #cbd5e1',borderRight:'1px solid #cbd5e1',borderLeft:isActiveRow?'3px solid #2563eb':(filterMode==='month'?'none':'1px solid #cbd5e1')}}>
+                  <td className={`font-bold sticky z-30 ${filterMode === 'month' ? 'left-[80px]' : 'left-0'} ${(isAbsent || isPause) ? 'bg-slate-100' : isActiveRow ? 'bg-white' : 'bg-white tsu-rv-hovc'}`} style={{padding:'3px 6px',height:54,verticalAlign:'middle',borderTop:'1px solid #cbd5e1',borderBottom:'1px solid #cbd5e1',borderRight:'1px solid #cbd5e1',borderLeft:isActiveRow?'3px solid #2563eb':(filterMode==='month'?'none':'1px solid #cbd5e1')}}>
                     {(()=>{
                       // ★ 1203a: 体力測定の画面の「当月」と同じ決まり(tsuFitDueThisMonth)。今月が期限の方は月の初めから出す
                       const _showBadge = tsuFitDueThisMonth(appData, masterData);
