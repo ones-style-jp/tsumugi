@@ -79,7 +79,7 @@ for (const [care, label] of [['要介護1', '通所介護'], ['要支援1', '要
       const o = { kids, inner, shFs: getComputedStyle(sh).fontSize, fit: box.querySelectorAll('[data-fit]').length, svcH: Math.round(svc.getBoundingClientRect().height), rootH: Math.round(root.getBoundingClientRect().height),
         over: [...box.querySelectorAll('[data-cap]')].some(td => td.scrollHeight > td.clientHeight + 2) }; box.remove(); return o; }, html); };
   const a = await sheet(false); const z = await sheet(true);
-  R(a.shFs === '9px' && a.fit === 0, '社会参加 2 行(150 字)は 9px のまま入る', a.shFs);
+  R(parseFloat(a.shFs) >= 9 && a.fit === 0 && !a.over, '社会参加 2 行(150 字)は 小さくならずに入る(trial804 から: 余裕があれば 少し大きく)', a.shFs);
   R(a.svcH <= 50, '①〜⑤ の 1 段が低くなった(前は 65px)', a.svcH);
   R(z.rootH === a.rootH && JSON.stringify(z.inner) === JSON.stringify(a.inner) && JSON.stringify(z.kids) === JSON.stringify(a.kids), '文字が多くても 枠は縦に伸びない(段の高さが同じ)', { a: a.inner, z: z.inner });
   R(z.fit > 0 && parseFloat(z.shFs) < 9, '入りきらない欄は 文字が小さくなる', { fit: z.fit, fs: z.shFs });

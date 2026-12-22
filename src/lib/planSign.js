@@ -8,24 +8,35 @@ export const PLAN_SIGN_W = 400, PLAN_SIGN_H = 130;
 // 中身の印に入れない項目(同意の日付・説明者・状態の印など。署名のあとに書き足しても「内容が変わった」としない)
 const HASH_SKIP = new Set(['draft', 'setsumeiDate', 'setsumeisha', 'doui', 'consentDate', 'consentName', 'familyName', 'relation', 'reportDate', 'aiDraft', 'seals']);
 const _empty = (v) => v == null || v === '' || v === false || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0);
-function _stable(v, top) {
-  if (Array.isArray(v)) return '[' + v.map(x => _stable(x, false)).join(',') + ']';
+// ★ 2026-12-23 trial804: 評価(目標の達成度・総括・再評価日・①〜⑤の 実施 / 達成 / 効果・個別機能訓練の 実施後の変化 / 課題)は、署名のあと 期間の終わりに入れるもの。
+//   入れただけで「署名のあとに内容が変わりました」になっていた → 評価の欄は 中身の印に入れない。前の決まり(評価も入れた印)で付けた署名も そのまま通す(planSignValid)
+const HASH_EVAL = new Set(['shortAchieve', 'longAchieve', 'soukatsu', 'saihyokaDate', 'evaluator', 'henka', 'kadai']);
+const HASH_EVAL_SVC = new Set(['jisshi', 'tassei', 'effect']);
+function _stable(v, top, ev, svc) {
+  if (Array.isArray(v)) return '[' + v.map(x => _stable(x, false, false, svc)).join(',') + ']';
   if (v && typeof v === 'object') {
-    const ks = Object.keys(v).filter(k => !k.startsWith('_') && !(top && HASH_SKIP.has(k))).sort();
+    const ks = Object.keys(v).filter(k => !k.startsWith('_') && !(top && HASH_SKIP.has(k)) && !(top && ev && HASH_EVAL.has(k)) && !(svc && HASH_EVAL_SVC.has(k))).sort();
     const parts = [];
-    ks.forEach(k => { const s = _stable(v[k], false); if (s !== '' && s !== '[]' && s !== '{}') parts.push(JSON.stringify(k) + ':' + s); });
+    ks.forEach(k => { const s = _stable(v[k], false, false, !!(top && ev && k === 'services')); if (s !== '' && s !== '[]' && s !== '{}') parts.push(JSON.stringify(k) + ':' + s); });
     return '{' + parts.join(',') + '}';
   }
   if (_empty(v)) return '';
   return JSON.stringify(typeof v === 'number' ? v : String(v));
 }
-// 計画書の中身の印(鍵の並び順・空の項目・_ で始まる時刻の項目は見ない)
-export function planSignHash(rec) {
-  if (!rec || typeof rec !== 'object') return '';
-  const s = _stable(rec, true);
+const _hashOf = (s) => {
   let h1 = 5381, h2 = 52711;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = ((h1 << 5) + h1 + c) | 0; h2 = ((h2 << 5) + h2 ^ c) | 0; }
   return (h1 >>> 0).toString(36) + '-' + (h2 >>> 0).toString(36) + '-' + s.length.toString(36);
+};
+// 計画書の中身の印(鍵の並び順・空の項目・_ で始まる時刻の項目・評価の欄は見ない)
+export function planSignHash(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  return _hashOf(_stable(rec, true, true, false));
+}
+// 前の決まりの印(評価の欄も入れる)。trial803 までに付けた署名を そのまま通すため
+export function planSignHashFull(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  return _hashOf(_stable(rec, true, false, false));
 }
 // 書いた線(画面の点)→ 400×130 のます目の道すじ。近すぎる点は間引く
 export function strokesToPath(strokes, srcW, srcH) {
@@ -70,7 +81,7 @@ export function planSignOf(signs, planId) {
   return best;
 }
 // 署名が 今の中身のものか
-export const planSignValid = (sign, rec) => !!(sign && rec && sign.hash && sign.hash === planSignHash(rec));
+export const planSignValid = (sign, rec) => !!(sign && rec && sign.hash && (sign.hash === planSignHash(rec) || sign.hash === planSignHashFull(rec)));
 // 紙・画面に出してよい署名(今の中身のものだけ)。無ければ null
 export const planSignFor = (signs, rec) => { const s = rec ? planSignOf(signs, rec.id) : null; return planSignValid(s, rec) ? s : null; };
 export function planSignNew({ planId, kind, patientId, signer, signerName, relation, staffName, date, path, hash, now }) {
