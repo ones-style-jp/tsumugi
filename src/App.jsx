@@ -56251,6 +56251,13 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
     } catch {}
     return '';
   };
+  // ★ 2026-12-22 1221g(本部「基本は木曜の方が、利用者マスタの月の表では 水曜は空欄なのに、日誌では 水曜に出席で出ている」):
+  //   月間の予定で その日のその時間帯を「空欄」(来ない)にしてある方は、記録が無ければ 日誌に出さない(提供記録入力・利用者マスタの月の表・月間スケジュールと同じ)。
+  //   前は 基本利用日の履歴だけで決めていて、月間の「空欄」を見ていなかった。休止中の方(休止として載せる)と、記録のある方は 今までどおり
+  const _msBlank = (pid, slot, ap) => { try { const _d = new Date(selectedDate); if (isNaN(_d.getTime())) return false;
+    const sh = appData.monthlyShifts?.[`${_d.getFullYear()}-${String(_d.getMonth()+1).padStart(2,'0')}`]?.[pid] || {};
+    const halves = (ap === '1日' ? ['AM','PM'] : [ap]).filter(h => slot === h || slot === '1日'); if (!halves.length) return false;
+    return halves.every(h => String(sh[`${_d.getDate()}_${h}`] ?? '') === '空欄'); } catch { return false; } };
   const scheduledExtras = (appData.patients||[])
     .filter(p => {
       if (recordedPids.has(p.id)) return false;
@@ -56260,7 +56267,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
       if (getPatientDisplayStatus && getPatientDisplayStatus(p) === '退所済み') return false;
       const slot = getScheduleOnDate(p, selectedDate)?.[dow] || '';
       const _baseHit = (ampm === '1日') ? ['AM','PM','1日'].includes(slot) : (slot === ampm || slot === '1日');
-      if (_baseHit) return true;
+      if (_baseHit && !(_msBlank(p.id, slot, ampm) && !getPauseReasonOnDate(p, selectedDate))) return true; // ★ 1221g: 月間で空欄にした日は出さない
       // ★ 基本利用日でなくても、月間スケジュールに 臨時/振替/出席 の印があれば日誌に載せる(2026-09-25 店舗報告: 臨時にした人が日誌に出ない)
       return !!_monthlyComingKind(p.id);
     })
@@ -56525,7 +56532,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
         if (!isPatientActiveOnDate(p, selectedDate)) return false;
         if (getPatientDisplayStatus && getPatientDisplayStatus(p) !== '利用中') return false;
         const slot = getScheduleOnDate(p, selectedDate)?.[dow] || '';
-        return slot === ap || slot === '1日';
+        return (slot === ap || slot === '1日') && !_msBlank(p.id, slot, ap); // ★ 1221g: 月間で空欄にした日は出さない
       })
       .map(p => ({ id:`auto-${p.id}`, patientId:p.id, name:p.name||'', kana:p.kana||'', careLevel:p.careLevel||'', tokki:'', status:_applyKyugyo('出席', p.id, selectedDate, dow) }));
     const _patients = [..._recd, ..._extras]
@@ -56751,7 +56758,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
             const _lineH = Math.max(12, _patientRowH - 12);
             const tdH = {height:_patientRowH,minHeight:_patientRowH,maxHeight:_patientRowH,lineHeight:`${_lineH}px`,overflow:'hidden',padding:'0 4px',verticalAlign:'middle',whiteSpace:'nowrap',boxSizing:'border-box',fontSize:_nameFontSize};
             return (
-              <tr key={i} style={{backgroundColor:i%2===0?'white':'#f8f8fc',height:_patientRowH}}>
+              <tr key={i} data-diary-pid={pt ? pt.patientId : undefined} data-diary-st={statusLabel || undefined} style={{backgroundColor:i%2===0?'white':'#f8f8fc',height:_patientRowH}}>
                 <td style={{...tdH,border:'1px solid #555',width:28,textAlign:'center',fontSize:_statusFontSize,padding:'0 2px',color:i<capacity?'#000':'#ea580c'}}>{i+1}</td>
                 <td style={{...tdH,border:'1px solid #555',fontWeight:pt?'bold':'normal',fontSize:_nameFontSize,textAlign:'center'}}>
                   {/* ★ 長い氏名は「…」で切らず、枠に収まるまで縮小して全文表示(2026-09-25 ユーザー指示) */}
