@@ -73,8 +73,8 @@ const secs = (page) => page.evaluate(() => Object.fromEntries(['sec-basicinfo', 
   await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400);
   R((await page.getByTestId('sign-date').inputValue()) === '2026-12-20', '② もう一度開くと 前に入れた日付から');
   await page.getByTestId('sign-date').fill('2026-12-22'); await page.getByTestId('sign-staff').fill('職員C');
-  { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const bx = await page.getByTestId('sign-full-pad').boundingBox(); await page.mouse.move(bx.x + bx.width * .2, bx.y + bx.height * .4); await page.mouse.down(); await page.mouse.move(bx.x + bx.width * .7, bx.y + bx.height * .6, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(550); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); } // trial799: 署名だけの画面で書く
-  await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
+  { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const bx = await page.getByTestId('sign-full-pad').boundingBox(); await page.mouse.move(bx.x + bx.width * .2, bx.y + bx.height * .4); await page.mouse.down(); await page.mouse.move(bx.x + bx.width * .7, bx.y + bx.height * .6, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(550); await page.getByTestId('sign-full-agree').click(); await page.waitForTimeout(120); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); } // trial799: 署名だけの画面で書く
+  await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
   const paper2 = await page.evaluate(() => { const a = document.getElementById('tk-print-area'); const t = a ? a.textContent : ''; return { staff: t.includes('職員C'), date: /令和8年12月22日/.test(t), old: t.includes('職員B'), svg: a ? a.querySelectorAll('svg[data-plan-sign]').length : -1 }; });
   R(paper2.staff && paper2.date && !paper2.old && paper2.svg === 1 && await vis(page, 'plan-sign-done') === 1, '② 画面の署名のあとは 紙に 署名のときの説明者・日付(前の紙の値より 署名が先)', paper2);
   // 個別機能訓練計画書・運動器
@@ -104,10 +104,10 @@ for (const [vw, vh, tag] of [[390, 844, '縦に持つ'], [844, 390, '横に持�
   await page.mouse.move(...xy(.1, .3)); await page.mouse.down(); await page.mouse.move(...xy(.5, .35), { steps: 8 }); await page.mouse.move(...xy(.9, .3), { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(550);
   await page.getByTestId('sign-full-clear').click(); await page.waitForTimeout(150); R(await page.getByTestId('sign-full-done').isDisabled(), `③ ${tag}: 書き直す で消える`);
   await page.mouse.move(...xy(.1, .3)); await page.mouse.down(); await page.mouse.move(...xy(.5, .35), { steps: 8 }); await page.mouse.move(...xy(.9, .3), { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(550);
-  await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(400);
+  await page.getByTestId('sign-full-agree').click(); await page.waitForTimeout(120); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(400);
   R(await vis(page, 'sign-full') === 0 && await vis(page, 'sign-full-preview') === 1, `③ ${tag}: 決めると 小窓に戻って 書いた署名が見える`);
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(400);
-  await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2000);
+  await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2000);
   const sg = ((await D(page)).planSigns || [])[0]; const nums = sg ? (sg.path.match(/\d+/g) || []).map(Number) : []; const xs = nums.filter((_, i) => i % 2 === 0), ys = nums.filter((_, i) => i % 2 === 1);
   const ext = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   R(!!sg && ext.x0 >= 30 && ext.x0 <= 50 && ext.x1 >= 350 && ext.x1 <= 370 && ext.y0 >= 34 && ext.y1 <= 50, `③ ${tag}: 書いた線が 正しい向きで保存される(横に長い線 = 横の線)`, ext);

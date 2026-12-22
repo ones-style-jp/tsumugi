@@ -16,7 +16,7 @@ const go = async (page, view, pid) => { await page.evaluate(([v, pid]) => sessio
 const vis = async (page, tid) => (await page.getByTestId(tid).filter({ visible: true }).count());
 const signs = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).planSigns || []));
 const pidOf = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).patients || []).find(x => x.status === '利用中').id);
-const drawFull = async (page) => { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const rot = await page.getByTestId('sign-full').getAttribute('data-rot'); const bx = await page.getByTestId('sign-full-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; const xy = (q) => rot === '1' ? [bx.x + bx.width * (1 - q[1]), bx.y + bx.height * q[0]] : [bx.x + bx.width * q[0], bx.y + bx.height * q[1]]; await page.mouse.move(...xy(P[0])); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(...xy(q), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(550); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); return bx; }; // trial795: スマホは 横向きの画面いっぱいの枠 ・trial799: どの端末も 署名だけの画面(書き終えて 0.4 秒は ボタンを受け付けない)
+const drawFull = async (page) => { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const rot = await page.getByTestId('sign-full').getAttribute('data-rot'); const bx = await page.getByTestId('sign-full-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; const xy = (q) => rot === '1' ? [bx.x + bx.width * (1 - q[1]), bx.y + bx.height * q[0]] : [bx.x + bx.width * q[0], bx.y + bx.height * q[1]]; await page.mouse.move(...xy(P[0])); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(...xy(q), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(550); await page.getByTestId('sign-full-agree').click(); await page.waitForTimeout(120); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); return bx; }; // trial795: スマホは 横向きの画面いっぱいの枠 ・trial799: どの端末も 署名だけの画面(書き終えて 0.4 秒は ボタンを受け付けない)
 const draw = drawFull; // trial799: 小窓の中の枠(sign-pad)は やめた
 // 紙(印刷の元)は 一覧の画面では隠れている → 見える写しを作って、署名が欄の中に収まっているかを測る
 const inCell = (page, cell) => page.evaluate((cell) => { const td0 = document.querySelector(cell); if (!td0) return { cell: false }; let area = td0; while (area && !(area.id && /print/.test(area.id))) area = area.parentElement; if (!area) return { cell: true, area: false };
@@ -40,8 +40,8 @@ const newPlan = async (page) => { for (const t of ['kk-flow-blank', 'kk-flow-sta
   R((await page.getByTestId('sign-date').inputValue()).length === 10, '① 説明・同意日は 今日が入っている');
   await page.getByTestId('sign-staff').fill('職員A');
   await draw(page);
-  R(await page.getByTestId('sign-save').isDisabled(), '① 書いただけでは保存できない(承諾のチェックがまだ)');
-  await page.getByTestId('sign-full-redo').click(); await page.waitForTimeout(400); await page.getByTestId('sign-full-cancel').click(); await page.waitForTimeout(300); await page.getByTestId('sign-told').check(); // trial799: 「書き直す」= 署名だけの画面が開く → やめる で 空のまま
+  R((await page.getByTestId('sign-told-state').getAttribute('data-on')) === '1' && await vis(page, 'sign-told') === 0, '① 承諾のチェックは 書く方が 署名の画面で入れる(小窓には 結果だけ・職員のチェックは無い)'); // trial800
+  await page.getByTestId('sign-full-redo').click(); await page.waitForTimeout(400); await page.getByTestId('sign-full-cancel').click(); await page.waitForTimeout(300); // trial799: 「書き直す」= 署名だけの画面が開く → やめる で 空のまま
   R(await page.getByTestId('sign-save').isDisabled(), '① 書き直すと空に戻る(保存できない)');
   await draw(page);
   R(!(await page.getByTestId('sign-save').isDisabled()), '① 書く + 承諾のチェックで 保存できる');
@@ -64,7 +64,7 @@ const newPlan = async (page) => { for (const t of ['kk-flow-blank', 'kk-flow-sta
   await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
   R(await vis(page, 'plan-sign-stale') === 1 && !(await page.getByTestId('plan-sign-open').isDisabled()) && /もう一度/.test(await page.getByTestId('plan-sign-open').innerText()), '② 保存すると「もう一度 署名をもらう」');
   await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400);
-  await page.getByTestId('sign-who-proxy').click(); await page.waitForTimeout(200); await draw(page); await page.getByTestId('sign-told').check();
+  await page.getByTestId('sign-who-proxy').click(); await page.waitForTimeout(200); await draw(page);
   R(await page.getByTestId('sign-save').isDisabled(), '② 代筆は 名前を入れるまで保存できない');
   await page.getByTestId('sign-proxy-name').fill('見本 花子'); await page.getByTestId('sign-proxy-rel').fill('長女'); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
   const p2 = await page.evaluate(() => { const td = document.querySelector('#tk-print-area [data-tk-sign]'); return { svg: !!(td && td.querySelector('svg[data-plan-sign]')), txt: td ? td.textContent : '' }; });
@@ -92,7 +92,7 @@ for (const [view, saveId, area, cell, label] of [['kinou_keikaku', 'kk-save-clos
   if (opened) { await page.getByTestId(saveId).click(); await page.waitForTimeout(1500);
     const can = await vis(page, 'plan-sign-open') === 1 && !(await page.getByTestId('plan-sign-open').isDisabled());
     R(can, `④ ${label}: 保存すると「署名をもらう」が押せる`);
-    if (can) { const h0 = (await inCell(page, cell)).cellH; await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
+    if (can) { const h0 = (await inCell(page, cell)).cellH; await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
       const p = await inCell(page, cell);
       R(await vis(page, 'plan-sign-done') === 1 && p.svg && p.inside, `④ ${label}: 署名済み・紙の署名の欄に入る`, p);
       R(h0 > 0 && p.cellH === h0, `④ ${label}: 署名を入れても 行の高さは変わらない`, [h0, p.cellH]); } }
@@ -107,7 +107,7 @@ for (const [view, saveId, area, cell, label] of [['kinou_keikaku', 'kk-save-clos
   if (can) { await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400);
     const g = await page.evaluate(() => { const m = document.querySelector('[data-testid="plan-sign-modal"] > div'); const bx = m.getBoundingClientRect(); const pad = document.querySelector('[data-testid="sign-full-open"]').getBoundingClientRect(); const sv = document.querySelector('[data-testid="sign-save"]').getBoundingClientRect(); return { w: Math.round(bx.width), right: Math.round(bx.right), vw: window.innerWidth, padW: Math.round(pad.width), padH: Math.round(pad.height), saveH: Math.round(sv.height), sx: document.documentElement.scrollWidth }; });
     R(g.right <= g.vw && g.padW >= 300 && g.padH >= 90 && g.saveH >= 44 && g.sx <= g.vw, '⑤ スマホ: 署名の画面が 幅に収まる・署名を書く入口が十分な大きさ・ボタン 44px(trial795: 書くのは 横向きの画面いっぱいの枠)', g);
-    await drawFull(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
+    await drawFull(page); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
     R((await signs(page)).length === 1, '⑤ スマホ: 書いて保存できる'); }
   await ctx.close(); }
 await b.close(); console.log(`\n${ok} OK / ${ng} NG`); process.exit(ng ? 1 : 0);

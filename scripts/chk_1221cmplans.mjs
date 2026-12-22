@@ -18,7 +18,7 @@ const side = async (page, label) => { await page.locator('aside button:visible, 
 const vis = async (page, tid) => (await page.getByTestId(tid).filter({ visible: true }).count());
 const signs = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).planSigns || []));
 const pats = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('daycareAppData_v3')).patients || []).filter(x => x.status === '利用中').map(x => x.id));
-const drawFull = async (page) => { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const rot = await page.getByTestId('sign-full').getAttribute('data-rot'); const bx = await page.getByTestId('sign-full-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; const xy = (q) => rot === '1' ? [bx.x + bx.width * (1 - q[1]), bx.y + bx.height * q[0]] : [bx.x + bx.width * q[0], bx.y + bx.height * q[1]]; await page.mouse.move(...xy(P[0])); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(...xy(q), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(550); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); return bx; }; // trial795: スマホは 横向きの画面いっぱいの枠 ・trial799: どの端末も 署名だけの画面(書き終えて 0.4 秒は ボタンを受け付けない)
+const drawFull = async (page) => { await page.getByTestId('sign-full-open').click(); await page.waitForTimeout(400); const rot = await page.getByTestId('sign-full').getAttribute('data-rot'); const bx = await page.getByTestId('sign-full-pad').boundingBox(); const P = [[.15,.3],[.3,.7],[.45,.3],[.6,.7],[.8,.4]]; const xy = (q) => rot === '1' ? [bx.x + bx.width * (1 - q[1]), bx.y + bx.height * q[0]] : [bx.x + bx.width * q[0], bx.y + bx.height * q[1]]; await page.mouse.move(...xy(P[0])); await page.mouse.down(); for (const q of P.slice(1)) await page.mouse.move(...xy(q), { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(550); await page.getByTestId('sign-full-agree').click(); await page.waitForTimeout(120); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(300); return bx; }; // trial795: スマホは 横向きの画面いっぱいの枠 ・trial799: どの端末も 署名だけの画面(書き終えて 0.4 秒は ボタンを受け付けない)
 const draw = drawFull; // trial799: 小窓の中の枠(sign-pad)は やめた
 const toPreview = async (page, pid, kind) => { await page.evaluate(([pid, kind]) => sessionStorage.setItem('tsumugiPreviewJump', JSON.stringify({ pid, kind })), [pid, kind]); await nav(page, 'family_admin'); /* trial795: ケアマネは「計画書」のタブ */ if (kind === 'caremanager') await page.getByTestId('fp-tab-plans').click(); else await page.locator('button:visible', { hasText: /^通所記録$/ }).first().click(); await page.waitForTimeout(1500); };
 const toPlan = async (page) => { await side(page, /^実績・モニタリング/).catch(() => {}); };
@@ -28,7 +28,7 @@ for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
   await nav(page, 'tsusho_keikaku', pid);
   await page.getByTestId('kk-flow-start').first().click(); await page.waitForTimeout(900);
   await page.locator('textarea:visible').first().fill('署名のときの見本の文'); await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
-  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await page.getByTestId('sign-staff').fill('職員A'); await draw(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
+  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await page.getByTestId('sign-staff').fill('職員A'); await draw(page); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
   const s1 = await signs(page);
   R(s1.length === 1 && !!s1[0].snap && s1[0].title === '通所介護計画書' && /令和/.test(s1[0].planDate || ''), '① 署名のあと 紙を控えた印(snap)・題名・作成日が 署名の記録に入る', s1[0] && { snap: !!s1[0].snap, title: s1[0].title, planDate: s1[0].planDate });
   R(await vis(page, 'plan-sign-done') === 1, '① 控えたあとも「署名済み」のまま(中身の印は変わらない)');
@@ -65,7 +65,7 @@ for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
   await nav(page, 'tsusho_keikaku', pid);
   await page.getByTestId('kk-flow-start').first().click(); await page.waitForTimeout(900);
   await page.locator('textarea:visible').first().fill('署名のときの見本の文'); await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
-  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
+  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
   await page.locator('button:visible', { hasText: /^編集$/ }).first().click(); await page.waitForTimeout(900);
   await page.locator('textarea:visible').first().fill('あとから直した見本の文'); await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
   R(await vis(page, 'plan-sign-stale') === 1, '④ 職員の画面: 署名のあとに直すと「署名のあとに内容が変わりました」');
@@ -77,7 +77,7 @@ for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
   await page.evaluate(() => sessionStorage.setItem('tsumugiAdminVerified', '1'));
   await nav(page, 'tsusho_keikaku', pid);
   if (await vis(page, 'plan-sign-open')) { // 直したあとなので もう一度 署名 → それを取り消す
-    await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500); }
+    await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await draw(page); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500); }
   const before = (await signs(page)).length;
   await page.getByTestId('plan-sign-see').click(); await page.waitForTimeout(400); await page.getByTestId('plan-sign-remove').click(); await page.waitForTimeout(1500);
   const after = await signs(page);
@@ -91,7 +91,7 @@ for (const [vw, vh, phone, tag] of [[1366, 1000, false, 'PC']]) {
 { const { ctx, page } = await mk(390, 844, true); const [pid] = await pats(page);
   await nav(page, 'tsusho_keikaku', pid);
   await page.getByTestId('kk-flow-start').first().click(); await page.waitForTimeout(900); await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
-  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await drawFull(page); await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
+  await page.getByTestId('plan-sign-open').click(); await page.waitForTimeout(400); await drawFull(page); await page.getByTestId('sign-save').scrollIntoViewIfNeeded(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(2500);
   R(((await signs(page))[0] || {}).snap > 0, '⑤ スマホ: 署名のあと 紙を控える');
   await ctx.close(); }
 await b.close(); console.log(`\n${ok} OK / ${ng} NG`); process.exit(ng ? 1 : 0);

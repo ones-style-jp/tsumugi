@@ -56537,6 +56537,13 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
     } catch {}
     return '';
   };
+  // ★ 2026-12-22 trial800 / 1221g(本部「基本は木曜の方が、利用者マスタの月の表では 水曜は空欄なのに、日誌では 水曜に出席で出ている」):
+  //   月間の予定で その日のその時間帯を「空欄」(来ない)にしてある方は、記録が無ければ 日誌に出さない(提供記録入力・利用者マスタの月の表・月間スケジュールと同じ)。
+  //   前は 基本利用日の履歴だけで決めていて、月間の「空欄」を見ていなかった。休止中の方(休止として載せる)と、記録のある方は 今までどおり
+  const _msBlank = (pid, slot, ap) => { try { const _d = new Date(selectedDate); if (isNaN(_d.getTime())) return false;
+    const sh = appData.monthlyShifts?.[`${_d.getFullYear()}-${String(_d.getMonth()+1).padStart(2,'0')}`]?.[pid] || {};
+    const halves = (ap === '1日' ? ['AM','PM'] : [ap]).filter(h => slot === h || slot === '1日'); if (!halves.length) return false;
+    return halves.every(h => String(sh[`${_d.getDate()}_${h}`] ?? '') === '空欄'); } catch { return false; } };
   const scheduledExtras = (appData.patients||[])
     .filter(p => {
       if (recordedPids.has(p.id)) return false;
@@ -56546,7 +56553,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
       if (getPatientDisplayStatus && getPatientDisplayStatus(p) === '退所済み') return false;
       const slot = getScheduleOnDate(p, selectedDate)?.[dow] || '';
       const _baseHit = (ampm === '1日') ? ['AM','PM','1日'].includes(slot) : (slot === ampm || slot === '1日');
-      if (_baseHit) return true;
+      if (_baseHit && !(_msBlank(p.id, slot, ampm) && !getPauseReasonOnDate(p, selectedDate))) return true; // ★ trial800 / 1221g: 月間で空欄にした日は出さない
       // ★ 基本利用日でなくても、月間スケジュールに 臨時/振替/出席 の印があれば日誌に載せる(2026-09-25 店舗報告: 臨時にした人が日誌に出ない)
       return !!_monthlyComingKind(p.id);
     })
@@ -56842,7 +56849,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
         if (!isPatientActiveOnDate(p, selectedDate)) return false;
         if (getPatientDisplayStatus && getPatientDisplayStatus(p) !== '利用中') return false;
         const slot = getScheduleOnDate(p, selectedDate)?.[dow] || '';
-        return slot === ap || slot === '1日';
+        return (slot === ap || slot === '1日') && !_msBlank(p.id, slot, ap); // ★ trial800 / 1221g: 月間で空欄にした日は出さない
       })
       .map(p => ({ id:`auto-${p.id}`, patientId:p.id, name:p.name||'', kana:p.kana||'', careLevel:p.careLevel||'', tokki:'', status:_applyKyugyo('出席', p.id, selectedDate, dow) }));
     const _patients = [..._recd, ..._extras]
@@ -57068,7 +57075,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
             const _lineH = Math.max(12, _patientRowH - 12);
             const tdH = {height:_patientRowH,minHeight:_patientRowH,maxHeight:_patientRowH,lineHeight:`${_lineH}px`,overflow:'hidden',padding:'0 4px',verticalAlign:'middle',whiteSpace:'nowrap',boxSizing:'border-box',fontSize:_nameFontSize};
             return (
-              <tr key={i} style={{backgroundColor:i%2===0?'white':'#f8f8fc',height:_patientRowH}}>
+              <tr key={i} data-diary-pid={pt ? pt.patientId : undefined} data-diary-st={statusLabel || undefined} style={{backgroundColor:i%2===0?'white':'#f8f8fc',height:_patientRowH}}>
                 <td style={{...tdH,border:'1px solid #555',width:28,textAlign:'center',fontSize:_statusFontSize,padding:'0 2px',color:i<capacity?'#000':'#ea580c'}}>{i+1}</td>
                 <td style={{...tdH,border:'1px solid #555',fontWeight:pt?'bold':'normal',fontSize:_nameFontSize,textAlign:'center'}}>
                   {/* ★ 長い氏名は「…」で切らず、枠に収まるまで縮小して全文表示(2026-09-25 ユーザー指示) */}
@@ -59039,11 +59046,13 @@ function TsuCmPlans({ appData, patient, loadPaper, note }) {
 //   ・ボタンは 手が当たりにくい 上に置き、書いているあいだと 書き終えて 0.4 秒は 押しても反応しない(手のひらで「やめる」「これで決める」が押されない)
 //   ・「一筆戻す」= 最後の 1 画だけ消す(「書き直す」= 全部)
 const tsuSignPhone = () => { try { return window.innerWidth < 640 || Math.min(window.innerWidth, window.innerHeight) < 500; } catch { return false; } };
-function TsuSignFull({ title, onDone, onCancel }) {
+// ★ 2026-12-22 trial800(本部「紙の代わりに 画面での署名を 同意の記録にすることの承諾は、職員がチェックするのでなく、実際に書いてもらう方にチェックしてもらった方が確実」):
+//   consent(文)を渡すと、書く枠の上に 大きなチェックの行を出す。チェックが入るまで「これで決める」は押せない。onDone(線, 承諾したか)
+function TsuSignFull({ title, onDone, onCancel, consent = '' }) {
   const ref = React.useRef(null); const rootRef = React.useRef(null); const strokes = React.useRef([]);
   const act = React.useRef(null); // いま書いている 1 画 { id, type, st, x0, y0, t0, moved }
   const penSeen = React.useRef(false); const lastInk = React.useRef(0); const touchSt = React.useRef(new Set()); // touchSt = 指・手のひらで入った線(はじめてペンが来たら捨てる)
-  const [n, setN] = React.useState(0);
+  const [n, setN] = React.useState(0); const [agree, setAgree] = React.useState(false);
   const [vp, setVp] = React.useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   React.useEffect(() => { const f = () => setVp({ w: window.innerWidth, h: window.innerHeight }); window.addEventListener('resize', f); window.addEventListener('orientationchange', f);
     const po = document.body.style.overflow; document.body.style.overflow = 'hidden';
@@ -59060,8 +59069,8 @@ function TsuSignFull({ title, onDone, onCancel }) {
     ['dblclick', 'contextmenu', 'selectstart', 'gesturestart', 'gesturechange', 'dragstart', 'wheel'].forEach(k => el.addEventListener(k, stopAll, o));
     return () => { ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(k => el.removeEventListener(k, stop, o)); ['dblclick', 'contextmenu', 'selectstart', 'gesturestart', 'gesturechange', 'dragstart', 'wheel'].forEach(k => el.removeEventListener(k, stopAll, o)); }; }, []);
   const rot = tsuSignPhone() && vp.h > vp.w; const L = rot ? vp.h : vp.w, T = rot ? vp.w : vp.h; // L×T = 書く向きの画面(スマホを縦に持っているときだけ 90 度回す)
-  const barT = 56, pad = 10;
-  const cw = Math.max(120, Math.floor(Math.min(L - pad * 2 - 4, (T - barT - pad - 4) * PLAN_SIGN_W / PLAN_SIGN_H))), ch = Math.floor(cw * PLAN_SIGN_H / PLAN_SIGN_W);
+  const barT = 56, pad = 10; const small = Math.min(L, T) < 500; const consT = consent ? (small ? 50 : 62) : 0;
+  const cw = Math.max(120, Math.floor(Math.min(L - pad * 2 - 4, (T - barT - consT - pad - 4) * PLAN_SIGN_W / PLAN_SIGN_H))), ch = Math.floor(cw * PLAN_SIGN_H / PLAN_SIGN_W);
   const redraw = () => { const cv = ref.current; if (!cv) return; const ctx = cv.getContext('2d'); const r = window.devicePixelRatio || 1; ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
     ctx.lineWidth = Math.max(2.4, cw / 170); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
     strokes.current.forEach(st => { if (!st.length) return; ctx.beginPath(); ctx.moveTo(st[0][0] * cw, st[0][1] * ch); if (st.length === 1) ctx.lineTo(st[0][0] * cw + 0.1, st[0][1] * ch + 0.1); st.slice(1).forEach(q => ctx.lineTo(q[0] * cw, q[1] * ch)); ctx.stroke(); }); };
@@ -59087,7 +59096,9 @@ function TsuSignFull({ title, onDone, onCancel }) {
   const guard = (fn) => () => { if (act.current || Date.now() - lastInk.current < 400) return; fn(); };
   const clear = guard(() => { strokes.current = []; act.current = null; penSeen.current = false; touchSt.current = new Set(); setN(0); redraw(); });
   const undo = guard(() => { strokes.current.pop(); setN(strokes.current.length); redraw(); });
-  const done = guard(() => { if (!strokes.current.length) return; onDone(strokesToPath(strokes.current, 1, 1)); });
+  const canDone = n > 0 && (!consent || agree);
+  const done = guard(() => { if (!strokes.current.length || (consent && !agree)) return; onDone(strokesToPath(strokes.current, 1, 1), !!agree); });
+  const tick = guard(() => setAgree(v => !v));
   const cancel = guard(() => onCancel());
   const btn = { minHeight: 44, fontSize: 15, fontWeight: 'bold', borderRadius: 10, padding: '0 12px', cursor: 'pointer', whiteSpace: 'nowrap', touchAction: 'manipulation', flexShrink: 0 };
   const sub = { ...btn, color: '#475569', background: 'white', border: '1px solid #cbd5e1' };
@@ -59098,8 +59109,14 @@ function TsuSignFull({ title, onDone, onCancel }) {
       <button type="button" data-sign-btn="1" data-testid="sign-full-undo" onClick={undo} disabled={n === 0} style={{ ...sub, opacity: n === 0 ? 0.5 : 1 }}>一筆戻す</button>
       <button type="button" data-sign-btn="1" data-testid="sign-full-clear" onClick={clear} disabled={n === 0} style={{ ...sub, opacity: n === 0 ? 0.5 : 1 }}>書き直す</button>
       <button type="button" data-sign-btn="1" data-testid="sign-full-cancel" onClick={cancel} style={{ ...sub, marginLeft: 8 }}>やめる</button>
-      <button type="button" data-sign-btn="1" data-testid="sign-full-done" onClick={done} disabled={n === 0} style={{ ...btn, color: n ? 'white' : '#64748b', background: n ? '#3c8d47' : '#e2e8f0', border: 'none', padding: '0 20px' }}>これで決める</button>
+      <button type="button" data-sign-btn="1" data-testid="sign-full-done" onClick={done} disabled={!canDone} style={{ ...btn, color: canDone ? 'white' : '#64748b', background: canDone ? '#3c8d47' : '#e2e8f0', border: 'none', padding: '0 20px' }}>これで決める</button>
     </div>
+    {consent ? (<div data-sign-btn="1" role="checkbox" aria-checked={agree} tabIndex={0} data-testid="sign-full-agree" data-on={agree ? '1' : '0'} onClick={tick}
+      style={{ width: cw + 4, maxWidth: '100%', height: consT - 8, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: small ? 8 : 12, padding: small ? '0 10px' : '0 14px', boxSizing: 'border-box', borderRadius: 12, cursor: 'pointer', flexShrink: 0, touchAction: 'manipulation',
+        background: agree ? '#eaf5ec' : (n > 0 ? '#fff7ed' : 'white'), border: agree ? '2px solid #3c8d47' : (n > 0 ? '2px solid #f59e0b' : '2px solid #cbd5e1') }}>
+      <span aria-hidden="true" style={{ width: small ? 26 : 32, height: small ? 26 : 32, borderRadius: 7, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: agree ? '#3c8d47' : 'white', border: agree ? '2px solid #3c8d47' : '2px solid #64748b', boxSizing: 'border-box' }}>{agree ? <svg width={small ? 18 : 22} height={small ? 18 : 22} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg> : null}</span>
+      <span style={{ fontSize: small ? 14 : 18, fontWeight: 'bold', color: '#1e293b', lineHeight: 1.3, minWidth: 0 }}>{consent}</span>
+    </div>) : null}
     <div style={{ position: 'relative', width: cw, height: ch, border: '2px solid #86c08f', borderRadius: 12, background: 'white', overflow: 'hidden', boxSizing: 'content-box', flexShrink: 0 }}>
       <canvas ref={ref} data-testid="sign-full-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ display: 'block', width: cw, height: ch, touchAction: 'none', cursor: 'crosshair' }}/>
       {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 18, fontWeight: 'bold', pointerEvents: 'none', textAlign: 'center', padding: '0 12px', lineHeight: 1.6 }}><span>ここに 指かペンで お名前を書いてください</span>{rot && <span style={{ fontSize: 14 }}>スマホを横にして書いてください</span>}</div>}
@@ -59107,6 +59124,7 @@ function TsuSignFull({ title, onDone, onCancel }) {
     </div>
   </div>);
 }
+const PLAN_SIGN_CONSENT = '紙の代わりに、この画面での署名を 同意の記録にすることを 承諾します';
 function TsuPlanSign({ appData, onSave, kind, rec, saved, patient, docTitle, editing, areaId, onPatch }) {
   const [open, setOpen] = React.useState(false); const [see, setSee] = React.useState(false);
   const [signer, setSigner] = React.useState('self'); const [signerName, setSignerName] = React.useState(''); const [relation, setRelation] = React.useState('');
@@ -59152,14 +59170,17 @@ function TsuPlanSign({ appData, onSave, kind, rec, saved, patient, docTitle, edi
     onSave({ ...appData, [key]: (appData[key] || []).map(r => r.id === rec.id ? { ...r, ...patch, _savedAt: now } : r) }, { manual: true, message: '✓ 説明・同意日を保存しました' });
     if (onPatch) onPatch(patch); setOpen(false); };
   const save = () => { if (how === 'paper') { savePaper(); return; } if (!ready || !canSign) return;
-    const sg = planSignNew({ planId: rec.id, kind, patientId: patient.id, signer, signerName: signer === 'proxy' ? signerName : (patient.name || ''), relation, staffName, date, path, hash: planSignHash(saved) });
+    const sg = { ...planSignNew({ planId: rec.id, kind, patientId: patient.id, signer, signerName: signer === 'proxy' ? signerName : (patient.name || ''), relation, staffName, date, path, hash: planSignHash(saved) }), agree: 'signer' }; // agree = 承諾のチェックを 書いた方が入れた(trial800〜)
     onSave({ ...appData, planSigns: [...(appData.planSigns || []), sg] }, { manual: true, message: '✓ 署名を保存しました' }); setOpen(false); };
   const cancelSign = () => { if (!last) return; if (!tsuAdminGate(cancelSign, '署名の取り消し')) return; if (!window.confirm('この署名を取り消します。よろしいですか？（元に戻せません）')) return;
     onSave({ ...appData, planSigns: (appData.planSigns || []).filter(x => x.id !== last.id), deletedIds: addTombstone(appData, 'planSigns', last.id) }, { manual: true, message: '署名を取り消しました' }); setSee(false);
     tsuPlanSnapDrop(appData._sbStoreId, patient.id, last.id).catch(() => {}); };
   const _md = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}月${+m[2]}日` : ''; };
-  const lbl = { display: 'block', fontSize: 13, fontWeight: 'bold', color: '#475569', marginBottom: 4 }; const inp = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, fontWeight: 'bold', background: 'white', boxSizing: 'border-box', userSelect: 'text' };
-  const seg = (on) => ({ flex: '1 1 0', padding: '10px 8px', borderRadius: 10, fontSize: 15, fontWeight: 'bold', cursor: 'pointer', border: on ? '2px solid #3c8d47' : '1px solid #cbd5e1', background: on ? '#eaf5ec' : 'white', color: on ? '#1f5c2b' : '#475569' });
+  // ★ trial800(本部「説明・同意日と説明した職員が重なる・セルの大きさが少しずつ違う」): 欄は どれも同じ高さ(48px)・同じ字の大きさ。並びは ます目(grid)で、欄どうしが重ならない
+  const SIGN_H = 48;
+  const lbl = { display: 'block', fontSize: 14, fontWeight: 'bold', color: '#475569', marginBottom: 4 }; const inp = { display: 'block', width: '100%', minWidth: 0, maxWidth: '100%', height: SIGN_H, lineHeight: '24px', margin: 0, padding: '0 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 16, fontWeight: 'bold', color: '#0f172a', background: 'white', boxSizing: 'border-box', userSelect: 'text', WebkitAppearance: 'none', appearance: 'none', textAlign: 'left' };
+  const seg = (on) => ({ flex: '1 1 0', minWidth: 0, height: SIGN_H, padding: '0 8px', borderRadius: 10, fontSize: 16, fontWeight: 'bold', cursor: 'pointer', boxSizing: 'border-box', whiteSpace: 'nowrap', border: on ? '2px solid #3c8d47' : '1px solid #cbd5e1', background: on ? '#eaf5ec' : 'white', color: on ? '#1f5c2b' : '#475569' });
+  const row = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: 10, marginBottom: 10, alignItems: 'end' };
   const shade = { position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(30,41,59,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 };
   const box = { background: '#f8fafc', borderRadius: 16, width: '100%', maxWidth: 1100 /* ★ trial795: iPad・PC は 画面の幅に近い大きさ(署名の枠を大きく)。前は 720 */, maxHeight: '96vh', overflowY: 'auto', boxShadow: '0 12px 40px rgba(0,0,0,0.25)', padding: 16, boxSizing: 'border-box' };
   return (<>
@@ -59176,25 +59197,28 @@ function TsuPlanSign({ appData, onSave, kind, rec, saved, patient, docTitle, edi
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-start', flexWrap: 'wrap', gap: '2px 12px', marginBottom: 8 }}><div style={{ fontSize: 18, fontWeight: 'bold', color: '#1e293b' }}>説明と同意（署名）</div><div style={{ fontSize: 14, fontWeight: 'bold', color: '#475569' }}>{docTitle}　{patient.name} 様</div></div>
       {how === 'screen' && <div style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 10, fontSize: 15, lineHeight: 1.7, color: '#1e293b' }}>この計画書の内容について説明を受け、同意しました。</div>}
       <div style={{ marginBottom: 10 }}><span style={lbl}>署名のもらい方</span><div style={{ display: 'flex', gap: 8 }}><button type="button" data-testid="sign-how-screen" onClick={() => setHow('screen')} style={seg(how === 'screen')}>画面に書いてもらう</button><button type="button" data-testid="sign-how-paper" onClick={() => setHow('paper')} style={seg(how === 'paper')}>紙に書いてもらう</button></div></div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
-        {how === 'screen' && <div style={{ flex: '1 1 240px', minWidth: 0 }}><span style={lbl}>署名する方</span><div style={{ display: 'flex', gap: 8 }}><button type="button" data-testid="sign-who-self" onClick={() => setSigner('self')} style={seg(signer === 'self')}>ご本人</button><button type="button" data-testid="sign-who-proxy" onClick={() => setSigner('proxy')} style={seg(signer === 'proxy')}>ご家族（代筆）</button></div></div>}
-        <div style={{ flex: '1 1 160px', minWidth: 0 }}><span style={lbl}>説明・同意日</span><input type="date" data-testid="sign-date" value={date} onChange={e => setDate(e.target.value)} style={inp}/></div>
-        {!(how === 'paper' && kind === 'undouki') && <div style={{ flex: '1 1 160px', minWidth: 0 }}><span style={lbl}>説明した職員</span><input type="text" data-testid="sign-staff" value={staffName} onChange={e => setStaffName(e.target.value)} autoComplete="off" style={inp}/></div>}
+      <div data-testid="sign-row-main" style={row}>
+        {how === 'screen' && <div style={{ minWidth: 0 }}><span style={lbl}>署名する方</span><div style={{ display: 'flex', gap: 8 }}><button type="button" data-testid="sign-who-self" onClick={() => setSigner('self')} style={seg(signer === 'self')}>ご本人</button><button type="button" data-testid="sign-who-proxy" onClick={() => setSigner('proxy')} style={seg(signer === 'proxy')}>ご家族（代筆）</button></div></div>}
+        <div style={{ minWidth: 0 }}><span style={lbl}>説明・同意日</span><input type="date" data-testid="sign-date" value={date} onChange={e => setDate(e.target.value)} style={inp}/></div>
+        {!(how === 'paper' && kind === 'undouki') && <div style={{ minWidth: 0 }}><span style={lbl}>説明した職員</span><input type="text" data-testid="sign-staff" value={staffName} onChange={e => setStaffName(e.target.value)} autoComplete="off" style={inp}/></div>}
       </div>
       {how === 'paper' && <div data-testid="sign-paper-note" style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14, lineHeight: 1.7, color: '#334155' }}>説明・同意日{kind === 'undouki' ? '' : 'と 説明者'}を 計画書に入れます。保存したあと「ダウンロード」で紙を出して、署名をもらってください。</div>}
-      {how === 'screen' && signer === 'proxy' && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
-        <div style={{ flex: '2 1 220px', minWidth: 0 }}><span style={lbl}>代筆する方のお名前</span><input type="text" data-testid="sign-proxy-name" value={signerName} onChange={e => setSignerName(e.target.value)} autoComplete="off" style={inp}/></div>
-        <div style={{ flex: '1 1 120px', minWidth: 0 }}><span style={lbl}>続柄</span><input type="text" data-testid="sign-proxy-rel" value={relation} onChange={e => setRelation(e.target.value)} autoComplete="off" placeholder="長女 など" style={inp}/></div>
+      {how === 'screen' && signer === 'proxy' && <div data-testid="sign-row-proxy" style={row}>
+        <div style={{ minWidth: 0 }}><span style={lbl}>代筆する方のお名前</span><input type="text" data-testid="sign-proxy-name" value={signerName} onChange={e => setSignerName(e.target.value)} autoComplete="off" style={inp}/></div>
+        <div style={{ minWidth: 0 }}><span style={lbl}>続柄</span><input type="text" data-testid="sign-proxy-rel" value={relation} onChange={e => setRelation(e.target.value)} autoComplete="off" placeholder="長女 など" style={inp}/></div>
       </div>}
       {how === 'screen' && <span style={lbl}>{signer === 'proxy' ? '代筆する方の署名' : 'ご本人の署名'}</span>}
       {how === 'screen' && (<div>
         <button type="button" data-testid="sign-full-open" onClick={() => setFull(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 104, border: '2px solid #86c08f', borderRadius: 12, background: 'white', padding: 6, cursor: 'pointer', boxSizing: 'border-box' }}>
           {path ? <span data-testid="sign-full-preview" style={{ display: 'block', width: '100%' }} dangerouslySetInnerHTML={{ __html: planSignSvg({ path }, `width:100%;height:${phone ? 88 : 150}px;display:block;`) }}/> : <span style={{ fontSize: 16, fontWeight: 'bold', color: '#2f7a3d', lineHeight: 1.6, textAlign: 'center' }}>ここを押して 署名を書く<br/><span style={{ fontSize: 13, color: '#475569' }}>{phone ? '横向きの 画面いっぱいの枠が開きます' : '署名だけの画面が開きます（枠の外は 押しても反応しません）'}</span></span>}
         </button>
-        {path && <div style={{ textAlign: 'right', marginTop: 6 }}><button type="button" data-testid="sign-full-redo" onClick={() => { setPath(''); setFull(true); }} style={{ minHeight: 44, fontSize: 14, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 16px', cursor: 'pointer' }}>書き直す</button></div>}
+        {path && <div style={{ textAlign: 'right', marginTop: 6 }}><button type="button" data-testid="sign-full-redo" onClick={() => { setPath(''); setTold(false); setFull(true); }} style={{ minHeight: 44, fontSize: 14, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 16px', cursor: 'pointer' }}>書き直す</button></div>}
       </div>)}
-      {full && ReactDOM.createPortal(<TsuSignFull title={signer === 'proxy' ? '代筆する方の署名' : 'ご本人の署名'} onDone={(d) => { setPath(d); setFull(false); }} onCancel={() => setFull(false)}/>, document.body)}
-      {how === 'screen' && <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '8px 0 12px', fontSize: 14, fontWeight: 'bold', color: '#334155', cursor: 'pointer' }}><input type="checkbox" data-testid="sign-told" checked={told} onChange={e => setTold(e.target.checked)} style={{ width: 22, height: 22, marginTop: 1, flexShrink: 0, accentColor: '#3c8d47' }}/><span>紙の代わりに 画面での署名を 同意の記録にすることを お伝えし、承諾をいただきました</span></label>}
+      {full && ReactDOM.createPortal(<TsuSignFull title={signer === 'proxy' ? '代筆する方の署名' : 'ご本人の署名'} consent={PLAN_SIGN_CONSENT} onDone={(d, ok) => { setPath(d); setTold(!!ok); setFull(false); }} onCancel={() => setFull(false)}/>, document.body)}
+      {/* ★ trial800: 承諾のチェックは 書く方が 署名の画面で入れる(職員は入れない)。ここには その結果だけを出す */}
+      {how === 'screen' && <div data-testid="sign-told-state" data-on={path && told ? '1' : '0'} style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '10px 0 14px', padding: '10px 12px', borderRadius: 10, fontSize: 16, lineHeight: 1.5, fontWeight: 'bold', color: path && told ? '#1f5c2b' : '#475569', background: path && told ? '#eaf5ec' : 'white', border: path && told ? '1px solid #86c08f' : '1px solid #e2e8f0' }}>
+        <span>{path && told ? `「${PLAN_SIGN_CONSENT}」に、${signer === 'proxy' ? '代筆する方' : 'ご本人'}がチェックを入れました` : `署名の画面で、書く方に「${PLAN_SIGN_CONSENT}」のチェックを入れてもらいます`}</span>
+      </div>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
         <button type="button" data-testid="sign-cancel" onClick={() => setOpen(false)} style={{ fontSize: 15, fontWeight: 'bold', color: '#475569', background: 'white', border: '1px solid #cbd5e1', borderRadius: 10, padding: '12px 20px', cursor: 'pointer' }}>やめる</button>
         <button type="button" data-testid="sign-save" disabled={!ready} onClick={save} style={{ fontSize: 15, fontWeight: 'bold', color: ready ? 'white' : '#64748b', background: ready ? '#3c8d47' : '#e2e8f0', border: 'none', borderRadius: 10, padding: '12px 24px', cursor: ready ? 'pointer' : 'not-allowed' }}>{how === 'paper' ? '保存する' : '署名を保存する'}</button>

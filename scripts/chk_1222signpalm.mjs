@@ -109,10 +109,23 @@ for (const [tag, vw, vh, ph] of [['iPad 横', 1180, 820, false], ['iPad 縦', 82
   await stroke(page, FIN, [[.1, .3], [.5, .6], [.9, .3]]);
   R(await strokesN(page) === 1, 'C 書き直したあとは 指でも書ける');
   if (OUT) await page.screenshot({ path: OUT + 'sign_written.png' });
-  // 10) 決める → 小窓に 書いた署名・保存できる
-  await page.waitForTimeout(500); await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(400);
+  // 10) trial800: 承諾のチェックは 書く方が入れる。入るまで 決められない。書き終えてすぐ(0.4 秒)は チェックも受けない
+  R(await dis(page, 'sign-full-done') && (await page.getByTestId('sign-full-agree').getAttribute('data-on')) === '0', 'C 書いても、承諾のチェックが入るまで 決められない');
+  await page.getByTestId('sign-full-agree').click(); await page.waitForTimeout(60);
+  R((await page.getByTestId('sign-full-agree').getAttribute('data-on')) === '0', 'C 書き終えてすぐは チェックも受けない(手が当たっただけで入らない)');
+  await page.waitForTimeout(500); await page.getByTestId('sign-full-agree').click(); await page.waitForTimeout(120);
+  R((await page.getByTestId('sign-full-agree').getAttribute('data-on')) === '1' && !(await dis(page, 'sign-full-done')), 'C チェックを入れると 決められる');
+  { const ag = await page.getByTestId('sign-full-agree').boundingBox(); const fs = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('[data-testid="sign-full-agree"] > span:last-child')).fontSize));
+    R(ag.height >= 44 && fs >= 18, 'C 承諾の行は 大きい字(18px 以上)・押しやすい高さ', { h: ag.height, fs }); }
+  await page.getByTestId('sign-full-done').click(); await page.waitForTimeout(400);
+  R((await page.getByTestId('sign-told-state').getAttribute('data-on')) === '1' && /チェックを入れました/.test(await page.getByTestId('sign-told-state').innerText()), 'C 小窓に「書く方がチェックを入れました」と出る');
+  // 欄の並び: 重ならない・同じ高さ(本部「説明・同意日と説明した職員が重なる・大きさが少し違う」)
+  { const g = await page.evaluate(() => { const q = (t) => document.querySelector(`[data-testid="${t}"]`).getBoundingClientRect(); const a = q('sign-who-self'), b = q('sign-who-proxy'), d = q('sign-date'), s = q('sign-staff'); const r = (x) => ({ l: Math.round(x.left), r: Math.round(x.right), t: Math.round(x.top), h: Math.round(x.height) }); return { a: r(a), b: r(b), d: r(d), s: r(s), fs: parseFloat(getComputedStyle(document.querySelector('[data-testid="sign-told-state"]')).fontSize) }; });
+    R(g.a.h === 48 && g.b.h === 48 && g.d.h === 48 && g.s.h === 48, 'C 小窓の欄は どれも同じ高さ(48px)', g);
+    R(g.b.r <= g.d.l && (g.d.r <= g.s.l || g.d.t !== g.s.t), 'C 説明・同意日の欄は 隣の欄に重ならない', g);
+    R(g.fs >= 16, 'C 承諾の文は 16px 以上', g.fs); }
   R(await page.getByTestId('sign-full').count() === 0 && await page.getByTestId('sign-full-preview').count() === 1, 'C 「これで決める」で 小窓に戻り 書いた署名が見える');
-  await page.getByTestId('sign-told').check(); await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
+  await page.getByTestId('sign-save').click(); await page.waitForTimeout(1500);
   const sg = (await signs(page)).pop();
   R(!!sg && /^M\d+ \d+L/.test(sg.path) && (sg.path.match(/M/g) || []).length === 1, 'C 署名を保存できる(書いた 1 画だけが入る)', sg && sg.path.slice(0, 40));
   await ctx.close(); }
