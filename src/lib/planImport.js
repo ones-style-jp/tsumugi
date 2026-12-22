@@ -73,7 +73,7 @@ export function piBuildRequest({ files, patientName, careLevel }) {
     careLevel ? `利用者マスタの今の介護度(照らし合わせ用。計画書に書かれた介護度はそのまま careLevel に入れる): ${careLevel}` : '',
   ].filter(Boolean).join('\n') });
   return {
-    kind: 'careplan', model: CP_MODEL, max_tokens: CP_MAX_TOKENS,
+    kind: 'careplan', use: 'planimport' /* ★ 12/23: 利用量の内訳(前の計画書の取り込み) */, model: CP_MODEL, max_tokens: CP_MAX_TOKENS,
     system: piSystemPrompt(),
     messages: [{ role: 'user', content }],
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: PI_SCHEMA } },

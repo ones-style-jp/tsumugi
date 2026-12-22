@@ -3,6 +3,7 @@
 //   足したもの: 段階(planDueStage)と 段階ごとの人数(planDueStageCounts)= 期限切れ / 1 か月以内 / 2 か月以内 / 3 か月以内
 import { addMonthsClamp } from './mdYear.js';
 import { dateIsoAny } from './logic.js';
+import { planSignOf, planSignValid } from './planSign.js';
 
 const addMonths = (d, n) => addMonthsClamp(d, n);
 const ymKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -148,4 +149,34 @@ export const planDueStageCounts = (dues) => {
   const out = { over: 0, redo: 0, draft: 0, new: 0, m1: 0, m2: 0, m3: 0, later: 0 };
   best.forEach(st => { out[st] += 1; });
   return out;
+};
+
+// ★ 2026-12-23 trial803: 計画書の署名の状態(画面の行の印・作成予定の「署名がまだ」・朝の通知が 同じ決まりを使う)
+//   draft = 一時保存 / signed = 画面の署名(中身が変わっていない)/ stale = 署名のあとに中身が変わった / paper = 紙の同意日だけ / none = どちらも無い
+export const PLAN_SIGN_KEYS = { tsusho: 'tsushoKeikakuRecords', kinou: 'kinouKeikakuRecords', undouki: 'undoukiRecords' };
+export const planPaperIso = (kind, rec) => rec ? (kind === 'undouki' ? (dateIsoAny(rec.consentDate) || '') : (dateIsoAny(rec.setsumeiDate) || '')) : '';
+export const planSignStateOf = (appData, kind, rec) => {
+  if (!rec) return { st: 'none' }; if (rec.draft) return { st: 'draft' };
+  const last = planSignOf((appData && appData.planSigns) || [], rec.id);
+  if (planSignValid(last, rec)) return { st: 'signed', sign: last };
+  if (last) return { st: 'stale', sign: last };
+  const paper = planPaperIso(kind, rec); return paper ? { st: 'paper', paper } : { st: 'none' };
+};
+// その方の いちばん新しい計画書(一時保存でない)
+export const planLatestOf = (appData, kind, pid) => { const key = PLAN_SIGN_KEYS[kind]; if (!key) return null;
+  return ((appData && appData[key]) || []).filter(r => r && String(r.patientId) === String(pid) && !r.draft).map(r => ({ r, d: parseJpDate(r.createdDate) })).filter(x => x.d).sort((a, b) => (b.d - a.d) || ((Number(b.r.createdAt) || 0) - (Number(a.r.createdAt) || 0)))[0]?.r || null; };
+// 署名がまだの方(いちばん新しい計画書に 画面の署名も 紙の同意日も無い / 署名のあとに中身が変わった)の 利用者番号
+export const planUnsignedIds = (appData, dues) => { const ids = new Set();
+  (dues || []).forEach(d => { if (!d || !d.patient || !PLAN_SIGN_KEYS[d.kind]) return; const r = planLatestOf(appData, d.kind, d.patient.id); if (!r) return; const st = planSignStateOf(appData, d.kind, r).st; if (st === 'none' || st === 'stale') ids.add(String(d.patient.id)); });
+  return ids; };
+// 朝の通知に出す数。over = 期限切れ / m1 = 1 か月以内 / unsigned = 署名がまだ / fresh = きのうは入っていなかったのに きょう 期限切れ・1 か月以内に入った方
+//   (未作成・一時保存・作り直しは数えない = つむぎで計画書を作っていない店舗に 毎朝届かないように)
+export const planDueNotice = (appData, baseDate) => {
+  const t0 = baseDate ? new Date(baseDate) : new Date(); t0.setHours(0, 0, 0, 0); const y0 = new Date(t0); y0.setDate(y0.getDate() - 1);
+  const stageMap = (dues) => { const best = new Map(); (dues || []).forEach(d => { const st = planDueStage(d); const id = String(d.patient.id); const cur = best.get(id); if (cur == null || _STAGE_ORDER.indexOf(st) < _STAGE_ORDER.indexOf(cur)) best.set(id, st); }); return best; };
+  const dues = computePlanDues(appData, t0, { includeFuture: true });
+  const now = stageMap(dues), prev = stageMap(computePlanDues(appData, y0, { includeFuture: true }));
+  let over = 0, m1 = 0, fresh = 0;
+  now.forEach((st, id) => { if (st === 'over') over += 1; else if (st === 'm1') m1 += 1; else return; const p = prev.get(id); if (p !== st && !(st === 'm1' && p === 'over')) fresh += 1; });
+  return { over, m1, unsigned: planUnsignedIds(appData, dues).size, fresh };
 };

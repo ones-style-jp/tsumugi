@@ -84,3 +84,40 @@ describe('段階', () => {
     expect(tkPlanTypeOf({ planType: 'shien' }, { careLevel: '要介護1' })).toBe('shien'); expect(tkPlanTypeOf({}, { careLevel: '要支援1' })).toBe('shien');
   });
 });
+
+// 2026-12-23 trial803: 署名の状態と 朝の通知の数
+import { planSignStateOf, planUnsignedIds, planDueNotice, planLatestOf } from './planDues.js';
+import { planSignHash } from './planSign.js';
+describe('署名の状態・朝の通知の数', () => {
+  const tk = (id, pid, o) => ({ id, patientId: pid, createdDate: '令和8年7月1日', createdAt: 1, shortDueDate: '', longDueDate: '', ...(o || {}) });
+  it('署名の状態: 画面の署名 / 中身が変わった / 紙の同意日 / どちらも無い / 一時保存', () => {
+    const r = tk('a', 1); const sign = { id: 's1', planId: 'a', hash: planSignHash(r) };
+    expect(planSignStateOf({ planSigns: [sign] }, 'tsusho', r).st).toBe('signed');
+    expect(planSignStateOf({ planSigns: [{ ...sign, hash: 'x' }] }, 'tsusho', r).st).toBe('stale');
+    expect(planSignStateOf({}, 'tsusho', { ...r, setsumeiDate: '令和8年7月2日' }).st).toBe('paper');
+    expect(planSignStateOf({}, 'undouki', { ...r, consentDate: '2026-07-02' }).st).toBe('paper');
+    expect(planSignStateOf({}, 'tsusho', r).st).toBe('none');
+    expect(planSignStateOf({}, 'tsusho', { ...r, draft: true }).st).toBe('draft');
+  });
+  it('いちばん新しい計画書(一時保存は見ない)で 署名がまだの方を数える', () => {
+    const app = { patients: [P(1), P(2), P(3)], tsushoKeikakuRecords: [tk('a', 1), tk('b', 1, { createdDate: '令和8年10月1日', setsumeiDate: '令和8年10月2日' }), tk('c', 2), tk('d', 2, { createdDate: '令和8年11月1日', draft: true })] };
+    expect(planLatestOf(app, 'tsusho', 1).id).toBe('b'); expect(planLatestOf(app, 'tsusho', 2).id).toBe('c'); expect(planLatestOf(app, 'tsusho', 3)).toBe(null);
+    const ids = planUnsignedIds(app, computePlanDues(app, base, { includeFuture: true }));
+    expect([...ids]).toEqual(['2']);
+  });
+  it('朝の通知: 期限切れ・1 か月以内・署名がまだ の人数。未作成の方は数えない', () => {
+    const app = { patients: [P(1), P(2), P(3), P(4)], tsushoKeikakuRecords: [
+      tk('a', 1, { createdDate: '令和8年5月1日' }),                       // 11/1 が期限 → 期限切れ
+      tk('b', 2, { createdDate: '令和8年7月10日', setsumeiDate: '令和8年7月11日' }), // 1/10 が期限 → 1 か月以内・紙で同意
+      tk('c', 3, { createdDate: '令和8年12月1日' }),                      // 先
+    ] };
+    expect(planDueNotice(app, base)).toEqual({ over: 1, m1: 1, unsigned: 2, fresh: 0 });
+  });
+  it('fresh: きょう 新しく 1 か月以内・期限切れに入った方', () => {
+    const app = { patients: [P(1), P(2)], tsushoKeikakuRecords: [tk('a', 1, { createdDate: '令和8年7月21日', setsumeiDate: '令和8年7月21日' }), tk('b', 2, { createdDate: '令和8年6月22日', setsumeiDate: '令和8年6月22日' })] };
+    // 1: 期限 1/21 = 12/22 に あと 30 日(きのうは 31 日 = 2 か月以内)→ 新しく入った。2: 期限 12/22 = きょうは あと 0 日(きのうも 1 か月以内)→ 変わらない
+    expect(planDueNotice(app, base)).toEqual({ over: 0, m1: 2, unsigned: 0, fresh: 1 });
+    expect(planDueNotice(app, D(2026, 12, 23))).toEqual({ over: 1, m1: 1, unsigned: 0, fresh: 1 }); // 2 が 期限切れに入った
+    expect(planDueNotice(app, D(2026, 12, 24)).fresh).toBe(0);
+  });
+});

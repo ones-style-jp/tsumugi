@@ -51,8 +51,8 @@ await page.getByTestId('kk-stage-m1').click(); await page.waitForTimeout(300); L
 R(L.length === 1 && has(L, seed.names[1]) && !L.some(t => /未作成/.test(t)), '「1 か月以内」は 期日のある方だけ(未作成の方は 出さない)', L);
 // 月のボタンを押すと 段階は外れる
 const dueM = Number(seed.md[4].split('/')[0]);
-await page.locator('.tsu-kk-bar button', { hasText: new RegExp(`^${dueM}月$`) }).first().click(); await page.waitForTimeout(400); L = await rows();
-R((await page.getByTestId('kk-stage-bar').getAttribute('data-stage')) === '' && has(L, seed.names[4]), '月のボタンを押すと 段階は外れ、その月の方が出る(3 か月より先の方も 月で見られる)', L.length);
+await page.getByTestId('kk-yotei-month-pick').selectOption(String(dueM)); await page.waitForTimeout(400); L = await rows(); // ★ trial803: 月は 枠の中の「時期を選ぶ」
+R((await page.getByTestId('kk-stage-bar').getAttribute('data-stage')) === '' && has(L, seed.names[4]), '「時期を選ぶ」で月を選ぶと 段階は外れ、その月の方が出る(3 か月より先の方も 月で見られる)', L.length);
 await page.getByTestId('kk-yotei-near').click(); await page.waitForTimeout(300);
 // 個別機能訓練の作成予定にも 札(対象が無ければ 0 名)
 await go('kinou_yotei');

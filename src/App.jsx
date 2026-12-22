@@ -47,7 +47,8 @@ import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrp
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { autoDeleteSoon } from './lib/autoDeleteNotice.js';
 import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle, signPalmDown, signPalmRest } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
-import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planDueStage, planDueStageCounts } from './lib/planDues.js'; // ★ trial802
+import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSnap, FS_PLAN_LABEL } from './lib/fsPlanLink.js'; // ★ trial803: 通所介護計画書 ⇄ フェイスシート
+import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts } from './lib/planDues.js'; // ★ trial802
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys, portalPlanSigns } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -13812,7 +13813,7 @@ const tsumugiServerAiAvailable = async () => {
 };
 const tsumugiCallAi = async (apiKey, body, storeId) => {
   if (await tsumugiServerAiAvailable()) {
-    const r = await fetch('/api/ai-draft', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...body, storeId: storeId || '' }) });
+    const r = await fetch('/api/ai-draft', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...body, storeId: storeId || '', use: 'monitoring' /* ★ 12/23: 利用量の内訳(この道を使うのは モニタリングの下書きだけ) */ }) });
     let data; try { data = await r.json(); } catch { throw new Error(`レスポンス解析エラー (HTTP ${r.status})`); }
     if (!data.notConfigured) {
       if (!r.ok) throw new Error(data?.error?.message || data?.error || `APIエラー (HTTP ${r.status})`);
@@ -22184,7 +22185,7 @@ function GlobalAiPanel({ staffSession }) {
     return (<div data-testid="usage-box" style={{fontSize:12,lineHeight:1.8,color:'#1e293b'}}>
       <div style={box}><div style={h}>AWS S3（写真・店舗データの控え）</div>
         {!a.configured ? <div>未設定</div> : a.error ? <div style={{color:'#c2410c'}}>{a.error}</div> : (<>
-          <div>置いてある数 <b>{Number(a.objects || 0).toLocaleString()}</b> 件・容量 <b>{_gb(a.bytes)}</b>（写真・PDF {_gb(a.by?.photos?.bytes)}／店舗データ {_gb(a.by?.appState?.bytes)}／提供記録 {_gb(a.by?.records?.bytes)}／その他の表 {_gb(a.by?.tables?.bytes)}）</div>
+          <div data-testid="usage-aws-by">置いてある数 <b>{Number(a.objects || 0).toLocaleString()}</b> 件・容量 <b>{_gb(a.bytes)}</b>（写真・PDF {_gb(a.by?.photos?.bytes)}（{Number(a.by?.photos?.n || 0).toLocaleString()} 件）／店舗データ {_gb(a.by?.appState?.bytes)}／提供記録 {_gb(a.by?.records?.bytes)}／その他の表 {_gb(a.by?.tables?.bytes)}／そのほか {_gb((a.by?.other?.bytes || 0) + (a.by?.usage?.bytes || 0))}）</div>{/* ★ 12/23: 写真・PDF は storage/ で数える(前は 0 と出ていた)・内訳に入らない分も「そのほか」で出す */}
           <div>保管料の概算 <b>約 {Number(a.estJpyMonth || 0).toLocaleString()} 円／月</b>（${a.estUsdMonth}・1GB あたり ${rt.s3UsdPerGbMonth}／月・1ドル {rt.usdJpy} 円で換算。通信や操作の料金は含みません）</div>
           <div>控えに失敗しているファイル: {a.failedCount ? <b style={{color:'#c2410c'}}>{a.failedCount} 件</b> : 'なし'}{a.failedCount ? '（AWS S3 の「控えの最後の実行を見る」に一覧）' : ''}</div>
         </>)}</div>
@@ -22194,16 +22195,24 @@ function GlobalAiPanel({ staffSession }) {
           <div>今月の送信 <b>{f.month?.count ?? 0} 通・{f.month?.pages ?? 0} 枚</b>・料金 <b>{f.month?.cost ?? 0}</b>（InterFAX の記録: 単位 {f.month?.units ?? 0} × 単価）{f.month?.failed ? `・失敗 ${f.month.failed} 通` : ''}</div>
           {f.note && <div style={{color:'#c2410c',fontSize:11}}>{f.note}</div>}
         </>)}</div>
-      <div style={box}><div style={h}>Brevo（メールの控えの経路）</div>
-        {!b.configured ? <div>未設定</div> : b.error ? <div style={{color:'#c2410c'}}>{b.error}</div> : (<div>今月（{b.from}〜{b.to}）の送信 <b>{b.requests ?? 0} 通</b>・届いた {b.delivered ?? 0}・不達 {(b.hardBounces || 0) + (b.softBounces || 0)}・無料枠は 1 日 {b.freePerDay} 通</div>)}</div>
+      <div style={box} data-testid="usage-brevo"><div style={h}>Brevo（メールの予備の経路）</div>
+        {!b.configured ? <div>未設定</div> : b.error ? <div style={{color:'#c2410c'}}>{b.error}</div> : (<><div>今月（{b.from}〜{b.to}）の送信 <b>{b.requests ?? 0} 通</b>・届いた {b.delivered ?? 0}・不達 {(b.hardBounces || 0) + (b.softBounces || 0)}・無料枠は 1 日 {b.freePerDay} 通</div>
+          <div style={{fontSize:11,color:'#475569'}}>つむぎのメールは ふだん Google メールで送っています。Brevo は Google メールで送れなかったときだけ使うので、0 通がふつうです（Google メールで送った数は、Gmail の「送信済み」で見られます）。</div></>)}</div>{/* ★ 12/23(本部「今日 何回か送ったのに 0 通はおかしい」): 予備の経路だと分かる文に */}
       <div style={box} data-testid="usage-ai"><div style={h}>Claude（AI の下書き）</div>{/* ★ 2026-11-24 trial622: 件数とトークン(文字数の目安)と概算 */}
         {!c.configured ? <div>{c.why || '記録なし'}</div> : c.error ? <div style={{color:'#c2410c'}}>{c.error}</div> : (<>
           <div>今月（{c.ym}）<b>{c.month?.calls ?? 0} 回</b>・入力 {Number(c.month?.input || 0).toLocaleString()} トークン・出力 {Number(c.month?.output || 0).toLocaleString()} トークン（日本語はおよそ 1 トークン＝1〜2 文字）・概算 <b>約 {Number(c.month?.estJpy || 0).toLocaleString()} 円</b>（${c.month?.estUsd ?? 0}）</div>
-          {c.byStore && Object.keys(c.byStore).length > 0 && <div style={{fontSize:11,color:'#475569'}}>店舗ごと: {Object.entries(c.byStore).sort((x, y) => y[1].calls - x[1].calls).map(([k, v]) => `${k} ${v.calls} 回`).join('・')}</div>}
-          {Array.isArray(c.months) && c.months.length > 0 && (/* ★ 2026-11-24 trial623: 月ごと(過去の月も) */
-            <div data-testid="usage-ai-months" style={{overflowX:'auto',marginTop:4}}><table style={{borderCollapse:'collapse',fontSize:11,minWidth:420}}><thead><tr style={{background:'#f1f5f9'}}>{['月','回数','入力トークン','出力トークン','概算(円)','店舗ごとの回数'].map(h2 => <th key={h2} style={{border:'1px solid #e2e8f0',padding:'3px 8px',textAlign:'left',whiteSpace:'nowrap'}}>{h2}</th>)}</tr></thead>
-              <tbody>{c.months.map(mo => <tr key={mo.ym} style={mo.ym === c.ym ? {fontWeight:'bold'} : undefined}><td style={{border:'1px solid #e2e8f0',padding:'3px 8px',whiteSpace:'nowrap'}}>{mo.ym.replace('-', '年')}月{mo.ym === c.ym ? '（今月）' : ''}</td><td style={{border:'1px solid #e2e8f0',padding:'3px 8px',textAlign:'right'}}>{mo.calls}</td><td style={{border:'1px solid #e2e8f0',padding:'3px 8px',textAlign:'right'}}>{Number(mo.input || 0).toLocaleString()}</td><td style={{border:'1px solid #e2e8f0',padding:'3px 8px',textAlign:'right'}}>{Number(mo.output || 0).toLocaleString()}</td><td style={{border:'1px solid #e2e8f0',padding:'3px 8px',textAlign:'right'}}>約 {Number(mo.estJpy || 0).toLocaleString()}</td><td style={{border:'1px solid #e2e8f0',padding:'3px 8px',color:'#475569'}}>{Object.entries(mo.byStore || {}).sort((x, y) => y[1].calls - x[1].calls).map(([k, v]) => `${k} ${v.calls}`).join('・')}</td></tr>)}</tbody></table></div>
-          )}
+          {/* ★ 2026-12-23(本部「月ごと + 店舗ごとに。モニタリングでいくら・計画書でいくら。計画書は ケアプランからの下書きと 前の計画書の読み込みを分けて」) */}
+          {Array.isArray(c.months) && c.months.length > 0 && (() => { const td = { border:'1px solid #e2e8f0', padding:'3px 8px', whiteSpace:'nowrap' }; const tr = { ...td, textAlign:'right' };
+            const uses = ['monitoring', 'careplan', 'planimport', 'plan', 'other'].filter(k => c.months.some(mo => mo.byUse && mo.byUse[k])); const ul = c.useLabel || {};
+            const cell = (v) => v ? <>{v.calls} 回・約 {Number(v.estJpy || 0).toLocaleString()} 円</> : <span style={{color:'#cbd5e1'}}>—</span>;
+            return (<div data-testid="usage-ai-months" style={{overflowX:'auto',marginTop:4}}><table style={{borderCollapse:'collapse',fontSize:11,minWidth:560}}>
+              <thead><tr style={{background:'#f1f5f9'}}>{['月','店舗','回数','入力トークン','出力トークン','概算(円)', ...uses.map(k => ul[k] || k)].map(h2 => <th key={h2} style={{...td,textAlign:'left'}}>{h2}</th>)}</tr></thead>
+              <tbody>{c.months.map(mo => { const stores = Object.entries(mo.byStore || {}).sort((x, y) => (y[1].estUsd || 0) - (x[1].estUsd || 0)); return (<React.Fragment key={mo.ym}>
+                <tr data-testid={`usage-ai-month-${mo.ym}`} style={{fontWeight:'bold',background:'#f8fafc'}}><td style={td}>{mo.ym.replace('-', '年')}月{mo.ym === c.ym ? '（今月）' : ''}</td><td style={td}>合計</td><td style={tr}>{mo.calls}</td><td style={tr}>{Number(mo.input || 0).toLocaleString()}</td><td style={tr}>{Number(mo.output || 0).toLocaleString()}</td><td style={tr}>約 {Number(mo.estJpy || 0).toLocaleString()}</td>{uses.map(k => <td key={k} style={tr}>{cell(mo.byUse && mo.byUse[k])}</td>)}</tr>
+                {stores.map(([sid, v]) => <tr key={sid} data-testid={`usage-ai-store-${mo.ym}-${sid}`}><td style={{...td,color:'#94a3b8'}}></td><td style={td}>{sid}</td><td style={tr}>{v.calls}</td><td style={tr}>{Number(v.input || 0).toLocaleString()}</td><td style={tr}>{Number(v.output || 0).toLocaleString()}</td><td style={tr}>約 {Number(v.estJpy || 0).toLocaleString()}</td>{uses.map(k => <td key={k} style={tr}>{cell(v.byUse && v.byUse[k])}</td>)}</tr>)}
+              </React.Fragment>); })}</tbody></table></div>); })()}
+          <div style={{fontSize:11,color:'#475569'}}>モニタリングの下書きは 軽いモデル（入力 100 万トークン ${rt.anthropicUsdPerM?.haiku?.[0]}・出力 ${rt.anthropicUsdPerM?.haiku?.[1]}）、計画書の読み取りは 上のモデル（入力 ${rt.anthropicUsdPerM?.sonnet?.[0]}・出力 ${rt.anthropicUsdPerM?.sonnet?.[1]}）で概算しています。計画書は 1 回ごとに ケアプランや前の計画書の PDF・写真を丸ごと読むので、回数が少なくても 料金は高くなります。</div>
+          {c.useSince ? <div style={{fontSize:11,color:'#64748b'}}>計画書の内訳（ケアプランから下書き／前の計画書の取り込み）は {c.useSince} の配信後の分から分かれます。それより前の計画書の分は「計画書（内訳の記録なし）」に入ります。</div> : null}
           <div style={{fontSize:11,color:'#64748b'}}>記録は {c.since} の配信後の分からです。</div>
         </>)}</div>
       {Array.isArray(u.unavailable) && u.unavailable.length > 0 && <div style={box}><div style={h}>この画面では取れないもの</div>{u.unavailable.map(x => <div key={x.id} style={{fontSize:11,color:'#475569'}}><b>{x.name}</b>: {x.why}</div>)}</div>}
@@ -23810,7 +23819,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState(() => {
     try {
       // ★ 2026-10-27: 通知を押して開いたとき(?tsugo=schedule)はカレンダーへ。URL の印は消す
-      try { const _q = new URLSearchParams(window.location.search); const _go = _q.get('tsugo'); if (_go === 'schedule' || _go === 'dashboard') { _q.delete('tsugo'); const _u = window.location.pathname + (_q.toString() ? `?${_q}` : '') + window.location.hash; window.history.replaceState(null, '', _u); return _go; } } catch {} // ★ 2026-10-30: タスクのお知らせはホーム(dashboard)
+      try { const _q = new URLSearchParams(window.location.search); const _go = _q.get('tsugo'); if (_go === 'schedule' || _go === 'dashboard' || _go === 'keikaku_yotei' /* ★ trial803: 計画書の見直しの通知 */) { _q.delete('tsugo'); const _u = window.location.pathname + (_q.toString() ? `?${_q}` : '') + window.location.hash; window.history.replaceState(null, '', _u); return _go; } } catch {} // ★ 2026-10-30: タスクのお知らせはホーム(dashboard)
       const _noResume = sessionStorage.getItem('tsumugiNoResume') === '1'; if (_noResume) sessionStorage.removeItem('tsumugiNoResume'); // ★ 2026-10-26: ログアウト直後はホームから
       // ★ 2026-11-17(ユーザー報告「ログイン後に利用者マスタを開くと前に開いていた個人ファイルが開く」): 開いたままの個人ファイルの控え(keep)は
       //   「再読み込みで同じ画面に戻す」ときだけ使う。見ていた画面に戻らない起動(ログアウト後・12時間超)では捨てる
@@ -52303,6 +52312,9 @@ function TsuPushStoreCard({ appData, saveSS }) {
         {/* ★ 2026-10-30: タスクの朝のお知らせ(今日のタスクと期限切れの数を1回・題名は出さない) */}
         <div className="flex items-center gap-2 flex-wrap text-sm"><label className="flex items-center gap-2"><input type="checkbox" data-testid="push-cfg-taskmorning" checked={cfg.taskMorning !== false} onChange={e => set({ taskMorning: e.target.checked })} className="w-5 h-5"/>タスクを朝にお知らせ</label>
           <select data-testid="push-cfg-taskmorning-at" value={cfg.taskMorningAt || '09:00'} onChange={e => set({ taskMorningAt: e.target.value })} className={sel}>{['07:30','08:00','08:30','09:00','09:30','10:00'].map(t => <option key={t} value={t}>{t}</option>)}</select><span className="text-xs text-slate-500">今日のタスクと期限切れの数を1回</span></div>
+        {/* ★ 2026-12-23 trial803(本部「計画書の期限を 朝に端末で知らせる通知」): 入れた店舗だけ・人数だけ・月曜と 新しく入った方がいる日 */}
+        <div className="flex items-center gap-2 flex-wrap text-sm"><label className="flex items-center gap-2"><input type="checkbox" data-testid="push-cfg-plandue" checked={cfg.planDue === true} onChange={e => set({ planDue: e.target.checked })} className="w-5 h-5"/>計画書の見直しの時期を朝にお知らせ</label>
+          <TsuHint>タスクの朝のお知らせと同じ時刻に、「期限切れ」「1か月以内」「署名がまだ」の人数を知らせます（お名前は出しません）。毎週月曜と、新しく期限が近づいた方がいる日だけ届きます。押すと計画書の作成予定が開きます。</TsuHint></div>
         <div>
           <div className="text-xs font-bold text-slate-600 mb-1">お知らせする予定（ラベル）</div>
           <div className="flex flex-wrap gap-2">{labels.filter(l => l && l.color).map(l => { const on = !off.has(String(l.color).toLowerCase()); return (
@@ -58261,7 +58273,7 @@ function TsuLinesPick({ presets, has, toggle, testid = 'kk-lines-pick', label = 
     </>), document.body)}
   </>);
 }
-function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box, need, presetTop, presetTopLabel }) { // ★ trial764: presetTop=「定型文から」の上の段(目標に合う候補)
+function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, box, need, presetTop, presetTopLabel, fsKey, fsNew, onFsApply, onFsSkip }) { // ★ trial764: presetTop=「定型文から」の上の段(目標に合う候補)
   // ★ 2026-10-03: 計画書の欄は印刷で見切れないよう文字数制限(既定: 1行=60字・複数行=行数×60字)。右上に 現在/最大
   const lim = box ? Math.ceil(box.c * box.l * 1.7) + 4 : (max || (rows ? rows * 60 : 60));
   const _fit = (t) => box ? tsuBoxFit(t, box) : String(t ?? '').slice(0, lim);
@@ -58288,6 +58300,15 @@ function KKField({ label, value, onChange, rows, ph, max, presets, presetMode, b
           <TsuMicButton testid="kk-mic" hint="声で入力（押してから話すと、言葉がこの欄の後ろに入ります）" getBase={() => _valRef.current || ''} onLive={(t, base) => onChange(_fit(_voiceJoin(base, t)))} onText={(t, base) => onChange(_fit(_voiceJoin(base, t)))} className="tsu-tap-min" style={{ width: 32, height: 28 }} size={15}/>
         </span>
       </div>
+      {/* ★ trial803(本部「フェイスシートで変わっているところだけ『フェイスシートから更新されています』と出して、押せば そこが変わるように」) */}
+      {fsNew ? <div data-testid={`kk-fsnew-${fsKey || ''}`} style={{ marginBottom: 6, padding: '6px 10px', borderRadius: 8, background: '#fff7ed', border: '1px solid #fdba74' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+          <span style={{ fontSize: 12, fontWeight: 'bold', color: '#9a3412' }}>フェイスシートが更新されています</span>
+          <button type="button" data-testid={`kk-fsnew-apply-${fsKey || ''}`} onClick={onFsApply} className="tsu-tap-s" style={{ minHeight: 32, padding: '2px 12px', borderRadius: 8, fontSize: 12, fontWeight: 'bold', color: '#fff', background: '#2f7a3d', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>フェイスシートの内容にする</button>
+          <button type="button" data-testid={`kk-fsnew-skip-${fsKey || ''}`} onClick={onFsSkip} className="tsu-tap-s" style={{ minHeight: 32, padding: '2px 8px', fontSize: 12, fontWeight: 'bold', color: '#475569', background: 'none', border: 'none', textDecoration: 'underline', cursor: 'pointer', whiteSpace: 'nowrap' }}>このままにする</button>
+        </div>
+        <div data-testid={`kk-fsnew-text-${fsKey || ''}`} style={{ marginTop: 4, fontSize: 12, color: '#7c2d12', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 96, overflowY: 'auto' }}>{fsNew}</div>
+      </div> : null}
       {presets && presets.length && presetMode === 'lines' ? <TsuLinesPick presets={presets} has={_hasL} toggle={_toggleL}/> : null}{/* ★ 2026-12-17(本部「ずらっとあると見づらい → プルダウンで複数選択」): チェックの札を並べるのをやめて、押すと一覧が開く */}
       {presets && presets.length && presetMode === 'check' ? <div className="flex flex-wrap gap-1 mb-1.5">{presets.map((t,i)=><label key={i} className={`text-[11px] font-bold rounded-full border px-2 py-0.5 cursor-pointer select-none ${_has(t)?'bg-blue-600 border-blue-600 text-white':'bg-white border-slate-300 text-slate-600'}`}><input type="checkbox" className="hidden" checked={_has(t)} onChange={()=>_toggle(t)}/>{t}</label>)}</div> : null}
       {rows ? (
@@ -58630,27 +58651,31 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const _hasLifeY = kkHasLife(appData);
   const KK_YOTEI_KINDS = [['kinou','個別機能訓練計画書'],['undouki','運動器機能向上計画書'],['kagaku','科学的介護'],['adl','ADL維持等']];
   const yms = Object.keys(byYm).sort();
-  const overdueN = dues.filter(d => d.overdue).length;
   return (
     <div className="flex flex-col h-full">
       <div className="tsu-kk-bar sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center gap-3 flex-wrap">
         <KeikakuPatientSelect patients={_yPatients} pid={null} onChange={(id) => navigateTo(family === 'tsusho' ? 'tsusho_keikaku' : family === 'adl' ? 'kasan_adl' : family === 'kagaku' ? 'kasan_kagaku' : kkPlan3Of(appData, (appData.patients || []).find(p => p.id === id))[0], id)}/>
         <KeikakuTabs current={family === 'tsusho' ? 'keikaku_yotei' : family === 'adl' ? 'adl_yotei' : family === 'kagaku' ? 'kagaku_yotei' : 'kinou_yotei'} navigateTo={navigateTo} family={family} appData={appData}/>
         <div className="flex-1"/>
-        {/* ★ 月別ブラウズ(2026-09-08): 直近(既定)/1〜12月。過ぎた月は翌年のその月として表示 */}
-        <div className="flex items-center gap-1 flex-wrap">
-          <button data-testid="kk-yotei-near" onClick={()=>{ setDuesMonth(null); setStage(null); }} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${(duesMonth==null && !stage)?'bg-emerald-700 text-white border-emerald-700':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>直近</button>
-          {Array.from({length:12},(_,i)=>i+1).map(m=>(
-            <button key={m} onClick={()=>{ setDuesMonth(m); setStage(null); }} className={`px-2 py-1 rounded-lg text-xs font-bold border ${duesMonth===m?'bg-emerald-700 text-white border-emerald-700':'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}>{m}月</button>
-          ))}
-        </div>
-        {overdueN > 0 && <span className="text-xs font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-lg">期限超過 {overdueN}件</span>}
+        {/* ★ 2026-12-23 trial803(本部「確かめるところが 真ん中の札と 右上の月の並びに分かれている。どちらかに合わせる。直近は 1 か月以内と同じ。月は 真ん中の枠で『時期を選ぶ』に」):
+            右上の「直近・1月〜12月」の並びと「期限超過 N件」をやめ、下の枠(段階の札)の右に「時期を選ぶ」を置いた */}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         <div className="max-w-4xl mx-auto space-y-4">
           {/* ★ trial802: 段階の札。押すと その段階の方だけ(もう 1 回押すと 今までの「直近」へ)。数は 名 */}
           <div data-testid="kk-stage-bar" data-stage={stage || ''} className="bg-white border border-slate-200 rounded-xl px-4 py-3">
-            <div className="text-xs font-bold text-slate-700 mb-2">見直しの時期が近い方{_hasSignKind ? '・署名がまだの方' : ''}<span className="font-normal text-slate-400 ml-2">押すと その方だけを出します</span></div>
+            <div className="mb-2" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+              <div className="text-xs font-bold text-slate-700">見直しの時期が近い方{_hasSignKind ? '・署名がまだの方' : ''}<span className="font-normal text-slate-400 ml-2">押すと その方だけを出します</span></div>
+              <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {(stage || duesMonth != null) ? <button type="button" data-testid="kk-yotei-near" onClick={() => { setDuesMonth(null); setStage(null); }} className="tsu-tap-s text-xs font-bold text-emerald-800 underline" style={{ minHeight: 36, padding: '0 6px', background: 'none', border: 'none', cursor: 'pointer' }}>選ぶのをやめる</button> : null}
+                <label className="text-xs font-bold text-slate-600" htmlFor="kk-yotei-month-pick">時期を選ぶ</label>
+                <select id="kk-yotei-month-pick" data-testid="kk-yotei-month-pick" data-on={duesMonth != null ? '1' : '0'} value={duesMonth == null ? '' : String(duesMonth)} onChange={e => { const v = e.target.value; setStage(null); setDuesMonth(v ? Number(v) : null); }}
+                  className="tsu-tap-s rounded-lg text-sm font-bold outline-none" style={{ minHeight: 36, padding: '4px 8px', cursor: 'pointer', background: duesMonth != null ? '#2f7a3d' : '#fff', color: duesMonth != null ? '#fff' : '#334155', border: `1px solid ${duesMonth != null ? '#2f7a3d' : '#cbd5e1'}` }}>
+                  <option value="">月を選ぶ</option>
+                  {Array.from({ length: 12 }, (_, i) => { const now = new Date(); const m = ((now.getMonth() + i) % 12) + 1; const y = now.getFullYear() + (now.getMonth() + i >= 12 ? 1 : 0); return <option key={m} value={String(m)}>{y}年{m}月</option>; })}
+                </select>
+              </div>
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 8 }}>
               {[...PLAN_STAGES, ...(_hasSignKind ? [['unsigned', '署名がまだ']] : [])].map(([k, lb]) => { const n = k === 'unsigned' ? new Set(_unsigned.map(d => d.patient.id)).size : (_stageN[k] || 0); const on = stage === k && duesMonth == null; const warn = (k === 'over' || k === 'unsigned') && n > 0;
                 return (<button key={k} type="button" data-testid={`kk-stage-${k}`} data-n={n} data-on={on ? '1' : '0'} aria-pressed={on} onClick={() => { setDuesMonth(null); setStage(on ? null : k); }}
@@ -59068,14 +59093,8 @@ function TsuSignFull({ title, onDone, onCancel, consent = '' }) {
 const PLAN_SIGN_CONSENT = '紙の代わりに、この画面での署名を 同意の記録にすることを 承諾します';
 // ★ 2026-12-22 trial802(本部「上の『署名をもらう』だと、作った計画書が 署名済みか 未署名か 分かりづらい。計画書の 編集・削除のところに 署名のボタンを」):
 //   計画書の一覧の 1 行ごとに 署名の印(署名済み / 紙で同意 / 未署名 / 署名のあとに内容が変わりました)と ボタンを出す。押すと 上の TsuPlanSign の小窓が その計画書で開く(req)
-const tsuPlanPaperIso = (kind, rec) => rec ? (kind === 'undouki' ? (dateIsoAny(rec.consentDate) || '') : (dateIsoAny(rec.setsumeiDate) || '')) : '';
-const tsuPlanSignState = (appData, kind, rec) => {
-  if (!rec) return { st: 'none' }; if (rec.draft) return { st: 'draft' };
-  const last = planSignOf((appData && appData.planSigns) || [], rec.id);
-  if (planSignValid(last, rec)) return { st: 'signed', sign: last };
-  if (last) return { st: 'stale', sign: last };
-  const paper = tsuPlanPaperIso(kind, rec); return paper ? { st: 'paper', paper } : { st: 'none' };
-};
+const tsuPlanPaperIso = planPaperIso; // ★ trial803: 決まりは lib/planDues.js(朝の通知のサーバーも 同じものを使う)
+const tsuPlanSignState = planSignStateOf;
 function TsuPlanSignRow({ appData, kind, rec, onAsk }) {
   const s = tsuPlanSignState(appData, kind, rec); if (s.st === 'draft') return null;
   const _md = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}月${+m[2]}日` : ''; };
@@ -59530,7 +59549,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     return {
       jiritsuBody: normalizeAdlLevel(fs.adlLevel),
       jiritsuDementia: normalizeDemLevel(fs.dementiaLevel),
-      honninKibou: j(fs.needs),
+      honninKibou: fsNeedsSplit(fs.needs).honnin, kazokuKibou: fsNeedsSplit(fs.needs).kazoku, // ★ trial803: 「本人：」「家族：」の見出しがあれば分ける(通所介護計画書から フェイスシートへ書き戻した形)
       shakaiSanka: j(fs.hobby && `趣味・楽しみ：${fs.hobby}`, fs.personality && `性格・人柄：${fs.personality}`, fs.otherServices && `他サービスの利用：${fs.otherServices}`),
       kyotakuKankyo: j(fs.floorPlan, fs.householdType && `世帯：${fs.householdType}${fs.householdTypeOther?`（${fs.householdTypeOther}）`:''}`),
       byomei: j((p?.kiou ?? fs.kiou)),
@@ -61061,8 +61080,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       // ★ 自立度はフェイスシートを正とする。 認知症自立度は半角(I/IIa)保存のため全角(Ⅰ/Ⅱa)へ正規化して○を合わせる
       adlLevel: normalizeAdlLevel(fs.adlLevel), demLevel: normalizeDemLevel(fs.dementiaLevel),
       keii: j(fs.lifeHistory, fs.currentSituation), // ★ trial754: 既往歴は健康状態へ移した(二重に出さない)
-      honninKibou: j(fs.needs),
-      kazokuKibou: '',
+      honninKibou: fsNeedsSplit(fs.needs).honnin, // ★ trial803: フェイスシートの「主訴・意向」に「本人：」「家族：」の見出しがあれば 2 つの欄へ分ける(計画書から書き戻した形)
+      kazokuKibou: fsNeedsSplit(fs.needs).kazoku,
       shakaiSanka: j(fs.hobby && `趣味・楽しみ：${fs.hobby}`, fs.personality && `性格・人柄：${fs.personality}`, fs.otherServices && `他サービスの利用：${fs.otherServices}`),
       kyotakuKankyo: j(fs.floorPlan, fs.householdType && `世帯：${fs.householdType}${fs.householdTypeOther?`（${fs.householdTypeOther}）`:''}`),
       // ★ trial754(12/15 本部「健康状態に主治医・医療機関が入っている。病名などにした方がいい」): 病名(既往歴・現病歴)と服薬だけ。主治医・医療機関はフェイスシートにある
@@ -61141,7 +61160,19 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     setEditing(e=>({ ...e, services:(e.services||[]).map(sv=>({ ...sv, from:f, to:t })) }));
     markDirty();
   };
-  const upd = (patch)=>{ setEditing(e=>({...e,...patch})); markDirty(); };
+  // ★ trial803: 経緯・希望を 職員が直したら 印(_fsTouched)を付ける = 完成で保存したとき その欄だけ フェイスシートへ書く(前回から写しただけの文では 書かない)
+  const upd = (patch)=>{ setEditing(e=>{ const tk = ['keii','honninKibou','kazokuKibou'].filter(k => (k in patch) && String(patch[k] ?? '') !== String(e[k] ?? '')); return {...e,...patch, ...(tk.length ? { _fsTouched: { ...(e._fsTouched || {}), ...Object.fromEntries(tk.map(k => [k, true])) } } : {})}; }); markDirty(); };
+  // ★ trial803(本部「前回を写して作るとき、フェイスシートで変わっているところだけ『フェイスシートから更新されています』と出して、押せば そこが変わるように」):
+  //   src = 写す元の計画書(その計画書を保存したときの フェイスシートの控え _fsSnap と比べる。控えが無い古い計画書は フェイスシートの方が あとから直されているときだけ)。
+  //   一時保存の続きは、残っていた知らせ + 一時保存のあとに変わった欄。自動では書きかえない
+  const _fsMs = (v) => { if (v == null || v === '') return 0; if (typeof v === 'number') return v; const n = Date.parse(String(v)); return isNaN(n) ? 0 : n; };
+  const _withFsNews = (o, src, resume) => { const a = _fsAuto(patient); const fsObj = (patient?.personalFile?.faceSheet) || {};
+    const news = resume ? fsPlanNews(a, o, o._fsSnap || null, { keep: Object.keys(o._fsNew || {}), fsNewer: false })
+      : fsPlanNews(a, o, (src && src._fsSnap) || null, { fsNewer: _fsMs(fsObj.updatedAt || fsObj.updatedDate) > Math.max(_fsMs(src && src._savedAt), _fsMs(src && src.createdAt)) });
+    return { ...o, _fsNew: Object.keys(news).length ? news : undefined, _fsSnap: fsPlanSnap(a) }; };
+  const fsNewApply = (k) => { setEditing(e => { if (!e || !e._fsNew || !(k in e._fsNew)) return e; const box = _cap[k]; const v = box ? tsuBoxFit(e._fsNew[k], box) : e._fsNew[k]; const rest = { ...e._fsNew }; delete rest[k]; return { ...e, [k]: v, _fsNew: Object.keys(rest).length ? rest : undefined }; }); markDirty(); };
+  const fsNewSkip = (k) => { setEditing(e => { if (!e || !e._fsNew) return e; const rest = { ...e._fsNew }; delete rest[k]; return { ...e, _fsNew: Object.keys(rest).length ? rest : undefined }; }); };
+  const _fsN = (k) => (editing && editing._fsNew && String(editing._fsNew[k] || '').trim() && String(editing._fsNew[k]).trim() !== String(editing[k] || '').trim()) ? { fsKey: k, fsNew: editing._fsNew[k], onFsApply: () => fsNewApply(k), onFsSkip: () => fsNewSkip(k) } : {};
   // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)。入れた下書きは「確かめました」を押すまで完成・印刷に進めない
   const [piOpen, setPiOpen] = useState(false); // ★ 2026-12-17: 前の計画書を AI で取り込む小窓
   const [cpAiOpen, setCpAiOpen] = useState(false); const [cpAiPf, setCpAiPf] = useState(null); // ★ trial761: 個人ファイルから来たときに選んでおく書類
@@ -61207,6 +61238,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     const list=[...(appData.tsushoKeikakuRecords||[])];
     const idx=list.findIndex(r=>r.id===editing.id);
     const rec={...editing, draft: !close, _savedAt:syncNow()}; // ★ draft=一時保存中(作成予定に「続きから作成」で残す・2026-09-08)
+    const _fsTc = editing._fsTouched || {}; if (close) { delete rec._fsNew; delete rec._fsTouched; } // ★ trial803: 知らせと 直した印は 一時保存のあいだだけ残す
     if(idx>=0) list[idx]=rec; else list.push(rec);
     // ★ 前回計画書の評価(達成度・総括・再評価日)も同時保存: 前回レコード側へ書き込む
     if (prevEvalPatch && _prevRec) {
@@ -61215,10 +61247,16 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     }
     // ★ 2026-11-01(ユーザー「計画書からでも自立度を入力できてお互い更新される方が楽」): 完成で保存した計画書の自立度をフェイスシート(LIFE・各計画書の保存先)へ反映(値があり違うときだけ・新しい方が勝つ)
     const _ptsBf0 = close ? backfillFaceSheetLevels(appData.patients, pid, { adlLevel: rec.adlLevel, dementiaLevel: rec.demLevel }) : null;
-    // ★ trial802(本部「計画書に 通所の経緯や ご家族の意向が入っていたら、フェイスシートにも反映されるか」): 完成で保存したとき、フェイスシートの空いている欄(通所の経緯・主訴・意向)へ写す(入っている欄は 変えない)
-    const _ptsTx = close ? backfillFaceSheetText(_ptsBf0 || appData.patients, pid, { keii: rec.keii, honninKibou: rec.honninKibou, kazokuKibou: rec.kazokuKibou }) : null;
-    const _ptsBf = _ptsTx || _ptsBf0;
-    onSave({...appData, ...(_ptsBf ? { patients: _ptsBf } : {}), tsushoKeikakuRecords:list}, {manual:true, message: close ? (_ptsTx ? '✓ 通所介護計画書を保存しました（経緯・意向を フェイスシートの空いている欄にも入れました）' : _ptsBf ? '✓ 通所介護計画書を保存しました（自立度をフェイスシートにも反映しました）' : '✓ 通所介護計画書を保存しました') : '✓ 一時保存しました'});
+    // ★ trial802 → trial803(本部「計画書から変えた場合は フェイスシートに自動で入る形がいい。いつ更新されたかが分かるように」):
+    //   完成で保存したとき、この計画書を作るなかで 職員が直した 経緯・希望を フェイスシートへ書く(空いている欄は 直していなくても入れる)。
+    //   前の内容は フェイスシートの版の履歴(最新 20)と planSync.prev に残る。前回から写しただけの文では 上書きしない(lib/fsPlanLink.js)
+    let _ptsBf = _ptsBf0, _fsKeys = null;
+    if (close) { const _ps = _ptsBf0 || appData.patients || []; const _pt = _ps.find(x => x && String(x.id) === String(pid));
+      const _r = _pt ? planToFaceSheetPatch((_pt.personalFile || {}).faceSheet, rec, _fsTc, { at: new Date().toISOString(), planId: rec.id, planDate: rec.createdDate || '' }) : null;
+      if (_r) { const _pf = _pt.personalFile || {}; const _np = tsuFsPatchPf(_pf, { ..._r.patch, planSync: { ...(((_pf.faceSheet || {}).planSync) || {}), ..._r.sync } }, '計画書');
+        _ptsBf = _ps.map(x => x === _pt ? { ..._pt, personalFile: { ..._pf, ..._np } } : x); _fsKeys = _r.keys; }
+      rec._fsSnap = fsPlanSnap(_fsAuto((_ptsBf || appData.patients || []).find(x => x && String(x.id) === String(pid)) || patient)); } // 次に写すときに「フェイスシートが変わったか」を見る控え
+    onSave({...appData, ...(_ptsBf ? { patients: _ptsBf } : {}), tsushoKeikakuRecords:list}, {manual:true, message: close ? (_fsKeys ? `✓ 通所介護計画書を保存しました（フェイスシートの「${_fsKeys.map(k => FS_PLAN_LABEL[k] || k).join('」「')}」も更新しました）` : _ptsBf ? '✓ 通所介護計画書を保存しました（自立度をフェイスシートにも反映しました）' : '✓ 通所介護計画書を保存しました') : '✓ 一時保存しました'});
     setPrevEvalPatch(null);
     if(dirtyRef) dirtyRef.current=false;
     if(close) setEditing(null);
@@ -61230,14 +61268,14 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _tkIso = (r) => dateIsoAny(r && r.setsumeiDate) || dateIsoAny(r && r.createdDate) || '';
   const _tkMgrAuto = (r) => tsuMgrOn(appData, _tkIso(r));
   const _tkDupAuthor = (r) => { const nm = tsuDupPerson(appData, r.author, _tkIso(r), tsuMgrNow(appData)); if (tsuPersonKey(nm) === tsuPersonKey(r.author)) return {}; const st = tsuStaffAsOf((appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && tsuPersonKey(x.name) === tsuPersonKey(nm)); return { author: nm, authorJob: (st && st.role) || (nm ? '管理者' : '') }; };
-  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_tkTypeFix(_migrate({...r, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */}))); };
+  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_withFsNews(_tkTypeFix(_migrate({...r, _fsNew: undefined, _fsTouched: undefined, _fsSnap: undefined, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})), r)); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
     if (kkFocusBase(navFocus) !== 'start_edit') return;
     _retRef.current = kkFocusRet(navFocus);
     if (!editing) {
-      if (records[0] && records[0].draft) setEditing(_tkTypeFix(_migrate({ ...records[0] })));
+      if (records[0] && records[0].draft) setEditing(_withFsNews(_tkTypeFix(_migrate({ ...records[0] })), null, true));
       else if (records[0]) dupRecord(records[0]);
       else setEditing(newRecord());
     }
@@ -61333,7 +61371,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {/* ★ 2026-12-18 trial774(本部「新規作成とその後の更新を 1 か所で」「①② を取ってから計画書」): 作る・続きを書く・見直すは この 1 つのボタン */}
         {!editing && pid && patient ? <KkFlowCard appData={appData} patient={patient} family="tsusho" navigateTo={navigateTo} state={records[0] ? (records[0].draft ? 'draft' : 'done') : 'none'}
-          onStart={() => { if (records[0] && records[0].draft) setEditing(_tkTypeFix(_migrate({ ...records[0] }))); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
+          onStart={() => { if (records[0] && records[0].draft) setEditing(_withFsNews(_tkTypeFix(_migrate({ ...records[0] })), null, true)); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-tk-edit="1">
             {cpAiOpen && <TkCarePlanAi appData={appData} patient={patient} editing={editing} prevKeep={(_prevRec && _prevRec.cpRead) || null} caps={_cap} initialPfId={cpAiPf} onClose={()=>{ setCpAiOpen(false); setCpAiPf(null); }}
@@ -61437,18 +61475,18 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <button onClick={importFromFaceSheet} className="px-3 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-bold">フェイスシートから空欄を補完</button>
               </div>
               <div className="space-y-3">
-                {_shien ? <KKField label="介護予防サービス・支援計画（ケアプラン）の概要" need={_nd('cpGaiyou')} box={_cap.cpGaiyou} value={editing.cpGaiyou} onChange={v=>upd({cpGaiyou:v})} rows={3}/> : <KKField label="通所介護利用までの経緯（活動歴や病歴）" need={_nd('keii')} box={_cap.keii} value={editing.keii} onChange={v=>upd({keii:v})} rows={3}/>}
+                {_shien ? <KKField label="介護予防サービス・支援計画（ケアプラン）の概要" need={_nd('cpGaiyou')} box={_cap.cpGaiyou} value={editing.cpGaiyou} onChange={v=>upd({cpGaiyou:v})} rows={3}/> : <KKField label="通所介護利用までの経緯（活動歴や病歴）" need={_nd('keii')} {..._fsN('keii')} box={_cap.keii} value={editing.keii} onChange={v=>upd({keii:v})} rows={3}/>}
                 <div className="grid md:grid-cols-2 gap-3">
-                  <KKField label={_shien ? "利用者本人の意向" : "利用者本人の希望"} need={_nd('honninKibou')} box={_cap.honninKibou} value={editing.honninKibou} onChange={v=>upd({honninKibou:v})} rows={3}/>
-                  <KKField label={_shien ? "家族の意向" : "家族の希望"} need={_nd('kazokuKibou')} box={_cap.kazokuKibou} value={editing.kazokuKibou} onChange={v=>upd({kazokuKibou:v})} rows={3}/>
+                  <KKField label={_shien ? "利用者本人の意向" : "利用者本人の希望"} need={_nd('honninKibou')} {..._fsN('honninKibou')} box={_cap.honninKibou} value={editing.honninKibou} onChange={v=>upd({honninKibou:v})} rows={3}/>
+                  <KKField label={_shien ? "家族の意向" : "家族の希望"} need={_nd('kazokuKibou')} {..._fsN('kazokuKibou')} box={_cap.kazokuKibou} value={editing.kazokuKibou} onChange={v=>upd({kazokuKibou:v})} rows={3}/>
                 </div>
                 {!_shien && <>
-                <KKField label="利用者本人の社会参加の状況" need={_nd('shakaiSanka')} box={_cap.shakaiSanka} value={editing.shakaiSanka} onChange={v=>upd({shakaiSanka:v})} rows={2}/>
-                <KKField label="利用者の居宅の環境 ★（特によく使用する場所・使用したい場所の環境）" need={_nd('kyotakuKankyo')} box={_cap.kyotakuKankyo} value={editing.kyotakuKankyo} onChange={v=>upd({kyotakuKankyo:v})} rows={2}/>
+                <KKField label="利用者本人の社会参加の状況" need={_nd('shakaiSanka')} {..._fsN('shakaiSanka')} box={_cap.shakaiSanka} value={editing.shakaiSanka} onChange={v=>upd({shakaiSanka:v})} rows={2}/>
+                <KKField label="利用者の居宅の環境 ★（特によく使用する場所・使用したい場所の環境）" need={_nd('kyotakuKankyo')} {..._fsN('kyotakuKankyo')} box={_cap.kyotakuKankyo} value={editing.kyotakuKankyo} onChange={v=>upd({kyotakuKankyo:v})} rows={2}/>
                 </>}
                 <div className="grid md:grid-cols-2 gap-3">
-                  <KKField label={_shien ? "健康状態（病名・合併症・服薬状況等）" : "健康状態 ★（病名・合併症・服薬状況等）"} need={_nd('kenkoJotai')} box={_cap.kenkoJotai} value={editing.kenkoJotai} onChange={v=>upd({kenkoJotai:v})} rows={3}/>
-                  <KKField presets={_kkP.tsRisk} label={_shien ? "ケアの上での医学的リスク（血圧・転倒・嚥下障害等）・留意事項" : "ケアの上での医学的リスク ★（血圧・転倒・嚥下障害等）・留意事項"} need={_nd('iryoRisk')} box={_cap.iryoRisk} value={editing.iryoRisk} onChange={v=>upd({iryoRisk:v})} rows={3}/>
+                  <KKField label={_shien ? "健康状態（病名・合併症・服薬状況等）" : "健康状態 ★（病名・合併症・服薬状況等）"} need={_nd('kenkoJotai')} {..._fsN('kenkoJotai')} box={_cap.kenkoJotai} value={editing.kenkoJotai} onChange={v=>upd({kenkoJotai:v})} rows={3}/>
+                  <KKField presets={_kkP.tsRisk} label={_shien ? "ケアの上での医学的リスク（血圧・転倒・嚥下障害等）・留意事項" : "ケアの上での医学的リスク ★（血圧・転倒・嚥下障害等）・留意事項"} need={_nd('iryoRisk')} {..._fsN('iryoRisk')} box={_cap.iryoRisk} value={editing.iryoRisk} onChange={v=>upd({iryoRisk:v})} rows={3}/>
                 </div>
               </div>
               {!_shien && <div className="text-[10px] text-slate-400 mt-2">★ = 入浴介助加算（Ⅱ）を算定する場合に記入が必要な欄</div>}
@@ -67838,12 +67876,12 @@ const tsuAsmtBasicRows = (patient, appData) => {
   const nin = (p.careLevelFrom || p.careLevelTo) ? `認定期間 ${p.careLevelFrom ? tsuJpEraDate(dateIsoAny(p.careLevelFrom) || p.careLevelFrom) : ''}〜${p.careLevelTo ? tsuJpEraDate(dateIsoAny(p.careLevelTo) || p.careLevelTo) : ''}` : '';
   return [
     { no: 1, label: '基本情報', pl: '基本情報', v: j(bd ? `${tsuJpEraDate(bd)}生${age != null ? `（${age}歳）` : ''}` : '', t(p.gender)), src: '利用者マスタ・フェイスシートの基本情報' },
-    { no: 2, label: 'これまでの生活と現在の状況', pl: 'これまでの生活と現在の状況', v: j(t(fs.lifeHistory) && `経緯：${t(fs.lifeHistory)}`, t(fs.currentSituation) && `現在：${t(fs.currentSituation)}`, t(fs.hobby) && `趣味：${t(fs.hobby)}`) },
+    { no: 2, label: 'これまでの生活と現在の状況', pl: 'これまでの生活と現在の状況', v: j(t(fs.lifeHistory) && `経緯：${t(fs.lifeHistory)}`, t(fs.currentSituation) && `現在：${t(fs.currentSituation)}`, t(fs.hobby) && `趣味：${t(fs.hobby)}`), ...(tsuFsPlanMarkText(fs, 'lifeHistory') ? { src: `経緯は ${tsuFsPlanMarkText(fs, 'lifeHistory')}` } : {}) }, // ★ trial803
     { no: 3, label: '社会保障制度の利用情報', pl: '社会保障制度の利用情報', v: j(t(p.careLevel) && `介護保険（${t(p.careLevel)}）`, t(p.costBurden) && `負担割合 ${t(p.costBurden)}`, t(fs.otherWelfare)) },
     { no: 4, label: '現在利用している支援や社会資源の状況', pl: '利用している支援・社会資源', v: j(cmLine, t(fs.otherServices) && `他サービス：${t(fs.otherServices)}`, rel), src: '担当ケアマネ（利用者マスタ）・フェイスシートの「その他関係者」' },
     { no: 5, label: '日常生活自立度（障害）', pl: '日常生活自立度（障害）', v: t(fs.adlLevel) },
     { no: 6, label: '日常生活自立度（認知症）', pl: '日常生活自立度（認知症）', v: t(fs.dementiaLevel) },
-    { no: 7, label: '主訴・意向', pl: '主訴・意向', v: t(fs.needs) },
+    { no: 7, label: '主訴・意向', pl: '主訴・意向', v: t(fs.needs), ...(tsuFsPlanMarkText(fs, 'needs') ? { src: tsuFsPlanMarkText(fs, 'needs') } : {}) }, // ★ trial803
     { no: 8, label: '認定情報', pl: '認定情報', v: j(t(p.careLevel), nin), src: '利用者マスタ（保険証の欄）' },
   ];
 };
@@ -68090,7 +68128,7 @@ function OfficeAssessmentCard({ patientId, patient, appData, pf, onSavePf, onOpe
               <div className="text-[13px] font-bold text-slate-700 mb-1"><span className="text-slate-400 font-normal mr-1">{it.no}</span>{it.label}</div>
               {it.opts.length > 0 && <div className="flex flex-wrap gap-1.5 mb-1">{it.opts.map(o => chip(it, o))}</div>}
               <input {...TSU_NOFILL} data-testid={`asmt-${it.k}-note`} value={(d.items[it.k] || {}).note || ''} onChange={e => setIt(it.k, { note: e.target.value })} maxLength={100}
-                placeholder={it.k === 'sonota' ? '留意すること（一言）' : '一言（例: 気づいたこと・様子）'} className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 bg-white" />
+                placeholder={it.k === 'sonota' ? '留意すること（備考）' : '備考（例: 気づいたこと・様子）'} className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 bg-white" />
             </div>))}
         </div>
         <div className="text-[13px] font-bold text-slate-700 mb-1">総合的な課題・まとめ</div>
@@ -71000,6 +71038,17 @@ function MonthlyServicePdfPreview({ patient, snapshot, onClose }) {
 // ★ Field は「安定した参照」にするためコンポーネント外(モジュール直下)で定義する。
 //   もし FaceSheetForm の描画関数内で定義すると、再描画のたびに別コンポーネント扱いとなり
 //   中の入力欄が毎回アンマウント→フォーカスが即座に外れる(入力できない)不具合になる。
+// ★ 2026-12-23 trial803(本部「計画書から変えたら フェイスシートに自動で入る。いつ更新されたかが 分かるように」):
+//   その欄が 計画書の保存で書きかわったままなら「〇月〇日に 計画書から更新しました」と 前の内容。フェイスシートで その欄を直すと 出なくなる
+const tsuFsPlanMarkText = (fs, k) => { const e = fsPlanSyncOf(fs, k); if (!e) return ''; const d = new Date(e.at); if (isNaN(d.getTime())) return ''; return `${d.getMonth() + 1}月${d.getDate()}日に 計画書${e.planDate ? `（${e.planDate} 作成）` : ''}から更新しました`; };
+function TsuFsPlanMark({ fs, k }) {
+  const e = fsPlanSyncOf(fs, k); const tx = tsuFsPlanMarkText(fs, k); if (!e || !tx) return null;
+  const prev = [e.prev, e.prevCs].filter(x => String(x || '').trim()).join('\n');
+  return (<div data-testid={`fs-plan-mark-${k}`} style={{ marginTop: 4, fontSize: 12, color: '#2f7a3d', fontWeight: 'bold' }}>
+    {tx}
+    {prev ? <details style={{ marginTop: 2, fontWeight: 'normal', color: '#475569' }}><summary style={{ cursor: 'pointer' }}>前の内容</summary><div data-testid={`fs-plan-prev-${k}`} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '4px 8px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, marginTop: 2 }}>{prev}</div></details> : null}
+  </div>);
+}
 const _FSField = ({ label, children, required }) => (
   <div style={{marginBottom:8}}>
     <div style={{fontSize:11,fontWeight:'bold',color:'#475569',marginBottom:3}}>
@@ -71075,6 +71124,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
     allergies: initial?.allergies || '',
     adlLevel: initial?.adlLevel || '',
     dementiaLevel: initial?.dementiaLevel || '',
+    ...(initial?.planSync ? { planSync: initial.planSync } : {}), // ★ trial803: 「計画書から更新」の印(保存で落とさない。欄を直したら 印は出なくなる = fsPlanSyncOf)
     // ⑥ ケアマネジメント関連
     lifeHistory: initial?.lifeHistory || '',
     currentSituation: initial?.currentSituation || '',
@@ -71477,6 +71527,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
               <textarea rows={4} maxLength={400} value={fs.lifeHistory} onChange={e=>update('lifeHistory', tsuNlFit(e, FS_NL_C, 400, fs.lifeHistory || ''))} onCompositionStart={tsuNlCompStart} onCompositionEnd={e=>{ const t = tsuNlCompEnd(e, FS_NL_C, 400); if (t != null) update('lifeHistory', t); }}
                 placeholder="通所に至った経緯・きっかけ、これまでの生活や家族との関係など" className={textareaCls}/>
               <div className="text-right"><CharCount value={fs.lifeHistory} max={400} c={FS_NL_C}/></div>
+              <TsuFsPlanMark fs={fs} k="lifeHistory"/>
             </Field>
             {/* ★ 2026-10-03 ユーザー指示: 現在の状況・本人家族の意向は計画書で作成するため廃止。他サービス・社会資源は備考へ */}
             {/* ★ 2026-12-19 trial778(本部「アセスメントの 1〜8 の入力する場所はフェイスシートにあるんですよね」「両方お互い同期する感じで」):
@@ -71486,6 +71537,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
             </Field>
             <Field label="本人・家族の主訴・意向">
               <textarea data-testid="fs-needs" rows={3} maxLength={400} value={fs.needs} onChange={e=>update('needs', e.target.value)} placeholder="ご本人・ご家族の希望・困りごと" className={textareaCls}/>
+              <TsuFsPlanMark fs={fs} k="needs"/>
             </Field>
             <Field label="趣味・嗜好">
               <textarea data-testid="fs-hobby" rows={2} maxLength={200} value={fs.hobby} onChange={e=>update('hobby', e.target.value)} className={textareaCls}/>
