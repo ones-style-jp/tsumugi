@@ -1,0 +1,123 @@
+// 2026-12-22 trial802: 計画書・加算の「次に作る時期」(App.jsx から移した計算)と 段階
+import { describe, it, expect } from 'vitest';
+import { parseJpDate, parseJpMonth, kpCareGroup, tkPlanTypeOf, isPatientResigned, isPatientListable, computePlanDues, planDueStage, planDueStageCounts, PLAN_STAGES } from './planDues.js';
+
+const D = (y, m, d) => new Date(y, m - 1, d);
+const P = (id, o) => ({ id, name: `見本 ${id}`, kana: `ミホン${id}`, status: '利用中', careLevel: '要介護1', startDate: '2026-01-01', ...(o || {}) });
+const base = D(2026, 12, 22);
+
+describe('日付の読み', () => {
+  it('和暦・西暦', () => {
+    expect(parseJpDate('令和8年7月16日').getTime()).toBe(D(2026, 7, 16).getTime());
+    expect(parseJpDate('2026-07-16').getTime()).toBe(D(2026, 7, 16).getTime());
+    expect(parseJpDate('昭和20年1月2日').getFullYear()).toBe(1945);
+    expect(parseJpDate('')).toBe(null);
+    expect(parseJpMonth('令和9年3月').getTime()).toBe(D(2027, 3, 1).getTime());
+  });
+});
+
+describe('退所の見分け(並びの番号を 日付と取り違えない)', () => {
+  it('filter(isPatientListable) の形でも 退所済みは外れる', () => {
+    const ps = [P(1), P(2, { endDate: '2026-01-31' }), P(3, { endDate: '2020-01-31' }), P(4, { status: '退所' })];
+    expect(ps.filter(isPatientListable).map(p => p.id)).toEqual([1]);
+    expect(ps.filter(isPatientResigned).map(p => p.id)).toEqual([2, 3]);
+  });
+  it('今日を渡せる(サーバー用)', () => {
+    expect(isPatientResigned(P(1, { endDate: '2026-12-31' }), D(2026, 12, 22))).toBe(false);
+    expect(isPatientResigned(P(1, { endDate: '2026-12-31' }), D(2027, 1, 5))).toBe(true);
+  });
+});
+
+describe('computePlanDues(前と同じ決まり)', () => {
+  it('通所介護計画書: 未作成 / 目標の達成予定 / 6 か月 / 一時保存中 / 介護度が変わった', () => {
+    const appData = { patients: [P(1), P(2), P(3), P(4), P(5, { careLevel: '要支援2' })], systemSettings: {},
+      tsushoKeikakuRecords: [
+        { id: 'a', patientId: 2, createdDate: '令和8年10月1日', shortDueDate: '令和9年1月', longDueDate: '令和9年4月' },
+        { id: 'b', patientId: 3, createdDate: '令和8年5月10日' },
+        { id: 'c', patientId: 4, createdDate: '令和8年10月1日', shortDueDate: '令和9年3月' }, { id: 'c2', patientId: 4, createdDate: '令和8年12月20日', draft: true },
+        { id: 'e', patientId: 5, createdDate: '令和8年11月1日', planType: 'kaigo', shortDueDate: '令和9年6月' },
+      ] };
+    const dues = computePlanDues(appData, base, { includeFuture: true });
+    const by = Object.fromEntries(dues.map(d => [d.patient.id, d]));
+    expect(by[1].note).toBe('未作成'); expect(by[1].daysLeft).toBe(0);
+    expect(by[2].note).toBe('目標の達成予定'); expect(by[2].ym).toBe('2027-01'); expect(by[2].daysLeft).toBe(10);
+    expect(by[3].note).toBe('前回作成から6ヶ月'); expect(by[3].overdue).toBe(true); expect(by[3].ym).toBe('2026-11');
+    expect(by[4].note).toBe('一時保存中(続きから作成)');
+    expect(by[5].note).toBe('介護度が変わりました(作り直し)');
+    // 先の分は includeFuture のときだけ
+    const near = computePlanDues({ ...appData, tsushoKeikakuRecords: [{ id: 'z', patientId: 1, createdDate: '令和8年12月1日', shortDueDate: '令和9年5月' }], patients: [P(1)] }, base);
+    expect(near.length).toBe(0);
+  });
+  it('個別機能訓練(3 か月)・加算は 設定のある店舗だけ・要支援は 個別機能訓練を出さない', () => {
+    const appData = { patients: [P(1), P(2, { careLevel: '要支援1' })], systemSettings: { addons: { kasan_kinou2: true, kasan_kagaku: true, kasan_adl: true } },
+      tsushoKeikakuRecords: [], kinouKeikakuRecords: [{ id: 'k', patientId: 1, createdDate: '令和8年10月15日' }], adlRecords: [{ id: 'x', patientId: 1, evalDate: '令和8年9月1日' }] };
+    const dues = computePlanDues(appData, base, { includeFuture: true });
+    const of = (pid, kind) => dues.find(d => d.patient.id === pid && d.kind === kind);
+    expect(of(1, 'kinou').ym).toBe('2027-01'); expect(of(1, 'kinou').note).toBe('前回作成から3ヶ月');
+    expect(of(1, 'kagaku').overdue).toBe(true); // 9/1 + 3 か月 = 12/1
+    expect(of(1, 'adl').ym).toBe('2027-03');
+    expect(of(2, 'kinou')).toBeUndefined(); expect(of(2, 'adl')).toBeUndefined(); expect(of(2, 'kagaku').note).toBe('ADL評価が未実施');
+  });
+  it('退所・利用終了・まだ始まっていない方(呼ぶ側の見分け)は 出さない', () => {
+    const appData = { patients: [P(1, { endDate: '2026-11-30' }), P(2, { status: '退所' }), P(3), P(4)], systemSettings: {}, tsushoKeikakuRecords: [] };
+    expect(computePlanDues(appData, base).map(d => d.patient.id)).toEqual([3, 4]);
+    expect(computePlanDues(appData, base, { notStarted: (p) => p.id === 4 }).map(d => d.patient.id)).toEqual([3]);
+  });
+});
+
+describe('段階', () => {
+  const d = (daysLeft, note) => ({ daysLeft, note: note || '目標の達成予定', overdue: daysLeft < 0 });
+  it('日数で 4 つ・未作成などは 別', () => {
+    expect(planDueStage(d(-1))).toBe('over'); expect(planDueStage(d(0))).toBe('m1'); expect(planDueStage(d(30))).toBe('m1');
+    expect(planDueStage(d(31))).toBe('m2'); expect(planDueStage(d(60))).toBe('m2'); expect(planDueStage(d(61))).toBe('m3'); expect(planDueStage(d(90))).toBe('m3'); expect(planDueStage(d(91))).toBe('later');
+    expect(planDueStage(d(0, '未作成'))).toBe('new'); expect(planDueStage(d(0, 'ADL評価が未実施'))).toBe('new');
+    expect(planDueStage(d(0, '一時保存中(続きから作成)'))).toBe('draft'); expect(planDueStage(d(0, '介護度が変わりました(作り直し)'))).toBe('redo');
+    expect(PLAN_STAGES.map(x => x[0])).toEqual(['over', 'm1', 'm2', 'm3']);
+  });
+  it('人数は 1 名 1 回・いちばん急ぐ段階で数える', () => {
+    const p1 = { id: 1 }, p2 = { id: 2 }, p3 = { id: 3 };
+    const c = planDueStageCounts([{ patient: p1, ...d(45) }, { patient: p1, ...d(-3) }, { patient: p2, ...d(20) }, { patient: p2, ...d(70) }, { patient: p3, ...d(0, '未作成') }]);
+    expect(c.over).toBe(1); expect(c.m1).toBe(1); expect(c.m2).toBe(0); expect(c.m3).toBe(0); expect(c.new).toBe(1);
+  });
+  it('kpCareGroup / tkPlanTypeOf', () => {
+    expect(kpCareGroup({ careLevel: '要介護3' })).toBe('kaigo'); expect(kpCareGroup({ careLevel: '事業対象者' })).toBe('shien'); expect(kpCareGroup({})).toBe('none');
+    expect(tkPlanTypeOf({ planType: 'shien' }, { careLevel: '要介護1' })).toBe('shien'); expect(tkPlanTypeOf({}, { careLevel: '要支援1' })).toBe('shien');
+  });
+});
+
+// 2026-12-23 trial803: 署名の状態と 朝の通知の数
+import { planSignStateOf, planUnsignedIds, planDueNotice, planLatestOf } from './planDues.js';
+import { planSignHash } from './planSign.js';
+describe('署名の状態・朝の通知の数', () => {
+  const tk = (id, pid, o) => ({ id, patientId: pid, createdDate: '令和8年7月1日', createdAt: 1, shortDueDate: '', longDueDate: '', ...(o || {}) });
+  it('署名の状態: 画面の署名 / 中身が変わった / 紙の同意日 / どちらも無い / 一時保存', () => {
+    const r = tk('a', 1); const sign = { id: 's1', planId: 'a', hash: planSignHash(r) };
+    expect(planSignStateOf({ planSigns: [sign] }, 'tsusho', r).st).toBe('signed');
+    expect(planSignStateOf({ planSigns: [{ ...sign, hash: 'x' }] }, 'tsusho', r).st).toBe('stale');
+    expect(planSignStateOf({}, 'tsusho', { ...r, setsumeiDate: '令和8年7月2日' }).st).toBe('paper');
+    expect(planSignStateOf({}, 'undouki', { ...r, consentDate: '2026-07-02' }).st).toBe('paper');
+    expect(planSignStateOf({}, 'tsusho', r).st).toBe('none');
+    expect(planSignStateOf({}, 'tsusho', { ...r, draft: true }).st).toBe('draft');
+  });
+  it('いちばん新しい計画書(一時保存は見ない)で 署名がまだの方を数える', () => {
+    const app = { patients: [P(1), P(2), P(3)], tsushoKeikakuRecords: [tk('a', 1), tk('b', 1, { createdDate: '令和8年10月1日', setsumeiDate: '令和8年10月2日' }), tk('c', 2), tk('d', 2, { createdDate: '令和8年11月1日', draft: true })] };
+    expect(planLatestOf(app, 'tsusho', 1).id).toBe('b'); expect(planLatestOf(app, 'tsusho', 2).id).toBe('c'); expect(planLatestOf(app, 'tsusho', 3)).toBe(null);
+    const ids = planUnsignedIds(app, computePlanDues(app, base, { includeFuture: true }));
+    expect([...ids]).toEqual(['2']);
+  });
+  it('朝の通知: 期限切れ・1 か月以内・署名がまだ の人数。未作成の方は数えない', () => {
+    const app = { patients: [P(1), P(2), P(3), P(4)], tsushoKeikakuRecords: [
+      tk('a', 1, { createdDate: '令和8年5月1日' }),                       // 11/1 が期限 → 期限切れ
+      tk('b', 2, { createdDate: '令和8年7月10日', setsumeiDate: '令和8年7月11日' }), // 1/10 が期限 → 1 か月以内・紙で同意
+      tk('c', 3, { createdDate: '令和8年12月1日' }),                      // 先
+    ] };
+    expect(planDueNotice(app, base)).toEqual({ over: 1, m1: 1, unsigned: 2, fresh: 0 });
+  });
+  it('fresh: きょう 新しく 1 か月以内・期限切れに入った方', () => {
+    const app = { patients: [P(1), P(2)], tsushoKeikakuRecords: [tk('a', 1, { createdDate: '令和8年7月21日', setsumeiDate: '令和8年7月21日' }), tk('b', 2, { createdDate: '令和8年6月22日', setsumeiDate: '令和8年6月22日' })] };
+    // 1: 期限 1/21 = 12/22 に あと 30 日(きのうは 31 日 = 2 か月以内)→ 新しく入った。2: 期限 12/22 = きょうは あと 0 日(きのうも 1 か月以内)→ 変わらない
+    expect(planDueNotice(app, base)).toEqual({ over: 0, m1: 2, unsigned: 0, fresh: 1 });
+    expect(planDueNotice(app, D(2026, 12, 23))).toEqual({ over: 1, m1: 1, unsigned: 0, fresh: 1 }); // 2 が 期限切れに入った
+    expect(planDueNotice(app, D(2026, 12, 24)).fresh).toBe(0);
+  });
+});

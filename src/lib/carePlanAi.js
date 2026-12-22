@@ -67,7 +67,7 @@ export function cpBuildRequest({ files, facilityName, planType, careLevel, caps 
     `字数の上限(全角で数える): honninKibou ${lim.honnin} 字 / kazokuKibou ${lim.kazoku} 字 / 目標の候補 1 つ ${lim.goal} 字 / services の content ${lim.svc} 字 / ryuiten ${lim.ryuiten} 字`,
   ].filter(Boolean).join('\n') });
   return {
-    kind: 'careplan', model: CP_MODEL, max_tokens: CP_MAX_TOKENS,
+    kind: 'careplan', use: 'careplan' /* ★ 12/23: 利用量の内訳(ケアプランから下書き) */, model: CP_MODEL, max_tokens: CP_MAX_TOKENS,
     system: cpSystemPrompt(),
     messages: [{ role: 'user', content }],
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: CP_SCHEMA } },

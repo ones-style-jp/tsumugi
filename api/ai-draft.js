@@ -122,8 +122,12 @@ export default async function handler(req, res) {
           const s3 = await s3FromSecrets(); const now = new Date(); const jst = new Date(now.getTime() + 9 * 3600e3); const ym = jst.toISOString().slice(0, 7);
           const fam = /haiku/i.test(String(model)) ? 'haiku' : /sonnet/i.test(String(model)) ? 'sonnet' : /opus/i.test(String(model)) ? 'opus' : 'other';
           const sid = String(_cpStore || body.storeId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'unknown';
-          const key = `usage/anthropic/${ym}/${jst.toISOString().replace(/[-:]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}-${fam}-i${Number(u.input_tokens) || 0}-o${Number(u.output_tokens) || 0}-s${sid}.json`;
-          await s3.putJson(key, { at: now.toISOString(), model: String(model), storeId: sid, input: Number(u.input_tokens) || 0, output: Number(u.output_tokens) || 0 });
+          // ★ 2026-12-23(本部「モニタリングでいくら・計画書でいくら。計画書は ケアプランからの下書きと 前の計画書の読み込みを分けて」): 使いみちを 鍵の名前の最後に足す
+          //   画面が送る use(monitoring / careplan / planimport)。送ってこない前の版の画面は、ケアプランの通り道なら careplan・そのほかは monitoring(AI を使うのは この 2 つだけ)
+          const { aiUsageKey, aiUseClean } = await import('./_usage_ai.js');
+          const use = aiUseClean(body.use) || (_careplan ? 'careplan' : 'monitoring');
+          const key = aiUsageKey({ ym, stamp: jst.toISOString().replace(/[-:]/g, '').slice(0, 15), rand: Math.random().toString(36).slice(2, 6), fam, input: u.input_tokens, output: u.output_tokens, sid, use });
+          await s3.putJson(key, { at: now.toISOString(), model: String(model), storeId: sid, input: Number(u.input_tokens) || 0, output: Number(u.output_tokens) || 0, use });
         }
       }
     } catch { /* 記録は目安 */ }

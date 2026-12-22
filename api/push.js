@@ -16,7 +16,8 @@
 //   今までどおりラベルと時刻だけ(_push_plan.js payloadFor)。ロック中に隠すのは端末の設定。押すとつむぎ(ログインを通る)のカレンダーが開く。
 import crypto from 'crypto';
 import webpush from 'web-push';
-import { planStore, payloadFor, JST_OFF, isStoreAdminNow, isoOfJst } from './_push_plan.js';
+import { planStore, payloadFor, JST_OFF, isStoreAdminNow, isoOfJst, planDueWanted, planDueItem } from './_push_plan.js';
+import { planDueNotice } from '../src/lib/planDues.js'; // ★ trial803: 計画書の見直しの時期(画面の作成予定と同じ数え方)
 
 const SUPA_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -96,6 +97,15 @@ async function storeNames(storeId) {
   const pt = (Array.isArray(rows) && rows[0] && Array.isArray(rows[0].pt)) ? rows[0].pt : [];
   const m = {}; pt.forEach(p => { if (p && p.id != null && p.name) m[String(p.id)] = String(p.name); }); return m;
 }
+// ★ 2026-12-23 trial803: 計画書の見直しの時期の数(朝の通知)。利用者と計画書の一覧は大きいので、店舗が この通知を入れていて 送る時刻になったときだけ 1 日 1 回読む
+async function storePlanNotice(storeId, nowMs) {
+  const rows = await sb(`app_state?key=eq.${encodeURIComponent(storeId)}&select=pt:data->patients,tk:data->tsushoKeikakuRecords,kk:data->kinouKeikakuRecords,uk:data->undoukiRecords,adl:data->adlRecords,ps:data->planSigns,ad:data->systemSettings->addons,us:data->systemSettings->undoukiSeparate&limit=1`);
+  const r = (Array.isArray(rows) && rows[0]) || null; if (!r) return null;
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const j = new Date(nowMs + JST_OFF); // 日本の今日(サーバーの時計は UTC)
+  return planDueNotice({ patients: arr(r.pt), tsushoKeikakuRecords: arr(r.tk), kinouKeikakuRecords: arr(r.kk), undoukiRecords: arr(r.uk), adlRecords: arr(r.adl), planSigns: arr(r.ps),
+    systemSettings: { addons: (r.ad && typeof r.ad === 'object') ? r.ad : {}, undoukiSeparate: !!r.us } }, new Date(j.getUTCFullYear(), j.getUTCMonth(), j.getUTCDate()));
+}
 // ★ 2026-12-09 trial712: 管理者かどうかを確かめる材料(スタッフ切替の名簿・日誌の担当職員・管理者の一時的な譲り先)。「管理者だけ」の通知を送るときと、端末で入れるときだけ読む
 async function storeAdminData(storeId) {
   const rows = await sb(`app_state?key=eq.${encodeURIComponent(storeId)}&select=sm:data->storeMembers,st:data->diarySettings->staff,ad:data->systemSettings->adminDelegate&limit=1`);
@@ -120,6 +130,7 @@ async function runCron(nowMs, dryStore) {
     let d; try { d = await storeData(storeId); } catch { continue; }
     let items = planStore({ storeId, ...d }, nowMs, sent);
     if (items.some(it => !it.skip && it.needNames)) { try { const names = await storeNames(storeId); items = planStore({ storeId, ...d, names }, nowMs, sent); } catch {} } // ★ trial645
+    if (planDueWanted({ storeId, cfg: d.cfg }, nowMs, sent)) { let nt = null; try { nt = await storePlanNotice(storeId, nowMs); } catch {} items.push(planDueItem({ storeId, notice: nt }, nowMs)); } // ★ trial803: 計画書の見直しの時期(読めなかった日は 送らずに控えだけ)
     if (dryStore) { preview.push(...items); continue; }
     for (const it of items) { sent[it.key] = nowMs; changed = true; if (!it.skip) todo.push([storeId, it]); }
     // ★ trial712: 「管理者だけ」の通知があるときだけ、届けてよい端末(入れた方が今も管理者)を確かめる。読めなければ どの端末にも送らない

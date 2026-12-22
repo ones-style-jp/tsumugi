@@ -10,6 +10,7 @@
 import crypto from 'crypto';
 import { getSecret } from './_secrets.js';
 import { s3FromSecrets, awsConfig } from './_s3.js';
+import { aiUsageSummarize, awsGroupOf, AI_USE_LABEL } from './_usage_ai.js';
 
 const RATES = { s3UsdPerGbMonth: 0.025, usdJpy: 150, brevoFreePerDay: 300, anthropicUsdPerM: { haiku: [1, 5], sonnet: [3, 15], opus: [15, 75], other: [3, 15] } }; // Claude は [入力, 出力] ドル/100万トークン(概算)
 
@@ -28,10 +29,11 @@ async function awsPart() {
   if (!cfg.configured) return { configured: false };
   const s3 = await s3FromSecrets();
   const items = await withTimeout(s3.listAll('', 100000), 40000, 'S3 の一覧');
-  const by = { photos: { n: 0, bytes: 0 }, appState: { n: 0, bytes: 0 }, records: { n: 0, bytes: 0 }, tables: { n: 0, bytes: 0 }, other: { n: 0, bytes: 0 } };
+  // ★ 2026-12-23(本部「写真・PDF が 0 になっている」): 写真・PDF は storage/ に置いている(api/backup-photos.js)のに pf/ で数えていた → 画面に出ない「その他」に入っていた
+  const by = { photos: { n: 0, bytes: 0 }, appState: { n: 0, bytes: 0 }, records: { n: 0, bytes: 0 }, tables: { n: 0, bytes: 0 }, usage: { n: 0, bytes: 0 }, other: { n: 0, bytes: 0 } };
   let bytes = 0;
   for (const it of items) {
-    const k = String(it.key || ''); const g = k.startsWith('pf/') ? 'photos' : k.startsWith('app_state/') ? 'appState' : k.startsWith('ticket_records/') ? 'records' : k.startsWith('tables/') ? 'tables' : 'other';
+    const g = awsGroupOf(it.key);
     by[g].n += 1; by[g].bytes += Number(it.size) || 0; bytes += Number(it.size) || 0;
   }
   const gb = bytes / 1073741824;
@@ -80,18 +82,9 @@ async function anthropicPart() {
   const s3 = await s3FromSecrets(); const ym = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 7);
   // ★ 2026-11-24 trial623(ユーザー「ひと月ごとに出して過去分も見られるように」): 全部の月を一覧して月ごとに集計(鍵の名前だけ・中身は読まない)
   const items = await withTimeout(s3.listAll('usage/anthropic/', 200000), 40000, 'AI の記録の一覧');
-  const months = {}; // ym -> { calls, input, output, estUsd, byStore, byFam }
-  for (const it of items) {
-    const m = /^usage\/anthropic\/(\d{4}-\d{2})\/.*-(haiku|sonnet|opus|other)-i(\d+)-o(\d+)-s([A-Za-z0-9_-]*)\.json$/.exec(String(it.key || '')); if (!m) continue;
-    const k = m[1], fam = m[2], inp = Number(m[3]) || 0, outp = Number(m[4]) || 0, sid = m[5] || 'unknown'; const r = RATES.anthropicUsdPerM[fam] || RATES.anthropicUsdPerM.other;
-    const mo = months[k] = months[k] || { ym: k, calls: 0, input: 0, output: 0, estUsd: 0, byStore: {}, byFam: {} };
-    mo.calls += 1; mo.input += inp; mo.output += outp; mo.estUsd += (inp * r[0] + outp * r[1]) / 1e6;
-    mo.byStore[sid] = mo.byStore[sid] || { calls: 0, input: 0, output: 0 }; mo.byStore[sid].calls += 1; mo.byStore[sid].input += inp; mo.byStore[sid].output += outp;
-    mo.byFam[fam] = (mo.byFam[fam] || 0) + 1;
-  }
-  const list = Object.values(months).sort((x, y) => y.ym.localeCompare(x.ym)).map(mo => ({ ...mo, estUsd: Math.round(mo.estUsd * 1000) / 1000, estJpy: Math.round(mo.estUsd * RATES.usdJpy) }));
-  const cur = list.find(x => x.ym === ym) || { ym, calls: 0, input: 0, output: 0, estUsd: 0, estJpy: 0, byStore: {}, byFam: {} };
-  return { configured: true, ym, month: cur, byStore: cur.byStore, byFam: cur.byFam, months: list, since: '2026-11-24' };
+  // ★ 2026-12-23(本部「月ごと + 店舗ごとに。モニタリングでいくら・計画書でいくら」): 月 → 店舗 → 使いみち ごとの 回数・トークン・概算(api/_usage_ai.js)
+  const sum = aiUsageSummarize(items.map(it => it.key), RATES, ym);
+  return { configured: true, ...sum, useLabel: AI_USE_LABEL, since: '2026-11-24', useSince: '2026-12-23' };
 }
 
 async function brevoPart() {

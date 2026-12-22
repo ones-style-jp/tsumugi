@@ -18,7 +18,7 @@
 //   ・2026-12-09 trial713(本部「通知の中身は管理者でも見せて大丈夫。その方が分かって作業しやすい」): 管理者あての通知にも、みんなの通知と同じ決まりで中身を出す
 //     (ラベル・題名・利用者名。店舗の設定 detail が on で、detailDays 日以内に開いた端末だけ。ほかはラベルと時刻)。見出しは「管理者の…」のまま。みんなの通知には今までどおり出さない
 export const JST_OFF = 9 * 60 * 60 * 1000;
-export const PUSH_DEFAULTS = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7 }; // ★ 2026-11-02: atStart=開始の時刻ちょうどにも1通 ★ 2026-11-27 trial645: detail=中身を出す・detailDays=何日開いていない端末は伏せるか
+export const PUSH_DEFAULTS = { on: true, dayBefore: true, dayBeforeAt: '17:00', before: true, beforeMin: 30, offColors: [], taskMorning: true, taskMorningAt: '09:00', atStart: true, detail: true, detailDays: 7, planDue: false }; // ★ 2026-11-02: atStart=開始の時刻ちょうどにも1通 ★ 2026-11-27 trial645: detail=中身を出す・detailDays=何日開いていない端末は伏せるか
 // 画面(カレンダー)の既定のラベル。店舗が変えていれば systemSettings.scheduleColorLabels を使う
 export const DEFAULT_LABELS = [
   { color: '#3b82f6', label: '担当者会議' }, { color: '#ef4444', label: '契約' }, { color: '#10b981', label: '見学' },
@@ -228,4 +228,27 @@ export function isStoreAdminNow(memberId, d, today) {
   if (m && (m.isAdmin === true || memberRoleNow(m, staff, today) === '管理者')) return true;
   const s = staff.find(x => x && String(x.id) === id && !x._tempHelp && !x._deleted);
   return !!(s && stActiveOn(s, today) && stRoleOn(s, today) === '管理者');
+}
+
+// ★ 2026-12-23 trial803(本部「計画書の期限を 朝に端末で知らせる通知」): 計画書の見直しの時期を 朝のお知らせと同じ時刻に 1 回。
+//   ・店舗が 各種設定 → 通知 で入れたときだけ(planDue: true・既定は入れない)
+//   ・送るのは 月曜と、きょう新しく「期限切れ」「1 か月以内」に入った方がいる日だけ(同じ数を毎朝 送らない)。数が 0 なら送らない
+//   ・文は 人数だけ(名前は出さない)。計画書の一覧は大きいので、送るかもしれない時刻になった店舗だけ api/push.js が読む
+export function planDueWanted({ storeId, cfg }, nowMs, sent) {
+  const c = { ...PUSH_DEFAULTS, ...((cfg && typeof cfg === 'object') ? cfg : {}) };
+  if (c.on === false || c.planDue !== true) return false;
+  const j = new Date(nowMs + JST_OFF); const hm = j.getUTCHours() * 60 + j.getUTCMinutes();
+  if (hm < 7 * 60 || hm >= 20 * 60) return false;
+  if (hm < (minOf(c.taskMorningAt) ?? 9 * 60)) return false;
+  return !(sent || {})[`${storeId}|pd|${isoOfJst(j)}`];
+}
+// notice = { over, m1, unsigned, fresh }(src/lib/planDues.js planDueNotice)。読めなかったときは notice = null(その日は送らない・何度も読まない)
+export function planDueItem({ storeId, notice }, nowMs) {
+  const j = new Date(nowMs + JST_OFF); const today = isoOfJst(j); const key = `${storeId}|pd|${today}`;
+  const n = notice || {}; const over = Number(n.over) || 0, m1 = Number(n.m1) || 0, un = Number(n.unsigned) || 0, fresh = Number(n.fresh) || 0;
+  if (!notice || over + m1 + un === 0 || !(j.getUTCDay() === 1 || fresh > 0)) return { key, kind: 'none', skip: true };
+  const head = [over ? `期限切れ ${over}名` : '', m1 ? `1か月以内 ${m1}名` : ''].filter(Boolean).join('・');
+  const title = head ? `計画書の見直し ${head}` : `計画書の署名がまだ ${un}名`;
+  const body = [head && un ? `署名がまだ ${un}名` : '', '押すと計画書の作成予定を開きます'].filter(Boolean).join('・');
+  return { key, kind: 'planDue', title, body, tag: `tsumugi-pd-${today}`, path: '/?tsugo=keikaku_yotei' };
 }
