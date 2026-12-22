@@ -42,9 +42,9 @@ const secs = (page) => page.evaluate(() => Object.fromEntries(['sec-basicinfo', 
   await page.getByTestId('preview-viewer').locator('button', { hasText: 'ご家族' }).click(); await page.waitForTimeout(1500);
   const tabsF = await page.locator('[data-testid^="fp-tab-"]:visible').allInnerTexts(); const s4 = await secs(page);
   R(tabsF.join('|') === 'お知らせ|通所記録' && s4.basicinfo && !s4.monitoring && !s4.plans, '① ご家族は 2 つのタブのまま(モニタリング・計画書は出ない)・通所記録に戻る', { tabsF, s4 });
-  // 職員の 分析(個人)は 今までどおり 1 枚の中
+  // 職員の 分析(個人)は trial797 から 3 つのタブ(くわしくは chk_1222pdtabs)。初めは 通所記録
   await nav(page, 'dash_personal', pid); await page.waitForTimeout(800); const s5 = await secs(page);
-  R(s5.monitoring && s5.detail && s5.basicinfo, '① 職員の 分析(個人)は 今までどおり(モニタリングも同じ画面の中)', s5);
+  R(s5.detail && s5.basicinfo && await vis(page, 'pd-tabs') === 1, '① 職員の 分析(個人)にも タブ(初めは 通所記録)', s5);
   await ctx.close(); }
 
 // ② 説明者・説明日は 署名のとき

@@ -43,7 +43,7 @@ import { tsuGuardClose, tsuGuardChanges, tsuGuardReset, tsuGuardAsk, tsuGuardDra
 import { MSR_KIND, msrItemId, msrRowsByPatient, msrMergeForView, msrInlineToRows, msrPresentIds, msrStripInline, msrAutoRows, msrNewerRetry } from './lib/storeItems.js'; // ★ 2026-12-03 段 2
 import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b // ★ 2026-12-02 1202a
 import { diaryStaffAddOnSelect } from './lib/staffSync.js';
-import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
+import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf, rosterDiaryAdd, rosterDiaryRowShown } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { autoDeleteSoon } from './lib/autoDeleteNotice.js';
 import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
@@ -26485,6 +26485,9 @@ export default function App() {
   };
   // ★ スタッフ切替と日誌「担当職員」を相互反映: 両リストを統合(同名+同役職は1件に集約)。
   //   スタッフ切替でも担当職員でも登録すれば、どちらにも出る。
+  const [_helpTick, _setHelpTick] = useState(0); // ★ trial780 / trial797: 午前・午後の切り替わりを 1 分ごとに見直す(下の 2 つの一覧)
+  useEffect(() => { const t = setInterval(() => _setHelpTick(x => x + 1), 60000); return () => clearInterval(t); }, []);
+  const _slotNowM = React.useMemo(() => rosterSlotNow(appData.systemSettings?.facilityInfo || {}), [appData.systemSettings?.facilityInfo, _helpTick]);
   const mergedStaffMembers = React.useMemo(() => {
     const seen = new Set();
     const mk = (name, role) => `${normalizeName(name||'').trim()}|${role||''}`;
@@ -26496,13 +26499,12 @@ export default function App() {
     //   (前は 名簿 storeMembers に残っていれば出ていて、選ぶと日誌の担当職員に足し直されていた)。名簿の行がまだ無い方(前からの方)と管理者は今までどおり出す。応援の方には ouen の印
     (appData.storeMembers||[]).forEach(m => { if(!m||!m.name||!m.name.trim()||_isHq(m)) return; if (!rosterMemberShown(m, _stf, _tdM)) return; const _rl = tsuMemberRoleNow(m, _stf, _tdM); const k=mk(m.name,_rl); if(seen.has(k))return; seen.add(k); const _st2 = _stf.find(x => x && !x._tempHelp && tsuStaffActiveOn(x, _tdM) && normalizeName(x.name||'').trim() === normalizeName(m.name||'').trim() && (tsuStaffRoleOn(x, _tdM).role||'') === (_rl||'')); const _r2 = _st2 ? (tsuStaffRoleOn(_st2, _tdM).role2 || '') : (m.role2 || ''); /* ★ trial781: 副の役職も(名簿の今日の値) */ out.push({ id:m.id, name:m.name, lastName:m.lastName, firstName:m.firstName, roleLabel:_rl||'', ...(_r2 && _r2 !== (_rl||'') ? { role2: _r2 } : {}), isAdmin: m.isAdmin||_rl==='管理者', ...(rosterIsOuen(_stf, m.name, _tdM) ? { ouen: true } : {}) }); });
     // ★ 1日ヘルプ(日誌で追加)はスタッフ切替に出さない(2026-09-03)
-    (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; const _rr = tsuStaffRoleOn(s, _tdM); const _rn = _rr.role || ''; const k=mk(s.name,_rn); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:_rn, ...(_rr.role2 && _rr.role2 !== _rn ? { role2: _rr.role2 } : {}), isAdmin: _rn==='管理者', ...(rosterIsOuen(_stf, s.name, _tdM) ? { ouen: true } : {}) }); });
+    const _slM = _slotNowM; // ★ trial797: 日誌から足した応援の方で 午前だけの方は、午後になったら出さない
+    (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; if (!rosterDiaryRowShown(s, _slM)) return; const _rr = tsuStaffRoleOn(s, _tdM); const _rn = _rr.role || ''; const k=mk(s.name,_rn); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:_rn, ...(_rr.role2 && _rr.role2 !== _rn ? { role2: _rr.role2 } : {}), isAdmin: _rn==='管理者', ...(rosterIsOuen(_stf, s.name, _tdM) ? { ouen: true } : {}) }); });
     return rosterPeople(out); // ★ trial782(本部「PIN で入るなら 2 か所に出る意味がない」): 同じ名前の行は 1 つに(主の役職で入る・ほかの役職は スタッフ切替の「役職を切り替える」)
-  }, [appData.storeMembers, appData.diarySettings?.staff]);
+  }, [appData.storeMembers, appData.diarySettings?.staff, _slotNowM]);
   // ★ trial780(本部「日誌で『この日だけ』の方を足したら、その日だけ 最初の画面に。次の日・午前だけの方は午後には出さない」):
   //   今日の「この日だけ」の方(午前だけの方は午後の開始まで)。名簿の方と同じ名前の方・役職が管理者の方は入れない(管理者の権限は名簿の方だけ)。1 分ごとに見直す
-  const [_helpTick, _setHelpTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => _setHelpTick(x => x + 1), 60000); return () => clearInterval(t); }, []);
   const helpMembersToday = React.useMemo(() => {
     const have = new Set(mergedStaffMembers.map(m => normalizeName(m.name || '').trim()));
     return rosterHelpOn(appData.diarySettings?.staff || [], tsuTodayIso(), rosterSlotNow(appData.systemSettings?.facilityInfo || {}), false)
@@ -28985,7 +28987,7 @@ export default function App() {
              currentView === 'jisseki' ? <JissekiView appData={appData} onSave={handleSaveToCloud} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} /> :
              (currentView === 'transport' && !tsumugiTransportOn(appData)) ? <div className="p-6"><div className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 text-center"><div className="font-bold text-slate-800">送迎表は「使わない」設定です</div><div className="text-sm text-slate-500 mt-2">各種設定 → サイドバー の「送迎表」で切り替えられます。</div></div></div> :
              currentView === 'transport' ? <TransportView appData={appData} onSave={handleSaveToCloud} selectedDate={selectedDate} setSelectedDate={setSelectedDate} onShowPrintPreview={null} navigateTo={navigateTo} /> :
-             currentView === 'diary' ? <DailyLogView appData={appData} onSave={handleSaveToCloud} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} selectedDate={selectedDate} setSelectedDate={setSelectedDate} sharedAmpm={sharedAmpm} setSharedAmpm={setSharedAmpm} dirtyRef={diaryDirtyRef} saveFnRef={diarySaveFnRef} /> :
+             currentView === 'diary' ? <DailyLogView appData={appData} onSave={handleSaveToCloud} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} selectedDate={selectedDate} setSelectedDate={setSelectedDate} sharedAmpm={sharedAmpm} setSharedAmpm={setSharedAmpm} dirtyRef={diaryDirtyRef} saveFnRef={diarySaveFnRef} ouenCtx={_ouenCtx} /> :
              currentView === 'absence_fax' ? <AbsenceFaxView appData={appData} onSave={handleSaveToCloud} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?captureElHtmlWithValues(el):null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} dirtyRef={absenceDirtyRef} saveFnRef={absenceSaveFnRef} /> :
              currentView === 'general_fax' ? <GeneralFaxView appData={appData} onSave={handleSaveToCloud} dirtyRef={generalFaxDirtyRef} saveFnRef={generalFaxSaveFnRef} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?captureElHtmlWithValues(el):null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} /> :
              currentView === 'fitness' ? <FitnessView appData={appData} onSave={handleSaveToCloud} selectedDate={selectedDate} sharedAmpm={sharedAmpm} setSharedAmpm={setSharedAmpm} navigateTo={navigateTo} targetPatientId={targetPatientId} onPatientChange={setTargetPatientId} dirtyRef={fitnessDirtyRef} saveFnRef={fitnessSaveFnRef} /> :
@@ -33154,6 +33156,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   const compactMode = familyMode || cmViewerMode; // 基本指標を縦並びにする判定
   const [basicOpen, setBasicOpen] = useState(false); // ★ 2026-09-28: ご家族/ケアマネでは基本情報を折りたたみ(既定は閉)
   const [anaNarrow, setAnaNarrow] = useState(false); // ★ 2026-10-21: ダウンロードの間だけ今までの幅(1280px)に戻す(画面を広げた分が紙に出ないように)
+  const [pdTab, setPdTab] = useState('records'); // ★ 2026-12-22 trial797: 職員の 分析(個人)のタブ(records / monitoring / plans)
   // ★ 2026-10-20(ユーザー要望): グラフの入れ物の幅を測り、記録が少ないときは間隔を広げて枠の幅いっぱいに描く
   const [_chW, _setChW] = useState({});
   // ★ 2026-10-20(不具合修正・スマホでエラー React #185): 体温・血圧・脈拍が同じ印で測り、入れ物の幅が少しずつ違うと「測る→描き直す」が交互に続いた。
@@ -33715,6 +33718,23 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
         </div>
         </>) : null;
   const _plansBlock = (!familyMode && cmViewerMode && cmSheetView && selectedPatient) ? <TsuCmPlans appData={appData} patient={selectedPatient} loadPaper={planPaperLoader || ((sg) => tsuPlanSnapLoad(appData._sbStoreId, sg.patientId, sg.id))}/> : null;
+  // ★ 2026-12-22 trial797(本部「職員側の 分析(個人)も モニタリングや計画書を分けて表示してもいい」): 職員の画面にも 3 つのタブ(通所記録・モニタリング・計画書)。
+  //   ダウンロードの書類は 今までどおり(モニタリングも入る)にするため、ダウンロードのあいだ(anaNarrow)は 分ける前の 1 枚に戻す。
+  //   通所記録の中身(グラフ)は 隠すだけで外さない(戻ったときに描き直さない)。会議の控え(offlinePack)・ご家族・ケアマネの画面は ここでは変えない
+  const _stTabs = !familyMode && !cmViewerMode && !selfMode && !offlinePack && cmPane == null;
+  const _stPane = (_stTabs && !anaNarrow) ? pdTab : null;
+  const _stOnly = _stPane === 'monitoring' || _stPane === 'plans';
+  const _stPlans = (_stTabs && selectedPatient) ? (<div data-testid="pd-plans">
+    <TsuCmPlans appData={appData} patient={selectedPatient} loadPaper={(sg) => tsuPlanSnapLoad(appData._sbStoreId, sg.patientId, sg.id)} note="画面で署名をもらった計画書です。ケアマネの画面の「計画書」にも、同じものが出ます。"/>
+    <div data-testid="pd-plans-made" style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #d1fae5',overflow:'hidden',marginBottom:16}}>
+      <div style={{padding:'12px 20px',borderBottom:'1px solid #d1fae5',background:'#f0fdf4',fontSize:14,fontWeight:'bold',color:'#065f46',display:'flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,background:'#10b981',borderRadius:'50%',display:'inline-block'}}/>つむぎで作った計画書<TsuHint>押すと その計画書を開きます（直す・署名をもらう・ダウンロード）。</TsuHint></div>
+      <div style={{padding:'12px 16px 4px'}}>
+        {TSU_PF_PLAN_SUBS.some(sb => tsuPfPlanRecs(appData, selectedPatient.id, sb.id).length)
+          ? TSU_PF_PLAN_SUBS.map(sb => <TsuPfPlanRows key={sb.id} appData={appData} pid={selectedPatient.id} sub={sb.id} title={sb.name} onOpen={navigateTo ? (view, id) => navigateTo(view, selectedPatient.id, `edit:${id}`) : null}/>)
+          : <div data-testid="pd-plans-none" style={{padding:'12px 4px 20px',textAlign:'center',fontSize:13,color:'#475569'}}>つむぎで作った計画書は まだありません。</div>}
+      </div>
+    </div>
+  </div>) : null;
   if (cmPane === 'monitoring' || cmPane === 'plans') return (
     <div className="w-full" data-testid={`cm-pane-${cmPane}`} style={{backgroundColor:'#f0f4f9', minHeight:'100%'}}>
       <div className="tsu-ph-cards" style={{padding:'16px 16px 40px',maxWidth:1000,margin:'0 auto'}}>{cmPane === 'monitoring' ? _monBlock : _plansBlock}</div>
@@ -33725,7 +33745,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
       {/* ★ 2026-10-08(ユーザー要望): スマホは上部(利用者・期間・ジャンプ)を画面に固定。事業所の画面だけ(ご家族・ケアマネ画面は別の固定) */}<TsuPhonePin testId="pin-dash-personal" on={!familyMode && !compactMode}><div style={{position:'sticky',top: stickyTop, zIndex:familyMode?40:30,background: familyMode ? '#f4f8ed' : '#f0f4f9'}}>
       {/* ★ 分析個人ヘッダ: 淡い青グラデーション、 文字は黒で読みやすく */}
       {/* ★ 2026-10-08(ユーザー報告: スマホで上部が広すぎ・大きさがばらばら): 事業所の画面だけ、スマホは部品の高さをそろえて詰める(CSS tsu-dash-hdr) */}
-      <div className={(!compactMode && !familyMode) ? `tsu-dash-hdr tsu-pd-hdr ${pdOpsOpen ? 'tsu-pd-open' : ''}` : undefined} style={{background: compactMode ? '#d4e7a5' : 'linear-gradient(135deg,#dbeafe 0%,#93c5fd 100%)',color: compactMode ? '#3d5021' : '#1e293b',padding:'12px 24px',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8}}>
+      <div className={(!compactMode && !familyMode) ? `tsu-dash-hdr tsu-pd-hdr ${pdOpsOpen ? 'tsu-pd-open' : ''}${_stOnly ? ' tsu-pd-only' : ''}` : undefined} style={{background: compactMode ? '#d4e7a5' : 'linear-gradient(135deg,#dbeafe 0%,#93c5fd 100%)',color: compactMode ? '#3d5021' : '#1e293b',padding:'12px 24px',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8}}>
         {/* ★ ご家族 / ケアマネ閲覧時 (compactMode) は親ヘッダに利用者名があるため非表示で重複を防ぐ */}
         {!compactMode && (
           <div className="tsu-ph-contents" style={{display:'flex',alignItems:'center',gap:12}}>
@@ -33781,7 +33801,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               style={{background:'rgba(255,255,255,0.5)',border:'1px solid rgba(255,255,255,0.6)',color:'#1e293b',borderRadius:10,padding:'6px 10px',fontSize:12,fontWeight:'bold',outline:'none',cursor:'pointer'}}/>}
           {period==='custom'&&<>
             <input type="month" className="tsu-o-month" max={customTo || '9999-12'} value={customFrom} title="開始月(未指定の場合は終了月の1年前から)" onChange={e=>{ const v=e.target.value; setCustomFrom(v); if (v && customTo && v > customTo) setCustomTo(v); }} style={{background:'rgba(255,255,255,0.5)',border:'1px solid rgba(255,255,255,0.6)',color:'#1e293b',borderRadius:10,padding:'6px 10px',fontSize:12,fontWeight:'bold',outline:'none',cursor:'pointer'}}/>
-            <span style={{color:'#1e293b',fontWeight:'bold'}}>〜</span>
+            <span className="tsu-o-tilde" style={{color:'#1e293b',fontWeight:'bold'}}>〜</span>
             <input type="month" className="tsu-o-month" min={customFrom || undefined} max="9999-12" value={customTo} title="終了月(未指定の場合は今月まで)" onChange={e=>{ const v=e.target.value; setCustomTo(v); if (v && customFrom && v < customFrom) setCustomFrom(v); }} style={{background:'rgba(255,255,255,0.5)',border:'1px solid rgba(255,255,255,0.6)',color:'#1e293b',borderRadius:10,padding:'6px 10px',fontSize:12,fontWeight:'bold',outline:'none',cursor:'pointer'}}/>
           </>}
           </>)}
@@ -34253,10 +34273,19 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
         </div>
       )}
 
+      {/* ★ trial797: 職員の 分析(個人)のタブ */}
+      {_stTabs && (
+      <div data-testid="pd-tabs" role="tablist" className="tsu-pd-tabs" style={{background:'white',borderBottom:'1px solid #cbd5e1',padding:'4px 24px 0',display:'flex',gap:4,justifyContent:'flex-start'}}>
+        {[['records','通所記録'],['monitoring','モニタリング'],['plans','計画書']].map(([k,l]) => (
+          <button key={k} type="button" role="tab" aria-selected={pdTab === k} data-testid={`pd-tab-${k}`} data-on={pdTab === k ? '1' : '0'} onClick={() => setPdTab(k)}
+            style={{padding:'8px 18px',minHeight:40,fontSize:14,fontWeight:'bold',border:'none',borderBottom: pdTab === k ? '3px solid #2f7d3b' : '3px solid transparent',background:'transparent',color: pdTab === k ? '#1f5c2b' : '#475569',cursor:'pointer',whiteSpace:'nowrap'}}>{l}</button>
+        ))}
+      </div>
+      )}
       {/* ページ内ナビゲーション (ALL_SECTIONS と連動。 ご家族画面では項目が少ないので非表示) */}
-      {!familyMode && (
+      {!familyMode && !_stOnly && (
       <div style={{background:'white',borderBottom:'1px solid #94a3b8',padding:'8px 24px',display:'flex',gap:4,overflowX:'auto',flexWrap:'nowrap'}}>
-        {ALL_SECTIONS.map(([id,label])=>(
+        {ALL_SECTIONS.filter(([id]) => !(_stPane === 'records' && id === 'sec-monitoring')).map(([id,label])=>(
           <button key={id} onClick={()=>{const el=document.getElementById(id);if(el)el.scrollIntoView({behavior:'smooth',block:'start'});}}
             style={{padding:'5px 14px',borderRadius:20,fontSize:12,fontWeight:'bold',color:'#000',whiteSpace:'nowrap',border:'none',background:'#f1f5f9',cursor:'pointer',transition:'all 0.15s'}}
             onMouseEnter={e=>{e.currentTarget.style.background='#dbeafe';e.currentTarget.style.color='#000';}}
@@ -34267,7 +34296,8 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
       </div>
       )}
       </div></TsuPhonePin>{/* end sticky wrapper */}
-      <div id="print-content-analysis" className={`tsu-ph-cards${!anaNarrow ? ' tsu-wide' : ''}`} style={{padding:'20px 24px',maxWidth:1280,margin:'0 auto'}}>
+      {_stOnly && <div data-testid={`pd-pane-${_stPane}`} className="tsu-ph-cards" style={{padding:'20px 24px',maxWidth:1000,margin:'0 auto'}}>{_stPane === 'monitoring' ? _monBlock : _stPlans}</div>}
+      <div id="print-content-analysis" className={`tsu-ph-cards${!anaNarrow ? ' tsu-wide' : ''}`} style={{padding:'20px 24px',maxWidth:1280,margin:'0 auto',...(_stOnly ? {display:'none'} : null)}}>
 
         {/* ★ 表示内容ポップアップ(2026-08-28): 事業所のみ。 ご本人/ご家族/ケアマネ・他関係者の閲覧範囲一覧 */}
         {!familyMode && !cmViewerMode && !selfMode && showScopeInfo && (
@@ -36173,7 +36203,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
         {/* 家族向けの「日々の記録」セクションは削除 (特記は「今回の記録」に最新分が表示される) */}
         {/* ★ モニタリングは尿意・状態悪化など率直な臨床所見を含むため、ケアマネ・関係者(と事業所)のみ表示。
             ご本人・ご家族には表示しない(familyMode=本人/家族 では非表示)。 */}
-        {cmPane !== 'records' && _monBlock}{/* /モニタリング (ケアマネ・関係者のみ)。★ trial795: 中身は上の _monBlock(ケアマネの画面では「モニタリング」のタブに出す) */}
+        {cmPane !== 'records' && _stPane == null && _monBlock}{/* ★ trial797: 職員の画面は「モニタリング」のタブに(ダウンロードのあいだは ここに戻す) */}{/* /モニタリング (ケアマネ・関係者のみ)。★ trial795: 中身は上の _monBlock(ケアマネの画面では「モニタリング」のタブに出す) */}
         {/* ★ 2026-12-21 段 ②: ケアマネの画面だけ「計画書」の枠(署名済みの計画書・署名のときの紙) */}
         {cmPane !== 'records' && _plansBlock}
         {!familyMode && <><div id="sec-detail" style={{scrollMarginTop:170}}><div onClick={()=>toggleSec('sec-detail')} style={{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:14,fontWeight:'bold',color:'#475569',marginBottom:8,paddingBottom:6,borderBottom:'2px solid #e2e8f0',cursor:'pointer',userSelect:'none'}}><span>詳細記録</span><span style={{fontSize:14,color:'#64748b'}}>{isCol('sec-detail')?'▶':'▼'}</span></div></div></>}{/* === 詳細記録テーブル === */}
@@ -43629,7 +43659,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   const _driverNamesFor = (iso, sl) => {
     // ★ 2026-11-04 trial519: その日に在籍している職員だけ(退職した方は _to の翌日から出ない・将来の入職は _from から)
     const key = (n) => normalizeName(n).replace(/[\s　]/g,''); const seen = new Set(); const base = [];
-    tsuStaffAsOf(ds.staff, iso).forEach(st => { const n = String(st?.name||'').trim(); if (!n || st._tempHelp) return; const k = key(n); if (seen.has(k)) return; seen.add(k); base.push(n); });
+    tsuStaffAsOf(ds.staff, iso).forEach(st => { const n = String(st?.name||'').trim(); if (!n || st._tempHelp) return; if (st._viaDiary && (st.ampm === 'AM' || st.ampm === 'PM') && st.ampm !== sl) return; /* ★ trial797: 日誌から足した応援の方は 担当する時間帯だけ */ const k = key(n); if (seen.has(k)) return; seen.add(k); base.push(n); });
     const extra = [];
     (ds.staff||[]).forEach(st => { if (!st || !st._tempHelp || st._helpDate !== iso) return; if (st.ampm && st.ampm !== 'both' && st.ampm !== sl) return; const n = String(st.name||'').trim(); if (!n || seen.has(key(n))) return; seen.add(key(n)); extra.push(n); });
     return extra.length ? [...base, ...extra] : base;
@@ -45409,7 +45439,10 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                 <button type="button" data-testid={`tp-carhead-${iso}-${sl}-${c.id}`} aria-expanded={_mo} onClick={(e) => { if (_mo) { setCarMenu(null); return; } const rc = e.currentTarget.getBoundingClientRect(); setCarMenu({ iso, sl, cid: c.id, rect: { top: rc.bottom + 4, left: rc.left, width: Math.max(220, rc.width + 48) } }); }} title="押すと運転者の変更" className="flex-1 min-w-0 flex items-center gap-1.5 text-left">
                                   <span className="font-bold text-[15px] text-slate-800 truncate shrink-0 max-w-[45%]">{c.name}</span>
                                   {(Number(c.cap)>0 && (pl.cars?.[c.id]||[]).length>Number(c.cap)) && <span className="text-[10px] font-extrabold text-white bg-red-600 rounded px-1.5 py-0.5 shrink-0">定員超過</span>}
-                                  <span data-testid={`tp-driver-txt-${iso}-${sl}-${c.id}`} className={`min-w-0 text-[12px] font-bold leading-tight ${_drv ? 'text-slate-700' : 'text-amber-700'}`} style={{ wordBreak: 'keep-all', overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{_drv ? <><span className="text-[10px] font-normal text-slate-500 mr-1">運転</span>{_drv}</> : '運転者: 未選択'}</span>
+                                  {/* ★ 2026-12-22 trial797(本部「iPad で『運転 名字』で改行して 名前が下に来る。運転・改行・名前 の形に」): 上に小さく「運転」・下に名前を 1 行で(入りきらない名前は縮める) */}
+                                  {_drv
+                                    ? <span data-testid={`tp-driver-txt-${iso}-${sl}-${c.id}`} className="min-w-0 flex-1 text-[12px] font-bold leading-tight text-slate-700" style={{ display: 'flex', flexDirection: 'column' }}><span data-testid="tp-driver-lbl" className="text-[10px] font-normal text-slate-500" style={{ lineHeight: 1.1 }}>運転</span><AutoFitLine style={{ width: '100%' }}>{_drv}</AutoFitLine></span>
+                                    : <span data-testid={`tp-driver-txt-${iso}-${sl}-${c.id}`} className="min-w-0 text-[12px] font-bold leading-tight text-amber-700" style={{ whiteSpace: 'nowrap' }}>運転者: 未選択</span>}
                                   <span className="ml-auto text-[10px] text-slate-400 shrink-0">▼</span>
                                 </button>
                                 {/* ★ 2026-11-05 trial522(ユーザー要望「車の名前の横にナビのマーク。押したら経路案内。名前を押したメニューのナビは無くしてよい」) */}
@@ -55835,6 +55868,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       <select value={s._ouen ? 'ouen' : ''} data-testid={`staff-kind-${s.id}`} onChange={e=>{ onBlurStaff(i, '_ouen', e.target.value === 'ouen'); setRenderKey(k=>k+1); }} className={`px-2 py-1.5 border rounded-lg text-sm font-bold outline-none ${s._ouen ? 'bg-orange-50 border-orange-400 text-orange-900' : 'bg-white border-slate-300 text-slate-700'}`} style={{minHeight:36}}><option value="">所属</option><option value="ouen">応援</option></select>
                     </label>
                     {s._ouen && <span data-testid={`staff-ouen-${s.id}`} className="inline-flex items-center px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold">応援</span>}
+                    {s._viaDiary && <span data-testid={`staff-viadiary-${s.id}`} className="inline-flex items-center px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 text-slate-600 font-bold" style={{whiteSpace:'nowrap'}}>日誌で追加</span>}
                     {/* ★ trial780: 本人のログイン(招待・PIN の作り直し)もここから。保存の前の行は 保存のあと */}
                     {/* ★ trial784: 応援の方は 期限つきの PIN(つむぎが自動で決める・期間中は同じ番号を ここに出しておく)。ご自身のログインがある方は 下の「ログイン・PIN」 */}
                     {s._ouen && ouenCtx && !(ouenCtx.own && ouenCtx.own(s)) && (() => { const p = rosterOuenPinOf(ds.staff, ouenPins, s); const sv = (appData.diarySettings?.staff || []).find(x => x && String(x.id) === String(s.id)); const _md2 = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? `${+m[1]}/${+m[2]}` : ''; };
@@ -56025,7 +56059,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   );
 }
 // === 日誌画面 ===
-function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAmpm, setSharedAmpm, dirtyRef, saveFnRef, onShowPrintPreview }) {
+function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAmpm, setSharedAmpm, dirtyRef, saveFnRef, onShowPrintPreview, ouenCtx = null /* ★ trial797: 応援用の PIN(管理者のログインのときだけ) */ }) {
   const _isPhoneDiary = useTsuIsPhone(); // ★ 2026-10-08: スマホは上部を折りたたみ(未完成の一覧は外に出す)
   // ★ 2026-11-10 trial547: スマホは横スワイプで前の日／次の日(指を左へ=次の日・定休日は飛ばす)
   const _diarySwipeRef = React.useRef(null);
@@ -56062,7 +56096,9 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   const [carAssignSelections, setCarAssignSelections] = useState({}); // patIdx 
   const [tempModal, setTempModal] = useState(null); // {staffId, staffName, value}
   const [addStaffModal, setAddStaffModal] = useState(false);
-  const [newStaff, setNewStaff] = useState({role:'介護職員', name:'', ampm:'both'});
+  const [newStaff, setNewStaff] = useState({role:'介護職員', name:'', ampm:'both', span:'day', until:''}); // ★ trial797: span = day(この日だけ) / until(いつまで)
+  // ★ trial797: 日誌から足した応援の方の PIN。足して保存されたら つむぎが自動で作る(管理者のログインのとき)。番号は 管理者の確かめを通った方にだけ見せる
+  const ouenNewRef = React.useRef(new Set()); const [ouenPinShow, setOuenPinShow] = useState({}); // { 行の番号: { pin, until } | { err } }
   const nameInputRef = React.useRef(null);
 
   // ★ 過去日付の編集ロックは廃止(店舗要望・2026-08): 過去の日誌もそのまま追記/修正できる。
@@ -56668,7 +56704,17 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
 
   const deleteStaffMember = (id) => {
     // 保留方式: pendingStaff を更新（保存ボタンで commit）
-    setPendingStaff(ds.staff.filter(s=>s.id!==id));
+    // ★ trial797: 日誌から足した応援の方(何日か来る方)を 途中の日の日誌で削除したときは、行を消さずに「いつまで」を前の日にする(前の日までの日誌から消さない)
+    const _st = ds.staff.find(s => s.id === id);
+    if (_st && _st._viaDiary && _st._from && _st._from < _diaryIsoDate) {
+      const _p = new Date(_diaryIsoDate + 'T00:00:00'); _p.setDate(_p.getDate() - 1); const _pIso = `${_p.getFullYear()}-${String(_p.getMonth() + 1).padStart(2, '0')}-${String(_p.getDate()).padStart(2, '0')}`;
+      setPendingStaff(ds.staff.map(s => s.id === id ? { ...s, _to: _pIso } : s));
+      if (ouenCtx) { try { (_pIso >= tsuTodayIso() ? ouenCtx.issue(id, String(_st.name || '').trim(), _pIso, false) : ouenCtx.revoke(String(id))).catch(() => {}); } catch {} }
+    } else {
+      setPendingStaff(ds.staff.filter(s=>s.id!==id));
+      if (ouenCtx && _st && _st._viaDiary) { try { ouenCtx.revoke(String(id)).catch(() => {}); } catch {} } // 応援用の PIN も止める
+    }
+    ouenNewRef.current.delete(String(id));
     markDirty();
   };
 
@@ -56677,14 +56723,35 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
     if (!nameVal) return;
     // ★ 2026-09-03: 既定は「この日だけ(ヘルプ)」。日誌のその日にだけ表示され、スタッフ切替や
     //   各種設定の担当職員には出ない(ヘルプ勤務が恒久リストに残る問題の対策)。
-    const staffEntry = { id: `s${Date.now()}`, name: nameVal, role: newStaff.role, ampm: newStaff.ampm || 'both', _tempHelp: true, _helpDate: _diaryIsoDate };
+    // ★ 2026-12-22 trial797(本部「日誌の担当追加は だいたいが応援。応援として名簿に登録・いつまで も日誌で」): 応援の行として 従業員名簿に入れる(lib/roster.js rosterDiaryAdd)。
+    //   役職が管理者の方・その日 名簿に在籍している方と同じ名前の方は 今までどおり「この日だけ」(日誌だけ)
+    const _untilV = newStaff.span === 'until' ? (dateIsoAny(newStaff.until) || '') : '';
+    if (newStaff.span === 'until' && (!_untilV || _untilV < _diaryIsoDate)) { alert('「いつまで」の日付を、この日誌の日 以降で入れてください'); return; }
+    const staffEntry = rosterDiaryAdd(ds.staff, { name: nameVal, role: newStaff.role, ampm: newStaff.ampm || 'both' }, _diaryIsoDate, _untilV);
+    if (!staffEntry) return;
+    if (staffEntry._viaDiary) ouenNewRef.current.add(String(staffEntry.id));
     const _cut = new Date(Date.now() - 35*86400000);
     const _cutIso = `${_cut.getFullYear()}-${String(_cut.getMonth()+1).padStart(2,'0')}-${String(_cut.getDate()).padStart(2,'0')}`;
     setPendingStaff([...ds.staff.filter(x=>!(x._tempHelp && x._helpDate && x._helpDate < _cutIso)), staffEntry]);
     markDirty();
     setAddStaffModal(false);
-    setNewStaff({ role: '介護職員', name: '', ampm: 'both' });
+    setNewStaff({ role: '介護職員', name: '', ampm: 'both', span: 'day', until: '' });
+    try { tsuPopNotice(staffEntry._viaDiary ? `${nameVal} さんを 応援として 従業員名簿にも登録します（${staffEntry._to === _diaryIsoDate ? 'この日だけ' : `${Number(staffEntry._to.slice(5, 7))}月${Number(staffEntry._to.slice(8, 10))}日まで`}）` : `${nameVal} さんを この日の日誌に足しました`, 3200); } catch {}
   };
+  // ★ trial797: 足した応援の行が 保存されたら、応援用の PIN を作る(同じ行に 2 回頼んでも 同じ番号)。本人のログイン(管理者でない)のときは作れない → 管理者が 従業員名簿を開いたときに自動で作られる
+  React.useEffect(() => {
+    if (!ouenCtx || !ouenNewRef.current.size) return;
+    const _td = tsuTodayIso();
+    (appData.diarySettings?.staff || []).forEach(st => {
+      if (!st || !st._viaDiary || !st._ouen || !ouenNewRef.current.has(String(st.id))) return;
+      ouenNewRef.current.delete(String(st.id));
+      if (!st._to || st._to < _td) return; // 過ぎた日の日誌に足した方には作らない
+      (async () => { try { if (ouenCtx.own && ouenCtx.own(st)) return; await ouenCtx.issue(st.id, String(st.name || '').trim(), st._to, false); try { ouenCtx.reload && ouenCtx.reload(); } catch {} } catch {} })();
+    });
+  }, [appData.diarySettings?.staff, ouenCtx]);
+  const _ouenPinView = async (st) => { if (!ouenCtx) return;
+    try { const r = await ouenCtx.issue(st.id, String(st.name || '').trim(), st._to, false); setOuenPinShow(o => ({ ...o, [st.id]: { pin: String((r && r.pin) || ''), until: (r && r.until) || st._to } })); try { ouenCtx.reload && ouenCtx.reload(); } catch {} }
+    catch (e) { setOuenPinShow(o => ({ ...o, [st.id]: { err: (e && e.message) || 'PIN を読めませんでした' } })); } };
 
   const getDiaryData = (ap) => {
     // 振替記録は furikaeAmpm を優先（旧データは tokki から推定）
@@ -57572,7 +57639,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
       {/* 担当者追加モーダル（DailyLogView 直下に配置し、ページング複数 DiarySheet による多重マウントを回避） */}
       {addStaffModal && (
         <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.5)',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center'}}>
-          <div style={{background:'white',borderRadius:16,padding:24,width:340,boxShadow:'0 8px 32px rgba(0,0,0,0.2)'}}>
+          <div data-testid="diary-add-box" style={{background:'white',borderRadius:16,padding:24,width:380,maxWidth:'calc(100vw - 24px)',maxHeight:'calc(100vh - 24px)',overflowY:'auto',boxSizing:'border-box',boxShadow:'0 8px 32px rgba(0,0,0,0.2)'}}>
             <div style={{fontWeight:'bold',fontSize:16,marginBottom:16}}>担当者を追加</div>
             <div style={{marginBottom:12}}>
               <div style={{fontSize:12,fontWeight:'bold',color:'#000',marginBottom:4}}>役職</div>
@@ -57594,25 +57661,54 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
                 ))}
               </div>
             </div>
+            {/* ★ 2026-12-22 trial797(本部「日誌だと この日だけ しか無い。いつまで も日誌でできるように」): 来る期間。初めは この日だけ */}
+            <div style={{marginBottom:12}}>
+              <div style={{fontSize:12,fontWeight:'bold',color:'#000',marginBottom:4}}>来る期間</div>
+              <div style={{display:'flex',gap:6}}>
+                {[['day','この日だけ'],['until','いつまで（日付）']].map(([val,label])=>(
+                  <button key={val} type="button" data-testid={`diary-add-span-${val}`} data-on={(newStaff.span||'day')===val?'1':'0'} onClick={()=>setNewStaff({...newStaff,span:val,until: val==='until' ? (newStaff.until || _diaryIsoDate) : ''})}
+                    style={{flex:1,padding:'8px 4px',borderRadius:8,border:'1px solid',borderColor:(newStaff.span||'day')===val?'#2f7d3b':'#ddd',background:(newStaff.span||'day')===val?'#2f7d3b':'#f8fafc',color:(newStaff.span||'day')===val?'white':'#475569',fontSize:12,fontWeight:'bold',cursor:'pointer'}}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {newStaff.span === 'until' && <div style={{marginTop:6,display:'flex',alignItems:'center',gap:6,fontSize:13,fontWeight:'bold',color:'#334155'}}>
+                <input type="date" data-testid="diary-add-until" min={_diaryIsoDate} max="9999-12-31" value={newStaff.until || ''} onChange={e=>setNewStaff({...newStaff,until:e.target.value})}
+                  style={{flex:1,minWidth:0,padding:'8px 10px',border:'1px solid #cbd5e1',borderRadius:8,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
+                <span style={{whiteSpace:'nowrap'}}>まで</span>
+              </div>}
+            </div>
             <div style={{marginBottom:12}}>
               <div style={{fontSize:12,fontWeight:'bold',color:'#000',marginBottom:4}}>名前</div>
-              <input type="text" ref={nameInputRef} defaultValue="" placeholder="名前を入力"
+              <input type="text" ref={nameInputRef} data-testid="diary-add-name" defaultValue="" placeholder="名前を入力"
                 style={{width:'100%',padding:'8px 12px',border:'1px solid #ddd',borderRadius:8,fontSize:14,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>
             </div>
             {/* ★ 2026-09-29 ユーザー指示: ここからの追加は常に「この日だけ」。恒常スタッフは各種設定の担当職員で登録 */}
-            <div style={{fontSize:11,color:'#0c4a6e',background:'#f0f9ff',border:'1px solid #bae6fd',borderRadius:8,padding:'8px 10px',marginBottom:16,lineHeight:1.5}}>ここで追加した担当者は<b>この日の日誌だけ</b>に出ます。その日だけ、最初の画面とスタッフ切替の「この日だけ」にも出ます（いつものスタッフ・続けて来る応援の方は「各種設定 → 従業員名簿」へ）。</div>
-            {ds.staff.filter(s=>s.name&&!s.id.startsWith('ds')&&(!s._tempHelp||s._helpDate===_diaryIsoDate)).length > 0 && (
-              <div style={{marginBottom:16,maxHeight:140,overflowY:'auto',border:'1px solid #eee',borderRadius:8,padding:'4px 0'}}>
-                <div style={{fontSize:11,fontWeight:'bold',color:'#888',padding:'4px 10px 2px'}}>追加済み（削除可）</div>
-                {ds.staff.filter(s=>s.name&&!s.id.startsWith('ds')&&(!s._tempHelp||s._helpDate===_diaryIsoDate)).map(s=>{
+            <div data-testid="diary-add-note" style={{fontSize:12,color:'#1f5c2b',background:'#f0fdf4',border:'1px solid #bbf7d0',borderRadius:8,padding:'8px 10px',marginBottom:16,lineHeight:1.6}}>ここで追加した方は、<b>応援</b>として「各種設定 → 従業員名簿」にも入ります（来る期間のあいだ、最初の画面とスタッフ切替にも出ます）。PIN は つむぎが自動で作り、番号は 管理者が ここ か 従業員名簿で見られます。<TsuHint>役職が管理者の方と、すでに従業員名簿にいる方は、今までどおり この日の日誌にだけ出ます（最初の画面には出ません）。</TsuHint></div>
+            {/* ★ trial797: 一覧に出すのは この日に関わる方だけ(この日だけの方 = その日・日誌から足した応援の方 = 在籍がこの日を含む)。応援の方には 期間と PIN */}
+            {ds.staff.filter(s=>s.name&&!s.id.startsWith('ds')&&(s._tempHelp ? s._helpDate===_diaryIsoDate : tsuStaffActiveOn(s, _diaryIsoDate))).length > 0 && (
+              <div data-testid="diary-add-list" style={{marginBottom:16,maxHeight:170,overflowY:'auto',border:'1px solid #eee',borderRadius:8,padding:'4px 0'}}>
+                <div style={{fontSize:11,fontWeight:'bold',color:'#475569',padding:'4px 10px 2px'}}>追加済み（削除可）</div>
+                {ds.staff.filter(s=>s.name&&!s.id.startsWith('ds')&&(s._tempHelp ? s._helpDate===_diaryIsoDate : tsuStaffActiveOn(s, _diaryIsoDate))).map(s=>{
                   const apLbl = (!s.ampm || s.ampm==='both') ? '両方' : s.ampm;
+                  const _sv = (appData.diarySettings?.staff || []).some(x => x && String(x.id) === String(s.id)); // 保存済みか
+                  const _pv = ouenPinShow[s.id]; const _md = (iso) => `${Number(String(iso).slice(5, 7))}/${Number(String(iso).slice(8, 10))}`;
                   return (
-                    <div key={s.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'4px 10px',fontSize:12,gap:4}}>
-                      <span style={{fontWeight:'bold',color:'#000'}}>{s.role}</span>
-                      <span style={{flex:1,fontWeight:'bold'}}>{s.name}</span>
-                      {s._tempHelp && <span style={{fontSize:10,fontWeight:'bold',background:'#fef3c7',color:'#92400e',padding:'1px 6px',borderRadius:4}}>この日だけ</span>}
-                      <span style={{fontSize:10,fontWeight:'bold',background:'#e0f2fe',color:'#0369a1',padding:'1px 6px',borderRadius:4}}>{apLbl}</span>
-                      <button onClick={()=>deleteStaffMember(s.id)} style={{whiteSpace:'nowrap',padding:'2px 8px',borderRadius:6,border:'1px solid #fca5a5',background:'#fef2f2',color:'#dc2626',fontSize:11,fontWeight:'bold',cursor:'pointer'}}>削除</button>
+                    <div key={s.id} data-testid={`diary-add-row-${s.id}`} style={{padding:'4px 10px',fontSize:12}}>
+                      <div style={{display:'flex',alignItems:'center',justifyContent:'flex-start',gap:4}}>
+                        <span style={{fontWeight:'bold',color:'#000'}}>{s.role}</span>
+                        <span style={{flex:1,minWidth:0,fontWeight:'bold'}}>{s.name}</span>
+                        {s._tempHelp && <span style={{fontSize:10,fontWeight:'bold',background:'#fef3c7',color:'#92400e',padding:'1px 6px',borderRadius:4,whiteSpace:'nowrap'}}>この日だけ</span>}
+                        {s._viaDiary && s._ouen && <span data-testid={`diary-add-ouen-${s.id}`} style={{fontSize:10,fontWeight:'bold',background:'#ffedd5',color:'#9a3412',border:'1px solid #fdba74',padding:'1px 6px',borderRadius:4,whiteSpace:'nowrap'}}>応援{s._to ? (s._to === s._from ? `・${_md(s._to)}だけ` : `・${_md(s._to)}まで`) : ''}</span>}
+                        <span style={{fontSize:10,fontWeight:'bold',background:'#e0f2fe',color:'#0369a1',padding:'1px 6px',borderRadius:4,whiteSpace:'nowrap'}}>{apLbl}</span>
+                        <button onClick={()=>deleteStaffMember(s.id)} style={{whiteSpace:'nowrap',padding:'2px 8px',borderRadius:6,border:'1px solid #fdba74',background:'#fff7ed',color:'#9a3412',fontSize:11,fontWeight:'bold',cursor:'pointer'}}>削除</button>
+                      </div>
+                      {s._viaDiary && s._ouen && ouenCtx && s._to && s._to >= tsuTodayIso() && <div style={{marginTop:3,display:'flex',alignItems:'center',justifyContent:'flex-start',gap:6,flexWrap:'wrap',fontSize:12,color:'#475569'}}>
+                        {!_sv ? <span data-testid={`diary-add-pin-wait-${s.id}`}>保存すると PIN ができます</span>
+                          : (_pv && _pv.pin) ? <span data-testid={`diary-add-pin-${s.id}`} style={{fontWeight:'bold',color:'#9a3412'}}>PIN <span style={{fontSize:16,letterSpacing:'0.15em',fontVariantNumeric:'tabular-nums'}}>{_pv.pin}</span>（{_md(_pv.until)}まで）</span>
+                          : <button type="button" data-testid={`diary-add-pin-open-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '応援用の PIN の表示')) return; _ouenPinView(s); }} style={{whiteSpace:'nowrap',padding:'3px 10px',minHeight:28,borderRadius:6,border:'1px solid #fdba74',background:'#fff7ed',color:'#9a3412',fontSize:12,fontWeight:'bold',cursor:'pointer'}}>PIN を見る（管理者）</button>}
+                        {_pv && _pv.err && <span style={{color:'#9a3412'}}>{_pv.err}</span>}
+                      </div>}
                     </div>
                   );
                 })}
@@ -57620,7 +57716,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
             )}
             <div style={{display:'flex',gap:8}}>
               <button onClick={()=>setAddStaffModal(false)} style={{whiteSpace:'nowrap',flex:1,padding:'10px',borderRadius:8,border:'1px solid #ddd',background:'#f1f5f9',fontWeight:'bold',cursor:'pointer'}}>閉じる</button>
-              <button onClick={addStaffMember} style={{whiteSpace:'nowrap',flex:1,padding:'10px',borderRadius:8,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',cursor:'pointer'}}>追加</button>
+              <button onClick={addStaffMember} data-testid="diary-add-ok" style={{whiteSpace:'nowrap',flex:1,padding:'10px',borderRadius:8,border:'none',background:'#2563eb',color:'white',fontWeight:'bold',cursor:'pointer'}}>追加</button>
             </div>
           </div>
         </div>
@@ -58852,7 +58948,7 @@ function TsuPlanPaper({ load, fileTitle }) {
   </div>);
 }
 // ケアマネの画面の「計画書」の枠(モニタリングとは別)。出すのは 署名をもらって 紙を控えてある計画書
-function TsuCmPlans({ appData, patient, loadPaper }) {
+function TsuCmPlans({ appData, patient, loadPaper, note }) {
   const [open, setOpen] = React.useState({});
   const list = portalPlanSigns(appData, [patient.id]);
   const btn = { fontSize: 14, fontWeight: 'bold', color: '#1f5c2b', background: 'white', border: '1px solid #86c08f', borderRadius: 10, padding: '10px 16px', cursor: 'pointer', whiteSpace: 'nowrap' };
@@ -58863,6 +58959,7 @@ function TsuCmPlans({ appData, patient, loadPaper }) {
         <div style={{ fontSize: 14, fontWeight: 'bold', color: '#065f46', display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 8, height: 8, background: '#10b981', borderRadius: '50%', display: 'inline-block' }}/>計画書</div>
         <span data-testid="cm-plans-count" style={{ fontSize: 12, color: list.length ? '#059669' : '#64748b', fontWeight: list.length ? 'bold' : 'normal' }}>{list.length ? `署名済み ${list.length} 件` : '署名済みの計画書はまだありません'}</span>
       </div>
+      {note ? <div data-testid="cm-plans-note" style={{ padding: '8px 20px', fontSize: 13, color: '#475569', borderBottom: '1px solid #f0fdf4', lineHeight: 1.6 }}>{note}</div> : null}
       {list.length === 0
         ? <div style={{ padding: '24px', textAlign: 'center', fontSize: 13, color: '#475569' }}>ご本人・ご家族に説明して 署名をいただいた計画書が、ここに出ます。</div>
         : list.map((sg, i) => { const on = !!open[sg.id]; const ttl = planSignTitle(sg); return (
@@ -67586,14 +67683,14 @@ const tsuPfPlanSubOf = (f) => { if (f && TSU_PF_PLAN_SUBS.some(x => x.id === f.s
 //   保存を何回押しても 1 計画書 = 1 行(増えない)・直せばそのまま新しくなる・消した計画書は出ない。押すとその計画書を開く(edit:<id>)
 const TSU_PF_PLAN_SRC = { tsusho: { key: 'tsushoKeikakuRecords', view: 'tsusho_keikaku' }, kinou: { key: 'kinouKeikakuRecords', view: 'kinou_keikaku' }, undouki: { key: 'undoukiRecords', view: 'undouki_keikaku' } };
 const tsuPfPlanRecs = (appData, pid, sub) => { const src = TSU_PF_PLAN_SRC[sub]; if (!src || pid == null) return []; return ((appData && appData[src.key]) || []).filter(r => r && String(r.patientId) === String(pid)).sort((a, b) => tsuByJpDesc('createdDate')(a, b) || ((b.createdAt || 0) - (a.createdAt || 0))); };
-function TsuPfPlanRows({ appData, pid, sub, onOpen }) {
+function TsuPfPlanRows({ appData, pid, sub, onOpen, title }) { // ★ trial797: title = 分析(個人)の「計画書」のタブで出すときの見出し(書類の名前)
   const recs = tsuPfPlanRecs(appData, pid, sub); if (!recs.length) return null;
   return (
     <div data-testid={`pf-plan-${sub}`} className="mb-3 bg-white border border-emerald-200 rounded-xl overflow-hidden">
       <div className="px-3 py-1.5 bg-emerald-50/60 border-b border-emerald-100 flex items-center gap-2">
-        <span className="text-xs font-bold text-emerald-900">つむぎで作った計画書</span>
+        <span className="text-xs font-bold text-emerald-900">{title || 'つむぎで作った計画書'}</span>
         <span className="text-xs font-bold text-emerald-700">{recs.length}件</span>
-        <TsuHint>保存したときの中身がそのまま出ます。保存を何回押しても 1 つの計画書は 1 行です。押すとその計画書を開きます。署名した紙は、写真や PDF にして下の「ファイルを追加」で入れてください。</TsuHint>
+        {!title && <TsuHint>保存したときの中身がそのまま出ます。保存を何回押しても 1 つの計画書は 1 行です。押すとその計画書を開きます。署名した紙は、写真や PDF にして下の「ファイルを追加」で入れてください。</TsuHint>}
       </div>
       <div className="divide-y divide-slate-100">
         {recs.map(r => {

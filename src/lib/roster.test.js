@@ -231,3 +231,47 @@ describe('rosterOuenPinPlan', () => {
     expect(rosterOuenPinOf(st, p, st[2])).toBe(null);
   });
 });
+
+import { rosterDiaryAdd, rosterDiaryRowShown } from './roster.js';
+describe('trial797 日誌の「担当者を追加」= 応援として名簿へ', () => {
+  const base = [{ id: 'ds1', name: '見本 次郎', role: '介護職員', _from: '2026-01-01' }, { id: 'ds2', name: '見本 三郎', role: '看護師', _from: '2026-01-01', _to: '2026-12-10' }];
+  it('ふつうは 応援の行(その日から その日まで)・この日だけの印は付けない', () => {
+    const r = rosterDiaryAdd(base, { name: ' 応援 一郎 ', role: '介護職員', ampm: 'AM' }, T, '', 111);
+    expect(r).toEqual({ id: 's111', name: '応援 一郎', role: '介護職員', ampm: 'AM', _ouen: true, _from: T, _to: T, _viaDiary: true });
+  });
+  it('いつまで を入れると その日まで。前の日・形の違う日付は その日だけ', () => {
+    expect(rosterDiaryAdd(base, { name: '応援 一郎', role: '介護職員' }, T, '2026-12-25', 1)._to).toBe('2026-12-25');
+    expect(rosterDiaryAdd(base, { name: '応援 一郎', role: '介護職員' }, T, '2026-12-18', 1)._to).toBe(T);
+    expect(rosterDiaryAdd(base, { name: '応援 一郎', role: '介護職員' }, T, '12/25', 1)._to).toBe(T);
+    expect(rosterDiaryAdd(base, { name: '応援 一郎', role: '介護職員' }, T, '2026-12-25', 1).ampm).toBe('both');
+  });
+  it('役職が管理者の方は 今までどおり この日だけ(名簿・最初の画面に出さない)', () => {
+    const r = rosterDiaryAdd(base, { name: '応援 一郎', role: '管理者', ampm: 'both' }, T, '2026-12-25', 5);
+    expect(r).toEqual({ id: 's5', name: '応援 一郎', role: '管理者', ampm: 'both', _tempHelp: true, _helpDate: T });
+  });
+  it('その日 名簿に在籍している方と同じ名前(空白・髙 / 高 のちがいも)は この日だけ。在籍が終わった方と同じ名前は 応援の行', () => {
+    expect(rosterDiaryAdd(base, { name: '見本　次郎', role: '看護師' }, T, '', 1)._tempHelp).toBe(true);
+    expect(rosterDiaryAdd([{ id: 'a', name: '髙橋 見本', role: '介護職員' }], { name: '高橋見本', role: '看護師' }, T, '', 1)._tempHelp).toBe(true);
+    const r = rosterDiaryAdd(base, { name: '見本 三郎', role: '看護師' }, T, '', 1);
+    expect(r._ouen).toBe(true); expect(r._tempHelp).toBeUndefined();
+    // この日だけの行(前に日誌で足した方)と同じ名前でも 応援の行
+    expect(rosterDiaryAdd([{ id: 'h', name: '応援 一郎', role: '介護職員', _tempHelp: true, _helpDate: T }], { name: '応援 一郎', role: '介護職員' }, T, '', 1)._ouen).toBe(true);
+  });
+  it('名前が空・日付が無いときは 足さない', () => {
+    expect(rosterDiaryAdd(base, { name: '  ', role: '介護職員' }, T, '', 1)).toBe(null);
+    expect(rosterDiaryAdd(base, { name: '応援 一郎', role: '介護職員' }, '', '', 1)).toBe(null);
+  });
+  it('足した行は 応援用の PIN の対象(いつまで が今日以降)・過ぎた日の行は対象でない', () => {
+    const r = rosterDiaryAdd(base, { name: '応援 一郎', role: '介護職員' }, T, '2026-12-25', 7);
+    expect(rosterOuenPinPlan([...base, r], {}, T, () => false).issue).toEqual([{ id: 's7', name: '応援 一郎', until: '2026-12-25' }]);
+    const old = rosterDiaryAdd(base, { name: '応援 二郎', role: '介護職員' }, '2026-12-10', '', 8);
+    expect(rosterOuenPinPlan([...base, old], {}, T, () => false).issue).toEqual([]);
+    expect(rosterIsOuen([...base, r], '応援 一郎', T)).toBe(true);
+  });
+  it('最初の画面: 午前だけの方は 午後になったら出さない。午後だけの方は 朝から出す。名簿で足した方は いつも出す', () => {
+    const am = { _viaDiary: true, ampm: 'AM' }, pm = { _viaDiary: true, ampm: 'PM' };
+    expect(rosterDiaryRowShown(am, 'AM')).toBe(true); expect(rosterDiaryRowShown(am, 'PM')).toBe(false);
+    expect(rosterDiaryRowShown(pm, 'AM')).toBe(true); expect(rosterDiaryRowShown(pm, 'PM')).toBe(true);
+    expect(rosterDiaryRowShown({ ampm: 'AM' }, 'PM')).toBe(true); expect(rosterDiaryRowShown({ _viaDiary: true, ampm: 'both' }, 'PM')).toBe(true);
+  });
+});

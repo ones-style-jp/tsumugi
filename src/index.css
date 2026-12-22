@@ -944,3 +944,6 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
 @media screen and (max-resolution: 1.49dppx) and (min-width: 1600px) and (pointer: fine) {
   html.tsu-win body { -webkit-text-stroke: 0.35px; }
 }
+
+/* ★ 2026-12-22 trial797: 職員の 分析(個人)で「モニタリング」「計画書」のタブを開いているあいだは、期間の選ぶ欄と「表示内容」を出さない(通所記録だけに効くもの) */
+.tsu-pd-only .tsu-period-sel, .tsu-pd-only .tsu-period-tabs, .tsu-pd-only .tsu-o-month, .tsu-pd-only .tsu-o-tilde, .tsu-pd-only .tsu-o-range, .tsu-pd-only .tsu-o-dm, .tsu-pd-only .tsu-o-scope, .tsu-pd-only .tsu-o-break { display: none !important; }
