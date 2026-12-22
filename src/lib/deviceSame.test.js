@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { tsuDeviceSigOf, tsuSigIsPhone, tsuWhoHash, deviceNameSameGuess } from './deviceSame.js';
+import { tsuDeviceAutoLabel, deviceNamePick } from './deviceSame.js';
 
 // 名乗り(見分けに使う語だけの短い見本)
 const UA_SAFARI = 'X (iPhone; like Mac OS X) Version/26.1 Mobile Safari';
@@ -49,4 +50,26 @@ describe('同じ端末の別のブラウザとみるか', () => {
     expect(deviceNameSameGuess(d, 'dNew', who)).toEqual({ name: null, cands: [] });
     expect(deviceNameSameGuess(d, 'dNew', { sig: '', sid })).toEqual({ name: null, cands: [] });
   });
+});
+
+describe('trial801 端末の名前を 自動で付ける(機種とブラウザ)', () => {
+  const IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1';
+  const IPHONE_CH = 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0.0.0 Mobile/15E148 Safari/604.1';
+  const WIN_EDGE = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0';
+  const WIN_CH = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  const AND = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+  it('iPad の Safari は Mac と名乗るが、指で触れるので iPad', () => { expect(tsuDeviceAutoLabel({ ua: IPAD, touch: 5 })).toBe('iPad（Safari）'); });
+  it('指で触れない Mac は Mac', () => { expect(tsuDeviceAutoLabel({ ua: IPAD, touch: 0 })).toBe('Mac（Safari）'); });
+  it('iPhone の Safari と Chrome を分ける', () => { expect(tsuDeviceAutoLabel({ ua: IPHONE, touch: 5 })).toBe('iPhone（Safari）'); expect(tsuDeviceAutoLabel({ ua: IPHONE_CH, touch: 5 })).toBe('iPhone（Chrome）'); });
+  it('ホーム画面に置いたアプリは「ホーム画面」', () => { expect(tsuDeviceAutoLabel({ ua: IPAD, touch: 5, standalone: true })).toBe('iPad（ホーム画面）'); });
+  it('Windows は Edge と Chrome を分ける(Edge も Chrome と名乗る)', () => { expect(tsuDeviceAutoLabel({ ua: WIN_EDGE })).toBe('Windows（Edge）'); expect(tsuDeviceAutoLabel({ ua: WIN_CH })).toBe('Windows（Chrome）'); });
+  it('Android のスマホ', () => { expect(tsuDeviceAutoLabel({ ua: AND, touch: 5 })).toBe('Android（Chrome）'); });
+  it('分からないときも 名前は空にしない', () => { expect(tsuDeviceAutoLabel({})).toBe('パソコン'); });
+  it('1 台目は番号なし・2 台目から番号', () => {
+    expect(deviceNamePick(new Set(), 'iPad（Safari）', true)).toBe('iPad（Safari）');
+    expect(deviceNamePick(new Set(['iPad（Safari）']), 'iPad（Safari）', true)).toBe('iPad（Safari） 2');
+    expect(deviceNamePick(new Set(['iPad（Safari）', 'iPad（Safari） 2']), 'iPad（Safari）', true)).toBe('iPad（Safari） 3');
+  });
+  it('前からの形(店舗の名前 + 番号)は そのまま', () => { expect(deviceNamePick(new Set(['見本店1']), '見本店', false)).toBe('見本店2'); });
 });

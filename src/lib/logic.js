@@ -102,7 +102,14 @@ export const deepSame = (a, b) => {
 
 // ① 店舗データ(app_state)の書き込み前の判定: 時刻の印(__clock)と「最後に保存した端末」(_lastSync)以外が同じなら書かなくてよい。
 //   これを書くと版(version)だけが進み、他の端末が受信→保存し直す、を繰り返す空回り(扇橋で毎秒1回以上)の原因になっていた。
-const STATE_META_KEYS = new Set(['__clock', '_lastSync']);
+const STATE_META_KEYS = new Set(['__clock', '_lastSync', '_lastSyncBy']); // ★ trial801: 最後に保存した職員の名前(_lastSyncBy)も 中身の比べから外す
+// ★ trial801: 「最終更新」に出す形。職員の名前は _lastSync とは別の鍵(_lastSyncBy)に置く(ご家族・ケアマネの画面へ渡す分に 名前を入れないため)。
+//   時刻が _lastSync と同じときだけ 名前を足す(前の版の端末が あとから保存したときは 時刻が合わない → 前の方の名前を出さない)
+export const tsuLastSyncOf = (data) => {
+  const ls = data && data._lastSync; if (!ls || typeof ls !== 'object') return ls || null;
+  const by = data._lastSyncBy; const { staff: _drop, ...rest } = ls;
+  return (by && typeof by === 'object' && by.staff && by.at === ls.at) ? { ...rest, staff: String(by.staff) } : rest;
+};
 export const sameStateIgnoringMeta = (a, b) => {
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const ka = Object.keys(a).filter(k => !STATE_META_KEYS.has(k) && a[k] !== undefined);

@@ -311,3 +311,14 @@ describe('ケアマネの画面の「計画書」(署名済みの計画書の一
     expect(cm.tsushoKeikakuRecords).toBeUndefined();
   });
 });
+
+describe('trial801 最終更新の職員の名前は ご家族・ケアマネの画面へ渡さない', () => {
+  it('渡すのは 端末と時刻だけ', () => {
+    const cloud = { patients: [{ id: 1 }], _lastSync: { device: 'iPad（Safari）', at: 10, staff: '職員A' }, _lastSyncBy: { staff: '職員A', at: 10 } };
+    const out = portalSliceState(cloud, ['1'], { cm: true });
+    expect(out._lastSync).toEqual({ device: 'iPad（Safari）', at: 10 });
+    expect(out._lastSyncBy).toBeUndefined();
+    expect(JSON.stringify(out)).not.toContain('職員A');
+    expect(portalSliceState({ patients: [] }, ['1'], {})._lastSync).toBe(null);
+  });
+});

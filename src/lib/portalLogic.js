@@ -461,7 +461,7 @@ export function portalSliceState(cloud, pids, opt) {
     fitnessRecords: pick(cloud.fitnessRecords),
     monitoringRecords: (opt && opt.cm) ? pick(cloud.monitoringRecords).filter(r => r.confirmed) : [],
     planSigns: (opt && opt.cm) ? portalPlanSigns(cloud, pids) : [], // ★ 2026-12-21 段 ②: 署名済みの計画書(ケアマネだけ・紙は plan_paper で 1 件ずつ)
-    _lastSync: cloud._lastSync || null,
+    _lastSync: cloud._lastSync ? { device: cloud._lastSync.device, at: cloud._lastSync.at } : null, // ★ 2026-12-22: 端末と時刻だけ(最終更新に入る 職員の名前は ご家族・ケアマネの画面へ渡さない)
     __clock: cloud.__clock || 0,
   };
 }
