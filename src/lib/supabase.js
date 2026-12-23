@@ -2282,6 +2282,10 @@ export async function supabaseStaffInviteAccept({ code, username, password }) {
 export async function supabaseStaffPinSet(token, pin) { return staffApi({ action: 'pin_set', token, pin_hash: await hashPin(pin) }); }
 export async function supabaseStaffPinChange(token, storeId, memberId, oldPin, pin) { return staffApi({ action: 'pin_change', token, store_id: storeId || '', member_id: String(memberId), old_pin_hash: await hashPin(oldPin), pin_hash: await hashPin(pin) }); } // ★ trial715: みんなで使う端末で、今の PIN を入れて自分の PIN を変える
 export async function supabaseStaffPinUnlock(token, storeId) { return staffApi({ action: 'pin_unlock', token, store_id: storeId }); }
+// ★ 2026-12-19 trial784: 応援の方の期限つき PIN(管理者のログインと本部だけ・番号はサーバーに控えて 期間中は同じ番号を返す)
+export async function supabaseStaffOuenPinList(token, storeId) { return staffApi({ action: 'ouen_pin_list', token, store_id: storeId }); }
+export async function supabaseStaffOuenPinIssue(token, { storeId, memberId, name, until, renew }) { return staffApi({ action: 'ouen_pin_issue', token, store_id: storeId, member_id: String(memberId), name, until, renew: !!renew }); }
+export async function supabaseStaffOuenPinRevoke(token, storeId, memberId) { return staffApi({ action: 'ouen_pin_revoke', token, store_id: storeId, member_id: String(memberId) }); }
 export async function supabaseStaffPinGuardStatus(token, storeId) { try { return await staffApi({ action: 'pin_guard_status', token, store_id: storeId }); } catch { return { hard: false, minutes: 0 }; } }
 export async function supabaseStaffPinLogin(token, pin) { return staffApi({ action: 'pin_login', token, pin_hash: await hashPin(pin), device: _devName() }); }
 export async function supabaseStaffPinVerify(token, memberId, pin) { return staffApi({ action: 'pin_verify', token, member_id: String(memberId), pin_hash: await hashPin(pin), device: _devName() }); }

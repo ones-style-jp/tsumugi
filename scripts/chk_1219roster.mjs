@@ -70,7 +70,8 @@ r.retire_inapp = (await page.getByTestId('staff-retire-ask').count()) === 1;
 await page.getByTestId('staff-retire-ask-date').fill(Y); await page.getByTestId('staff-retire-ask-ok').click(); await w(600);
 r.retire_to_past = (await page.getByTestId('staff-past-stC').count()) === 1;
 // ⑥ 名前を直す(検 介護 → 検 介護太)
-const row = page.getByTestId('staff-row-stB'); const first = row.locator('input[placeholder="名"]'); await first.fill('介護太'); await first.blur(); await w(300);
+const openName = async (row) => { const b = row.locator('[data-testid^="staff-name-"]:not([data-testid^="staff-name-edit-"])'); if (await b.count()) { await b.first().click(); await new Promise(r => setTimeout(r, 250)); } }; // ★ trial784: 名前は ふだん 1 つの文字。押すと 姓 / 名 の欄
+const row = page.getByTestId('staff-row-stB'); await openName(row); const first = row.locator('input[placeholder="名"]'); await first.fill('介護太'); await first.blur(); await w(300);
 r.acct_after_save_note = /ログイン・PIN は保存のあと/.test(await row.innerText());
 await save();
 let d2 = await data();

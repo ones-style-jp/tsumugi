@@ -44,7 +44,7 @@ import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
-import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
+import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -81,7 +81,7 @@ import {
   supabaseListSyncDiag, supabaseClaimDeviceName, supabaseClaimDeviceNameEx, supabaseDeleteSyncDiagDevices, // ★ 2026-11-08 trial530: 端末の控えを消す ★ ★ 2026-10-17 データ保護(段階2): 管理局の端末一覧・端末名の自動付与
   deviceIdentityReady, kvGet, kvSet, lsSetSmall, deviceStorageStatus, // ★ 2026-10-18: 端末ID・端末名の第2・第3の保存先(IndexedDB・Cookie)と保存の状態
   setFilesContext, tsuFilesCtx, // ★ 2026-10-19 データ保護(段階3c): 写真・書類の署名はサーバー(/api/files)で
-  supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinChange, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
+  supabaseStaffInviteCreate, supabaseStaffInviteLookup, supabaseStaffInviteAccept, supabaseStaffPinSet, supabaseStaffPinChange, supabaseStaffPinVerify, supabaseStaffMembersStatus, supabaseStaffSetActive, supabaseStaffLoginsList, supabaseStaffInviteMail, supabaseStaffPinReset, supabaseStaffInviteMailStatus, supabaseStaffOuenPinList, supabaseStaffOuenPinIssue, supabaseStaffOuenPinRevoke, // ★ 2026-10-19 段階4・2026-11-01 招待メール/PIN作り直し/届いたか
   supabaseStaffSharedDevice, supabaseStaffRenew, tsuTokenExp, supabaseStaffPinLogin, supabaseStaffPinUnlock, supabaseStaffPinGuardStatus, // ★ 2026-10-19 段階4 続き
   cloudUndoPush, cloudUndoList, cloudUndoDelete,
   storeItemsList, storeItemsPut, // ★ 2026-12-03 段 2: 新しい表 store_items
@@ -26432,6 +26432,18 @@ export default function App() {
       recorderPin: (() => { if (staffSession.kind === 'person' || !activeRecorder || activeRecorder.id === 'hq_viewer') return null; const k = normalizeName(activeRecorder.name || '').trim(); const row = mergedStaffMembers.find(x => _pinMembers.has(String(x.id)) && normalizeName(x.name || '').trim() === k); return row ? { id: rosterPinIdOf(_pinIdx, row) || row.id, name: row.name } : null; })(),
       changePin: async (memberId, oldPin, pin) => { await supabaseStaffPinChange(staffSession.token, staffSession.storeId, memberId, oldPin, pin); } };
   }, [staffSession, _staffAcct, mergedStaffMembers, _reloadStaffAcct, activeRecorder, _pinMembers, _pinIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ★ 2026-12-19 trial784(本部「応援の方には 何日まで使える PIN を つむぎが自動で。期間中は同じ番号を出しておく。見られるのは 管理者・副の役職が管理者の方・本部」):
+  //   従業員名簿へ渡す。サーバーは 管理者のログイン(店舗のログイン・管理者の本人ログイン)と本部だけに返す。画面は 管理者の確かめ(tsuAdminGate)を通った方だけに出す
+  const _ouenCtx = React.useMemo(() => {
+    if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId || !(staffSession.role === 'manager' || staffSession.role === 'super_admin')) return null;
+    const ownIdx = rosterPinIndex((_staffAcct.accounts || []).filter(a => !a.ouen), appData.storeMembers, appData.diarySettings?.staff);
+    return {
+      list: async () => { const r = await supabaseStaffOuenPinList(staffSession.token, staffSession.storeId); const o = {}; ((r && r.pins) || []).forEach(x => { o[String(x.member_id)] = { pin: String(x.pin || ''), until: x.until || '' }; }); return o; },
+      issue: async (id, name, until, renew) => supabaseStaffOuenPinIssue(staffSession.token, { storeId: staffSession.storeId, memberId: id, name, until, renew }),
+      revoke: async (id) => supabaseStaffOuenPinRevoke(staffSession.token, staffSession.storeId, id),
+      own: (st) => !!rosterPinIdOf(ownIdx, { id: st && st.id, name: st && st.name }),
+      reload: _reloadStaffAcct };
+  }, [staffSession?.token, staffSession?.storeId, staffSession?.role, _staffAcct, appData.storeMembers, appData.diarySettings?.staff, _reloadStaffAcct]);
   const _verifyPin = React.useCallback(async (m, pin) => { const e = _e2eNow(); if (e && Array.isArray(e.pinMembers)) { if (pin !== '1234') throw new Error('PIN が違います'); return; } /* 自動テストの見本 */ await supabaseStaffPinVerify(staffSession.token, rosterPinIdOf(_pinIdx, m) || m.id, pin); /* ★ trial781: PIN が結ばれている番号で確かめる */ }, [staffSession?.token, _pinIdx]); // eslint-disable-line react-hooks/exhaustive-deps
   const _pinLogin = React.useCallback(async (pin) => { const r = await supabaseStaffPinLogin(staffSession.token, pin); const mid = r && r.staff && r.staff.member_id; let m = mergedStaffMembers.find(x => String(x.id) === String(mid));
     if (mid && !m) { const _a = (_staffAcct.accounts || []).find(x => String(x.member_id) === String(mid)); const _nm0 = ((appData.storeMembers || []).find(x => x && String(x.id) === String(mid)) || {}).name || (_a && _a.name) || r.staff.display_name || ''; const _k0 = rosterNameKey(_nm0); if (_k0) m = tsuPickRoleRow(mergedStaffMembers.find(x => x.id !== 'hq_viewer' && rosterNameKey(x.name) === _k0), mergedStaffMembers) || undefined; } // ★ trial781: 結び先の番号の行が出ていなくても、同じ名前の行で入る
@@ -28828,7 +28840,7 @@ export default function App() {
              currentView === 'print' ? <ContactBookView appData={appData} onSave={handleSaveToCloud} navigateTo={navigateTo} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} selectedDate={selectedDate} setSelectedDate={setSelectedDate} dirtyRef={printDirtyRef} saveFnRef={printSaveFnRef} sharedAmpm={sharedAmpm} setSharedAmpm={setSharedAmpm} /> :
              currentView === 'master' ? <MasterView appData={appData} onSave={handleSaveToCloud} targetPatientId={targetPatientId} navigateTo={navigateTo} onPatientChange={setTargetPatientId} dirtyRef={masterDirtyRef} saveFnRef={masterSaveFnRef} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} exPendingRef={masterExPendingRef} navAfterExRef={masterNavAfterExRef} /> :
              currentView === 'dash_personal' ? <PersonalDashboardView appData={appData} targetPatientId={targetPatientId} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}}  navigateTo={navigateTo} onPatientChange={setTargetPatientId} isSidebarOpen={isSidebarOpen} /> :
-             currentView === 'settings' ? <SettingsView staffMembers={mergedStaffMembers} helpMembers={helpMembersToday} onStaffAccount={(m) => { const parts = String((m && m.name) || '').trim().split(/[\s\u3000]+/); setStaffAddForm({ editId: m.id, lastName: m.lastName || parts[0] || '', firstName: m.firstName || parts.slice(1).join(' ') || '', role: m.roleLabel || '' }); setStaffAddModal(true); }} /* ★ trial780: 従業員名簿の行の「ログイン・PIN」 */ roleChoices={staffRoleChoices(appData)} onSetAdminAuth={saveAdminAuth} hoStoreName={staffSession?.storeName || staffSession?.storeShortName || ''} hoStoreId={staffSession?.storeId || ''} /* ★ trial617: 各種設定からの管理者の交代の申請 */ appData={appData} onSave={handleSaveToCloud} navigateTo={navigateTo} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={appData._lastSync} loginLogLoader={isSupabaseEnabled && staffSession?.token && staffSession?.storeId && (staffSession.role === 'manager' || staffSession.role === 'super_admin') ? (() => supabaseStaffLoginsList(staffSession.token, staffSession.storeId, 200)) : null} staffCtx={_staffCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.staffCtx) || null)} /> :
+             currentView === 'settings' ? <SettingsView staffMembers={mergedStaffMembers} helpMembers={helpMembersToday} onStaffAccount={(m) => { const parts = String((m && m.name) || '').trim().split(/[\s\u3000]+/); setStaffAddForm({ editId: m.id, lastName: m.lastName || parts[0] || '', firstName: m.firstName || parts.slice(1).join(' ') || '', role: m.roleLabel || '' }); setStaffAddModal(true); }} /* ★ trial780: 従業員名簿の行の「ログイン・PIN」 */ roleChoices={staffRoleChoices(appData)} onSetAdminAuth={saveAdminAuth} hoStoreName={staffSession?.storeName || staffSession?.storeShortName || ''} hoStoreId={staffSession?.storeId || ''} /* ★ trial617: 各種設定からの管理者の交代の申請 */ appData={appData} onSave={handleSaveToCloud} navigateTo={navigateTo} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={appData._lastSync} loginLogLoader={isSupabaseEnabled && staffSession?.token && staffSession?.storeId && (staffSession.role === 'manager' || staffSession.role === 'super_admin') ? (() => supabaseStaffLoginsList(staffSession.token, staffSession.storeId, 200)) : null} staffCtx={_staffCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.staffCtx) || null)} ouenCtx={_ouenCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.ouenCtx) || null)} /* ★ trial784: 応援用の PIN */ /> :
              currentView === 'cmmaster' ? <SettingsView cmOnly appData={appData} onSave={handleSaveToCloud} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={appData._lastSync} /> :
              currentView === 'family_admin' ? <FamilyAdminView appData={appData} onSave={handleSaveToCloud} /> :
              currentView === 'emergency' ? <DisasterView appData={appData} onSave={handleSaveToCloud} staffSession={staffSession} /> :
@@ -52568,7 +52580,7 @@ function tsuBuildDemoStore(appData, opts = {}) {
   return { patients, records, systemSettings: ss, diarySettings, monthlyShifts: ms, transportPlans: tp, planCount, patientIdSeq: newSeq, slotCount };
 }
 
-function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSuperAdmin, isAdmin, navFocus, onFocusHandled, deviceName, updateDeviceName, lastSync, cmOnly, loginLogLoader, staffCtx, navigateTo, staffMembers, helpMembers, onStaffAccount, roleChoices, onSetAdminAuth, hoStoreName, hoStoreId }) {
+function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSuperAdmin, isAdmin, navFocus, onFocusHandled, deviceName, updateDeviceName, lastSync, cmOnly, loginLogLoader, staffCtx, navigateTo, staffMembers, helpMembers, onStaffAccount, roleChoices, onSetAdminAuth, hoStoreName, hoStoreId, ouenCtx }) {
   const _pendSkipRef = React.useRef(false); const _saveAllRef = React.useRef(null); // ★ trial727: 「追加」を押していない入力の確かめ(saveAll)
   // ★ 2026-10-29(ユーザー「未保存の印入れてみて」): 保存していない入力がある項目の横に印(●)。保存は今までどおり1つのボタンで全部。
   //   「保存していない」の判定(dirtyRef)はそのまま使い、true になったときに開いていた項目を控える(_dirtyTabs)。false(保存・元に戻した)になったら全部消す。
@@ -53508,7 +53520,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       {/* コンテンツ */}
       <div data-testid="settings-content" className={`flex-1 min-w-0 md:overflow-y-auto px-3 md:px-4 pb-8 tsu-ph-cards ${tabs.length > 1 ? '' : 'pt-3'}`}>
         {/* ★ ケアマネタブは2カラムのため広めに取る(表示領域の崩れ対策・2026-08-31) */}
-        <div className={`${activeTab === 'cm' ? 'max-w-6xl' : 'max-w-4xl'} ${tabs.length > 1 ? '' : 'mx-auto'} space-y-3 pb-6`}>
+        <div className={`${(activeTab === 'cm' || activeTab === 'staff') ? 'max-w-6xl' : 'max-w-4xl'} ${tabs.length > 1 ? '' : 'mx-auto'} space-y-3 pb-6`}>{/* ★ trial784(本部「左右の空白がもったいない」): 従業員名簿は 表のように横に並ぶので広めに(文の多い設定は 読みやすい幅のまま) */}
           {/* ★ 2026-10-28 夜(ユーザー「ケアマネ事業所・担当者の『ケアマネに戻る』『この中の項目』は不要」「○○に戻るのボタンもいらない」「検索欄を短くして、検索と保存を1行に」):
               iPad・PC: 検索(短く)＋保存の1行を上に固定(この中の項目は左の項目の下)。スマホ: この中の項目(項目が2つ以上のとき)＋検索。「○○に戻る」はなくした */}
           {tabs.length > 1 && <div data-testid="settings-topbar" className="md:sticky md:top-0 z-20 bg-slate-100 pt-2 pb-1.5 space-y-1.5">{/* ★ 2026-10-29(ユーザー「ケアマネ事業所・担当者の上の検索と保存は不要」): 項目が1つの画面では出さない(ケアマネの追加・編集・削除・取り込み・名刺はその場で保存) */}
@@ -54173,7 +54185,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
           </>)}
 
           {/* 日誌 */}
-          {activeTab === 'staff' && <DiarySettingsPanel key="roster" part="staff" appData={appData} dsRef={diarySettingsRef} markDirty={markDirty} onSave={onSave} staffMembers={staffMembers} helpMembers={helpMembers} onStaffAccount={onStaffAccount} noPinNames={staffCtx && staffCtx.enabled ? staffCtx.membersWithoutAccount : null}/>}{/* ★ trial780: 従業員名簿 */}
+          {activeTab === 'staff' && <DiarySettingsPanel key="roster" part="staff" appData={appData} dsRef={diarySettingsRef} markDirty={markDirty} onSave={onSave} staffMembers={staffMembers} helpMembers={helpMembers} onStaffAccount={onStaffAccount} noPinNames={staffCtx && staffCtx.enabled ? staffCtx.membersWithoutAccount : null} ouenCtx={ouenCtx || null}/>}{/* ★ trial780: 従業員名簿 */}
           {activeTab === 'diary' && <DiarySettingsPanel key="diary" appData={appData} dsRef={diarySettingsRef} markDirty={markDirty} onSave={onSave} onOpenRoster={()=>setActiveTab('staff')}/>}
 
           {/* 施設休業日（事業所情報タブに移動済み） */}
@@ -55436,7 +55448,7 @@ const _DSPSection = ({title, children}) => (
 );
 // ★ 2026-12-19 trial780(本部「従業員の追加・変更・削除は 各種設定の 1 か所だけ。事業所情報のすぐ下に」): part='staff' = 従業員名簿(前の「担当職員」の枠。応援の区分・ログイン/PIN の入口・最初の画面にだけいる方の取り込みを足した)。
 //   part なし = 日誌の設定(送迎車両・スケジュール・体温)。担当職員の枠は 従業員名簿への入口だけ。どちらも同じ下書き(dsRef)を使う
-function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMembers, helpMembers, onStaffAccount, onOpenRoster, noPinNames }) {
+function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMembers, helpMembers, onStaffAccount, onOpenRoster, noPinNames, ouenCtx }) {
   const initDs = appData.diarySettings || { staff:[], cars:[], scheduleAM:[], schedulePM:[] };
   // ★ タブ再訪でも未保存の編集を破棄しない(2026-08-19): 従来はマウントの度に無条件で
   //   appData から初期化していたため、日誌タブ→他タブ→日誌タブと切り替えるだけで
@@ -55470,6 +55482,31 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   const _hardDelete = (i) => { const st = (dsRef.current.staff || [])[i]; if (st && String(st.name || '').trim()) { if (!dsRef.removedNames) dsRef.removedNames = new Set(); dsRef.removedNames.add(String(st.name)); } mutate({ ...dsRef.current, staff: dsRef.current.staff.filter((_, j) => j !== i) }); };
   const _memOf = (st, rn) => { const k = _nmK(st && st.name); if (!k) return null; const list = (staffMembers || []).filter(m => m && m.id !== 'hq_viewer' && rosterNameKey(m.name) === rosterNameKey(st && st.name)); return list.find(m => (m.roleLabel || '') === ((rn && rn.role) || '')) || list[0] || null; };
   const _noPin = (st) => Array.isArray(noPinNames) && noPinNames.some(n => rosterNameKey(n) === rosterNameKey(st && st.name)); // ★ trial781: 名前の鍵は lib/roster.js(空白・髙 / 高 を同じに見る)
+  // ★ 2026-12-19 trial784(本部「姓と名が分かれているのも見づらい。登録のときは分けて入れて、確定したら 半角の空白で分けて表示」): 名前は ふだん 1 つの文字で見せ、押すと 姓 / 名 の欄になる
+  const [nameEdit, setNameEdit] = React.useState(null); // 直している行の番号
+  // ★ trial784: 応援用の PIN。番号はサーバーに控えてあり、管理者の確かめを通った方にだけ読み込む(ouenPins = null は まだ読んでいない)。
+  //   保存してある名簿と比べて、応援・「いつまで」あり・PIN なしの行には自動で出し、「いつまで」を変えたら期限を合わせ、応援でなくなった行・過ぎた行は止める(lib/roster.js rosterOuenPinPlan)
+  const [ouenPins, setOuenPins] = React.useState(null); const [ouenMsg, setOuenMsg] = React.useState('');
+  const ouenBusyRef = React.useRef(false); const ouenFailRef = React.useRef(new Set());
+  const _ouenLoad = async () => { if (!ouenCtx) return; try { const o = await ouenCtx.list(); setOuenPins(o || {}); setOuenMsg(''); } catch (e) { setOuenMsg((e && e.message) || '応援用の PIN を読めませんでした'); } };
+  React.useEffect(() => { if (part === 'staff' && ouenCtx && ouenPins == null && tsuIsAdminNow()) _ouenLoad(); }, [part, !!ouenCtx]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (part !== 'staff' || !ouenCtx || !ouenPins || ouenBusyRef.current) return;
+    if (dsRef.edited && dsRef.edited.has('staff')) return; // 保存の前は動かさない
+    const fail = ouenFailRef.current; const plan = rosterOuenPinPlan(appData.diarySettings?.staff, ouenPins, _todayIsoS, ouenCtx.own);
+    const todo = [...plan.issue, ...plan.extend].filter(x => !fail.has(`${x.id}|${x.until}`)); const off = plan.revoke.filter(id => !fail.has(`${id}|off`));
+    if (!todo.length && !off.length) return;
+    ouenBusyRef.current = true;
+    (async () => { let err = '';
+      for (const x of todo) { try { await ouenCtx.issue(x.id, x.name, x.until, false); } catch (e) { fail.add(`${x.id}|${x.until}`); err = `${x.name} さん: ${(e && e.message) || 'PIN を出せませんでした'}`; } }
+      for (const id of off) { try { await ouenCtx.revoke(id); } catch (e) { fail.add(`${id}|off`); } }
+      try { const o = await ouenCtx.list(); setOuenPins(o || {}); } catch {}
+      setOuenMsg(err); try { ouenCtx.reload && ouenCtx.reload(); } catch {}
+      ouenBusyRef.current = false; })();
+  }, [part, ouenCtx, ouenPins, appData.diarySettings?.staff]); // eslint-disable-line react-hooks/exhaustive-deps
+  const _ouenRenew = async (st, p) => { if (!ouenCtx || !p) return; if (!window.confirm(`「${st.name}」さんの応援用の PIN を出し直します。\n今までの番号は使えなくなり、新しい 4 桁になります。よろしいですか？`)) return;
+    try { await ouenCtx.issue(p.id, String(st.name || '').trim(), (st._to && st._to >= _todayIsoS) ? st._to : p.until, true); await _ouenLoad(); try { ouenCtx.reload && ouenCtx.reload(); } catch {} } catch (e) { alert((e && e.message) || 'PIN を出し直せませんでした'); } };
+  const _ouenIssue = async (st) => { if (!ouenCtx) return; try { await ouenCtx.issue(st.id, String(st.name || '').trim(), st._to, false); ouenFailRef.current.delete(`${st.id}|${st._to}`); await _ouenLoad(); try { ouenCtx.reload && ouenCtx.reload(); } catch {} } catch (e) { alert((e && e.message) || 'PIN を出せませんでした'); } };
   // ★ 2026-12-02 1202d(「副の役職を選ぶと すぐ『なし』に戻る」): 選ぶ欄の変更の中で window.prompt を出していたため、
   //   iPad のホーム画面アプリでは聞く画面が出ず(何も返らない=やめた扱い)、元の「なし」に戻っていた。画面の中の小窓で日付を聞く。
   const [roleAsk, setRoleAsk] = React.useState(null); // { i, field, newVal, date, name }
@@ -55548,7 +55585,8 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
       </SC>)}
       {part === 'staff' && (
       <SC title="従業員名簿">
-        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。従業員は 1 人 1 行です。兼務の方は「副の役職」を選びます（最初の画面には主の役職で出て、スタッフ切替で副の役職に切り替えられます）。同じ名前の行が 2 つあるときは「1 行にまとめる」でまとめられます。</TsuHint></div>
+        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。従業員は 1 人 1 行です。兼務の方は「副の役職」を選びます（最初の画面には主の役職で出て、スタッフ切替で副の役職に切り替えられます）。同じ名前の行が 2 つあるときは「1 行にまとめる」でまとめられます。名前は、押すと 姓 と 名 に分けて直せます。応援の方は、区分を「応援」にして「いつまで」を入れて保存すると、その日まで使える PIN を つむぎが自動で決めて、行に出します（見られるのは 管理者と本部だけ・93 日先まで）。その日を過ぎると、名簿から外れて PIN も使えなくなります。</TsuHint></div>
+        {ouenMsg && <div data-testid="roster-ouen-msg" className="mb-3 rounded-xl border border-orange-300 bg-orange-50 p-3 text-sm font-bold text-orange-900 leading-6">応援用の PIN: {ouenMsg}</div>}
         {(() => { const orph = rosterOrphans(ds.staff, appData.storeMembers || []); if (!orph.length) return null; return (
           <div data-testid="roster-orphans" className="mb-3 rounded-xl border border-orange-300 bg-orange-50 p-3">
             <div className="text-sm font-bold text-orange-900">最初の画面にだけ登録されている方が {orph.length} 名います</div>
@@ -55569,13 +55607,14 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
             const _past = ds.staff.map((s, i) => ({ s, i })).filter(({ s }) => s && !s._tempHelp && s._to && s._to < _todayIsoS);
             const _roles = [...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))];
             const _other = _rows.filter(x => !_roles.includes(x.rn.role||''));
-            const _addStaff = (role) => { const existingStaff = dsRef.current.staff || []; mutate({...dsRef.current,staff:[...existingStaff,{id:`ds${Date.now()}`,role,name:'',_from:_todayIsoS}]}); }; // ★ trial519: いつから=今日(前の日の日誌には出ない)
+            const _addStaff = (role) => { const existingStaff = dsRef.current.staff || []; const _nid = `ds${Date.now()}`; mutate({...dsRef.current,staff:[...existingStaff,{id:_nid,role,name:'',_from:_todayIsoS}]}); setNameEdit(_nid); /* ★ trial784: 足した行は 姓の欄から */ }; // ★ trial519: いつから=今日(前の日の日誌には出ない)
             return (<>
               {_roles.map(role => (
                 <div key={role} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-2" data-testid={`staff-group-${role}`}>{/* ★ trial783: 役職の見出しに色 */}
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-sm font-bold text-emerald-900 border-l-4 border-emerald-500 pl-2">{role}<span className="ml-2 text-[11px] font-normal text-slate-500">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
-                    <button type="button" data-testid={`staff-add-${role}`} onClick={(e)=>{ if (!tsuAdminClick(e, '従業員の追加')) return; _addStaff(role); }} className="text-xs font-bold text-emerald-700 hover:text-emerald-900 flex items-center gap-1"><Plus size={13}/>{role}を追加</button>
+                  {/* ★ trial784(本部「ぱっと見、役職が見づらい」): 役職の見出しを 緑の帯に(大きい字・人数は丸い札・「追加」は白いボタン) */}
+                  <div className="tsu-sr-head flex items-center justify-between gap-2 mb-2 px-3 py-1.5 rounded-lg bg-emerald-600" data-testid={`staff-head-${role}`}>
+                    <span className="flex items-center gap-2 text-[17px] font-bold text-white tracking-wide">{role}<span className="text-[12px] font-bold text-emerald-800 bg-white rounded-full px-2 py-0.5 tracking-normal">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
+                    <button type="button" data-testid={`staff-add-${role}`} onClick={(e)=>{ if (!tsuAdminClick(e, '従業員の追加')) return; _addStaff(role); }} className="text-[13px] font-bold text-emerald-800 bg-white hover:bg-emerald-50 rounded-lg px-2.5 py-1 flex items-center gap-1 shrink-0" style={{minHeight:32}}><Plus size={14}/>{role}を追加</button>
                   </div>
                   <div className="space-y-2">
                     {_rows.filter(x=>(x.rn.role||'')===role).map(({s, i, rn}) => (
@@ -55586,8 +55625,11 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                     1行目 = 氏名(姓・名)・副の役職・資格1・資格2・×／2行目(小さく) = 在籍の期間・役職を変える */}
                 <div className="tsu-sr flex flex-col gap-1.5" data-testid={`staff-row-${s.id}`}>
                   <div className="tsu-sr-main flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>{/* 各種設定の狭い幅では右寄せの共通 CSS が効くので左寄せに戻す */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                  <input defaultValue={s.lastName ?? ((s.name||'').split(/[ 　]+/)[0]||'')}
+                  {/* ★ trial784: ふだんは「姓 名」を 1 つの文字で(半角の空白)。押すと 姓 / 名 の欄。名前がまだ無い行・足したばかりの行は 欄のまま */}
+                  {(nameEdit === s.id || !String(s.name||'').trim()) ? (
+                  <div className="flex items-center gap-1.5 shrink-0" data-testid={`staff-name-edit-${s.id}`} onFocus={()=>{ if (nameEdit !== s.id) setNameEdit(s.id); }}
+                    onBlur={e=>{ const box = e.currentTarget; if (e.relatedTarget && box.contains(e.relatedTarget)) return; setTimeout(()=>{ try { if (box.isConnected && box.contains(document.activeElement)) return; } catch {} setNameEdit(c => c === s.id ? null : c); }, 0); }}>
+                  <input autoFocus={nameEdit === s.id} defaultValue={s.lastName ?? ((s.name||'').split(/[ 　]+/)[0]||'')}
                     onBlur={e=>{
                       const last = e.target.value.trim();
                       const cur = dsRef.current.staff[i] || {};
@@ -55608,6 +55650,10 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                     placeholder="名"
                     className="w-[88px] px-2 py-2 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
                   </div>
+                  ) : (
+                  <button type="button" data-testid={`staff-name-${s.id}`} onClick={()=>setNameEdit(s.id)} title="名前を直す（姓と名に分けて入れます）" className="shrink-0 inline-flex items-center gap-2 pl-2 pr-2.5 py-1 rounded-lg border-2 border-transparent hover:border-emerald-400 hover:bg-emerald-50 text-left" style={{minHeight:44, minWidth:150}}>
+                    <span className="text-[19px] font-bold text-slate-900 leading-tight whitespace-nowrap">{String(s.name||'').trim().replace(/[\s　]+/g, ' ')}</span><Edit3 size={14} className="text-slate-400 shrink-0"/>
+                  </button>)}
                   <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className={`w-[158px] sm:w-[128px] px-2 py-2 border rounded-lg text-xs outline-none focus:border-emerald-500 shrink-0 ${rn.role2 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-white border-slate-200 text-slate-400'}`}>
                     <option value="">副の役職: なし</option>
                     {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
@@ -55635,7 +55681,25 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                     </label>
                     {s._ouen && <span data-testid={`staff-ouen-${s.id}`} className="inline-flex items-center px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold">応援</span>}
                     {/* ★ trial780: 本人のログイン(招待・PIN の作り直し)もここから。保存の前の行は 保存のあと */}
-                    {(() => { const mem = _memOf(s, rn); return mem
+                    {/* ★ trial784: 応援の方は 期限つきの PIN(つむぎが自動で決める・期間中は同じ番号を ここに出しておく)。ご自身のログインがある方は 下の「ログイン・PIN」 */}
+                    {s._ouen && ouenCtx && !(ouenCtx.own && ouenCtx.own(s)) && (() => { const p = rosterOuenPinOf(ds.staff, ouenPins, s); const sv = (appData.diarySettings?.staff || []).find(x => x && String(x.id) === String(s.id)); const _md2 = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? `${+m[1]}/${+m[2]}` : ''; };
+                      const unsaved = !sv || !sv._ouen || (sv._to || '') !== (s._to || '') || rosterNameKey(sv.name) !== rosterNameKey(s.name);
+                      return (
+                      <span data-testid={`staff-ouenpin-${s.id}`} data-state={ouenPins == null ? 'locked' : p ? 'shown' : 'none'} className="inline-flex items-center gap-2 flex-wrap px-3 py-1 rounded-lg border-2 border-orange-300 bg-white text-orange-900" style={{minHeight:40}}>
+                        <span className="whitespace-nowrap">応援用の PIN</span>
+                        {ouenPins == null
+                          ? <button type="button" data-testid={`staff-ouenpin-open-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '応援用の PIN の表示')) return; _ouenLoad(); }} className="px-3 py-1 rounded-lg border border-orange-400 bg-orange-50 text-orange-900 text-sm font-bold" style={{minHeight:32}}>見る（管理者）</button>
+                          : p ? <>
+                              <b data-testid={`staff-ouenpin-num-${s.id}`} className="font-mono text-[22px] leading-none tracking-[0.25em] text-slate-900">{p.pin}</b>
+                              <span data-testid={`staff-ouenpin-until-${s.id}`} className="whitespace-nowrap text-orange-800">{_md2(p.until)} まで</span>
+                              {s._to && s._to !== p.until && <span className="whitespace-nowrap font-normal text-orange-800">（保存すると {_md2(s._to)} までに変わります）</span>}
+                              <button type="button" data-testid={`staff-ouenpin-renew-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '応援用の PIN の出し直し')) return; _ouenRenew(s, p); }} className="px-2 py-1 rounded-lg border border-dashed border-slate-300 bg-transparent text-[12px] font-normal text-slate-500" style={{minHeight:32}}>出し直す</button>
+                            </>
+                          : !s._to ? <span className="font-normal text-orange-800">「いつまで」を入れて保存すると、自動で出ます</span>
+                          : unsaved ? <span className="font-normal text-orange-800">保存すると、自動で出ます</span>
+                          : <button type="button" data-testid={`staff-ouenpin-issue-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '応援用の PIN')) return; _ouenIssue(s); }} className="px-3 py-1 rounded-lg border border-orange-400 bg-orange-50 text-orange-900 text-sm font-bold" style={{minHeight:32}}>PIN を出す</button>}
+                      </span>); })()}
+                    {!(s._ouen && ouenCtx && !(ouenCtx.own && ouenCtx.own(s))) && (() => { const mem = _memOf(s, rn); return mem
                       ? <button type="button" data-testid={`staff-acct-${s.id}`} onClick={()=>onStaffAccount && onStaffAccount(mem)} data-pin={Array.isArray(noPinNames) ? (_noPin(s) ? 'none' : 'ok') : ''} className={`px-3 py-1.5 rounded-lg border text-sm font-bold whitespace-nowrap ${!Array.isArray(noPinNames) ? 'bg-white border-slate-300 text-slate-700' : _noPin(s) ? 'bg-orange-50 border-orange-400 text-orange-800' : 'bg-emerald-50 border-emerald-500 text-emerald-800'}`} style={{minHeight:36}}>ログイン・PIN{Array.isArray(noPinNames) ? (_noPin(s) ? '（未登録）' : '（登録済み）') : ''}</button>
                       : <span className="text-slate-400 whitespace-nowrap">ログイン・PIN は保存のあと</span>; })()}
                     <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-2 py-1.5 bg-transparent border border-dashed border-slate-300 rounded-lg text-[13px] font-normal text-slate-500 outline-none" style={{minHeight:36}}>

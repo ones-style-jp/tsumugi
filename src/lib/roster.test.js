@@ -188,3 +188,46 @@ describe('trial782 最初の画面・スタッフ切替は 1 人 1 つ', () => {
     expect(d.isAdmin).toBe(false); expect(rosterRoleEntry(d, '管理者').isAdmin).toBe(true);
   });
 });
+
+// ★ trial784: 応援用の PIN(出す・期限を合わせる・止める)
+import { rosterOuenPinPlan, rosterOuenPinOf } from './roster.js';
+describe('rosterOuenPinPlan', () => {
+  const T = '2026-12-19';
+  const row = (o) => ({ id: 'a', name: '見本 応援', role: '介護職員', _ouen: true, _from: '2026-12-01', _to: '2026-12-25', ...o });
+  it('応援・いつまで が今日以降・PIN なし → 出す', () => {
+    expect(rosterOuenPinPlan([row()], {}, T)).toEqual({ issue: [{ id: 'a', name: '見本 応援', until: '2026-12-25' }], extend: [], revoke: [] });
+  });
+  it('いつまで が空・過ぎている・所属の行・名前なし・この日だけ は 出さない', () => {
+    const st = [row({ _to: '' }), row({ id: 'b', name: '見本 二郎', _to: '2026-12-18' }), row({ id: 'c', name: '見本 三郎', _ouen: false }), row({ id: 'd', name: '' }), row({ id: 'e', name: '見本 五郎', _tempHelp: true })];
+    expect(rosterOuenPinPlan(st, {}, T).issue).toEqual([]);
+  });
+  it('ご自身のログインがある方には出さない', () => {
+    expect(rosterOuenPinPlan([row()], {}, T, () => true).issue).toEqual([]);
+  });
+  it('同じ名前の行が 2 つあっても 1 つだけ', () => {
+    const st = [row(), row({ id: 'b', role: '看護職員' })];
+    expect(rosterOuenPinPlan(st, {}, T).issue.map(x => x.id)).toEqual(['a']);
+    expect(rosterOuenPinPlan(st, { b: { pin: '4821', until: '2026-12-25' } }, T).issue).toEqual([]);
+  });
+  it('期限が 行の いつまで と違う → 期限を合わせる(番号はそのまま)', () => {
+    const r = rosterOuenPinPlan([row({ _to: '2026-12-28' })], { a: { pin: '4821', until: '2026-12-25' } }, T);
+    expect(r).toEqual({ issue: [], extend: [{ id: 'a', name: '見本 応援', until: '2026-12-28' }], revoke: [] });
+  });
+  it('同じなら 何もしない・いつまで が空なら そのまま', () => {
+    expect(rosterOuenPinPlan([row()], { a: { pin: '4821', until: '2026-12-25' } }, T)).toEqual({ issue: [], extend: [], revoke: [] });
+    expect(rosterOuenPinPlan([row({ _to: '' })], { a: { pin: '4821', until: '2026-12-25' } }, T)).toEqual({ issue: [], extend: [], revoke: [] });
+  });
+  it('行が無い・所属に変えた・いつまで を過ぎた → 止める', () => {
+    const p = { a: { pin: '4821', until: '2026-12-25' } };
+    expect(rosterOuenPinPlan([], p, T).revoke).toEqual(['a']);
+    expect(rosterOuenPinPlan([row({ _ouen: false })], p, T).revoke).toEqual(['a']);
+    expect(rosterOuenPinPlan([row({ _to: '2026-12-18' })], p, T).revoke).toEqual(['a']);
+  });
+  it('rosterOuenPinOf: 自分の行・同じ名前の行の PIN', () => {
+    const st = [row(), row({ id: 'b', role: '看護職員' }), row({ id: 'c', name: '見本 別人' })];
+    const p = { a: { pin: '4821', until: '2026-12-25' } };
+    expect(rosterOuenPinOf(st, p, st[0])).toEqual({ id: 'a', pin: '4821', until: '2026-12-25' });
+    expect(rosterOuenPinOf(st, p, st[1])).toEqual({ id: 'a', pin: '4821', until: '2026-12-25' });
+    expect(rosterOuenPinOf(st, p, st[2])).toBe(null);
+  });
+});
