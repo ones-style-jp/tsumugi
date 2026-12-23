@@ -2,7 +2,7 @@
 //   ① 従業員名簿: 名前を押して 何も入れずに ほかを押しても「保存していない入力」の印が出ない(4 つの欄を Tab で通っても)・変えたら出る
 //   ② 左の項目: 下の見出しが開くのは 今 選んでいる項目だけ(ほかを押すと 前の項目は閉じる)
 //   ③ 名簿の名前の字 = 左の項目と同じ大きさ
-//   ④ サービス提供責任者: 従業員名簿から選ぶ(名簿に無い今の名前は残る)・保存
+//   ④ サービス提供責任者の欄は外した(trial787)・前の値は残す・サービス提供記録の紙にも出ない
 //   ⑤ ふりがな: 追加の緊急連絡先(利用者マスタ / フェイスシート)・主治医。フェイスシートを保存しても 緊急連絡先の ふりがなが落ちない・代表の ふりがなは変えなければそのまま
 //   ⑥ 各種設定の中身は 広い画面で 真ん中寄せ
 //   実行: node scripts/chk_1220set.mjs [port]
@@ -41,16 +41,10 @@ const data = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('dayc
   r.b3_all_closed_on_plain_item = (await exp()).filter(x => x[1] === 'true').length === 0;
   await page.getByTestId('settings-vtab-' + Y).click(); await page.waitForTimeout(500); await page.getByTestId('settings-vtab-' + Y).click(); await page.waitForTimeout(500);
   r.b4_same_item_toggles = (await exp()).filter(x => x[1] === 'true').length === 0;
-  // ④ サービス提供責任者
+  // ④ サービス提供責任者の欄は外した(trial787・本部 12/20)。前に入った値は消さない・サービス提供記録の紙にも出さない
   await page.getByTestId('settings-vtab-facility').click(); await page.waitForTimeout(1000);
-  const pick = page.getByTestId('fi-sr-pick'); await pick.scrollIntoViewIfNeeded();
-  r.d1_keeps_offlist_name = /名簿外 太郎/.test(await pick.innerText());
-  await pick.click(); await page.waitForTimeout(500);
-  r.d2_lists_roster = (await page.locator('[data-testid="fi-sr-pick-opt"][data-value="検 介護"]').count()) === 1 && (await page.locator('[data-testid="fi-sr-pick-opt"][data-value="検 看護"]').count()) === 1 && (await page.locator('[data-testid="fi-sr-pick-opt"][data-value="名簿外 太郎"]').count()) === 1;
-  await page.locator('[data-testid="fi-sr-pick-opt"][data-value="検 介護"]').click(); await page.waitForTimeout(500);
-  await page.locator('button:visible', { hasText: /^保存$/ }).first().click(); await page.waitForTimeout(1800);
-  { const fi = (await data(page)).systemSettings.facilityInfo; r.d3_saved = fi.serviceResponsible === '検 介護' && fi.serviceResponsibleLast === '検' && fi.serviceResponsibleFirst === '介護'; }
-  r.d4_shown = /検 介護/.test(await page.getByTestId('fi-sr-pick').innerText());
+  r.d1_no_sr_field = (await page.getByTestId('fi-sr-pick').count()) === 0 && !/提供責任者/.test(await page.getByTestId('settings-body').innerText());
+  r.d2_old_value_kept = (await data(page)).systemSettings.facilityInfo.serviceResponsible === '名簿外 太郎';
   // ① 変えたら 印が出る
   await page.getByTestId('settings-vtab-staff').click(); await page.waitForTimeout(1000);
   await page.getByTestId('staff-name-stA').click(); await page.waitForTimeout(300); await page.getByTestId('staff-row-stA').locator('input[placeholder="名"]').fill('管理二'); await page.locator('h3', { hasText: '従業員名簿' }).first().click(); await page.waitForTimeout(500);
@@ -86,6 +80,15 @@ const data = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('dayc
   r.e8_fs_reopen = (await page.getByTestId('fs-contact-kana-1-sei').inputValue()) === 'ケンサ' && (await page.getByTestId('fs-med-doctor-kana-mei').inputValue()) === 'イチロウ';
   await page.getByTestId('fs-contact-kana-0-mei').fill('たろ'); await page.getByTestId('fs-contact-kana-0-mei').blur(); await page.waitForTimeout(300); await saveFs();
   { const p = await pt(); const ec = (p.emergencyContacts || []).find(c => c.name === '検査 次郎'); r.e9_primary_kana_edit = p.familyKana === 'ケンサ タロ' && p.familyKanaFirst === 'タロ' && !!ec && ec.kana === 'ケンサ ジロウ' && (p.emergencyContacts || []).length === 1; }
+  await ctx.close(); }
+{ // ④ サービス提供記録の紙に「提供責任者」が出ない(実施時間は出る)
+  const { ctx, page } = await mk(1366); await seedStaff(page);
+  const pid = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = (d.patients || []).find(x => x.status === '利用中'); return p && p.id; });
+  const now = new Date(); const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  await page.evaluate(([pid, ym]) => { sessionStorage.setItem('tsumugiOpenTicket', JSON.stringify({ patientId: pid, month: ym })); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'ticket', pid, t: Date.now() })); }, [pid, ym]);
+  await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500);
+  const txt = await page.locator('#print-content-ticket').first().innerText().catch(() => '');
+  r.d3_ticket_no_sr = txt.length > 50 && !/提供責任者/.test(txt) && /実施時間/.test(txt) && !/名簿外/.test(txt);
   await ctx.close(); }
 await b.close();
 r.no_page_errors = errs.length === 0; if (errs.length) console.log('PAGEERR', errs.slice(0, 3));
