@@ -4,6 +4,7 @@
 import { addMonthsClamp } from './mdYear.js';
 import { dateIsoAny } from './logic.js';
 import { planSignOf, planSignValid } from './planSign.js';
+import { TSU_ESIGN } from './releaseFlags.js';
 
 const addMonths = (d, n) => addMonthsClamp(d, n);
 const ymKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -178,7 +179,7 @@ export const planDueNotice = (appData, baseDate) => {
   const now = stageMap(dues), prev = stageMap(computePlanDues(appData, y0, { includeFuture: true }));
   let over = 0, m1 = 0, fresh = 0;
   now.forEach((st, id) => { if (st === 'over') over += 1; else if (st === 'm1') m1 += 1; else return; const p = prev.get(id); if (p !== st && !(st === 'm1' && p === 'over')) fresh += 1; });
-  return { over, m1, unsigned: planUnsignedIds(appData, dues).size, fresh };
+  return { over, m1, unsigned: TSU_ESIGN ? planUnsignedIds(appData, dues).size : 0, fresh }; // 画面での署名を出さない版は「署名がまだ」を数えない
 };
 
 // ★ 2026-12-23 trial804(本部「計画書で 評価がまだの人も。目標の期間が切れる 1 か月前ぐらいに『評価 未入力』と分かりやすく」):

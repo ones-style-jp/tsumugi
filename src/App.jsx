@@ -48,6 +48,7 @@ import { diaryStaffAddOnSelect } from './lib/staffSync.js';
 import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf, rosterDiaryAdd, rosterDiaryRowShown } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { autoDeleteSoon } from './lib/autoDeleteNotice.js';
+import { TSU_ESIGN, TSU_CM_TABS } from './lib/releaseFlags.js'; // ★ 2026-12-23: 版ごとの切り替え(画面での署名 / ケアマネの画面のタブ)。安定版は 切
 import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, planSignHashFull, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle, signPalmDown, signPalmRest } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSnap, FS_PLAN_LABEL } from './lib/fsPlanLink.js'; // ★ trial803: 通所介護計画書 ⇄ フェイスシート
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
@@ -13269,7 +13270,7 @@ function FamilyPreviewTab({ patients, appData, onSave, previewPid, setPreviewPid
         {/* 内部タブ切替を同じ行に (利用者選択時のみ) */}
         {patient && (
           <div className="flex gap-1 shrink-0">
-            {[['news','お知らせ'],['records','通所記録'], ...(viewer === 'caremanager' ? [['monitoring','モニタリング'],['plans','計画書']] : [])].map(([k,l])=>(
+            {[['news','お知らせ'],['records','通所記録'], ...(TSU_CM_TABS && viewer === 'caremanager' ? [['monitoring','モニタリング'],['plans','計画書']] : [])].map(([k,l])=>(
               <button key={k} data-testid={`fp-tab-${k}`} onClick={()=>setPreviewInnerTab(k)}
                 className={`px-3 py-2 rounded-lg text-sm font-bold ${previewInnerTab===k?'bg-emerald-500 text-white':'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>{l}</button>
             ))}
@@ -13430,7 +13431,7 @@ function FamilyPreviewTab({ patients, appData, onSave, previewPid, setPreviewPid
       })()}
       {patient && previewInnerTab !== 'news' && (
         <PersonalDashboardView
-          cmPane={viewer === 'caremanager' ? previewInnerTab : null}
+          cmPane={TSU_CM_TABS && viewer === 'caremanager' ? previewInnerTab : null}
           appData={{...appData, patients: appData.patients, familyTokkiOverrides}}
           targetPatientId={patient.id}
           familyMode={viewer !== 'caremanager'}
@@ -19587,7 +19588,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
             {/* 中央: タブ (お知らせ / 通所記録) — flex-1 で広がる */}
             <div className="family-tab-bar" style={{background:'rgba(255,255,255,0.95)',borderRadius:12,padding:4,boxShadow:'0 2px 8px rgba(0,0,0,0.1)',display:'flex',gap:2,flex:isCmAccount ? '1 1 320px' : '1 1 240px',minWidth:isCmAccount ? 320 : 240}} data-testid="portal-tabs">
               {/* ★ trial795: ケアマネ・関係者は モニタリングを別のタブに。計画書のタブは ケアマネだけ(モニタリング表を見られる方) */}
-              {[['news','お知らせ'],['analysis','通所記録'], ...(isCmAccount ? [['monitoring','モニタリング']] : []), ...(_cmSheet ? [['plans','計画書']] : [])].map(([k,l])=>{
+              {[['news','お知らせ'],['analysis','通所記録'], ...(TSU_CM_TABS && isCmAccount ? [['monitoring','モニタリング']] : []), ...(TSU_CM_TABS && _cmSheet ? [['plans','計画書']] : [])].map(([k,l])=>{
                 const showBadge = k === 'news' && unreadCount > 0;
                 return (
                   <button key={k} data-testid={`portal-tab-${k}`} onClick={()=>{setTab(k); if (k === 'news') markAllRead();}} className="family-tab-btn"
@@ -19715,7 +19716,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
             familyMode={!isCmAccount}
             cmViewerMode={isCmAccount}
             cmSheetView={_cmSheet}
-            cmPane={isCmAccount ? (tab === 'analysis' ? 'records' : tab) : null}
+            cmPane={TSU_CM_TABS && isCmAccount ? (tab === 'analysis' ? 'records' : tab) : null}
             planPaperLoader={(!_isPreview && isCmAccount) ? (async (sg) => {
               // ★ 2026-12-21 段 ②: 本物のケアマネの画面は サーバー(/api/portal plan_paper)から 署名のときの紙をもらう。サーバーが無い環境だけ 置き場を直接
               const _sid = loggedAcc?.storeId || loggedAcc?.store_id || familyStoreId || sessionStorage.getItem('familyAuthStoreId') || null;
@@ -19808,7 +19809,7 @@ function FamilyPatientView({ data, setData, patientId, accountId, onLogout, onSw
                     </div>
                     {a.title && <div style={{fontSize:15,fontWeight:'bold',color:'#1e293b',marginBottom:4}}>{a.title}</div>}
                     {a.body && <div style={{fontSize:13,color:'#475569',lineHeight:1.7,whiteSpace:'pre-wrap',marginBottom:annPhotos.length>0?10:0}}>{a.body}</div>}
-                    {a.jumpTo && <button type="button" data-testid="ann-jump" onClick={()=>{ setTab(isCmAccount && a.jumpTo === 'sec-monitoring' ? 'monitoring' : ((_cmSheet && a.jumpTo === 'sec-plans') ? 'plans' : 'analysis')); setTimeout(()=>{ try { const el = document.getElementById(a.jumpTo); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); } catch {} }, 450); }} style={{marginTop:8,padding:'7px 14px',fontSize:13,fontWeight:'bold',color:'white',background:'#10b981',border:'none',borderRadius:8,cursor:'pointer'}}>{a.jumpLabel || '開く'}</button>}
+                    {a.jumpTo && <button type="button" data-testid="ann-jump" onClick={()=>{ setTab(TSU_CM_TABS && isCmAccount && a.jumpTo === 'sec-monitoring' ? 'monitoring' : ((TSU_CM_TABS && _cmSheet && a.jumpTo === 'sec-plans') ? 'plans' : 'analysis')); setTimeout(()=>{ try { const el = document.getElementById(a.jumpTo); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); } catch {} }, 450); }} style={{marginTop:8,padding:'7px 14px',fontSize:13,fontWeight:'bold',color:'white',background:'#10b981',border:'none',borderRadius:8,cursor:'pointer'}}>{a.jumpLabel || '開く'}</button>}
                     {annPhotos.length > 0 && (
                       <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:6,marginTop:8,maxWidth:360}}>
                         {annPhotos.map((p,pi) => {
@@ -33697,7 +33698,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           )}
         </div>
         </>) : null;
-  const _plansBlock = (!familyMode && cmViewerMode && cmSheetView && selectedPatient) ? <TsuCmPlans appData={appData} patient={selectedPatient} loadPaper={planPaperLoader || ((sg) => tsuPlanSnapLoad(appData._sbStoreId, sg.patientId, sg.id))}/> : null;
+  const _plansBlock = (TSU_CM_TABS && !familyMode && cmViewerMode && cmSheetView && selectedPatient) ? <TsuCmPlans appData={appData} patient={selectedPatient} loadPaper={planPaperLoader || ((sg) => tsuPlanSnapLoad(appData._sbStoreId, sg.patientId, sg.id))}/> : null;
   // ★ 2026-12-22 trial797(本部「職員側の 分析(個人)も モニタリングや計画書を分けて表示してもいい」): 職員の画面にも 3 つのタブ(通所記録・モニタリング・計画書)。
   //   ダウンロードの書類は 今までどおり(モニタリングも入る)にするため、ダウンロードのあいだ(anaNarrow)は 分ける前の 1 枚に戻す。
   //   通所記録の中身(グラフ)は 隠すだけで外さない(戻ったときに描き直さない)。会議の控え(offlinePack)・ご家族・ケアマネの画面は ここでは変えない
@@ -33707,9 +33708,9 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   // ★ 2026-12-22 trial798(本部「職員の分析(個人)に、3 つとプラスで 支援経過表があるといい」): 見るだけの一覧(新しい日が上)。書く・直すのは 個人ファイルの支援経過表(ボタンで開く)
   const _stSupport = (_stPane === 'support' && selectedPatient) ? <TsuPdSupport appData={appData} patient={selectedPatient} onEdit={navigateTo ? () => { try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: selectedPatient.id, tab: 'cat_9' })); sessionStorage.setItem('tsumugiPFOrigin', 'dash_personal'); } catch {} navigateTo('master', selectedPatient.id); } : null}/> : null;
   const _stPlans = (_stTabs && selectedPatient) ? (<div data-testid="pd-plans">
-    <TsuCmPlans appData={appData} patient={selectedPatient} loadPaper={(sg) => tsuPlanSnapLoad(appData._sbStoreId, sg.patientId, sg.id)} note="画面で署名をもらった計画書です。ケアマネの画面の「計画書」にも、同じものが出ます。"/>
+    {TSU_ESIGN && <TsuCmPlans appData={appData} patient={selectedPatient} loadPaper={(sg) => tsuPlanSnapLoad(appData._sbStoreId, sg.patientId, sg.id)} note="画面で署名をもらった計画書です。ケアマネの画面の「計画書」にも、同じものが出ます。"/>}
     <div data-testid="pd-plans-made" style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #d1fae5',overflow:'hidden',marginBottom:16}}>
-      <div style={{padding:'12px 20px',borderBottom:'1px solid #d1fae5',background:'#f0fdf4',fontSize:14,fontWeight:'bold',color:'#065f46',display:'flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,background:'#10b981',borderRadius:'50%',display:'inline-block'}}/>つむぎで作った計画書<TsuHint>押すと その計画書を開きます（直す・署名をもらう・ダウンロード）。</TsuHint></div>
+      <div style={{padding:'12px 20px',borderBottom:'1px solid #d1fae5',background:'#f0fdf4',fontSize:14,fontWeight:'bold',color:'#065f46',display:'flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,background:'#10b981',borderRadius:'50%',display:'inline-block'}}/>つむぎで作った計画書<TsuHint>{TSU_ESIGN ? '押すと その計画書を開きます（直す・署名をもらう・ダウンロード）。' : '押すと その計画書を開きます（直す・ダウンロード）。'}</TsuHint></div>
       <div style={{padding:'12px 16px 4px'}}>
         {TSU_PF_PLAN_SUBS.some(sb => tsuPfPlanRecs(appData, selectedPatient.id, sb.id).length)
           ? TSU_PF_PLAN_SUBS.map(sb => <TsuPfPlanRows key={sb.id} appData={appData} pid={selectedPatient.id} sub={sb.id} title={sb.name} onOpen={navigateTo ? (view, id) => navigateTo(view, selectedPatient.id, `edit:${id}`) : null}/>)
@@ -52331,7 +52332,7 @@ function TsuPushStoreCard({ appData, saveSS }) {
           <select data-testid="push-cfg-taskmorning-at" value={cfg.taskMorningAt || '09:00'} onChange={e => set({ taskMorningAt: e.target.value })} className={sel}>{['07:30','08:00','08:30','09:00','09:30','10:00'].map(t => <option key={t} value={t}>{t}</option>)}</select><span className="text-xs text-slate-500">今日のタスクと期限切れの数を1回</span></div>
         {/* ★ 2026-12-23 trial803(本部「計画書の期限を 朝に端末で知らせる通知」): 入れた店舗だけ・人数だけ・月曜と 新しく入った方がいる日 */}
         <div className="flex items-center gap-2 flex-wrap text-sm"><label className="flex items-center gap-2"><input type="checkbox" data-testid="push-cfg-plandue" checked={cfg.planDue === true} onChange={e => set({ planDue: e.target.checked })} className="w-5 h-5"/>計画書の見直しの時期を朝にお知らせ</label>
-          <TsuHint>タスクの朝のお知らせと同じ時刻に、「期限切れ」「1か月以内」「署名がまだ」の人数を知らせます（お名前は出しません）。毎週月曜と、新しく期限が近づいた方がいる日だけ届きます。押すと計画書の作成予定が開きます。</TsuHint></div>
+          <TsuHint>タスクの朝のお知らせと同じ時刻に、{TSU_ESIGN ? '「期限切れ」「1か月以内」「署名がまだ」' : '「期限切れ」「1か月以内」'}の人数を知らせます（お名前は出しません）。毎週月曜と、新しく期限が近づいた方がいる日だけ届きます。押すと計画書の作成予定が開きます。</TsuHint></div>
         <div>
           <div className="text-xs font-bold text-slate-600 mb-1">お知らせする予定（ラベル）</div>
           <div className="flex flex-wrap gap-2">{labels.filter(l => l && l.color).map(l => { const on = !off.has(String(l.color).toLowerCase()); return (
@@ -58787,7 +58788,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const _latestPlan = (kind, pid) => { const key = _signKinds[kind]; if (!key) return null; return (appData[key] || []).filter(r => r && r.patientId === pid && !r.draft).map(r => ({ r, d: parseJpDate(r.createdDate) })).filter(x => x.d).sort((a, b) => (b.d - a.d) || ((Number(b.r.createdAt) || 0) - (Number(a.r.createdAt) || 0)))[0]?.r || null; };
   const _signStOf = (d) => { if (!_signKinds[d.kind]) return ''; const r = _latestPlan(d.kind, d.patient.id); return r ? tsuPlanSignState(appData, d.kind, r).st : ''; };
   const _unsigned = React.useMemo(() => _famDues.filter(d => { const st = _signStOf(d); return st === 'none' || st === 'stale'; }), [_famDues, appData.planSigns]); // eslint-disable-line react-hooks/exhaustive-deps
-  const _hasSignKind = _famKinds.some(k => _signKinds[k]);
+  const _hasSignKind = TSU_ESIGN && _famKinds.some(k => _signKinds[k]);
   // ★ 2026-12-23 trial804(本部「評価がまだの人も。目標の期間が切れる 1 か月前ぐらいに『評価 未入力』と」): いちばん新しい計画書の 目標の達成度が 入っていない方(通所介護計画書 / 個別機能訓練計画書)
   const _hasEvalKind = _famKinds.some(k => k === 'tsusho' || k === 'kinou');
   const _evalOf = (d) => planEvalOf(appData, d.kind, d.patient.id);
@@ -58813,7 +58814,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const doneList = _selYm == null ? (stage ? [] : _doneAll) : _doneAll.filter(d => d.ym === _selYm);
   // ★ trial802(本部「フェイスシート・アセスメントや 計画書が まだ終わっていなかったら、作成予定で分かるように」): 行に ① ② と 署名の 済み具合
   const _chip = (ok, text, tid, st) => <span key={tid} data-testid={tid} data-st={st} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: ok ? '#1f5c2b' : '#9a3412', background: ok ? '#eaf5ec' : '#fff7ed', border: `1px solid ${ok ? '#86c08f' : '#fdba74'}` }}>{text}</span>;
-  const _signChip = (d) => { const st = _signStOf(d); if (!st) return null; return st === 'signed' ? _chip(true, '署名 済み', 'kk-yotei-sign', st) : st === 'paper' ? _chip(true, '紙で同意', 'kk-yotei-sign', st) : st === 'stale' ? _chip(false, '署名 もう一度', 'kk-yotei-sign', st) : _chip(false, '署名 まだ', 'kk-yotei-sign', st); };
+  const _signChip = (d) => { if (!TSU_ESIGN) return null; const st = _signStOf(d); if (!st) return null; return st === 'signed' ? _chip(true, '署名 済み', 'kk-yotei-sign', st) : st === 'paper' ? _chip(true, '紙で同意', 'kk-yotei-sign', st) : st === 'stale' ? _chip(false, '署名 もう一度', 'kk-yotei-sign', st) : _chip(false, '署名 まだ', 'kk-yotei-sign', st); };
   const _evalChip = (d) => { const e = _evalOf(d); if (!e) return null; const x = new Date(e.due); return <span key="kk-yotei-eval" data-testid="kk-yotei-eval" title={`${e.need.map(n => n.label).join('・')}の達成度が まだ入っていません（達成予定 ${x.getFullYear()}年${x.getMonth() + 1}月）`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74' }}>評価 未入力</span>; };
   const _stepChips = (d) => { const p = d.patient; const a = kkStepDone(appData, p, 'tsusho_assess'); const stg = planDueStage(d);
     const plan = stg === 'new' ? [false, '② 計画書 未作成', 'new'] : stg === 'draft' ? [false, '② 計画書 一時保存中', 'draft'] : stg === 'redo' ? [false, '② 計画書 作り直し', 'redo'] : [true, '② 計画書 済み', 'done'];
@@ -59293,6 +59294,7 @@ const PLAN_SIGN_CONSENT = '紙の代わりに、この画面での署名を 同�
 const tsuPlanPaperIso = planPaperIso; // ★ trial803: 決まりは lib/planDues.js(朝の通知のサーバーも 同じものを使う)
 const tsuPlanSignState = planSignStateOf;
 function TsuPlanSignRow({ appData, kind, rec, onAsk }) {
+  if (!TSU_ESIGN) return null; // ★ 署名を出さない版では 行の印も出さない
   const s = tsuPlanSignState(appData, kind, rec); if (s.st === 'draft') return null;
   const _md = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}月${+m[2]}日` : ''; };
   const pill = (ok) => ({ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 'bold', whiteSpace: 'nowrap', borderRadius: 999, padding: '4px 10px', color: ok ? '#1f5c2b' : '#9a3412', background: ok ? '#eaf5ec' : '#fff7ed', border: `1px solid ${ok ? '#86c08f' : '#fdba74'}` });
@@ -59588,7 +59590,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
           <button data-testid="uk-save" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="undouki"/>}
-        {printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="undouki" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.undoukiRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={(printRec && printRec.title) || UK_TITLE_DEFAULT} editing={!!editing} areaId="uk-print-area"/>}
+        {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="undouki" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.undoukiRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={(printRec && printRec.title) || UK_TITLE_DEFAULT} editing={!!editing} areaId="uk-print-area"/>}
         {printRec && <button data-testid="uk-print" onClick={()=>onShowPrintPreview(tsuDocName((printRec && printRec.title) || UK_TITLE_DEFAULT, patient),'A4','uk-print-area')} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
@@ -59629,7 +59631,8 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
                 <div className="text-sm font-bold text-slate-700">説明・同意と報告</div>
                 <div className="grid grid-cols-2 gap-2">
-                  <div data-testid="plan-sign-later" className="text-sm font-bold text-slate-600" style={{lineHeight:1.6}}>説明・同意の日は、保存したあと 上の「署名をもらう」で入れます。</div>
+                  {TSU_ESIGN ? <div data-testid="plan-sign-later" className="text-sm font-bold text-slate-600" style={{lineHeight:1.6}}>説明・同意の日は、保存したあと 上の「署名をもらう」で入れます。</div>
+                    : <div>{_lbl('説明・同意の日')}<input type="date" data-testid="uk-consent-date" value={editing.consentDate || ''} onChange={e => upd({ consentDate: e.target.value })} className="px-2 py-1.5 border border-slate-300 rounded-lg text-sm outline-none w-full"/></div>}
                   <div>{_lbl('ご本人氏名')}{_in(editing.consentName, v => upd({ consentName: v }), 'w-full')}</div>
                   <div>{_lbl('ご家族氏名')}{_in(editing.familyName, v => upd({ familyName: v }), 'w-full')}</div>
                   <div>{_lbl('続柄')}{_in(editing.relation, v => upd({ relation: v }), 'w-full')}</div>
@@ -59934,7 +59937,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           <button data-testid="kk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="kinou"/>}
-        {printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="kinou" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.kinouKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle="個別機能訓練計画書" editing={!!editing} areaId="kk-print-area"/>}
+        {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="kinou" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.kinouKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle="個別機能訓練計画書" editing={!!editing} areaId="kk-print-area"/>}
         {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('個別機能訓練計画書', patient),'A4','kk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
         {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('ケアマネ送付セット（個別機能訓練計画書）', patient),'A4','kk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
       </div>
@@ -60144,7 +60147,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </div>
             </div>
             {/* ★ trial795: 説明日・説明者は 署名をもらうときに入れる(ここからは外した) */}
-            <div data-testid="plan-sign-later" className="bg-white rounded-xl border border-slate-200 p-4 text-sm font-bold text-slate-600" style={{lineHeight:1.7}}>説明者と 説明・同意日は、保存したあと 上の「署名をもらう」で入れます（画面の署名でも、紙の署名でも）。</div>
+            {TSU_ESIGN ? <div data-testid="plan-sign-later" className="bg-white rounded-xl border border-slate-200 p-4 text-sm font-bold text-slate-600" style={{lineHeight:1.7}}>説明者と 説明・同意日は、保存したあと 上の「署名をもらう」で入れます（画面の署名でも、紙の署名でも）。</div>
+            : <div data-testid="kk-setsumei" className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-2 gap-3">
+              <KKDateField label="説明日" value={editing.setsumeiDate} onChange={v=>upd({setsumeiDate:v})}/>
+              <div><label className="block text-xs font-bold text-slate-600 mb-1">説明者</label><KKStaffSelect staff={_kkStaff} value={editing.setsumeisha||''} onPick={(name)=>upd({setsumeisha:name})} placeholder="（職員を選択）"/><input value={editing.setsumeisha||''} maxLength={60} onChange={e=>upd({setsumeisha:e.target.value.slice(0,60)})} placeholder="直接入力もできます" className="mt-1 w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs outline-none"/></div>
+            </div>}
             {/* ★ LIFE提出用コード (個別機能訓練加算Ⅱ ON のときのみ)。 IDUA2024 CSV に使うコードを指定。 */}
             {(() => {
               const addons = appData.systemSettings?.addons || {};
@@ -61384,7 +61391,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   // ★ 2026-10-27: 計画書の種類(要介護/要支援)・暫定
   const _tkType = editing ? tkPlanTypeOf(editing, patient) : null; const _shien = _tkType === 'shien';
   // ★ trial754(12/15 本部「入力が必要な項目はハイライトして、入力されたら消える」): 空の欄だけ薄いオレンジ・上に「未入力 N か所」(押すと次の空欄へ)
-  const _needL = editing ? tkNeedList(editing, _shien) : []; const _needS = new Set(_needL.map(x => x.key)); const _nd = (k) => _needS.has(k);
+  const _needL = editing ? tkNeedList(editing, _shien, !TSU_ESIGN) : []; const _needS = new Set(_needL.map(x => x.key)); const _nd = (k) => _needS.has(k);
   const _needIdx = React.useRef(0);
   const _needJump = () => { try { const els = [...document.querySelectorAll('[data-tk-edit] [data-tsu-need="1"]')]; if (!els.length) return; const el = els[_needIdx.current % els.length]; _needIdx.current += 1; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('tsu-need-flash'); void el.offsetWidth; el.classList.add('tsu-need-flash'); } catch {} };
   const _masterType = kpCareGroup(patient); // kaigo / shien / none(介護度が未登録)
@@ -61583,7 +61590,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           <button data-testid="tk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
         {printRec && <MaskToggle storeKey="tsusho"/>}
-        {printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="tsusho" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.tsushoKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={_docTitle(printRec)} editing={!!editing} areaId="tk-print-area"/>}
+        {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="tsusho" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.tsushoKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={_docTitle(printRec)} editing={!!editing} areaId="tk-print-area"/>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(_docTitle(printRec), patient),'A4','tk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(`ケアマネ送付セット（${_docTitle(printRec)}）`, patient),'A4','tk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95"><span className="hidden sm:inline">ケアマネ</span>送付セット</button>}
       </div>
@@ -61852,7 +61859,18 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               </div>
             </div>
             {/* ★ trial795: 説明者・説明・同意日は 署名をもらうときに入れる(ここからは外した) */}
-            <div data-testid="plan-sign-later" className="bg-white rounded-xl border border-slate-200 p-4 text-sm font-bold text-slate-600" style={{lineHeight:1.7}}>説明者と 説明・同意日は、保存したあと 上の「署名をもらう」で入れます（画面の署名でも、紙の署名でも）。</div>
+            {TSU_ESIGN ? <div data-testid="plan-sign-later" className="bg-white rounded-xl border border-slate-200 p-4 text-sm font-bold text-slate-600" style={{lineHeight:1.7}}>説明者と 説明・同意日は、保存したあと 上の「署名をもらう」で入れます（画面の署名でも、紙の署名でも）。</div>
+            : <div data-testid="tk-setsumei" className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">説明者</label>
+                <select data-testid="tk-setsumeisha" data-tsu-need={_nd('setsumeisha') ? '1' : undefined} value={editing.setsumeisha||''} onChange={e=>upd({setsumeisha:e.target.value})} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none">
+                  <option value="">（選択してください）</option>
+                  {_staffOpts.map(x=><option key={x} value={x}>{x}</option>)}
+                  {editing.setsumeisha && !_staffOpts.includes(editing.setsumeisha) && <option value={editing.setsumeisha}>{editing.setsumeisha}</option>}
+                </select>
+              </div>
+              <KKDateField label={_shien ? "説明・同意・交付日" : "説明・同意日"} need={_nd('setsumeiDate')} value={editing.setsumeiDate} onChange={v=>upd({setsumeiDate:v})}/>
+            </div>}
           </div>
         ) : (
           <div className="max-w-3xl mx-auto">

@@ -1,6 +1,7 @@
 // 2026-12-22 trial802: 計画書・加算の「次に作る時期」(App.jsx から移した計算)と 段階
 import { describe, it, expect } from 'vitest';
 import { parseJpDate, parseJpMonth, kpCareGroup, tkPlanTypeOf, isPatientResigned, isPatientListable, computePlanDues, planDueStage, planDueStageCounts, PLAN_STAGES } from './planDues.js';
+import { TSU_ESIGN } from './releaseFlags.js';
 
 const D = (y, m, d) => new Date(y, m - 1, d);
 const P = (id, o) => ({ id, name: `見本 ${id}`, kana: `ミホン${id}`, status: '利用中', careLevel: '要介護1', startDate: '2026-01-01', ...(o || {}) });
@@ -111,7 +112,7 @@ describe('署名の状態・朝の通知の数', () => {
       tk('b', 2, { createdDate: '令和8年7月10日', setsumeiDate: '令和8年7月11日' }), // 1/10 が期限 → 1 か月以内・紙で同意
       tk('c', 3, { createdDate: '令和8年12月1日' }),                      // 先
     ] };
-    expect(planDueNotice(app, base)).toEqual({ over: 1, m1: 1, unsigned: 2, fresh: 0 });
+    expect(planDueNotice(app, base)).toEqual({ over: 1, m1: 1, unsigned: TSU_ESIGN ? 2 : 0, fresh: 0 }); // 画面での署名を出さない版は「署名がまだ」を数えない
   });
   it('fresh: きょう 新しく 1 か月以内・期限切れに入った方', () => {
     const app = { patients: [P(1), P(2)], tsushoKeikakuRecords: [tk('a', 1, { createdDate: '令和8年7月21日', setsumeiDate: '令和8年7月21日' }), tk('b', 2, { createdDate: '令和8年6月22日', setsumeiDate: '令和8年6月22日' })] };
