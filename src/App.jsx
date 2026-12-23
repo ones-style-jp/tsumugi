@@ -1358,7 +1358,7 @@ const FS_FIELD_LABELS = {
   fax:'FAX', householdType:'世帯区分', householdTypeOther:'世帯区分',
   familyMembers:'家族構成', genogram:'ジェノグラム', keyPerson:'キーパーソン',
   benefitLimit:'区分支給限度額', otherWelfare:'その他の社会保障制度',
-  chronicDiseases:'主治医・かかりつけ医', medicalInstitution:'医療機関', medicalContact:'医療機関の連絡先', extraDoctors:'かかりつけ医（2人目以降）',
+  chronicDiseases:'主治医・かかりつけ医', doctorKana:'主治医のふりがな', medicalInstitution:'医療機関', medicalContact:'医療機関の連絡先', extraDoctors:'かかりつけ医（2人目以降）',
   kiou:'既往歴・現病歴', medication:'服薬状況', allergies:'アレルギー・感染症',
   adlLevel:'障害高齢者の日常生活自立度', dementiaLevel:'認知症高齢者の日常生活自立度',
   lifeHistory:'通所の経緯', currentSituation:'現在の状況', otherServices:'他サービス・社会資源', needs:'本人・家族の主訴・意向',
@@ -49163,6 +49163,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                         });
                       }} className="text-slate-300 hover:text-red-400 text-xs font-bold">✕</button>}</div>
                       <div className="grid grid-cols-2 gap-3 mb-2"><div><label className="block text-sm font-bold text-slate-600 mb-1.5">氏名</label><TsuSeiMei testid={`pm-ec-name-${ei}`} disabled={isOff} value={ec.name||''} onChange={v=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],name:v};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" phSei="姓" phMei="名"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">続柄</label><input disabled={isOff} value={ec.relation} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],relation:e.target.value};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="例: 長男"/></div></div>
+                      {/* ★ trial786(本部「まだ ふりがなの無いところにも」): 2 件目以降の緊急連絡先にも ふりがな(セイ / メイ) */}
+                      <div className="grid grid-cols-2 gap-3 mb-2"><div><label className="block text-sm font-bold text-slate-600 mb-1.5">フリガナ</label><TsuSeiMei kana testid={`pm-ec-kana-${ei}`} disabled={isOff} value={ec.kana||''} onChange={v=>{const a=[...(localPatient.emergencyContacts||[])];const n={...a[ei]}; if (v) n.kana=v; else delete n.kana; a[ei]=n;updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" phSei="セイ" phMei="メイ"/></div><div/></div>
                       <div className="grid grid-cols-3 gap-3"><div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話（固定）</label><ImeSafeInput type="tel" disabled={isOff} value={formatJpPhone(ec.phone||'')} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],phone:toHankaku(e.target.value).replace(/[^0-9]/g,'')};updateLP('emergencyContacts',a);}} inputMode="numeric" className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="03-XXXX-XXXX"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">電話（携帯）</label><ImeSafeInput type="tel" disabled={isOff} value={formatJpPhone(ec.phoneMobile||'')} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],phoneMobile:toHankaku(e.target.value).replace(/[^0-9]/g,'')};updateLP('emergencyContacts',a);}} inputMode="numeric" className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="090-XXXX-XXXX"/></div><div><label className="block text-sm font-bold text-slate-600 mb-1.5">メール</label><input type="email" disabled={isOff} value={ec.email||''} onChange={e=>{const a=[...(localPatient.emergencyContacts||[])];a[ei]={...a[ei],email:e.target.value};updateLP('emergencyContacts',a);}} className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-60" placeholder="mail@example.com"/></div></div>
                     </div>
                   ))}
@@ -53508,7 +53510,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       </div>}
       <div className="flex-1 min-h-0 md:flex">
         {tabs.length > 1 && <nav data-testid="settings-vtabs" className="hidden md:flex md:flex-col w-44 lg:w-52 shrink-0 bg-white border-r border-slate-200 md:overflow-y-auto">
-          {tabs.map(tab => { const open = _secOpen.has(tab.id); const hasSec = tsuSecTitlesOf(tab.id).length >= 2; return (
+          {tabs.map(tab => { const open = activeTab === tab.id && _secOpen.has(tab.id); /* ★ trial786(本部「ほかを押したら、下に出ている項目は毎回閉じて」): 開くのは 今 選んでいる項目だけ */ const hasSec = tsuSecTitlesOf(tab.id).length >= 2; return (
             <React.Fragment key={tab.id}>
               <button type="button" data-testid={`settings-vtab-${tab.id}`} onClick={() => _secTabClick(tab.id)} aria-current={activeTab === tab.id ? 'page' : undefined} aria-expanded={hasSec ? open : undefined}
                 className={`text-left px-3 py-2.5 text-sm font-bold border-l-4 flex items-center gap-1 ${activeTab === tab.id ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent text-slate-600 hover:bg-slate-50'}`}>
@@ -53520,7 +53522,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
       {/* コンテンツ */}
       <div data-testid="settings-content" className={`flex-1 min-w-0 md:overflow-y-auto px-3 md:px-4 pb-8 tsu-ph-cards ${tabs.length > 1 ? '' : 'pt-3'}`}>
         {/* ★ ケアマネタブは2カラムのため広めに取る(表示領域の崩れ対策・2026-08-31) */}
-        <div className={`${(activeTab === 'cm' || activeTab === 'staff') ? 'max-w-6xl' : 'max-w-4xl'} ${tabs.length > 1 ? '' : 'mx-auto'} space-y-3 pb-6`}>{/* ★ trial784(本部「左右の空白がもったいない」): 従業員名簿は 表のように横に並ぶので広めに(文の多い設定は 読みやすい幅のまま) */}
+        <div data-testid="settings-body" className={`${(activeTab === 'cm' || activeTab === 'staff') ? 'max-w-6xl' : 'max-w-4xl'} mx-auto space-y-3 pb-6`}>{/* ★ trial786(本部「左に寄っている画面と 真ん中の画面がある。そろえた方がよい」): 幅を決めている画面は ほかと同じ 真ん中寄せに(各種設定だけ左に寄っていた) */}{/* ★ trial784(本部「左右の空白がもったいない」): 従業員名簿は 表のように横に並ぶので広めに(文の多い設定は 読みやすい幅のまま) */}
           {/* ★ 2026-10-28 夜(ユーザー「ケアマネ事業所・担当者の『ケアマネに戻る』『この中の項目』は不要」「○○に戻るのボタンもいらない」「検索欄を短くして、検索と保存を1行に」):
               iPad・PC: 検索(短く)＋保存の1行を上に固定(この中の項目は左の項目の下)。スマホ: この中の項目(項目が2つ以上のとき)＋検索。「○○に戻る」はなくした */}
           {tabs.length > 1 && <div data-testid="settings-topbar" className="md:sticky md:top-0 z-20 bg-slate-100 pt-2 pb-1.5 space-y-1.5">{/* ★ 2026-10-29(ユーザー「ケアマネ事業所・担当者の上の検索と保存は不要」): 項目が1つの画面では出さない(ケアマネの追加・編集・削除・取り込み・名刺はその場で保存) */}
@@ -53753,19 +53755,16 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     <div><label className="block text-sm font-bold text-slate-600 mb-1.5">定員（1〜18名）</label><div className="flex items-center gap-2"><input type="number" min={0} max={18} value={facilityInfo.capacity||''} placeholder="0" onChange={e=>{const v=Math.min(18,Math.max(0,parseInt(e.target.value)||0));setFacilityInfo({...facilityInfo,capacity:v});}} className="w-24 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none focus:border-blue-400 text-center"/><span className="text-sm font-bold text-slate-500">名</span></div></div>
                   </div>
                 </div>
-                {/* ★ サービス提供責任者: 姓・名 分割入力 */}
+                {/* ★ サービス提供責任者: 従業員名簿から選ぶ(trial786・本部「従業員の中から選ぶ形なら プルダウンで」)。名簿に無い今の名前は 上に残す。ふりがなは名簿の方に入る */}
                 <div>
-                  <label className="block text-sm font-bold text-slate-600 mb-1.5">サービス提供責任者</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input type="text" value={facilityInfo.serviceResponsibleLast || ""}
-                      onChange={e => { const last = e.target.value; const first = facilityInfo.serviceResponsibleFirst || ""; setFacilityInfo({...facilityInfo, serviceResponsibleLast: last, serviceResponsible: `${last} ${first}`.trim()}); }}
-                      placeholder="姓 (例: 佐藤)"
-                      className="px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
-                    <input type="text" value={facilityInfo.serviceResponsibleFirst || ""}
-                      onChange={e => { const first = e.target.value; const last = facilityInfo.serviceResponsibleLast || ""; setFacilityInfo({...facilityInfo, serviceResponsibleFirst: first, serviceResponsible: `${last} ${first}`.trim()}); }}
-                      placeholder="名 (例: 健一)"
-                      className="px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none"/>
-                  </div>
+                  <label className="flex items-center gap-1 text-sm font-bold text-slate-600 mb-1.5" style={{justifyContent:'flex-start'}}>サービス提供責任者<TsuHint>サービス提供記録の「提供責任者」に出る名前です。従業員名簿の方から選びます（管理者と別の方でもかまいません）。名簿にいない方は、先に従業員名簿に追加してください。</TsuHint></label>
+                  {(() => { const _t = tsuTodayIso(); const _seen = new Set(); const _ppl = tsuStaffAsOf(appData.diarySettings?.staff || [], _t).filter(x => x && !x._tempHelp && String(x.name||'').trim()).filter(x => { const k = tsuPersonKey(x.name); if (_seen.has(k)) return false; _seen.add(k); return true; });
+                    const _cur = String(facilityInfo.serviceResponsible || '').trim().replace(/[\s　]+/g, ' '); const _hit = _ppl.find(x => tsuPersonKey(x.name) === tsuPersonKey(_cur));
+                    return (
+                    <TsuSearchPick testid="fi-sr-pick" title="サービス提供責任者を選ぶ" unit="名" value={_hit ? String(_hit.name).trim().replace(/[\s　]+/g, ' ') : _cur} noneLabel="選んでください"
+                      options={[...((_cur && !_hit) ? [{ value: _cur, label: _cur, note: '従業員名簿にありません', pin: true }] : []), ..._ppl.map(x => { const nm = String(x.name).trim().replace(/[\s　]+/g, ' '); return { value: nm, label: nm, kana: tsuStaffKanaParts(x).filter(Boolean).join(' '), sub: [x.role, x.role2].filter(Boolean).join('・') }; })]}
+                      onChange={v => { const nm = String(v || '').trim(); const pp = nm.split(/[\s　]+/).filter(Boolean); setFacilityInfo({ ...facilityInfo, serviceResponsible: nm, serviceResponsibleLast: pp[0] || '', serviceResponsibleFirst: pp.slice(1).join('') }); }}
+                      className="w-full sm:w-1/2 px-4 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm outline-none text-left" style={{minHeight:40}}/>); })()}
                 </div>
                 {/* ★ 個別機能訓練加算: 取得有無 (提供記録の担当判定用) */}
                 <div className="border-t border-slate-200 pt-4">
@@ -55449,6 +55448,7 @@ const _DSPSection = ({title, children}) => (
 // ★ 2026-12-19 trial780(本部「従業員の追加・変更・削除は 各種設定の 1 か所だけ。事業所情報のすぐ下に」): part='staff' = 従業員名簿(前の「担当職員」の枠。応援の区分・ログイン/PIN の入口・最初の画面にだけいる方の取り込みを足した)。
 //   part なし = 日誌の設定(送迎車両・スケジュール・体温)。担当職員の枠は 従業員名簿への入口だけ。どちらも同じ下書き(dsRef)を使う
 // ★ 2026-12-20 trial785: 従業員の ふりがな。[セイ, メイ]。行には kanaLast / kanaFirst / kana(「セイ メイ」・半角の空白 1 つ)を持つ
+const tsuStaffNameSame = (cur, combined, key, part) => { const nm = String((cur && cur.name) || '').trim().replace(/[\s　]+/g, ' '); return combined === nm && (cur == null || cur[key] == null || String(cur[key]) === part); };
 const tsuStaffKanaParts = (st) => { if (!st) return ['', '']; if (st.kanaLast != null || st.kanaFirst != null) return [String(st.kanaLast || ''), String(st.kanaFirst || '')]; const a = String(st.kana || '').split(/[\s　]+/).filter(Boolean); return [a[0] || '', a.slice(1).join('')]; };
 function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMembers, helpMembers, onStaffAccount, onOpenRoster, noPinNames, ouenCtx }) {
   const initDs = appData.diarySettings || { staff:[], cars:[], scheduleAM:[], schedulePM:[] };
@@ -55637,24 +55637,26 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const first = cur.firstName ?? ((cur.name||'').split(/[ 　]+/).slice(1).join(' ')||'');
                       const combined = [last, first].filter(Boolean).join(' ');
+                      if (tsuStaffNameSame(cur, combined, 'lastName', last)) return; /* ★ trial786(本部「何も入れていないのに 保存していない入力があります と出る」): 変えていなければ何もしない */
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="姓"
-                    className="w-full px-2 py-1.5 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
+                    className="w-full px-2 py-1.5 bg-white border-2 border-slate-400 rounded-lg text-sm font-bold text-slate-900 outline-none focus:border-emerald-500"/>
                   <input defaultValue={s.firstName ?? ((s.name||'').split(/[ 　]+/).slice(1).join(' ')||'')}
                     onBlur={e=>{
                       const first = e.target.value.trim();
                       const cur = dsRef.current.staff[i] || {};
                       const last = cur.lastName ?? ((cur.name||'').split(/[ 　]+/)[0]||'');
                       const combined = [last, first].filter(Boolean).join(' ');
+                      if (tsuStaffNameSame(cur, combined, 'firstName', first)) return; /* ★ trial786 */
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="名"
-                    className="w-full px-2 py-1.5 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
+                    className="w-full px-2 py-1.5 bg-white border-2 border-slate-400 rounded-lg text-sm font-bold text-slate-900 outline-none focus:border-emerald-500"/>
                   {/* ★ trial785(本部「従業員名簿でも ふりがなを。名前は 漢字とふりがなで枠を分けて」): セイ / メイ(カタカナにそろえる)。同じ名前の行にも同じ ふりがな */}
                   {[0,1].map(ki => { const kk = tsuStaffKanaParts(s); return (
                   <KanaInput key={ki} data-testid={`staff-kana-${ki ? 'mei' : 'sei'}-${s.id}`} aria-label={ki ? 'メイ（名のふりがな）' : 'セイ（姓のふりがな）'} value={kk[ki]} placeholder={ki ? 'メイ' : 'セイ'}
-                    onChangeText={v=>{ const cur = dsRef.current.staff[i] || {}; const k2 = tsuStaffKanaParts(cur); k2[ki] = String(v||'').replace(/[\s　]/g,''); _markEd('staff');
+                    onChangeText={v=>{ const cur = dsRef.current.staff[i] || {}; const k2 = tsuStaffKanaParts(cur); const k0 = k2[ki]; k2[ki] = String(v||'').replace(/[\s　]/g,''); if (k2[ki] === k0) return; _markEd('staff');
                       let a = rosterSetSameName(dsRef.current.staff, i, 'kanaLast', k2[0], _todayIsoS); a = rosterSetSameName(a, i, 'kanaFirst', k2[1], _todayIsoS); a = rosterSetSameName(a, i, 'kana', [k2[0], k2[1]].filter(Boolean).join(' '), _todayIsoS);
                       dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); }}
                     className="w-full px-2 py-1 bg-white border border-slate-400 rounded-lg text-[13px] font-bold text-slate-700 outline-none focus:border-emerald-500"/>); })}
@@ -55663,16 +55665,16 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                   <button type="button" data-testid={`staff-name-${s.id}`} onClick={()=>setNameEdit(s.id)} title="名前・ふりがなを直す（姓と名に分けて入れます）" className="shrink-0 inline-flex items-center gap-2 pl-2 pr-2.5 rounded-lg border-2 border-transparent hover:border-emerald-400 hover:bg-emerald-50 text-left" style={{minHeight:40, minWidth:150}}>
                     <span className="flex flex-col min-w-0">
                       {tsuStaffKanaParts(s).some(Boolean) ? <span data-testid={`staff-kana-${s.id}`} className="text-[10px] font-normal text-slate-500 leading-tight whitespace-nowrap">{tsuStaffKanaParts(s).filter(Boolean).join(' ')}</span> : null}
-                      <span className="text-base font-bold text-slate-900 leading-tight whitespace-nowrap">{String(s.name||'').trim().replace(/[\s　]+/g, ' ')}</span>
+                      <span className="text-sm font-bold text-slate-900 leading-tight whitespace-nowrap">{String(s.name||'').trim().replace(/[\s　]+/g, ' ')}</span>{/* ★ trial786(本部「ほかの各種設定の字と同じくらいに」): 名前は 14px */}
                     </span><Edit3 size={13} className="text-slate-400 shrink-0"/>
                   </button>)}
-                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className={`w-[158px] sm:w-[128px] px-2 py-2 border rounded-lg text-xs outline-none focus:border-emerald-500 shrink-0 ${rn.role2 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-white border-slate-200 text-slate-400'}`}>
+                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className={`w-[158px] sm:w-[140px] px-2 py-2 border rounded-lg text-[13px] outline-none focus:border-emerald-500 shrink-0 ${rn.role2 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-white border-slate-200 text-slate-400'}`}>
                     <option value="">副の役職: なし</option>
                     {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
                   </select>
                   <div className="flex items-center gap-1.5 min-w-0 flex-1" style={{flexBasis:'260px'}}>
                   {[0,1].map(qi => { const opts = staffQualOptions(s.role, s.role2, ds.customQuals); const cur = (s.quals||[])[qi] || ''; const other = (s.quals||[])[qi===0?1:0] || ''; return (
-                    <select key={qi} value={cur} onChange={e=>{ const q=[...(s.quals||['',''])]; q[qi]=e.target.value; onBlurStaff(i,'quals',q); setRenderKey(k=>k+1); }} title={`資格${qi+1}（任意）`} className={`flex-1 min-w-0 px-1.5 py-2 bg-white border rounded-lg text-xs outline-none focus:border-emerald-500 ${cur ? 'border-slate-300 text-slate-700 font-bold' : 'border-slate-200 text-slate-400'}`}>
+                    <select key={qi} value={cur} onChange={e=>{ const q=[...(s.quals||['',''])]; q[qi]=e.target.value; onBlurStaff(i,'quals',q); setRenderKey(k=>k+1); }} title={`資格${qi+1}（任意）`} className={`flex-1 min-w-0 px-1.5 py-2 bg-white border rounded-lg text-[13px] outline-none focus:border-emerald-500 ${cur ? 'border-slate-300 text-slate-700 font-bold' : 'border-slate-200 text-slate-400'}`}>
                       <option value="">資格{qi+1}: なし</option>
                       {opts.filter(o=>o!==other || o===cur).map(o=><option key={o} value={o}>{o}</option>)}
                       {cur && !opts.includes(cur) && <option value={cur}>{cur}</option>}
@@ -55702,7 +55704,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                         {ouenPins == null
                           ? <button type="button" data-testid={`staff-ouenpin-open-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '応援用の PIN の表示')) return; _ouenLoad(); }} className="px-3 py-1 rounded-lg border border-orange-400 bg-orange-50 text-orange-900 text-sm font-bold" style={{minHeight:32}}>見る（管理者）</button>
                           : p ? <>
-                              <b data-testid={`staff-ouenpin-num-${s.id}`} className="font-mono text-[22px] leading-none tracking-[0.25em] text-slate-900">{p.pin}</b>
+                              <b data-testid={`staff-ouenpin-num-${s.id}`} className="font-mono text-base leading-none tracking-[0.2em] text-slate-900">{p.pin}</b>
                               <span data-testid={`staff-ouenpin-until-${s.id}`} className="whitespace-nowrap text-orange-800">{_md2(p.until)} まで</span>
                               {s._to && s._to !== p.until && <span className="whitespace-nowrap font-normal text-orange-800">（保存すると {_md2(s._to)} までに変わります）</span>}
                               <button type="button" data-testid={`staff-ouenpin-renew-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '応援用の PIN の出し直し')) return; _ouenRenew(s, p); }} className="px-2 py-1 rounded-lg border border-dashed border-slate-300 bg-transparent text-[12px] font-normal text-slate-500" style={{minHeight:32}}>出し直す</button>
@@ -55776,6 +55778,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const first = cur.firstName ?? ((cur.name||'').split(/[ 　]+/).slice(1).join(' ')||'');
                       const combined = [last, first].filter(Boolean).join(' ');
+                      if (tsuStaffNameSame(cur, combined, 'lastName', last)) return; /* ★ trial786(本部「何も入れていないのに 保存していない入力があります と出る」): 変えていなければ何もしない */
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="姓"
@@ -55786,6 +55789,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       const cur = dsRef.current.staff[i] || {};
                       const last = cur.lastName ?? ((cur.name||'').split(/[ 　]+/)[0]||'');
                       const combined = [last, first].filter(Boolean).join(' ');
+                      if (tsuStaffNameSame(cur, combined, 'firstName', first)) return; /* ★ trial786 */
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="名"
@@ -70102,6 +70106,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
     chronicDiseases: initial?.chronicDiseases || patient?.doctor || '',
     medicalInstitution: initial?.medicalInstitution || patient?.medicalInstitution || '',
     medicalContact: initial?.medicalContact || patient?.medicalContact || '',
+    doctorKana: initial?.doctorKana || '', // ★ trial786: 主治医の ふりがな
     // ★ 2026-10-01(ユーザー要望): かかりつけ医が複数の方のため、2人目以降を追加できる([{doctor, institution, contact}])。1人目は従来の3項目のまま
     extraDoctors: Array.isArray(initial?.extraDoctors) ? initial.extraDoctors : [],
     medication: initial?.medication || '',
@@ -70137,16 +70142,17 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
   // ★ フォーム保存時にまとめて「ゴミ箱」へ移す削除予定の添付 (キャンセル時は移動しない)
   const [removedAtts, setRemovedAtts] = useState([]);
   // ★ 連絡先(代表家族＋追加緊急連絡先)をフェイスシートからも編集可能に。保存時に patient へ書き戻す(双方向・同名upsert)。
-  const [contacts, setContacts] = useState(() => getAllContacts(patient).map(c => ({ name:c.name||'', relation:c.relation||'', phone:c.phone||'', phoneMobile:c.phoneMobile||'', email:c.email||'' })));
+  const [contacts, setContacts] = useState(() => getAllContacts(patient).map(c => ({ name:c.name||'', relation:c.relation||'', phone:c.phone||'', phoneMobile:c.phoneMobile||'', email:c.email||'', kana:String(c.kana||'').trim() }))); // ★ trial786: ふりがなも持つ(前は保存のたびに落ちていた)
   const setContact = (i, patch) => setContacts(prev => prev.map((c,idx)=> idx===i ? {...c, ...patch} : c));
   const buildContactPatch = () => {
     const _ecKey = c => `${(c.name||'').trim()}|${(c.relation||'').trim()}|${(c.phone||'').trim()}|${(c.phoneMobile||'').trim()}`;
-    const clean = contacts.map(c=>({ name:(c.name||'').trim(), relation:(c.relation||'').trim(), phone:(c.phone||'').trim(), phoneMobile:(c.phoneMobile||'').trim(), email:(c.email||'').trim() })).filter(c=>c.name||c.phone||c.phoneMobile);
+    const clean = contacts.map(c=>({ name:(c.name||'').trim(), relation:(c.relation||'').trim(), phone:(c.phone||'').trim(), phoneMobile:(c.phoneMobile||'').trim(), email:(c.email||'').trim(), ...(String(c.kana||'').trim() ? { kana: String(c.kana).trim() } : {}) })).filter(c=>c.name||c.phone||c.phoneMobile);
     const [first, ...rest] = clean;
     const patch = {};
     // 主要連絡先(家族)。 全部消したら空にする。
-    if (first) { const parts=first.name.split(/[\s　]+/).filter(Boolean); patch.familyName=first.name; patch.familyLastName=parts[0]||first.name; patch.familyFirstName=parts.slice(1).join(' ')||''; patch.familyRelation=first.relation; patch.familyPhone=first.phone; patch.familyPhoneMobile=first.phoneMobile; patch.familyEmail=first.email; }
-    else { patch.familyName=''; patch.familyLastName=''; patch.familyFirstName=''; patch.familyKana=''; patch.familyRelation=''; patch.familyPhone=''; patch.familyPhoneMobile=''; patch.familyEmail=''; }
+    if (first) { const parts=first.name.split(/[\s　]+/).filter(Boolean); patch.familyName=first.name; patch.familyLastName=parts[0]||first.name; patch.familyFirstName=parts.slice(1).join(' ')||''; patch.familyRelation=first.relation; patch.familyPhone=first.phone; patch.familyPhoneMobile=first.phoneMobile; patch.familyEmail=first.email;
+      { const fk = first.kana || ''; if (fk !== String(patient.familyKana||'').trim()) { const kp = fk.split(/[\s　]+/).filter(Boolean); patch.familyKana = fk; patch.familyKanaLast = kp[0] || ''; patch.familyKanaFirst = kp.slice(1).join(''); } } /* ★ trial786: 代表の ふりがな(変わったときだけ書く) */ }
+    else { patch.familyName=''; patch.familyLastName=''; patch.familyFirstName=''; patch.familyKana=''; patch.familyKanaLast=''; patch.familyKanaFirst=''; patch.familyRelation=''; patch.familyPhone=''; patch.familyPhoneMobile=''; patch.familyEmail=''; }
     // ★ ケアマネ由来の連絡先は保持し、家族(非ケアマネ)分はフェイスシートの編集結果で置き換える(=削除を反映)。
     const cmContacts = (patient.emergencyContacts||[]).filter(isCmContact);
     // ★ 2026-11-16 1116e: ご家族の登録で入った印(_famAt)は、フェイスシートで直しても引き継ぐ(端末間の付き合わせで「登録で入った方」と分かるように)
@@ -70403,6 +70409,7 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                       </div>
                       <div className="grid grid-cols-2 gap-2 mb-1">
                         <TsuSeiMei testid={`fs-contact-name-${i}`} value={c.name||''} onChange={v=>setContact(i,{name:v})} phSei="姓" phMei="名" gap={4} className="px-2 py-1 border border-slate-300 rounded text-[13px] outline-none"/>
+                        <TsuSeiMei kana testid={`fs-contact-kana-${i}`} value={c.kana||''} onChange={v=>setContact(i,{kana:v})} phSei="セイ" phMei="メイ" gap={4} className="px-2 py-1 border border-slate-300 rounded text-[13px] outline-none"/>{/* ★ trial786: ふりがな */}
                         <input value={c.relation} onChange={e=>setContact(i,{relation:e.target.value})} placeholder="続柄(例:長女)" className="px-2 py-1 border border-slate-300 rounded text-[13px] outline-none"/>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -70442,6 +70449,9 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                 <input data-testid="fs-med-doctor" value={fs.chronicDiseases} onChange={e=>update('chronicDiseases', e.target.value)}
                   placeholder="例: △△ 医師" className={inputCls}/>
               </Field>
+              {/* ★ trial786(本部「まだ ふりがなの無いところにも」): 主治医の ふりがな。お名前は ご家族のアプリ・CSV からも 1 つの文で入るので 欄は 1 つのまま */}
+              <div className="hidden sm:block"/>
+              <Field label="主治医のふりがな（セイ / メイ）"><TsuSeiMei kana testid="fs-med-doctor-kana" value={fs.doctorKana||''} onChange={v=>update('doctorKana', v)} className={inputCls} phSei="セイ" phMei="メイ"/></Field>
             </div>
             <Field label="連絡先">
               <ImeSafeInput data-testid="fs-med-contact" inputMode="tel" value={fs.medicalContact} onChange={e=>update('medicalContact', tsuPhoneIn(e.target.value))}
@@ -70460,6 +70470,8 @@ function FaceSheetForm({ patient, appData, initial, onSave, onClose, canEditCont
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="医療機関"><input value={d.institution || ''} onChange={e => setD({ institution: e.target.value })} placeholder="例: 〇〇眼科" className={inputCls}/></Field>
                     <Field label="主治医（お名前）"><input value={d.doctor || ''} onChange={e => setD({ doctor: e.target.value })} placeholder="例: △△ 医師" className={inputCls}/></Field>
+                    <div className="hidden sm:block"/>
+                    <Field label="主治医のふりがな（セイ / メイ）"><TsuSeiMei kana testid={`fs-extra-doctor-kana-${i}`} value={d.kana || ''} onChange={v => setD({ kana: v })} className={inputCls} phSei="セイ" phMei="メイ"/></Field>
                   </div>
                   <Field label="連絡先"><ImeSafeInput data-testid="fs-extra-contact" inputMode="tel" value={d.contact || ''} onChange={e => setD({ contact: tsuPhoneIn(e.target.value) })} placeholder="例: 03-1234-5678" className={inputCls}/></Field>
                 </div>
