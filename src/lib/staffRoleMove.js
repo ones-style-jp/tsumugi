@@ -4,6 +4,7 @@
 //   管理者の交代は 本部が承認した日から名簿の役職が変わる(承認が 1 日おくれると、交代の日の日誌は前の管理者のまま)。
 //   名簿の「役職を変える…」は いまと同じ役職を選べないので、日付だけを直す入口が無かった。
 //   担当職員(diarySettings.staff)の 1 行 = { role, role2, _from, _to, _roles:[{ until, role, role2 }] }(_roles = その日まで有効だった前の役職の組)
+import { rosterNameKey } from './roster.js';
 const dayShift = (iso, n) => { const d = new Date(String(iso) + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const segsOf = (st) => { const s0 = st || {}; const hist = (Array.isArray(s0._roles) ? s0._roles : []).filter(x => x && x.until).map(x => ({ until: String(x.until), role: x.role || '', role2: x.role2 || '' })).sort((a, b) => a.until.localeCompare(b.until)); return [...hist, { until: '', role: s0.role || '', role2: s0.role2 || '' }]; };
 const fromSegs = (st, segs) => { const norm = segs.map(g => (g.role2 && g.role2 === g.role) ? { ...g, role2: '' } : g); const merged = []; norm.forEach(g => { const pz = merged[merged.length - 1]; if (pz && pz.role === g.role && pz.role2 === g.role2) merged[merged.length - 1] = g; else merged.push(g); });
@@ -67,4 +68,26 @@ export function staffRolePeriodSet(st, field, k, newFrom, newTo, todayIso) {
   }
   const O = staffRolePeriods(st, other);
   return { st: isMain ? fromPeriods(st, P, O) : fromPeriods(st, O, P) };
+}
+
+// ★ 2026-12-23(本部「名簿では 前の管理者は 11 月の最後の日までなのに、日誌では 12/1 も管理者でいる」):
+//   名簿は「同じ名前で 今日の役職も同じ行」を 1 行しか出さない。管理者の交代は 同じ名前の管理者の行を ぜんぶ変えるので、
+//   出ていない行(または「過去の職員」に移った行)に 前の日付の履歴が残り、日誌には その行の役職も出ていた。
+//   同じ方の 同じ役職の行(ふたご)= 同じ名前で、その行の在籍の最後の日(在籍中なら今日)の主の役職が同じ行。役職ごとに 2 行ある兼務の方(主の役職がちがう)は ふたごではない
+const roleAt = (st, iso) => segsOf(st).find(g => !g.until || g.until >= iso) || { role: '', role2: '' };
+export function staffRoleTwins(staff, i, todayIso) {
+  const arr = staff || []; const me = arr[i]; if (!me) return []; const k = rosterNameKey(me.name); if (!k) return [];
+  const out = [];
+  arr.forEach((x, j) => { if (j === i || !x || x._tempHelp || rosterNameKey(x.name) !== k) return;
+    let d = (x._to && x._to < todayIso) ? x._to : todayIso; if (me._to && me._to < d) d = me._to;
+    if ((roleAt(x, d).role || '') === (roleAt(me, d).role || '')) out.push(j); });
+  return out;
+}
+// 役職の履歴が同じか
+export const staffRoleSame = (a, b) => JSON.stringify(segsOf(a)) === JSON.stringify(segsOf(b));
+// from の役職の履歴を to に写す(在籍・名前・id などは to のまま)
+export function staffRoleCopy(from, to) {
+  const n = { ...(to || {}), role: (from && from.role) || '', role2: (from && from.role2) || '' };
+  if (from && Array.isArray(from._roles) && from._roles.length) n._roles = from._roles.map(x => ({ ...x })); else delete n._roles;
+  return n;
 }

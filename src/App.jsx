@@ -28,7 +28,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
-import { staffRolePeriods, staffRolePeriodSet } from './lib/staffRoleMove.js';
+import { staffRolePeriods, staffRolePeriodSet, staffRoleTwins, staffRoleSame, staffRoleCopy } from './lib/staffRoleMove.js';
 import { isZip as tsuIsZip, isOldXls as tsuIsOldXls, xlsxSheetRows, rowsLookLikeCsvText } from './lib/xlsxRead.js'; // ★ 2026-12-18 trial776: LIFE の取り込みで Excel の最後のシートを読む
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
@@ -55668,7 +55668,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
     const isMain = a.field === 'role';
     const r = staffRolePeriodSet(st, a.field, a.k, nf, isMain ? (a.to || '') : nt, _todayIsoS);
     if (r.err) { alert(r.err === 'future' ? '「いつから」は、今日より先の日付にできません。\n先の日からの変更は、「役職を変える…」で入れてください。' : r.err === 'order' ? '「いつまで」は、「いつから」と同じ日か、それより後にしてください。' : r.err === 'prev' ? `その前の役職（${_sl(r.at)} から）より後の日にしてください。` : r.err === 'next' ? `次の副の役職（${_sl(r.at)} まで）より前の日にしてください。` : r.err === 'needFrom' ? '「いつから」を入れてください。' : r.err === 'needTo' ? '次の副の役職が続いているので、「いつまで」は空にできません。' : r.err === 'same' ? '日付が変わっていません。' : 'この期間は直せません。画面を開き直してください。'); return false; }
-    _markEd('staff'); const arr=[...dsRef.current.staff]; arr[a.i] = r.st; dsRef.current={...dsRef.current,staff:arr}; _md(); setRenderKey(k=>k+1);
+    _markEd('staff'); const arr=[...dsRef.current.staff]; const _tw = staffRoleTwins(arr, a.i, _todayIsoS); arr[a.i] = r.st; _tw.forEach(j => { arr[j] = staffRoleCopy(r.st, arr[j]); }); /* ★ 名簿に出ていない 同じ方の同じ役職の行にも 同じ履歴を */ dsRef.current={...dsRef.current,staff:arr}; _md(); setRenderKey(k=>k+1);
     // 管理者にかかわる変更は、動かした日の時点で 管理者が 1 名かを確かめて知らせる(もう 1 人の方の日付も そろえてもらう)
     if (isMain && a.from) { const chk = !nf ? tsuDayShift(a.from, -1) : nf < a.from ? nf : tsuDayShift(nf, -1);
       const was = tsuStaffRoleOn(st, chk).role, now = tsuStaffRoleOn(r.st, chk).role;
@@ -55685,7 +55685,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
     const nx = tsuStaffRoleChange(st, field, newVal, iso); // ★ trial663: その日をふくむ区切りを割る(先に入っている変更を壊さない)
     if (!nx) { const sg = _tsuStaffSegs(st); const k0 = sg.findIndex(g => !g.until || g.until >= iso); const k1 = sg.findIndex((g, j) => j > k0 && (g[field] || '') !== (newVal || '')); const fromN = k1 > 0 ? tsuDayShift(sg[k1 - 1].until, 1) : '';
       alert(`${iso} の時点で、すでに「${newVal || 'なし'}」です。` + (fromN ? `\n${fromN} から「${sg[k1][field] || 'なし'}」に変わっています。` + (fromN > _todayIsoS ? 'その変更をやめるときは、名前の下の「取り消す」を押してください。' : `「${newVal || 'なし'}」に戻すときは、日付を ${fromN} か、それより後にしてください。`) : '')); setRenderKey(k=>k+1); return; }
-    _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = nx; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
+    _markEd('staff'); const a=[...dsRef.current.staff]; const _tw = staffRoleTwins(a, i, _todayIsoS); a[i] = nx; _tw.forEach(j => { a[j] = staffRoleCopy(nx, a[j]); }); /* ★ 2026-12-23: 名簿に出ていない 同じ方の同じ役職の行にも 同じ履歴を */ dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
   // ★ 2026-12-19 trial782(本部「PIN で入るなら 2 か所ある意味がない。1 か所にするなら…」): 同じ名前の行を 主の役職 + 副の役職 の 1 行にまとめる。
   //   主 = 管理者の行(無ければ上の行)。ほかの行は きのうまでの在籍にして「過去の職員」へ(消さない = 過去の日誌・送迎表はそのまま)。副の役職は今日から(前の日の日誌に二重に出さない)。在籍の始まりは いちばん早い日
   const _mergeSame = (i) => { const all = dsRef.current.staff || []; const cur = all[i]; if (!cur) return; const k = rosterNameKey(cur.name); if (!k) return;
@@ -55702,7 +55702,9 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
     const y = tsuDayShift(_todayIsoS, -1);
     const a = all.map((x, j) => { if (j === main.j) return nx; if (!others.some(g => g.j === j)) return x; return (x._from && x._from > y) ? null : { ...x, _to: y, _mergedInto: main.x.id }; }).filter(Boolean);
     mutate({ ...dsRef.current, staff: a }); };
-  const _cancelStaffRole = (i, from) => { const st = dsRef.current.staff[i] || {}; if (!window.confirm(`「${st.name || '（名前なし）'}」の ${from} からの役職の変更を取り消します。よろしいですか？`)) return; _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = tsuStaffRoleCancel(st, from); dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
+  const _cancelStaffRole = (i, from) => { const st = dsRef.current.staff[i] || {}; if (!window.confirm(`「${st.name || '（名前なし）'}」の ${from} からの役職の変更を取り消します。よろしいですか？`)) return; _markEd('staff'); const a=[...dsRef.current.staff]; const _tw = staffRoleTwins(a, i, _todayIsoS); a[i] = tsuStaffRoleCancel(st, from); _tw.forEach(j => { a[j] = staffRoleCopy(a[i], a[j]); }); dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
+  // ★ 2026-12-23(本部「名簿では 前の管理者は 11 月の最後の日までなのに、日誌では 12/1 も管理者」): 名簿に出ていない 同じ方の同じ役職の行(ふたご)の履歴を、出ている行にそろえる
+  const _twinFix = (i) => { const a=[...dsRef.current.staff]; const tw = staffRoleTwins(a, i, _todayIsoS).filter(j => !staffRoleSame(a[i], a[j])); if (!tw.length) return; _markEd('staff'); tw.forEach(j => { a[j] = staffRoleCopy(a[i], a[j]); }); dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
   const _staffRoleList = () => [...STAFF_BASE_ROLES, ...((dsRef.current.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))];
   const onBlurCar = (i, field, val) => { const _cur = (dsRef.current.cars||[])[i] || {}; if (field === 'name' ? (val === tsuCarName(_cur) && !String(_cur.type||'').trim()) : String(_cur[field] ?? '') === String(val ?? '')) return; _markEd('cars'); const a=[...dsRef.current.cars]; a[i]={...a[i],[field]:val, ...(field === 'name' ? { type: '' } : {})}; dsRef.current={...dsRef.current,cars:a}; _md(); }; // ★ 2026-10-15: 名前を直したら古い車種は消す
   const onBlurSched = (ap, i, field, val) => { const k=`schedule${ap}`; _markEd(k); const a=[...(dsRef.current[k]||[])]; a[i]={...a[i],[field]:val}; dsRef.current={...dsRef.current,[k]:a}; _md(); };
@@ -55724,6 +55726,12 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
         <div data-testid="staff-role-pop" className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/40 p-3" onClick={e=>{ if (e.target === e.currentTarget) setRolePop(null); }}>
           <div role="dialog" aria-modal="true" className="w-full max-w-[480px] max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-4 shadow-xl">
             <div className="text-base font-bold text-slate-800 mb-3">{ps.name ? `${ps.name} さんの役職` : '役職'}</div>
+            {staffRoleTwins(dsRef.current.staff, pi, _todayIsoS).some(j => !staffRoleSame(ps, dsRef.current.staff[j])) && (
+            <div data-testid="staff-role-pop-twin" className="rounded-xl border-2 border-orange-400 bg-orange-50 p-3 mb-3">
+              <div className="text-sm font-bold text-orange-900">同じ名前で 同じ役職の行が、もう 1 つあります（名簿には 1 行だけ出ています）。その行の役職の期間が、下の期間と ちがっています。</div>
+              <div className="mt-1 text-xs text-orange-900">日誌や送迎表には、その行の役職でも出てしまいます（前の役職のまま出る日があります）。</div>
+              <button type="button" data-testid="staff-role-pop-twin-fix" onClick={()=>_twinFix(pi)} className="mt-2 px-4 rounded-xl bg-orange-500 text-white font-bold" style={{minHeight:44}}>下の期間にそろえる</button>
+            </div>)}
             <div className="rounded-xl border border-emerald-200 p-3 mb-3" data-testid="staff-role-pop-main">
               <div className="text-sm font-bold text-emerald-800 mb-1">主の役職</div>
               {mp.map(x => perRow('role', x, x.pp.val || '（役職なし）'))}

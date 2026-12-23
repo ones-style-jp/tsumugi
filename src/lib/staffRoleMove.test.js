@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { staffRolePeriods, staffRolePeriodSet } from './staffRoleMove.js';
+import { staffRolePeriods, staffRolePeriodSet, staffRoleTwins, staffRoleSame, staffRoleCopy } from './staffRoleMove.js';
 
 // 架空の職員(検査用)
 const mk = (o = {}) => ({ id: 'ds1', name: '検査 職員A', role: '管理者', ...o });
@@ -94,5 +94,29 @@ describe('staffRolePeriodSet(副の役職の いつから・いつまで)', () =
   it('元の行は書きかえない', () => {
     const s = mk({ role2: '生活相談員', _roles: [{ until: '2026-12-18', role: '管理者', role2: '' }] });
     const before = JSON.stringify(s); staffRolePeriodSet(s, 'role2', 1, '2026-12-01', '2026-12-31', T); expect(JSON.stringify(s)).toBe(before);
+  });
+});
+
+describe('staffRoleTwins(同じ方の 同じ役職の行)', () => {
+  const A = { id: 'a', name: '検査 前任', role: '生活相談員', _roles: [{ until: '2026-11-30', role: '管理者', role2: '' }] };   // 名簿に出ている行(日付を直した)
+  const B = { id: 'b', name: '検査　前任', role: '生活相談員', _roles: [{ until: '2026-12-01', role: '管理者', role2: '' }] };  // 名簿に出ていない行(承認の日のまま)
+  it('同じ名前で 今日の役職が同じ行は ふたご(名前の空白の違いは 同じ)', () => {
+    expect(staffRoleTwins([A, B], 0, T)).toEqual([1]); expect(staffRoleTwins([A, B], 1, T)).toEqual([0]);
+    expect(staffRoleSame(A, B)).toBe(false);
+  });
+  it('「過去の職員」に移った行も、在籍の最後の日の役職が同じなら ふたご', () => {
+    const Bp = { ...B, _to: '2026-12-18' }; expect(staffRoleTwins([A, Bp], 0, T)).toEqual([1]);
+  });
+  it('役職ごとに 2 行ある兼務の方(主の役職がちがう)・ほかの方・1 日だけの手伝いは ふたごではない', () => {
+    const me = { id: 'm', name: '検査 兼任', role: '管理者', role2: '生活相談員' };
+    const old = { id: 'o', name: '検査 兼任', role: '生活相談員', _to: '2026-12-18' };
+    const other = { id: 'x', name: '検査 別人', role: '管理者' };
+    const help = { id: 'h', name: '検査 兼任', role: '管理者', _tempHelp: true };
+    expect(staffRoleTwins([me, old, other, help], 0, T)).toEqual([]);
+  });
+  it('staffRoleCopy: 役職の履歴だけ写す(在籍・id は そのまま)', () => {
+    const Bp = { ...B, _to: '2026-12-18', quals: ['看護師'] }; const r = staffRoleCopy(A, Bp);
+    expect(r.id).toBe('b'); expect(r._to).toBe('2026-12-18'); expect(r.quals).toEqual(['看護師']); expect(staffRoleSame(A, r)).toBe(true);
+    const r2 = staffRoleCopy({ role: '管理者' }, Bp); expect(r2._roles).toBeUndefined(); expect(r2.role).toBe('管理者');
   });
 });

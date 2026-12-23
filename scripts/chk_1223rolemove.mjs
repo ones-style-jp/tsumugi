@@ -134,6 +134,34 @@ R(sk && sk.role === '看護師' && (sk.role2 || '') === '' && JSON.stringify(sk.
 R(!msgs.some(m => /エラー|失敗/.test(m)), 'J 知らせのエラーなし', msgs);
 await o.ctx.close();
 
+// ---- K 名簿に出ていない 同じ方の同じ役職の行(本部「名簿では 11 月の最後の日までなのに、日誌では 12/1 も管理者」) ----
+o = await open({ width: 1366, height: 1000 }, [
+  { id: 'ds_oa', role: '生活相談員', role2: '', name: '検査 前任', ampm: 'both', _roles: [{ until: D0, role: '管理者', role2: '' }] },   // 名簿に出る行(日付は直してある)
+  { id: 'ds_ob', role: '生活相談員', role2: '', name: '検査　前任', ampm: 'both', _roles: [{ until: D1, role: '管理者', role2: '' }] },  // 名簿に出ない行(承認の日のまま)
+  { id: 'ds_n', role: '管理者', role2: '', name: '検査 新任', ampm: 'both', _roles: [{ until: D0, role: '介護職員', role2: '' }] },
+  { id: 'ds_k2', role: '介護職員', role2: '', name: '検査 介護', ampm: 'both' } ]); page = o.page; msgs.length = 0;
+const mgrBox = async () => (await page.getByTestId('diary-staffbox-管理者').first().innerText()).split(/\n/).map(x => x.trim()).filter(x => /検査/.test(x));
+await goDiary(D1); const k0 = await mgrBox(); R(k0.some(x => /前任/.test(x)) && k0.some(x => /新任/.test(x)), 'K 直す前: 交代の日の日誌の管理者の欄に 前の管理者も出る(本部の報告の再現)', k0);
+await goSettings();
+R(await page.getByTestId('staff-row-ds_oa').count() === 1 && await page.getByTestId('staff-row-ds_ob').count() === 0, 'K 名簿には 同じ方の行は 1 行だけ');
+await openPop('ds_oa');
+R(new RegExp(`管理者 はじめ 〜 ${sl(D0)}`).test(await txt(chip('role', 0))) && await page.getByTestId('staff-role-pop-twin').count() === 1, 'K 小窓: 期間は 交代の前の日まで・「もう 1 つの行の期間が ちがっています」の知らせ');
+await page.getByTestId('staff-role-pop-twin-fix').click(); await w(500);
+R(await page.getByTestId('staff-role-pop-twin').count() === 0, 'K「下の期間にそろえる」→ 知らせが消える');
+await closePop(); await save();
+const kb = await staffOf('ds_ob'); R(kb && JSON.stringify(kb._roles) === JSON.stringify([{ until: D0, role: '管理者', role2: '' }]) && kb.role === '生活相談員', 'K 保存: 出ていない行も 交代の前の日まで 管理者', kb && kb._roles);
+await goDiary(D1); const k1 = await mgrBox(); R(k1.length === 1 && /新任/.test(k1[0]), 'K 交代の日の日誌の管理者の欄は 新しい管理者だけ', k1);
+R(/検査 新任は上記記録を確認しました/.test(await mgrLine()), 'K「〇〇は上記記録を確認しました」も 新しい管理者');
+// これからは 出ている行を直すと 出ていない行にも同じ履歴が入る
+await goSettings(); await openPop('ds_oa'); await edit('role', 1).click(); await w(400);
+await page.getByTestId('staff-role-move-date').fill(D2); await page.getByTestId('staff-role-move-ok').click(); await w(500);
+R(await page.getByTestId('staff-role-pop-twin').count() === 0, 'K 日付を直しても ちがいの知らせは出ない(出ていない行も いっしょに直る)');
+await page.getByTestId('staff-role-pop-main-sel').selectOption('看護師'); await page.getByTestId('staff-role-pop-main-ok').click(); await w(500);
+await closePop(); await save();
+const ka = await staffOf('ds_oa'), kb2 = await staffOf('ds_ob');
+R(ka && kb2 && ka.role === '看護師' && kb2.role === '看護師' && JSON.stringify(ka._roles) === JSON.stringify(kb2._roles) && ka._roles[0].until === D1, 'K 役職の変更・日付の直しは 出ていない行にも入る', [ka && ka._roles, kb2 && kb2._roles]);
+await o.ctx.close();
+
 // ---- I 日誌: 同じ方が 同じ役職の欄に 2 回出ない(主の役職の行 + 副の役職の行・名前の字が 髙 / 高 で違っても) ----
 const dupStaff = [
   { id: 'ds_a', role: '管理者', role2: '生活相談員', name: '検査 髙任', ampm: 'both' },                 // 1 行にまとめた行(副 = 生活相談員)
