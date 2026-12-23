@@ -5,6 +5,8 @@
 //  D アセスメントの入力欄は「備考」/ 作成予定は 右上の月の並びをやめて 枠の中の「時期を選ぶ」
 //  実行: node chk/chk_1223fsplan.mjs --port 4175
 import { chromium } from 'playwright';
+const ESIGN = !process.argv.includes('--noesign'); // 画面での署名を出さない版(安定版)では 署名の印・札の確かめを飛ばす
+const STG = ESIGN ? 'kk-stage-unsigned' : 'kk-stage-m1';
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -86,10 +88,10 @@ const m2 = ((d.getMonth() + 2) % 12) + 1; await pick.selectOption(String(m2)); a
 R((await pick.getAttribute('data-on')) === '1' && (await page.getByTestId('kk-yotei-near').count()) === 1, 'D 月を選ぶと 欄が緑に・「選ぶのをやめる」が出る');
 const heads = await page.locator('[data-testid="kk-yotei-month"]').allInnerTexts();
 R(heads.every(t => new RegExp(`年${m2}月`).test(t.split('\n')[0])), 'D 選んだ月の方だけ', heads.map(t => t.split('\n')[0]).slice(0, 3));
-await page.getByTestId('kk-stage-unsigned').click(); await page.waitForTimeout(300);
-R((await pick.inputValue()) === '' && (await page.getByTestId('kk-stage-unsigned').getAttribute('data-on')) === '1', 'D 札を押すと 月の選びは外れる(どちらか 1 つ)');
+await page.getByTestId(STG).click(); await page.waitForTimeout(300);
+R((await pick.inputValue()) === '' && (await page.getByTestId(STG).getAttribute('data-on')) === '1', 'D 札を押すと 月の選びは外れる(どちらか 1 つ)');
 await page.getByTestId('kk-yotei-near').click(); await page.waitForTimeout(300);
-R((await page.getByTestId('kk-stage-unsigned').getAttribute('data-on')) === '0' && (await page.getByTestId('kk-yotei-near').count()) === 0, 'D「選ぶのをやめる」で 元の一覧へ');
+R((await page.getByTestId(STG).getAttribute('data-on')) === '0' && (await page.getByTestId('kk-yotei-near').count()) === 0, 'D「選ぶのをやめる」で 元の一覧へ');
 await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400);
 const g = await page.evaluate(() => { const bar = document.querySelector('[data-testid="kk-stage-bar"]').getBoundingClientRect(); const p = document.querySelector('[data-testid="kk-yotei-month-pick"]').getBoundingClientRect(); return { inside: p.left >= bar.left - 1 && p.right <= bar.right + 1, h: Math.round(p.height), over: document.documentElement.scrollWidth - window.innerWidth }; });
 R(g.inside && g.h >= 36 && g.over <= 1, 'D スマホの幅: 「時期を選ぶ」が枠の中・はみ出さない', g);

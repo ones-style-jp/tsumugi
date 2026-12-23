@@ -3,6 +3,7 @@
 //   ・行の右に 期日(M/D)・期限切れの色は オレンジ(赤は使わない)・選んだボタンは 緑(黒の塗りは使わない)
 //   実行: node chk/chk_1222planstage.mjs --port 4175
 import { chromium } from 'playwright';
+const ESIGN = !process.argv.includes('--noesign'); // 画面での署名を出さない版(安定版)では 署名の印・札の確かめを飛ばす
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -65,6 +66,7 @@ await page.setViewportSize({ width: 390, height: 800 }); await go('keikaku_yotei
 const ph = await page.evaluate(() => { const bar = document.querySelector('[data-testid="kk-stage-bar"]'); if (!bar) return null; const br = bar.getBoundingClientRect(); const bs = [...bar.querySelectorAll('button')].map(e => e.getBoundingClientRect()); return { minH: Math.min(...bs.map(r => r.height)), inside: bs.every(r => r.left >= br.left - 1 && r.right <= br.right + 1), over: document.documentElement.scrollWidth - window.innerWidth }; });
 R(!!ph && ph.minH >= 44 && ph.inside && ph.over <= 1, 'スマホの幅: 札は 44px 以上・枠からはみ出さない', ph);
 // 署名がまだ: 見本の 5 名の計画書は 署名も 同意日も無い → 5 名。1 名に 紙の同意日を入れると 4 名
+if (ESIGN) {
 await page.setViewportSize({ width: 1366, height: 900 }); await go('keikaku_yotei');
 R(Number(await page.getByTestId('kk-stage-unsigned').getAttribute('data-n')) === 5, '「署名がまだ」= 計画書はあるが 署名も 紙の同意日も無い方の人数', await page.getByTestId('kk-stage-unsigned').getAttribute('data-n'));
 await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.tsushoKeikakuRecords.find(r => r.id === 'chk_ps_4').setsumeiDate = '令和8年10月1日'; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
@@ -72,4 +74,5 @@ await go('keikaku_yotei');
 R(Number(await page.getByTestId('kk-stage-unsigned').getAttribute('data-n')) === 4, '紙の同意日が入っている方は「署名がまだ」に数えない', await page.getByTestId('kk-stage-unsigned').getAttribute('data-n'));
 await page.getByTestId('kk-stage-unsigned').click(); await page.waitForTimeout(400); L = await rows();
 R(L.length === 4 && L.every(t => /署名 まだ/.test(t)) && !has(L, seed.names[4]), '「署名がまだ」を押すと その方だけ・行に「署名 まだ」', L.length);
+} else { await page.setViewportSize({ width: 1366, height: 900 }); await go('keikaku_yotei'); R((await page.getByTestId('kk-stage-unsigned').count()) === 0, '署名を出さない版: 「署名がまだ」の札は出ない'); }
 console.log(`\n結果: PASS ${ok} / FAIL ${ng}`); await b.close(); process.exit(ng ? 1 : 0);

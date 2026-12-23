@@ -5,7 +5,7 @@
 //   L 表示: 未割当の「◯名」が 1 行・介護度内訳の凡例が 1 文字ずつ折り返さない・LIFE 提出の確認事項の列・BMI の印が重ならない・月間スケジュールの日付が欠けない
 //   実行: node chk/chk_1211ipad.mjs [port]   (4175 = 試験版の組み立て・4173 = 安定版の組み立て)
 import { chromium } from 'playwright';
-const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4173';
+const PORT = (() => { const i = process.argv.indexOf('--port'); if (i >= 0 && /^\d+$/.test(process.argv[i + 1] || '')) return process.argv[i + 1]; return process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4173'; })(); // ★ 12/23: --port 4175 の書き方でも読む(読めずに いつも 4173 を見ていた)
 let fails = 0, n = 0; const ok = (c, m) => { n++; if (!c) fails++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const SIZES = { P: { width: 820, height: 1180 }, L: { width: 1180, height: 820 }, S: { width: 768, height: 1024 } };
 const b = await chromium.launch();

@@ -3,6 +3,8 @@
 //   個別機能訓練計画書で「ケアプランから入れる（AI）」→ 前の結果を使う(AI に送らない)→ 入れる → 確かめるまで完成にできない
 //   実行: node chk/chk_1215cpread.mjs --port 4175
 import { chromium } from 'playwright';
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -32,7 +34,7 @@ const pid = await page.evaluate((pdfUrl) => { const d = JSON.parse(localStorage.
   d.kinouKeikakuRecords = (d.kinouKeikakuRecords || []).filter(x => x.patientId !== p.id);
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'tsusho_keikaku', pid: p.id, date: null, ampm: 'AM', t: Date.now() })); return p.id; }, pdfUrl);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
-await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(700);
+await (await _kkNew(page)).click(); await page.waitForTimeout(700);
 
 // 1) はじめて読む
 await page.getByTestId('tk-ai-open').click(); await page.waitForTimeout(500);
@@ -77,7 +79,8 @@ await page.getByTestId('tk-ai-close').click(); await page.waitForTimeout(300);
 await page.getByTestId('kk-close').first().click().catch(() => {}); await page.waitForTimeout(400);
 const nav = page.locator('button:visible, a:visible', { hasText: /^個別機能訓練計画書/ }).first();
 await nav.click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800);
-await page.locator('button:visible', { hasText: '新規作成' }).first().click().catch(() => {}); await page.waitForTimeout(700);
+await page.getByTestId('kk-tab-kinou_keikaku').click({ timeout: 1500 }).catch(() => {}); await page.waitForTimeout(600); // 12/23: サイドバーから開くと 作成予定が最初 → ③ の計画書へ
+await (await _kkNew(page)).click().catch(() => {}); await page.waitForTimeout(700);
 R((await page.getByTestId('kk-ai-open').count()) === 1, '個別機能訓練計画書に「ケアプランから入れる（AI）」');
 await page.getByTestId('kk-ai-open').click(); await page.getByTestId('tk-ai-past').waitFor({ timeout: 4000 }).catch(() => {});
 R((await page.getByTestId('tk-ai-past-use').count()) === 2 && /個別機能訓練計画書/.test(await page.getByTestId('tk-ai').innerText()), '通所介護計画書で読み取った結果が出る');

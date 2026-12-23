@@ -6,6 +6,7 @@
 //  実行: node chk/chk_1223plan804.mjs --port 4175
 import { chromium } from 'playwright';
 import { planSignHash, planSignNew } from '../src/lib/planSign.js';
+const ESIGN = !process.argv.includes('--noesign'); // 画面での署名を出さない版(安定版)では 署名の印・札の確かめを飛ばす
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -79,13 +80,13 @@ const rec1 = (await data()).tsushoKeikakuRecords.find(r => r.id === 'p804b');
 const sg = planSignNew({ planId: 'p804b', kind: 'tsusho', patientId: P, signer: 'self', signerName: '見本', staffName: '見本 管理者', date: '2026-10-02', path: 'M10 10L60 60L120 20', hash: planSignHash(rec1), now: 5000 });
 await page.evaluate((sg) => { const k = 'daycareAppData_v3'; const d = JSON.parse(localStorage.getItem(k)); d.planSigns = [...(d.planSigns || []), sg]; localStorage.setItem(k, JSON.stringify(d)); }, sg);
 await nav('tsusho_keikaku', P);
-R((await rows().nth(0).getByTestId('plan-row-sign').getAttribute('data-st')) === 'signed', 'B (用意)署名済みの計画書');
+if (ESIGN) R((await rows().nth(0).getByTestId('plan-row-sign').getAttribute('data-st')) === 'signed', 'B (用意)署名済みの計画書');
 await rows().nth(0).getByTestId('tk-row-eval').click(); await page.waitForTimeout(1000);
 R((await page.getByTestId('tk-short-achieve').count()) === 1 && await page.getByTestId('tk-short-achieve').isVisible(), 'B「評価 未入力」を押すと 編集の画面の 達成度の所が開く');
 await page.getByTestId('tk-short-achieve').locator('button', { hasText: /^一部$/ }).click(); await page.waitForTimeout(200);
 await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
 R((await page.getByTestId('tk-row-eval').count()) === 0, 'B 達成度を入れると「評価 未入力」は消える');
-R((await rows().nth(0).getByTestId('plan-row-sign').getAttribute('data-st')) === 'signed', 'B 評価を入れても 署名は外れない(署名済みのまま)', await rows().nth(0).getByTestId('plan-row-sign').getAttribute('data-st'));
+if (ESIGN) R((await rows().nth(0).getByTestId('plan-row-sign').getAttribute('data-st')) === 'signed', 'B 評価を入れても 署名は外れない(署名済みのまま)', await rows().nth(0).getByTestId('plan-row-sign').getAttribute('data-st'));
 await nav('keikaku_yotei', null);
 R(Number(await page.getByTestId('kk-stage-eval').getAttribute('data-n')) === n0 - 1, 'B 作成予定の「評価がまだ」の人数が 1 減る', [n0, await page.getByTestId('kk-stage-eval').getAttribute('data-n')]);
 // ---- C 紙 ----

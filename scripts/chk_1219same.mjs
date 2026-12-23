@@ -17,7 +17,7 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
   d.diarySettings = d.diarySettings || {};
   d.diarySettings.staff = [
     { id: 'stA', role: '管理者', name: '検 管理' },
-    { id: 'stA2', role: '生活相談員', name: '検　管理', _from: '2026-10-01' },          // 同じ方の役職ちがいの行(空白のちがい)
+    { id: 'stA2', role: '生活相談員', name: '検　管理', _from: '2026-10-01', quals: ['社会福祉士'] },          // 同じ方の役職ちがいの行(空白のちがい)
     { id: 'stA0', role: '介護職員', name: '検 管理', _from: '2026-01-01', _to: '2026-06-30' }, // 在籍の終わった前の行
     { id: 'stB', role: '介護職員', name: '検 介護' },
     { id: 'stB2', role: '介護職員', name: '検 介護' },                                   // 同じ役職の重なり(画面に出ない行)→ 知らせない(trial782)
@@ -88,6 +88,7 @@ r.merge_one_row_in_ui = (await page.locator('[data-testid="staff-row-stA"]').cou
 await save();
 const d3 = await data(); const g3 = (id) => d3.staff.find(s => s.id === id) || {};
 r.merge_saved = g3('stA').role === '管理者' && g3('stA').role2 === '生活相談員' && g3('stA2')._to === y && g3('stA2')._mergedInto === 'stA' && g3('stA0')._to === '2026-06-30';
+r.merge_quals_carried = (g3('stA').quals || []).includes('社会福祉士'); // 12/23: 資格の要る役職は 資格を入れてから保存 → まとめるときに ほかの行の資格を引き継ぐ
 r.merge_role2_from_today = Array.isArray(g3('stA')._roles) && g3('stA')._roles.some(x => x.until === y && !x.role2); // 前の日の日誌に二重に出さない
 await page.locator('button', { hasText: 'スタッフ切替' }).first().click(); await w(600);
 const side2 = (await page.evaluate(() => { const el = document.querySelector('[data-testid="side-open-roster"]'); const box = el && el.parentElement; return box ? box.innerText : ''; })).replace(/\n/g, ' | ');

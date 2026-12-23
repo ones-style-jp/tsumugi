@@ -7,7 +7,7 @@
 //   P (試験版だけ) 提供記録入力: テンキーを出しても、押した欄がテンキーの上に見えている
 //   実行: node chk/chk_1211phone.mjs [port]
 import { chromium } from 'playwright';
-const PORT = process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4173';
+const PORT = (() => { const i = process.argv.indexOf('--port'); if (i >= 0 && /^\d+$/.test(process.argv[i + 1] || '')) return process.argv[i + 1]; return process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4173'; })(); // ★ 12/23: --port 4175 の書き方でも読む(読めずに いつも 4173 を見ていた)
 let fails = 0, n = 0; const ok = (c, m) => { n++; if (!c) fails++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const ver = await (await fetch(`http://localhost:${PORT}/version.json`)).json().catch(() => ({}));
 const TRIAL = /trial/.test(JSON.stringify(ver)); console.log('build', JSON.stringify(ver).slice(0, 60), 'trial=' + TRIAL);
@@ -33,7 +33,7 @@ for (const [name, vp] of [['390', { width: 390, height: 844 }], ['360', { width:
     const hit = await page.evaluate(() => [...document.querySelectorAll('[data-testid="tk-period"] input')].every(e => { const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t === e || e.contains(t); })); ok(hit, `T ${name} 月の欄が押せる(上に何も重なっていない)`);
   } catch (e) { ok(false, `T ${name} 例外 ` + String(e).slice(0, 200)); }
   // ---------- N 個別機能訓練計画書
-  try { await go('kinou_keikaku', 9); await tapText(page, /新規作成/);
+  try { await go('kinou_keikaku', 9); if (await page.getByTestId('kk-flow-start').count()) { await page.getByTestId('kk-flow-start').first().click({ timeout: 5000 }); await w(page, 900); } else await tapText(page, /新規作成/); // ★ trial774 から「作成の流れ」のボタン
     const r = await page.evaluate(() => { const sc = document.querySelector('.tsu-ph-cards'); if (!sc) return null; const over = [...sc.querySelectorAll('*')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1; }); return { cw: sc.clientWidth, sw: sc.scrollWidth, over: over.length }; });
     ok(r && r.over === 0 && r.sw <= r.cw + 1, `N ${name} 個別機能訓練計画書: 右へはみ出す欄が無い (${JSON.stringify(r)})`);
   } catch (e) { ok(false, `N ${name} 例外 ` + String(e).slice(0, 200)); }

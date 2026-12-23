@@ -38,7 +38,7 @@ for (const [k, vp] of [['ipad', { width: 1180, height: 820 }], ['pc', { width: 1
   console.log(k, '切替後', JSON.stringify(after), '開いたまま', stillOpen, 'タブ', JSON.stringify(tabBefore), '→', JSON.stringify(tabAfter));
   r[`${k}_switch`] = popShown && allBtns >= 2 && hitBtns < allBtns && hasTarget && after.startsWith(target.name) && stillOpen && popGone && goneLabel && (k === 'phone' || (tabBefore && tabAfter === tabBefore));
   // ⑤ 外を押すと閉じる
-  await page.getByTestId('pf-pt-switch').click(); await page.waitForTimeout(300); await page.mouse.click(vp.width - 30, vp.height - 30); await page.waitForTimeout(300);
+  await page.getByTestId('pf-pt-switch').click(); await page.waitForTimeout(300); await page.mouse.click(k === 'phone' ? 10 : vp.width - 30, k === 'phone' ? vp.height - 110 : vp.height - 30); await page.waitForTimeout(300); // 12/24: スマホは 右下に「キーボードを閉じる」のボタンがある → 左の空いた所を押す
   r[`${k}_outside`] = (await page.getByTestId('pf-pt-pop').count()) === 0 && (await page.getByTestId('personal-file-modal').count()) === 1;
   if (k === 'pc' && process.env.SHOT_PATH) { await page.getByTestId('pf-pt-switch').click(); await page.waitForTimeout(300); await page.screenshot({ path: process.env.SHOT_PATH }); }
   await ctx.close();

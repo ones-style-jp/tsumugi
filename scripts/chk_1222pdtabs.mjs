@@ -3,6 +3,7 @@
 //   B 送迎表(iPad): 車の見出しの運転者は 上に小さく「運転」・下に名前を 1 行で(「運転 名字 / 名前」と折り返さない)
 //   実行: node chk/chk_1222pdtabs.mjs --port 4175 [--out <スクショの置き場>/]
 import { chromium } from 'playwright';
+const ESIGN = !process.argv.includes('--noesign'); // 画面での署名を出さない版(安定版)では 署名済みの計画書の枠は出ない
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 const OUT = (() => { const i = process.argv.indexOf('--out'); return i >= 0 ? process.argv[i + 1] : ''; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
@@ -42,7 +43,7 @@ const shot = async (page, name) => { if (OUT) await page.screenshot({ path: OUT 
   R(await page.locator('.tsu-o-dl:visible').count() === 1, 'A ダウンロードのボタンは 残る');
   await shot(page, 'a_monitoring.png');
   await page.getByTestId('pd-tab-plans').click(); await page.waitForTimeout(900);
-  R(await vis(page, 'pd-pane-plans') === 1 && await vis(page, 'cm-plans') === 1 && await vis(page, 'cm-plans-note') === 1 && await vis(page, 'pd-plans-made') === 1, 'A 計画書のタブ: 署名済みの計画書 と つむぎで作った計画書');
+  R(await vis(page, 'pd-pane-plans') === 1 && await vis(page, 'cm-plans') === (ESIGN ? 1 : 0) && await vis(page, 'cm-plans-note') === (ESIGN ? 1 : 0) && await vis(page, 'pd-plans-made') === 1, 'A 計画書のタブ: 署名済みの計画書(署名を出す版だけ)と つむぎで作った計画書');
   const madeTxt = await page.getByTestId('pd-plans-made').innerText();
   R(planId && await vis(page, `pf-plan-row-${planId}`) === 1 && /通所介護計画書/.test(madeTxt) && !/ファイルを追加/.test(madeTxt), 'A 作った通所介護計画書が 1 行で出る(見出しは書類の名前)', madeTxt.replace(/\n/g, ' / ').slice(0, 90));
   const sx = await page.evaluate(() => ({ sx: document.documentElement.scrollWidth, vw: window.innerWidth })); R(sx.sx <= sx.vw, 'A 横にはみ出さない', sx);
