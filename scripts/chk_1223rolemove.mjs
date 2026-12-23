@@ -245,5 +245,14 @@ await goDiary(D1);
 R(await page.getByTestId('dpc-staff-ds_b').count() === 1 && await page.getByTestId('dpc-staff-ds_a').count() === 1 && (await page.getByTestId('dpc-staff-ds_b').getAttribute('aria-pressed')) === 'true', 'I スマホ: 主の役職の行にチェックがあれば その行を残す');
 await o.ctx.close();
 
+// ---- M 名前が空の管理者の行(本部の閲覧用の行)が先にあっても、日誌の管理者は 名簿の管理者 ----
+o = await open({ width: 1366, height: 1000 }, [
+  { id: 'ds_sync_hq_viewer', role: '管理者', name: '' },
+  { id: 'ds_n', role: '管理者', role2: '', name: '検査 新任', ampm: 'both' },
+  { id: 'ds_k2', role: '介護職員', role2: '', name: '検査 介護', ampm: 'both' } ]); page = o.page;
+await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.systemSettings.facilityInfo = { ...(d.systemSettings.facilityInfo || {}), manager: '検査 古い' }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
+await goDiary(T); const m1 = await mgrLine(); R(/検査 新任は上記記録を確認しました/.test(m1), 'M 名前が空の管理者の行があっても 日誌の管理者は 名簿の管理者(事業所情報の前の名前にならない)', m1);
+await o.ctx.close();
+
 await b.close();
 console.log(`\n結果: ok ${ok} / NG ${ng}`); process.exit(ng ? 1 : 0);
