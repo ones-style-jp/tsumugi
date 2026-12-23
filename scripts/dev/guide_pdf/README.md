@@ -10,3 +10,7 @@ Claude Docs の PDF 書き出しには改ページが無いため、Word で書�
 ## 12/17 版(Docs を通さず直に組んだ)
 - 本文は `1217/make_blocks.py`(blocks.json を直に書く)→ build.py → guide_pdf.mjs。写真は scripts/staff_shots_1217.mjs(試験版の見本・`--fixtures scripts/fixtures`)。
 - build.py: 表紙の下の「2026年…本部」の行をそのまま出す・番号の続き(`ol(..., start=2)`)・縦に長い写真は「読み取った内容」の見出しで大きめ(tallimg)。
+
+## 12/24 版(12月のまとめ・PIN の登録のお願い入り・15 ページ)
+- 本文は `1224/make_blocks.py`。写真は 安定版の候補(:4173)で撮ったもの(manual_shots_1218kk.mjs / manual_shots_1223st.mjs --only roster)と public/manual/img の写し。
+- 目で確かめる: `swift pdf2jpg.swift <pdf> <出力フォルダ>` で 各ページを jpg に(pdftoppm が無いので)。すき間の多いページは 写真を減らす・表の行をまとめる。
