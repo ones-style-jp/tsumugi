@@ -56921,7 +56921,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
           {StaffBox({label:'介護職員', list:kaigo, flexWeight:'3 1 0'})}
         </div>
         {/* ★ 2026-09-30(試験版・ユーザー要望): 兼務した場合は日誌(印刷)にも残す。担当職員に選ばれている人の兼務だけ */}
-        {(() => { const km = _log.kenmu || {}; const stl = ds.staff || []; const rows = Object.keys(km).map(role => ({ role, st: stl.find(st => st && String(st.id) === String(km[role])) })).filter(x => x.st && (_log.staff||{})[x.st.id]); if (!rows.length) return null; return (
+        {(() => { const km = _log.kenmu || {}; const stl = _dsAsOf; /* ★ 2026-12-23: その日の役職で(今の役職ではなく) */ const rows = Object.keys(km).map(role => ({ role, st: stl.find(st => st && String(st.id) === String(km[role])) })).filter(x => x.st && (_log.staff||{})[x.st.id]); if (!rows.length) return null; return (
           <div data-testid="diary-kenmu-line" style={{padding:'0 6px 3px 6px',fontSize:9,fontWeight:'bold',color:'#1e3a8a',lineHeight:1.3}}>兼務: {rows.map(x => `${x.st.name}${x.st.role ? `（${x.st.role}）` : ''}が${x.role}を兼務`).join('　')}</div>
         ); })()}
       </div>
@@ -57861,7 +57861,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
         )}
         {/* ★ 兼務の記録(2026-09-29): 担当職員から外れた人の兼務は自動的に無効。★ 2026-09-30(試験版): 日誌本体(印刷)の担当職員欄にも記載 */}
         {(() => {
-          const km = log.kenmu || {}; const stl = (appData.diarySettings?.staff || []);
+          const km = log.kenmu || {}; const stl = tsuStaffAsOf(appData.diarySettings?.staff || [], selectedDate); // ★ 2026-12-23: その日の役職で出す
           const rows = Object.keys(km).map(role => ({ role, st: stl.find(st => st && String(st.id) === String(km[role])) })).filter(x => x.st && (log.staff||{})[x.st.id]);
           if (!rows.length || _dayIsKyugyo(selectedDate, dow)) return null;
           return (
@@ -57878,7 +57878,10 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
           );
         })()}
         {kenmuModal && (() => {
-          const stl = (appData.diarySettings?.staff || []).filter(st => st && st.name && (log.staff||{})[st.id] && st.role !== kenmuModal && st.role2 !== kenmuModal);
+          // ★ 2026-12-23(本部「管理者で チェックされているのに、生活相談員の兼務で選べない。過去の記録」): 候補を「今の役職」で絞っていた。
+          //   副の役職を あとから付けた方(今日から 生活相談員 など)は、付ける前の日の日誌でも「もう その役職の人」と見なされて 候補から外れていた。
+          //   未選択の警告(diaryStaffMissing)と同じく、その日の役職(tsuStaffAsOf)で絞る。その日に 副の役職で もう入っている方だけ 外す
+          const stl = tsuStaffAsOf(appData.diarySettings?.staff || [], selectedDate).filter(st => st && st.name && (log.staff||{})[st.id] && st.role !== kenmuModal && !(st.role2 === kenmuModal && diarySubOn(log, st.id, kenmuModal, selectedDate)));
           return (
             <div className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4" onClick={()=>setKenmuModal(null)}>
               <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5" onClick={e=>e.stopPropagation()} data-testid="kenmu-modal">
