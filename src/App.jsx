@@ -45,6 +45,7 @@ import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
 import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
+import { autoDeleteSoon } from './lib/autoDeleteNotice.js'; // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -14024,6 +14025,29 @@ const DashTile = ({icon, label, sub, color, view, navigateTo}) => ( // eslint-di
 // ★ 2026-11-12 trial566(ユーザー「ホームに休みが出たときに、本日の休み連絡をしたのかどうかが出るように。タップすれば休み連絡へ」):
 //   今日お休み(提供記録が欠席・または月間表のその時間帯が欠席)の方を並べ、休み連絡の状態(faxDataStore[日付_利用者].status: printed/both/faxed=連絡済・edited/pdf=作成中・なし=未連絡)を添える。
 //   押すとその方の送付状を開く(tsumugiOpenFax と同じ合図)。ホームの表示設定 homeTasks.absence で出す/出さない。お休みが居なければ枠ごと出さない
+// ★ 2026-12-21(本部「退所して 2 年・5 年で自動削除を設定している方は、1 週間前などに『すべて削除されます』と ひとこと あるとよい」):
+//   消える 30 日前から ホームのいちばん上に出す(消すと戻せないので 1 週間より早めに)。残り 7 日からは 言葉を強く。該当の方がいなければ何も出さない
+function TsuHomeAutoDelete({ appData, navigateTo }) {
+  const rows = autoDeleteSoon(appData && appData.patients, tsuTodayIso());
+  if (!rows.length) return null;
+  const _md = (iso) => { const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : iso; };
+  return (
+    <div data-testid="home-autodel" data-count={rows.length} style={{ width: '100%', background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 12, padding: '10px 12px' }}>
+      <div style={{ fontSize: 14, fontWeight: 'bold', color: '#9a3412' }}>退所後の自動削除が近づいています（{rows.length}名）</div>
+      <div style={{ fontSize: 12, color: '#7c2d12', margin: '2px 0 8px', lineHeight: 1.5 }}>その日を過ぎると、記録・写真・書類が すべて削除され、元に戻せません。残すときは、利用者マスタの「退所後の自動削除」を「削除しない」に変えてください。</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {rows.map(x => (
+          <div key={x.id} data-testid="home-autodel-row" data-days={x.daysLeft} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', flexWrap: 'wrap', gap: '4px 12px', background: 'white', border: `1px solid ${x.daysLeft <= 7 ? '#fb923c' : '#fed7aa'}`, borderRadius: 10, padding: '8px 10px' }}>
+            <span style={{ fontSize: 14, fontWeight: 'bold', color: '#1e293b' }}>{x.name} 様</span>
+            <span style={{ fontSize: 12, color: '#475569' }}>退所日 {_md(x.endDate)}（{x.years}年後に削除）</span>
+            <span data-testid="home-autodel-when" style={{ fontSize: 13, fontWeight: 'bold', color: '#c2410c' }}>{x.daysLeft <= 0 ? `保存の期間が終わりました。次に開いたときに すべて削除されます` : x.daysLeft <= 7 ? `あと ${x.daysLeft} 日（${_md(x.delIso)}）で すべて削除されます` : `${_md(x.delIso)}（あと ${x.daysLeft} 日）に すべて削除されます`}</span>
+            {navigateTo && <button type="button" data-testid="home-autodel-open" className="tsu-tap" onClick={() => navigateTo('master', x.id)} style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 'bold', color: '#2f7a3d', background: 'white', border: '1px solid #86c08f', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>利用者マスタを開く</button>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 function TsuHomeAbsence({ appData, navigateTo }) {
   const [fold, setFold] = useState(() => { try { return localStorage.getItem('tsuFold_homeAbs') === '1'; } catch { return false; } });
   const togFold = () => setFold(v => { const nv = !v; try { localStorage.setItem('tsuFold_homeAbs', nv ? '1' : '0'); } catch {} return nv; });
@@ -14191,6 +14215,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
     //   これにより transform 内の入れ子スクロールで起きる iOS/一部環境のタップ座標ズレを根本回避。
     <div data-testid="home-scroll" style={{height:'100%',overflow:'auto',background:'#f0f4f9',overscrollBehavior:'contain',WebkitOverflowScrolling:'touch'}}>{/* ★ 2026-10-23(iPadで上が白くなる): 端まで引っぱっても外(body)へ連鎖しない */}
       <div className="tsu-ph-cards tsu-wide" style={{maxWidth:1040,margin:'0 auto',padding:16,display:'flex',flexDirection:'column',gap:16}}>{/* ★ 2026-10-21: 大きい画面では広く(index.css tsu-wide) */}
+        <TsuHomeAutoDelete appData={appData} navigateTo={navigateTo}/>{/* ★ 2026-12-21: 退所後の自動削除の前の知らせ(該当の方がいるときだけ) */}
         {/* ★ 2026-10-23(ユーザー要望「稼働率などもろもろ一目で分かるものをホームに」→「予定は午前/午後で分けて・本日/今週/今月の業務を」→「マス目状で見にくい。今日の予定など大元が分かるデザインに」):
               1枚の「今日」の板: 上の帯=日付・挨拶・今日の予定(午前/午後)・今月の稼働率、下=本日の業務(大)・今週/今月の業務(小) */}
         {(() => { const _greet = <div data-testid="home-greet" style={{display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'4px 14px'}}>{/* ★ 2026-11-12 trial567(ユーザー「日付は見出しのホームの横に・挨拶は不要・誰が入っているかだけ」): 日付は上の見出し(ホーム 11月12日（木）)へ。ここは記録者だけ */}<div style={{fontSize:14,fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap'}}>{activeRecorder?.name ? <><span style={{fontSize:11,color:'#64748b',marginRight:6}}>記録者</span>{activeRecorder.name}</> : <span style={{color:'#94a3b8'}}>記録者が選ばれていません</span>}</div></div>;
@@ -30267,7 +30292,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       // ★ 基本利用日でない日に出席等で残っている(振替の残骸など) → この日から外す。
       //   この日を振替先とする欠席(振替元)があれば出席に戻す。
       destDateStr = thisDateStr; destAny = true; destAmpm = '1日';
-      const srcRec = recs.find(r => { if (!(r.patientId===id && r.status==='欠席' && new RegExp(`(^|[^0-9])${thisDateStr}`).test(r.tokki||'') && (r.tokki||'').includes('へ振替'))) return false; const _ry = recYearOf(r); return _ry == null || mdNearYear(...String(r.date||'').match(/(\d+)月(\d+)日/).slice(1), selectedDate) === _ry; }); // ★ 2026-12-21: この日の前後の欠席だけ(前の年の同じ日・「11月5日」を「1月5日」と読まない)
+      const srcRec = recs.find(r => { if (!(r.patientId===id && r.status==='欠席' && new RegExp(`(^|[^0-9])${thisDateStr}`).test(r.tokki||'') && (r.tokki||'').includes('へ振替'))) return false; const _ry = recYearOf(r); const _rm = String(r.date||'').match(/(\d+)月(\d+)日/); return _ry == null || !_rm || mdNearYear(_rm[1], _rm[2], selectedDate) === _ry; }); // ★ 2026-12-21: この日の前後の欠席だけ(前の年の同じ日・「11月5日」を「1月5日」と読まない)
       if (srcRec) srcDateStr = srcRec.date;
     } else {
       return; // 基本利用日の通常の出席等は取り消し対象外
@@ -48958,7 +48983,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               .master-detail-content select { max-width: 360px; }
             }
           `}</style>
-            {isResigned && (()=>{ const _ay = localPatient.autoDeleteYears != null ? localPatient.autoDeleteYears : (localPatient.autoDeleteAfter5Years ? 5 : 0); const _del = (()=>{ if(!_ay||!localPatient.endDate) return null; const d=new Date(localPatient.endDate); d.setFullYear(d.getFullYear()+_ay); return d; })(); return (<div className={`rounded-xl border-2 p-4 flex items-center justify-between flex-wrap gap-3 ${isEditingResigned ? 'border-blue-300 bg-blue-50' : 'border-slate-300 bg-slate-100'}`}><div className="flex items-center gap-3"><CalendarOff size={20} className="text-slate-500" /><div><div className="text-sm font-bold text-slate-700">退所日: {fD(localPatient.endDate)}</div><div className="text-xs text-slate-500">{dTxt(dBtw(localPatient.endDate, new Date()))}経過{_del && `／自動削除予定: ${fD(_del.toISOString().slice(0,10))}`}</div></div></div><div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">退所後の自動削除</span><select value={_ay} disabled={isOff} onChange={e=>{ const v=Number(e.target.value); updateLPFields({ autoDeleteYears: v, autoDeleteAfter5Years: v===5 }); }} className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"><option value={0}>削除しない</option><option value={2}>2年後に自動削除</option><option value={5}>5年後に自動削除</option></select></div></div>); })()}
+            {isResigned && (()=>{ const _ay = localPatient.autoDeleteYears != null ? localPatient.autoDeleteYears : (localPatient.autoDeleteAfter5Years ? 5 : 0); const _del = (()=>{ if(!_ay||!localPatient.endDate) return null; const d=new Date(localPatient.endDate); d.setFullYear(d.getFullYear()+_ay); return d; })(); return (<div className={`rounded-xl border-2 p-4 flex items-center justify-between flex-wrap gap-3 ${isEditingResigned ? 'border-blue-300 bg-blue-50' : 'border-slate-300 bg-slate-100'}`}><div className="flex items-center gap-3"><CalendarOff size={20} className="text-slate-500" /><div><div className="text-sm font-bold text-slate-700">退所日: {fD(localPatient.endDate)}</div><div className="text-xs text-slate-500">{dTxt(dBtw(localPatient.endDate, new Date()))}経過{_del && `／自動削除予定: ${fD(_del.toISOString().slice(0,10))}`}{(() => { const _s = autoDeleteSoon([localPatient], tsuTodayIso())[0]; /* ★ 2026-12-21: 消える 30 日前から 残りの日数も */ return _s ? <span data-testid="pm-autodel-soon" style={{color:'#c2410c',fontWeight:'bold'}}>（{_s.daysLeft <= 0 ? '次に開いたときに すべて削除されます' : `あと ${_s.daysLeft} 日で すべて削除されます`}）</span> : null; })()}</div></div></div><div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">退所後の自動削除</span><select value={_ay} disabled={isOff} onChange={e=>{ const v=Number(e.target.value); updateLPFields({ autoDeleteYears: v, autoDeleteAfter5Years: v===5 }); }} className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none disabled:opacity-60"><option value={0}>削除しない</option><option value={2}>2年後に自動削除</option><option value={5}>5年後に自動削除</option></select></div></div>); })()}
 
             {activeDetailTab === 'basic' && (<>
               {/* ① 状態・利用開始日・利用終了日 (文字数に合わせた幅で横並び・折り返し) */}
