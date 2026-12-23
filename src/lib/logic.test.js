@@ -99,7 +99,7 @@ describe('exercisePrimaryNumber', () => {
 });
 
 // ★ 2026-10-02 同期の穴の対策(扇橋 上野様の件)
-import { deepSame, sameStateIgnoringMeta, reconcileRemoteRecords, mergeDraftRows } from './logic.js';
+import { deepSame, sameStateIgnoringMeta, reconcileRemoteRecords, mergeDraftRows, tsuLastSyncOf } from './logic.js';
 describe('deepSame / sameStateIgnoringMeta', () => {
   it('キーの順番が違っても同じ・undefined のキーは無いのと同じ', () => {
     expect(deepSame({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 })).toBe(true);
@@ -875,3 +875,22 @@ describe('cmCardsPreferStored(名刺の置き場所)', () => {
   });
 });
 
+
+describe('trial801 最終更新に 職員の名前(_lastSyncBy)', () => {
+  it('職員の名前だけが違うときは 書かなくてよい(空回りしない)', () => {
+    const cloud = { patients: [{ id: 1 }], _lastSync: { device: 'iPad（Safari）', at: 10 }, _lastSyncBy: { staff: '職員A', at: 10 } };
+    const next = { patients: [{ id: 1 }], _lastSync: { device: 'Windows（Edge）', at: 20 }, _lastSyncBy: { staff: '職員B', at: 20 } };
+    expect(sameStateIgnoringMeta(next, cloud)).toBe(true);
+    expect(sameStateIgnoringMeta({ patients: [{ id: 1 }], _lastSync: { device: 'x', at: 30 } }, cloud)).toBe(true);
+  });
+  it('時刻が合うときだけ 名前を足す', () => {
+    expect(tsuLastSyncOf({ _lastSync: { device: 'iPad（Safari）', at: 10 }, _lastSyncBy: { staff: '職員A', at: 10 } })).toEqual({ device: 'iPad（Safari）', at: 10, staff: '職員A' });
+    expect(tsuLastSyncOf({ _lastSync: { device: '受付の PC', at: 20 }, _lastSyncBy: { staff: '職員A', at: 10 } })).toEqual({ device: '受付の PC', at: 20 });
+    expect(tsuLastSyncOf({ _lastSync: { device: '受付の PC', at: 20 } })).toEqual({ device: '受付の PC', at: 20 });
+    expect(tsuLastSyncOf({})).toBe(null);
+    expect(tsuLastSyncOf(null)).toBe(null);
+  });
+  it('_lastSync の中に名前が入っていても 出さない(置き場所は _lastSyncBy だけ)', () => {
+    expect(tsuLastSyncOf({ _lastSync: { device: 'd', at: 5, staff: '職員C' } })).toEqual({ device: 'd', at: 5 });
+  });
+});

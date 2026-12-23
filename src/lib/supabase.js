@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer, cmCardsPreferStored } from './logic.js';
 import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
 import { msPickPid } from './msMerge.js'; // ★ 2026-12-02 1202b: 月間の予定の消した行を戻さない
-import { tsuDeviceSigOf, tsuWhoHash, deviceNameSameGuess } from './deviceSame.js'; // ★ 2026-12-08 trial703: 同じ端末の別のブラウザを見分ける手がかり
+import { tsuDeviceSigOf, tsuWhoHash, deviceNameSameGuess, tsuDeviceAutoLabel, deviceNamePick } from './deviceSame.js'; // ★ 2026-12-08 trial703: 同じ端末の別のブラウザを見分ける手がかり
 
 const url = import.meta.env.VITE_SUPABASE_URL || '';
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -237,6 +237,11 @@ export function tsuDeviceWho(username) {
   let sig = ''; try { sig = tsuDeviceSigOf({ ua: navigator.userAgent, touch: navigator.maxTouchPoints, w: window.screen && window.screen.width, h: window.screen && window.screen.height, dpr: window.devicePixelRatio }); } catch { sig = ''; }
   return { sig, sid: username ? tsuWhoHash(username) : '' };
 }
+// ★ trial801: この端末の 自動の名前(機種とブラウザ)。例 'iPad（Safari）'
+export function tsuDeviceAutoLabelNow() {
+  try { let sa = false; try { sa = navigator.standalone === true || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch { sa = false; }
+    return tsuDeviceAutoLabel({ ua: navigator.userAgent, touch: navigator.maxTouchPoints, standalone: sa }); } catch { return '端末'; }
+}
 export async function supabaseUploadSyncDiag(storeId, name, ver, use, who) { // ★ 2026-10-23: use=画面を開いた回数(月ごと・任意) ★ trial703: who=端末の手がかり
   if (!supabase || !storeId) return false;
   try {
@@ -272,9 +277,9 @@ export async function supabaseClaimDeviceName(storeId, prefix) { const r = await
 //   others=この店舗でほかの端末が使っている名前(新しい順)。同じ iPhone の Safari・Chrome・ホーム画面のアプリは保存先が別々で別の端末に見えるので、前に決めた名前を選べるように
 // ★ 2026-12-08 trial703(本部「Safari と Chrome で毎回聞かれないように」): who = { sig, sid }。スマホで、同じ職員 ID・同じ機種の端末がこの店舗に 1 つだけなら、
 //   同じ端末の別のブラウザとみて、その名前を聞かずに使う(same:true)。iPad・パソコンや、名前が 2 つ以上あるときは今までどおり聞く(候補の先頭に出す)
-export async function supabaseClaimDeviceNameEx(storeId, prefix, who) {
+export async function supabaseClaimDeviceNameEx(storeId, prefix, who, opt) { // ★ trial801: opt.bare = 1 台目は番号なし(機種とブラウザの名前のとき)
   if (!supabase || !storeId) return null;
-  const id = getDeviceId(); const pf = String(prefix || '端末').slice(0, 20);
+  const id = getDeviceId(); const pf = String(prefix || '端末').slice(0, 24); const bare = !!(opt && opt.bare);
   let picked = null, existed = false, others = [], same = false;
   const _named = (v) => !!(v && v.name && v.name !== '名称未設定の端末' && v.name !== '管理局');
   try {
@@ -289,8 +294,7 @@ export async function supabaseClaimDeviceNameEx(storeId, prefix, who) {
       if (g.name) { picked = g.name; same = true; names[id] = picked; d.__names = names; return d; }
       const used = new Set(Object.values(names));
       for (const k of Object.keys(d)) { if (k.startsWith('__')) continue; const v = d[k]; if (v && v.name) used.add(v.name); if (k.includes('|')) used.add(k.slice(0, k.lastIndexOf('|'))); }
-      let n = 1; while (used.has(`${pf}${n}`)) n++;
-      picked = `${pf}${n}`; names[id] = picked; d.__names = names;
+      picked = deviceNamePick(used, pf, bare); names[id] = picked; d.__names = names;
       return d;
     }, { maxRetries: 2 });
     if (r && r.ok === false && !picked) return null;

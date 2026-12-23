@@ -441,7 +441,7 @@ export function portalSliceState(cloud, pids, opt) {
     //   体力測定 = その利用者の分。モニタリング = ケアマネだけ・確定した分だけ(下書きは渡さない。ご家族の画面には この欄が無い)
     fitnessRecords: pick(cloud.fitnessRecords),
     monitoringRecords: (opt && opt.cm) ? pick(cloud.monitoringRecords).filter(r => r.confirmed) : [],
-    _lastSync: cloud._lastSync || null,
+    _lastSync: cloud._lastSync ? { device: cloud._lastSync.device, at: cloud._lastSync.at } : null, // ★ 2026-12-22: 端末と時刻だけ(最終更新に入る 職員の名前は ご家族・ケアマネの画面へ渡さない)
     __clock: cloud.__clock || 0,
   };
 }

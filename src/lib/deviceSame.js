@@ -30,3 +30,28 @@ export function deviceNameSameGuess(d, id, who) {
   const cands = [...new Set(keys.map(k => String(d[k].name)))];
   return { name: (tsuSigIsPhone(who.sig) && cands.length === 1) ? cands[0] : null, cands };
 }
+
+// ★ 2026-12-22 trial801(本部「端末名を いちいち決めるのが面倒・適当な名前が増えて かえって分からなくなる。自動で裏で保存する形は?」):
+//   端末の名前は 聞かずに、機種とブラウザから付ける。例: 'iPad（Safari）'・'iPhone（Chrome）'・'iPad（ホーム画面）'・'パソコン（Chrome）'
+//   ホーム画面に置いたアプリ(standalone)は ブラウザの名前でなく「ホーム画面」。iPad の Safari は Mac と名乗るので、指で触れる Mac は iPad とみる
+export function tsuDeviceAutoLabel({ ua, touch, standalone } = {}) {
+  const u = String(ua || ''); const tp = Number(touch) || 0;
+  const kind = /iPhone|iPod/.test(u) ? 'iPhone'
+    : (/iPad/.test(u) || (/Macintosh/.test(u) && tp > 1)) ? 'iPad'
+    : /Android/.test(u) ? (/Mobile/.test(u) ? 'Android' : 'Android タブレット')
+    : /Windows/.test(u) ? 'Windows' : /Macintosh/.test(u) ? 'Mac' : 'パソコン';
+  const br = standalone ? 'ホーム画面'
+    : /EdgiOS|EdgA|Edg\//.test(u) ? 'Edge'
+    : /CriOS/.test(u) ? 'Chrome'
+    : /FxiOS|Firefox\//.test(u) ? 'Firefox'
+    : /Chrome\//.test(u) ? 'Chrome'
+    : /Safari\//.test(u) ? 'Safari' : '';
+  return br ? `${kind}（${br}）` : kind;
+}
+// 使われていない名前を選ぶ。bare = 1 台目は番号なし('iPad（Safari）')・2 台目から ' 2'・' 3'…。bare でなければ 前からの形('扇橋店1'・'扇橋店2'…)
+export function deviceNamePick(used, pf, bare) {
+  const has = (n) => (used && typeof used.has === 'function') ? used.has(n) : false;
+  if (!bare) { let n = 1; while (has(`${pf}${n}`)) n++; return `${pf}${n}`; }
+  if (!has(pf)) return pf;
+  let n = 2; while (has(`${pf} ${n}`)) n++; return `${pf} ${n}`;
+}

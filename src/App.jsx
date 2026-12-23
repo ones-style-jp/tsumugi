@@ -25,7 +25,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
-import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
+import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
@@ -143,6 +143,7 @@ import {
   supabaseUpdateStore,
   supabaseUpdateFamilyAccount,
   tsuDeviceWho, // ★ trial703
+  tsuDeviceAutoLabelNow, // ★ trial801
   supabaseDeleteStore,
   supabaseDeleteFamilyAccount,
   supabaseDeleteInvite,
@@ -23797,7 +23798,7 @@ export default function App() {
   // ★ 2026-10-17(ユーザー要望「端末ごとに○○店1・2…を自動で」): 店舗で初めて使う端末(端末名が空)に「<店舗の短縮名>番号」を付ける。
   //   同じ端末は再ログインしても同じ名前(端末IDで控える)。あとから設定 → システム → 端末名 で変更できる。管理局は付けない
   // ★ 2026-10-17(ユーザー「初めてログインした端末では最初だけ名前を付けてもらう」): 初回だけの確認画面。候補のまま使うか、その場で変えて保存
-  const [deviceNamePrompt, setDeviceNamePrompt] = useState(null);
+  // ★ trial801: 初回の「この端末の名前」の確認画面は出さない(名前は 機種とブラウザから 裏で付ける)
   const _claimedRef = React.useRef(null);
   useEffect(() => {
     if (!isSupabaseEnabled || !staffSession?.storeId || staffSession.role === 'super_admin' || deviceName || !devIdentityReady) return; // ★ 2026-10-18: 控えの読み出しを待つ
@@ -23805,11 +23806,14 @@ export default function App() {
     let stop = false;
     // ★ 2026-11-07 trial529(ユーザー「何日か経つとまた端末名を聞かれる」「Safari・Chrome・ホーム画面で別々に聞かれる」): 前からこの端末の印に名前があれば聞かずにそのまま使う(サーバーの Cookie で印が戻る)。
     //   初めてのときは、この店舗でほかの端末が使っている名前も選べるようにする(同じ iPhone の別のブラウザで前に決めた名前を選べる)
-    (async () => { try { const r = await supabaseClaimDeviceNameEx(staffSession.storeId, staffSession.storeShortName || staffSession.storeName || '端末', tsuDeviceWho(staffSession.username)); if (stop || !r || !r.name) return; updateDeviceName(r.name);
+    (async () => { try { const r = await supabaseClaimDeviceNameEx(staffSession.storeId, tsuDeviceAutoLabelNow(), tsuDeviceWho(staffSession.username), { bare: true }); if (stop || !r || !r.name) return; updateDeviceName(r.name); // ★ trial801: 名前は 機種とブラウザから(前は 店舗の名前 + 番号)
       // ★ 2026-12-08 trial703(本部「Safari と Chrome で毎回聞かれないように」): 同じ職員 ID・同じ機種のスマホが 1 つだけ → 同じ端末の別のブラウザとみて、聞かずに前の名前を使う
       if (r.same) { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${r.name}」です（同じスマホの別のブラウザで付けた名前を使います。設定 → システム → 端末名 で変えられます）` } })); } catch {} return; }
       if (r.existed) { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${r.name}」です（前に付けた名前を使います）` } })); } catch {} return; }
-      setDeviceNamePrompt({ suggested: r.name, others: r.others || [] }); } catch {} })(); // ★ 候補を付けたうえで初回だけ確認画面(そのまま／変更)。安定版(1018b)は確認画面なし(自動付与＋知らせだけ)
+      // ★ 2026-12-22 trial801(本部「端末名を いちいち決めるのが面倒・適当な名前が増えて かえって分からなくなる」): 名前は聞かない。機種とブラウザの名前を 裏で付けて、1 回だけ知らせる(変えたい端末だけ 設定で)
+      try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末は「${r.name}」として記録します（分かりやすい名前にしたいときは 設定 → システム → 端末名）` } })); } catch {}
+      // ★ trial703 の続き: 付けた名前をすぐ端末の控えへ(同じスマホの別のブラウザが すぐ同じ名前を拾えるように)
+      try { supabaseUploadSyncDiag(staffSession.storeId, r.name, __builtUpdateNotes?.version || '-', tsuUseRead(), tsuDeviceWho(staffSession.username)); } catch {} } catch {} })(); // ★ 候補を付けたうえで初回だけ確認画面(そのまま／変更)。安定版(1018b)は確認画面なし(自動付与＋知らせだけ)
     return () => { stop = true; };
   }, [staffSession?.storeId, deviceName, devIdentityReady]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 現在の記録者 (店舗ログイン後に選ぶ)
@@ -27112,7 +27116,8 @@ export default function App() {
       }
       // ★ 実データを保存する時は「最終更新した端末・時刻」を記録する(全端末で共有・表示用)。
       {
-        newData = { ...newData, _lastSync: { device: (effDeviceName || '名称未設定の端末'), at: syncNow() } }; // ★ 2026-10-17: 管理局は「管理局」
+        const _lsStaff = (staffSession && staffSession.role === 'super_admin') ? '' : ((activeRecorder && activeRecorder.id !== 'hq_viewer' && activeRecorder.name) || ''); // ★ trial801: 最終更新に 職員の名前も
+        const _lsAt = syncNow(); newData = { ...newData, _lastSync: { device: (effDeviceName || '名称未設定の端末'), at: _lsAt }, ...(_lsStaff ? { _lastSyncBy: { staff: String(_lsStaff).slice(0, 40), at: _lsAt } } : {}) }; // ★ 2026-10-17: 管理局は「管理局」
       }
     } catch (e) { /* 失敗しても保存自体は続行 */ }
     // ★ 2026-10-02(扇橋 上野様「Surfaceで欠席にしたのにiPadで出席に戻る」): 保存の内容(newData)は画面が最後に描かれた時点の
@@ -28031,9 +28036,6 @@ export default function App() {
       {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} day0={meetPrep.day} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
       {!personLocked && <TsuPkStaleNote/>}{/* ★ trial798: 古いパスキーで 顔・指紋が 2 回になったときの知らせ(1 回だけ) */}
       {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); try { sessionStorage.setItem('tsumugiIdleAt', String(Date.now())); } catch {} setPersonLocked(false); }} />}
-      {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {}
-        // ★ 2026-12-08 trial703: 決めた名前をすぐ端末の控えへ(次の定時の知らせは 5 分後。そのあいだに同じスマホの別のブラウザで開くと、前の仮の名前を拾ってしまうため)
-        try { if (staffSession?.storeId && staffSession.role !== 'super_admin') supabaseUploadSyncDiag(staffSession.storeId, nm, __builtUpdateNotes?.version || '-', tsuUseRead(), tsuDeviceWho(staffSession.username)); } catch {} }} />}
       {/* ★ 2026-10-04: 直接ダウンロードの進行表示。iPad は「開く」(ユーザー操作)で新しいタブに表示 */}
       {pdfJob && (
         <div data-testid="pdf-job" style={{position:'fixed',inset:0,background:'rgba(15,23,42,0.45)',zIndex:10090 /* ★ 2026-10-26(ユーザー: 座席表からダウンロードするとPDFの画面が後ろに来る): 座席表(10000)より前に */,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={()=>{ if (pdfJob.status !== 'busy') setPdfJob(null); }}>
@@ -28889,7 +28891,7 @@ export default function App() {
                 {chip}<span className="text-[12px] font-bold text-white bg-emerald-700 rounded-full px-3 py-1">交代</span></button>); })()}
             {/* ★ 最終更新した端末・時刻 (全端末で共有・表示用)。 狭い画面では非表示。 */}
             {(() => {
-              const ls = appData._lastSync;
+              const ls = tsuLastSyncOf(appData);
               if (!ls || !ls.at) return null;
               const at = new Date(ls.at);
               if (isNaN(at.getTime())) return null;
@@ -28903,7 +28905,7 @@ export default function App() {
                   title={(isSelf ? 'この端末で最後に更新しました（最新です）' : `最新の更新は「${ls.device || '名称未設定の端末'}」（この端末にも反映済み）`) + '。押すと変更ログが開きます。端末名は 設定→システム で変えられます。'}
                   onClick={() => setAuditLogOpen(true)}>{/* ★ 2026-12-04 trial687(本部「最終更新を押したら変更ログが開くように」): 前は端末名の設定へ移っていた */}
                   <span className={`inline-block w-1.5 h-1.5 rounded-full ${isSelf ? 'bg-emerald-400' : 'bg-blue-400'}`}></span>
-                  <span>最終更新: {ls.device || '名称未設定の端末'} · {atStr}</span>
+                  <span data-testid="hdr-last-sync-text">最終更新: {ls.staff ? `${ls.staff}・` : ''}{ls.device || '名称未設定の端末'} · {atStr}</span>{/* ★ trial801: 職員の名前・端末 */}
                 </div>
               );
             })()}
@@ -28983,8 +28985,8 @@ export default function App() {
              currentView === 'print' ? <ContactBookView appData={appData} onSave={handleSaveToCloud} navigateTo={navigateTo} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} selectedDate={selectedDate} setSelectedDate={setSelectedDate} dirtyRef={printDirtyRef} saveFnRef={printSaveFnRef} sharedAmpm={sharedAmpm} setSharedAmpm={setSharedAmpm} /> :
              currentView === 'master' ? <MasterView appData={appData} onSave={handleSaveToCloud} targetPatientId={targetPatientId} navigateTo={navigateTo} onPatientChange={setTargetPatientId} dirtyRef={masterDirtyRef} saveFnRef={masterSaveFnRef} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} exPendingRef={masterExPendingRef} navAfterExRef={masterNavAfterExRef} /> :
              currentView === 'dash_personal' ? <PersonalDashboardView appData={appData} targetPatientId={targetPatientId} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');html=html.replace(/visibility:\s*hidden/g,'visibility:visible');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}}  navigateTo={navigateTo} onPatientChange={setTargetPatientId} isSidebarOpen={isSidebarOpen} /> :
-             currentView === 'settings' ? <SettingsView staffMembers={mergedStaffMembers} helpMembers={helpMembersToday} onStaffAccount={(m) => { const parts = String((m && m.name) || '').trim().split(/[\s\u3000]+/); setStaffAddForm({ editId: m.id, lastName: m.lastName || parts[0] || '', firstName: m.firstName || parts.slice(1).join(' ') || '', role: m.roleLabel || '' }); setStaffAddModal(true); }} /* ★ trial780: 従業員名簿の行の「ログイン・PIN」 */ roleChoices={staffRoleChoices(appData)} onSetAdminAuth={saveAdminAuth} hoStoreName={staffSession?.storeName || staffSession?.storeShortName || ''} hoStoreId={staffSession?.storeId || ''} /* ★ trial617: 各種設定からの管理者の交代の申請 */ appData={appData} onSave={handleSaveToCloud} navigateTo={navigateTo} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={appData._lastSync} loginLogLoader={isSupabaseEnabled && staffSession?.token && staffSession?.storeId && (staffSession.role === 'manager' || staffSession.role === 'super_admin') ? (() => supabaseStaffLoginsList(staffSession.token, staffSession.storeId, 200)) : null} staffCtx={_staffCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.staffCtx) || null)} ouenCtx={_ouenCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.ouenCtx) || null)} /* ★ trial784: 応援用の PIN */ /> :
-             currentView === 'cmmaster' ? <SettingsView cmOnly appData={appData} onSave={handleSaveToCloud} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={appData._lastSync} /> :
+             currentView === 'settings' ? <SettingsView staffMembers={mergedStaffMembers} helpMembers={helpMembersToday} onStaffAccount={(m) => { const parts = String((m && m.name) || '').trim().split(/[\s\u3000]+/); setStaffAddForm({ editId: m.id, lastName: m.lastName || parts[0] || '', firstName: m.firstName || parts.slice(1).join(' ') || '', role: m.roleLabel || '' }); setStaffAddModal(true); }} /* ★ trial780: 従業員名簿の行の「ログイン・PIN」 */ roleChoices={staffRoleChoices(appData)} onSetAdminAuth={saveAdminAuth} hoStoreName={staffSession?.storeName || staffSession?.storeShortName || ''} hoStoreId={staffSession?.storeId || ''} /* ★ trial617: 各種設定からの管理者の交代の申請 */ appData={appData} onSave={handleSaveToCloud} navigateTo={navigateTo} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={tsuLastSyncOf(appData)} loginLogLoader={isSupabaseEnabled && staffSession?.token && staffSession?.storeId && (staffSession.role === 'manager' || staffSession.role === 'super_admin') ? (() => supabaseStaffLoginsList(staffSession.token, staffSession.storeId, 200)) : null} staffCtx={_staffCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.staffCtx) || null)} ouenCtx={_ouenCtx || ((String(import.meta.env.VITE_E2E_DEMO || '') === '1' && window.__tsumugiE2E && window.__tsumugiE2E.ouenCtx) || null)} /* ★ trial784: 応援用の PIN */ /> :
+             currentView === 'cmmaster' ? <SettingsView cmOnly appData={appData} onSave={handleSaveToCloud} dirtyRef={settingsDirtyRef} saveFnRef={settingsSaveFnRef} isSuperAdmin={staffSession?.role === 'super_admin'} isAdmin={staffSession?.role === 'super_admin' || staffSession?.role === 'manager'} navFocus={navFocus} onFocusHandled={()=>setNavFocus(null)} deviceName={deviceName} updateDeviceName={updateDeviceName} lastSync={tsuLastSyncOf(appData)} /> :
              currentView === 'family_admin' ? <FamilyAdminView appData={appData} onSave={handleSaveToCloud} /> :
              currentView === 'emergency' ? <DisasterView appData={appData} onSave={handleSaveToCloud} staffSession={staffSession} /> :
              currentView === 'class_roster' ? <ClassRosterView appData={appData} onSave={handleSaveToCloud} onShowPrintPreview={(title,pageSize,eid)=>{const el=eid?document.getElementById(eid):null;let html=el?el.outerHTML:null;if(html){html=html.replace(/display:\s*none[^;"']*/g,'display:block');}setPrintPreviewContent({title,pageSize,elementId:eid,html});}} /> :
@@ -54985,7 +54987,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
             <SectionCard title="予定のお知らせ（店舗の設定）"><TsuPushStoreCard appData={appData} saveSS={saveSS}/></SectionCard>
             <SectionCard title="端末のカレンダーに出す"><TsuCalFeedCard appData={appData}/></SectionCard>{/* ★ trial735 */}
             <SectionCard title="この端末の名前・最終更新">
-              <div className="tsu-hint-row mb-3"><TsuHint>端末に名前を付けると、「どの端末で最後に更新したか」が表示されます（名前はこの端末だけに保存）。</TsuHint></div>
+              <div className="tsu-hint-row mb-3"><TsuHint>端末の名前は、機種とブラウザから 自動で付きます（例: iPad（Safari））。「事務所の iPad」のように 分かりやすい名前にしたい端末だけ、ここで変えてください。最終更新には 職員の名前と 端末の名前が出ます。</TsuHint></div>
               {/* ★ 保存済みの端末名を常時表示(確定値がどこにも出ず、保存されたか分からない問題の解消) */}
               <div className="mb-2 bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-500 shrink-0">現在の端末名</span>
@@ -55045,7 +55047,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                 return (
                   <div className={`mt-4 rounded-xl px-4 py-3 border ${isSelf ? 'bg-emerald-50 border-emerald-200' : 'bg-blue-50 border-blue-200'}`}>
                     <div className="text-xs font-bold text-slate-500 mb-0.5">最終更新</div>
-                    <div className="text-sm font-bold text-slate-800">{lastSync.device || '名称未設定の端末'} <span className="text-slate-400 font-normal">/ {atStr}</span></div>
+                    <div className="text-sm font-bold text-slate-800">{lastSync.staff ? `${lastSync.staff}・` : ''}{lastSync.device || '名称未設定の端末'} <span className="text-slate-400 font-normal">/ {atStr}</span></div>
                     <div className={`text-[11px] mt-1 ${isSelf ? 'text-emerald-700' : 'text-blue-700'}`}>
                       {isSelf ? '✓ この端末で最後に更新しました（この端末の内容が最新です）' : `最新の更新は別の端末「${lastSync.device || '名称未設定の端末'}」（この端末にも自動で反映されます）。`}
                     </div>
