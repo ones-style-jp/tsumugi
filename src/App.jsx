@@ -28,6 +28,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
+import { installGhostTapGuard } from './lib/ghostTap.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { capTodayCounted, capTodayWeight, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
@@ -12049,6 +12050,8 @@ let _lpLastFireAt = 0;
 //   (ボタンは もう無いので、ボタン側の二重の防止では止まらない)。確定した場所の近くに すぐあとに来る click を 1 つ、画面のいちばん外で止める。
 //   指で もう一度押したとき(新しい pointerdown / touchstart)は 止めるのをやめる = ふつうのタップは止めない
 let _lpGhost = null; // { x, y, until }
+// ★ 2026-12-23(本部「ほかでも 小窓で後ろが反応するところがないか 調べて直して」): 全体の守り(lib/ghostTap.js)。重ねて出している枠の中を押して、click のときに その枠が もう無ければ、その click は 後ろの画面に届かせない
+try { if (typeof window !== 'undefined') installGhostTapGuard(window); } catch {}
 const _lpGhostArm = (x, y) => { if (typeof x !== 'number' || typeof y !== 'number') return; _lpGhost = { x, y, until: Date.now() + 700 }; };
 try { if (typeof document !== 'undefined' && !window.__tsuLpGhostOn) { window.__tsuLpGhostOn = true;
   document.addEventListener('click', (e) => { const g = _lpGhost; if (!g) return; if (Date.now() > g.until) { _lpGhost = null; return; }
