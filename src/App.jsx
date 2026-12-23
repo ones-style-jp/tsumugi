@@ -28,7 +28,6 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
-import { staffRoleStarted, staffRoleMove } from './lib/staffRoleMove.js';
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
 import { capTodayCounted, capTodayWeight, capOpenHalves } from './lib/capToday.js'; // ★ 2026-12-10 1210b: 稼働率の今日の分
@@ -55681,21 +55680,6 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   // ★ 2026-12-02 1202d(「副の役職を選ぶと すぐ『なし』に戻る」): 選ぶ欄の変更の中で window.prompt を出していたため、
   //   iPad のホーム画面アプリでは聞く画面が出ず(何も返らない=やめた扱い)、元の「なし」に戻っていた。画面の中の小窓で日付を聞く。
   const [roleAsk, setRoleAsk] = React.useState(null); // { i, field, newVal, date, name }
-  // ★ 2026-12-23(本部「12/1 から管理者が変わっているのに、12/1 の日誌は前の管理者のまま」): もう始まっている役職の変更の「いつから」を直す。
-  //   管理者の交代は 本部が承認した日から役職が変わる。いまの役職と同じ役職は「役職を変える…」で選べないので、日付だけを直す入口を足した
-  const [roleMove, setRoleMove] = React.useState(null); // { i, from, date, name, label }
-  const _applyRoleMove = (i, from, d) => { const st = dsRef.current.staff[i] || {}; const iso = dateIsoAny(d); if (!iso) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); return false; }
-    const _sl = (x) => String(x || '').replace(/-/g, '/');
-    const r = staffRoleMove(st, from, iso, _todayIsoS);
-    if (r.err) { alert(r.err === 'future' ? '今日より先の日付には直せません。\n先の日からの変更にするときは、「役職を変える…」で入れてください。' : r.err === 'prev' ? `その前の役職の変更（${_sl(r.at)} から）より後の日にしてください。` : r.err === 'next' ? `次の役職の変更（${_sl(r.at)} から）より前の日にしてください。` : r.err === 'same' ? '日付が変わっていません。' : 'この変更が見つかりません。画面を開き直してください。'); return false; }
-    _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = r.st; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1);
-    // 管理者にかかわる変更は、動かした日の時点で 管理者が 1 名かを確かめて知らせる(もう 1 人の方の日付も そろえてもらう)
-    const chk = iso < from ? iso : tsuDayShift(iso, -1);
-    const was = tsuStaffRoleOn(st, chk).role, now = tsuStaffRoleOn(r.st, chk).role;
-    if (was !== now && (was === '管理者' || now === '管理者')) { const seen = new Set(); const mg = tsuStaffAsOf(a.filter(x => x && !x._tempHelp && x.name), chk).filter(x => x.role === '管理者').filter(x => { const k = rosterNameKey(x.name); if (seen.has(k)) return false; seen.add(k); return true; });
-      if (mg.length > 1) alert(`${_sl(chk)} の時点で、管理者が ${mg.length} 名になります（${mg.map(x => x.name).join('・')}）。\nもう 1 人の方の役職の「いつから」も、同じ日に直してください。`);
-      else if (mg.length === 0) alert(`${_sl(chk)} の時点で、管理者がいなくなります。\n新しい管理者の方の役職の「いつから」も、同じ日に直してください。`); }
-    return true; };
   const _changeStaffRole = (i, field, newVal) => { const st = dsRef.current.staff[i] || {}; setRoleAsk({ i, field, newVal, date: _todayIsoS, name: st.name || '' }); };
   const _applyStaffRole = (i, field, newVal, d) => { const st = dsRef.current.staff[i] || {};
     if (d == null) { setRenderKey(k=>k+1); return; }
@@ -55730,20 +55714,6 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   const SC = _DSPSection;
   return (
     <div className="space-y-6">
-      {roleMove && ReactDOM.createPortal(
-        <div data-testid="staff-role-move" className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/40 p-4" onClick={e=>{ if (e.target === e.currentTarget) setRoleMove(null); }}>
-          <div role="dialog" aria-modal="true" className="w-full max-w-[420px] rounded-2xl bg-white p-5 shadow-xl">
-            <div className="text-base font-bold text-slate-800 mb-1">{roleMove.name ? `${roleMove.name} さんの` : ''}役職の変更の日付を直します</div>
-            <div className="text-sm text-slate-600 mb-3">「{roleMove.label}」になった日を入れてください。その日からの日誌・送迎表に、この役職で出ます。</div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">いつから</label>
-            <input type="date" data-testid="staff-role-move-date" value={roleMove.date || ''} max={_todayIsoS} onChange={e=>{ const v = e.target.value; setRoleMove(a => a ? { ...a, date: v } : a); }} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base font-bold outline-none focus:border-emerald-500" style={{minHeight:44}}/>
-            <div className="mt-2 text-xs text-slate-500">いまは {String(roleMove.from).replace(/-/g, '/')} からになっています。「保存」を押すと確定します。</div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" data-testid="staff-role-move-cancel" onClick={()=>setRoleMove(null)} className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold" style={{minHeight:44}}>やめる</button>
-              <button type="button" data-testid="staff-role-move-ok" onClick={()=>{ const a = roleMove; if (!a.date) { alert('いつからの日付を入れてください'); return; } if (_applyRoleMove(a.i, a.from, a.date)) setRoleMove(null); }} className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold" style={{minHeight:44}}>直す</button>
-            </div>
-          </div>
-        </div>, document.body)}
       {roleAsk && ReactDOM.createPortal(
         <div data-testid="staff-role-ask" className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/40 p-4" onClick={e=>{ if (e.target === e.currentTarget) { setRoleAsk(null); setRenderKey(k=>k+1); } }}>
           <div role="dialog" aria-modal="true" className="w-full max-w-[420px] rounded-2xl bg-white p-5 shadow-xl">
@@ -55922,10 +55892,6 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                     {tsuStaffRolePending(s, _todayIsoS).map(pc => (
                       <span key={pc.from} data-testid={`staff-role-pending-${s.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold whitespace-nowrap">予定: {pc.from.replace(/-/g, '/')} から {pc.role || '（役職なし）'}{pc.role2 ? `（副: ${pc.role2}）` : ''}
                         <button type="button" data-testid={`staff-role-pending-cancel-${s.id}`} onClick={()=>_cancelStaffRole(i, pc.from)} className="ml-1 underline font-normal text-orange-800">取り消す</button></span>))}
-                    {/* ★ 2026-12-23: もう始まっている役職の変更(いつから その役職か)と「日付を直す」 */}
-                    {staffRoleStarted(s, _todayIsoS).map(sc => { const lab = sc.role !== sc.prevRole ? (sc.role || '（役職なし）') : `副: ${sc.role2 || 'なし'}`; return (
-                      <span key={'since' + sc.from} data-testid={`staff-role-since-${s.id}`} data-from={sc.from} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-600 font-bold whitespace-nowrap">{sc.from.replace(/-/g, '/')} から {lab}
-                        <button type="button" data-testid={`staff-role-since-edit-${s.id}`} data-from={sc.from} onClick={()=>setRoleMove({ i, from: sc.from, date: sc.from, name: s.name || '', label: lab })} className="tsu-tap ml-1 px-2 rounded-md border border-emerald-400 bg-emerald-50 text-emerald-800 font-bold" style={{minHeight:28}}>日付を直す</button></span>); })}
                     {/* ★ trial781(本部「同姓同名がいたらどうするか」): 同じ名前の行 = 同じ方として扱う。別の方のときは 名前に印を付けて見分ける */}
                     {(() => { const oth = (ds.staff || []).filter((x, j) => j !== i && x && !x._tempHelp && !(x._to && x._to < _todayIsoS) && rosterNameKey(x.name) && rosterNameKey(x.name) === rosterNameKey(s.name));
                       const rl = Array.from(new Set(oth.map(x => tsuStaffRoleOn(x, _todayIsoS).role || '').filter(r => r && r !== (rn.role || '')))); if (!rl.length) return null; /* ★ trial782: 同じ役職の重なり(前に役職を変えた方の、画面に出ていない行)は知らせない */ return (
