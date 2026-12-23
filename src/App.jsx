@@ -28,7 +28,7 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
-import { staffRoleStarted, staffRoleMove } from './lib/staffRoleMove.js';
+import { staffRolePeriods, staffRolePeriodSet } from './lib/staffRoleMove.js';
 import { isZip as tsuIsZip, isOldXls as tsuIsOldXls, xlsxSheetRows, rowsLookLikeCsvText } from './lib/xlsxRead.js'; // ★ 2026-12-18 trial776: LIFE の取り込みで Excel の最後のシートを読む
 import { pinWeakReason } from './lib/pinRule.js'; // ★ 2026-12-10 trial715: 使えない PIN の決まり(サーバーと同じもの)
 import { drvStaffIds, drvGap, drvKeyCar } from './lib/driverMatch.js'; // ★ 2026-12-08 trial707: 送迎表の運転者の名前 → 日誌の職員
@@ -55657,18 +55657,24 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   const [roleAsk, setRoleAsk] = React.useState(null); // { i, field, newVal, date, name }
   // ★ 2026-12-23(本部「12/1 から管理者が変わっているのに、12/1 の日誌は前の管理者のまま」): もう始まっている役職の変更の「いつから」を直す。
   //   管理者の交代は 本部が承認した日から役職が変わる。いまの役職と同じ役職は「役職を変える…」で選べないので、日付だけを直す入口を足した
-  const [roleMove, setRoleMove] = React.useState(null); // { i, from, date, name, label }
-  const _applyRoleMove = (i, from, d) => { const st = dsRef.current.staff[i] || {}; const iso = dateIsoAny(d); if (!iso) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); return false; }
-    const _sl = (x) => String(x || '').replace(/-/g, '/');
-    const r = staffRoleMove(st, from, iso, _todayIsoS);
-    if (r.err) { alert(r.err === 'future' ? '今日より先の日付には直せません。\n先の日からの変更にするときは、「役職を変える…」で入れてください。' : r.err === 'prev' ? `その前の役職の変更（${_sl(r.at)} から）より後の日にしてください。` : r.err === 'next' ? `次の役職の変更（${_sl(r.at)} から）より前の日にしてください。` : r.err === 'same' ? '日付が変わっていません。' : 'この変更が見つかりません。画面を開き直してください。'); return false; }
-    _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = r.st; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1);
+  //   同じ日 本部「主の役職は 何日からがあるのに 副の役職には無い。役職も それぞれ 何日から何日まで があればいい」→ 主 / 副 それぞれの期間を出して直す(lib/staffRoleMove.js)
+  const [roleMove, setRoleMove] = React.useState(null); // { i, field, k, from, to, date, dateTo, name, label, clr }
+  // ★ 2026-12-23(本部「役職変更のボタンを押したら、次の役職と 何日からかを入れる形に。画面には よく変えるところだけ・ほかは小窓で。情報量が多すぎる」):
+  //   行には「役職の変更」のボタンだけ。主 / 副の役職の期間・変える・終える・予定の取り消しは 小窓(rolePop)の中
+  const [rolePop, setRolePop] = React.useState(null); // { id, mainVal, mainDate, subVal, subDate, endDate }
+  const _applyRoleMove = (a) => { const st = dsRef.current.staff[a.i] || {}; const _sl = (x) => String(x || '').replace(/-/g, '/');
+    const nf = a.date ? dateIsoAny(a.date) : '', nt = a.dateTo ? dateIsoAny(a.dateTo) : '';
+    if ((a.date && !nf) || (a.dateTo && !nt)) { alert('日付の形が違います（例: ' + _todayIsoS + '）'); return false; }
+    const isMain = a.field === 'role';
+    const r = staffRolePeriodSet(st, a.field, a.k, nf, isMain ? (a.to || '') : nt, _todayIsoS);
+    if (r.err) { alert(r.err === 'future' ? '「いつから」は、今日より先の日付にできません。\n先の日からの変更は、「役職を変える…」で入れてください。' : r.err === 'order' ? '「いつまで」は、「いつから」と同じ日か、それより後にしてください。' : r.err === 'prev' ? `その前の役職（${_sl(r.at)} から）より後の日にしてください。` : r.err === 'next' ? `次の副の役職（${_sl(r.at)} まで）より前の日にしてください。` : r.err === 'needFrom' ? '「いつから」を入れてください。' : r.err === 'needTo' ? '次の副の役職が続いているので、「いつまで」は空にできません。' : r.err === 'same' ? '日付が変わっていません。' : 'この期間は直せません。画面を開き直してください。'); return false; }
+    _markEd('staff'); const arr=[...dsRef.current.staff]; arr[a.i] = r.st; dsRef.current={...dsRef.current,staff:arr}; _md(); setRenderKey(k=>k+1);
     // 管理者にかかわる変更は、動かした日の時点で 管理者が 1 名かを確かめて知らせる(もう 1 人の方の日付も そろえてもらう)
-    const chk = iso < from ? iso : tsuDayShift(iso, -1);
-    const was = tsuStaffRoleOn(st, chk).role, now = tsuStaffRoleOn(r.st, chk).role;
-    if (was !== now && (was === '管理者' || now === '管理者')) { const seen = new Set(); const mg = tsuStaffAsOf(a.filter(x => x && !x._tempHelp && x.name), chk).filter(x => x.role === '管理者').filter(x => { const k = rosterNameKey(x.name); if (seen.has(k)) return false; seen.add(k); return true; });
-      if (mg.length > 1) alert(`${_sl(chk)} の時点で、管理者が ${mg.length} 名になります（${mg.map(x => x.name).join('・')}）。\nもう 1 人の方の役職の「いつから」も、同じ日に直してください。`);
-      else if (mg.length === 0) alert(`${_sl(chk)} の時点で、管理者がいなくなります。\n新しい管理者の方の役職の「いつから」も、同じ日に直してください。`); }
+    if (isMain && a.from) { const chk = !nf ? tsuDayShift(a.from, -1) : nf < a.from ? nf : tsuDayShift(nf, -1);
+      const was = tsuStaffRoleOn(st, chk).role, now = tsuStaffRoleOn(r.st, chk).role;
+      if (was !== now && (was === '管理者' || now === '管理者')) { const seen = new Set(); const mg = tsuStaffAsOf(arr.filter(x => x && !x._tempHelp && x.name), chk).filter(x => x.role === '管理者').filter(x => { const kx = rosterNameKey(x.name); if (seen.has(kx)) return false; seen.add(kx); return true; });
+        if (mg.length > 1) alert(`${_sl(chk)} の時点で、管理者が ${mg.length} 名になります（${mg.map(x => x.name).join('・')}）。\nもう 1 人の方の役職の「いつから」も、同じ日に直してください。`);
+        else if (mg.length === 0) alert(`${_sl(chk)} の時点で、管理者がいなくなります。\n新しい管理者の方の役職の「いつから」も、同じ日に直してください。`); } }
     return true; };
   const _changeStaffRole = (i, field, newVal) => { const st = dsRef.current.staff[i] || {}; setRoleAsk({ i, field, newVal, date: _todayIsoS, name: st.name || '' }); };
   const _applyStaffRole = (i, field, newVal, d) => { const st = dsRef.current.staff[i] || {};
@@ -55704,17 +55710,87 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   const SC = _DSPSection;
   return (
     <div className="space-y-6">
+      {rolePop && (() => { const pi = (dsRef.current.staff || []).findIndex(x => x && x.id === rolePop.id); const ps = pi >= 0 ? dsRef.current.staff[pi] : null; if (!ps) return null;
+        const _sl = (x) => String(x).replace(/-/g, '/'); const _stt = (pp) => !pp.from || pp.from <= _todayIsoS; const prn = tsuStaffRoleOn(ps, _todayIsoS);
+        const mp = staffRolePeriods(ps, 'role').map((pp, k) => ({ pp, k })).filter(x => _stt(x.pp)); const sp = staffRolePeriods(ps, 'role2').map((pp, k) => ({ pp, k })).filter(x => x.pp.val && _stt(x.pp));
+        const pend = tsuStaffRolePending(ps, _todayIsoS); const setP = (o) => setRolePop(a => a ? { ...a, ...o } : a);
+        const inCls = "px-2 py-2 bg-white border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-emerald-500";
+        const perRow = (field, x, lab) => (
+          <div key={`${field}_${x.k}`} data-testid="staff-role-period" data-field={field} data-k={x.k} className="flex items-center gap-2 flex-wrap text-sm text-slate-800 py-1" style={{justifyContent:'flex-start'}}>
+            <span className="font-bold">{lab}</span><span className="text-slate-600">{x.pp.from ? _sl(x.pp.from) : 'はじめ'} 〜 {x.pp.to ? _sl(x.pp.to) : '現在'}</span>
+            {(field === 'role2' || x.k > 0) && <button type="button" data-testid="staff-role-period-edit" data-field={field} data-k={x.k} onClick={()=>setRoleMove({ i: pi, field, k: x.k, from: x.pp.from, to: x.pp.to, date: x.pp.from, dateTo: x.pp.to, name: ps.name || '', label: lab })} className="ml-auto px-2.5 rounded-md border border-emerald-400 bg-emerald-50 text-emerald-800 text-[13px] font-bold" style={{minHeight:32}}>日付を直す</button>}
+          </div>);
+        return ReactDOM.createPortal(
+        <div data-testid="staff-role-pop" className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/40 p-3" onClick={e=>{ if (e.target === e.currentTarget) setRolePop(null); }}>
+          <div role="dialog" aria-modal="true" className="w-full max-w-[480px] max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-4 shadow-xl">
+            <div className="text-base font-bold text-slate-800 mb-3">{ps.name ? `${ps.name} さんの役職` : '役職'}</div>
+            <div className="rounded-xl border border-emerald-200 p-3 mb-3" data-testid="staff-role-pop-main">
+              <div className="text-sm font-bold text-emerald-800 mb-1">主の役職</div>
+              {mp.map(x => perRow('role', x, x.pp.val || '（役職なし）'))}
+              <div className="mt-2 pt-2 border-t border-slate-200">
+                <div className="text-xs font-bold text-slate-600 mb-1">役職を変える（次の役職と、いつからか）</div>
+                <div className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+                  <select data-testid="staff-role-pop-main-sel" value={rolePop.mainVal} onChange={e=>setP({ mainVal: e.target.value })} className={inCls} style={{minHeight:44}}><option value="">次の役職…</option>{_staffRoleList().filter(r=>r!==prn.role).map(r=><option key={r} value={r}>{r}</option>)}</select>
+                  <input type="date" data-testid="staff-role-pop-main-date" value={rolePop.mainDate || ''} onChange={e=>setP({ mainDate: e.target.value })} className={inCls} style={{minHeight:44}}/>
+                  <span className="text-sm text-slate-600">から</span>
+                  <button type="button" data-testid="staff-role-pop-main-ok" disabled={!rolePop.mainVal} onClick={()=>{ if (!rolePop.mainDate) { alert('いつからの日付を入れてください'); return; } _applyStaffRole(pi, 'role', rolePop.mainVal, rolePop.mainDate); setP({ mainVal: '' }); }} className={`px-4 rounded-xl font-bold ${rolePop.mainVal ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-400'}`} style={{minHeight:44}}>変える</button>
+                </div>
+                <div className="mt-1 text-xs text-slate-500">前の役職は、その前の日までになります（終わりの日は入れなくて大丈夫です）。</div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-orange-200 p-3 mb-3" data-testid="staff-role-pop-sub">
+              <div className="text-sm font-bold text-orange-700 mb-1">副の役職（兼務）</div>
+              {sp.length ? sp.map(x => perRow('role2', x, x.pp.val)) : <div className="text-sm text-slate-500 py-1">副の役職は ありません。</div>}
+              <div className="mt-2 pt-2 border-t border-slate-200">
+                <div className="text-xs font-bold text-slate-600 mb-1">{prn.role2 ? '副の役職を変える' : '副の役職を付ける'}（役職と、いつからか）</div>
+                <div className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+                  <select data-testid="staff-role-pop-sub-sel" value={rolePop.subVal} onChange={e=>setP({ subVal: e.target.value })} className={inCls} style={{minHeight:44}}><option value="">副の役職…</option>{_staffRoleList().filter(r=>r!==prn.role && r!==prn.role2).map(r=><option key={r} value={r}>{r}</option>)}</select>
+                  <input type="date" data-testid="staff-role-pop-sub-date" value={rolePop.subDate || ''} onChange={e=>setP({ subDate: e.target.value })} className={inCls} style={{minHeight:44}}/>
+                  <span className="text-sm text-slate-600">から</span>
+                  <button type="button" data-testid="staff-role-pop-sub-ok" disabled={!rolePop.subVal} onClick={()=>{ if (!rolePop.subDate) { alert('いつからの日付を入れてください'); return; } _applyStaffRole(pi, 'role2', rolePop.subVal, rolePop.subDate); setP({ subVal: '' }); }} className={`px-4 rounded-xl font-bold ${rolePop.subVal ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-400'}`} style={{minHeight:44}}>{prn.role2 ? '変える' : '付ける'}</button>
+                </div>
+              </div>
+              {prn.role2 && (
+              <div className="mt-2 pt-2 border-t border-slate-200">
+                <div className="text-xs font-bold text-slate-600 mb-1">副の役職「{prn.role2}」を終える（いつまでか）</div>
+                <div className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+                  <input type="date" data-testid="staff-role-pop-sub-end-date" value={rolePop.endDate || ''} onChange={e=>setP({ endDate: e.target.value })} className={inCls} style={{minHeight:44}}/>
+                  <span className="text-sm text-slate-600">まで</span>
+                  <button type="button" data-testid="staff-role-pop-sub-end-ok" onClick={()=>{ const d = dateIsoAny(rolePop.endDate); if (!d) { alert('いつまでの日付を入れてください'); return; } _applyStaffRole(pi, 'role2', '', tsuDayShift(d, 1)); }} className="px-4 rounded-xl font-bold bg-white border border-orange-400 text-orange-800" style={{minHeight:44}}>終える</button>
+                </div>
+              </div>)}
+            </div>
+            {pend.length > 0 && (
+            <div className="rounded-xl border border-slate-200 p-3 mb-3" data-testid="staff-role-pop-pending">
+              <div className="text-sm font-bold text-slate-700 mb-1">これからの予定</div>
+              {pend.map(pc => (<div key={pc.from} className="flex items-center gap-2 flex-wrap text-sm text-slate-800 py-1" style={{justifyContent:'flex-start'}}><span>{_sl(pc.from)} から <b>{pc.role || '（役職なし）'}</b>{pc.role2 ? `（副: ${pc.role2}）` : '（副: なし）'}</span>
+                <button type="button" data-testid="staff-role-pop-pending-cancel" onClick={()=>_cancelStaffRole(pi, pc.from)} className="ml-auto px-2.5 rounded-md border border-slate-300 bg-white text-slate-700 text-[13px] font-bold" style={{minHeight:32}}>取り消す</button></div>))}
+            </div>)}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-500">変えたあと、名簿の「保存」を押すと確定します。</span>
+              <button type="button" data-testid="staff-role-pop-close" onClick={()=>setRolePop(null)} className="px-5 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold shrink-0" style={{minHeight:44}}>閉じる</button>
+            </div>
+          </div>
+        </div>, document.body); })()}
       {roleMove && ReactDOM.createPortal(
         <div data-testid="staff-role-move" className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/40 p-4" onClick={e=>{ if (e.target === e.currentTarget) setRoleMove(null); }}>
           <div role="dialog" aria-modal="true" className="w-full max-w-[420px] rounded-2xl bg-white p-5 shadow-xl">
-            <div className="text-base font-bold text-slate-800 mb-1">{roleMove.name ? `${roleMove.name} さんの` : ''}役職の変更の日付を直します</div>
-            <div className="text-sm text-slate-600 mb-3">「{roleMove.label}」になった日を入れてください。その日からの日誌・送迎表に、この役職で出ます。</div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">いつから</label>
-            <input type="date" data-testid="staff-role-move-date" value={roleMove.date || ''} max={_todayIsoS} onChange={e=>{ const v = e.target.value; setRoleMove(a => a ? { ...a, date: v } : a); }} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base font-bold outline-none focus:border-emerald-500" style={{minHeight:44}}/>
-            <div className="mt-2 text-xs text-slate-500">いまは {String(roleMove.from).replace(/-/g, '/')} からになっています。「保存」を押すと確定します。</div>
+            <div className="text-base font-bold text-slate-800 mb-1">{roleMove.name ? `${roleMove.name} さんの` : ''}{roleMove.field === 'role' ? '主の役職' : '副の役職'}「{roleMove.label}」の期間を直します</div>
+            <div className="text-sm text-slate-600 mb-3">その日の日誌・送迎表に、この期間の役職で出ます。</div>
+            <div className="flex items-center justify-between mb-1"><label className="block text-xs font-bold text-slate-600">いつから</label>
+              {roleMove.field === 'role2' && roleMove.date && <button type="button" data-testid="staff-role-move-clear-from" onClick={()=>setRoleMove(a => a ? { ...a, date: '', clr: (a.clr || 0) + 1 } : a)} className="tsu-tap text-xs font-bold text-emerald-800 underline">空にする（はじめから）</button>}</div>
+            <input type="date" key={`rmf_${roleMove.clr || 0}`} data-testid="staff-role-move-date" value={roleMove.date || ''} max={_todayIsoS} onChange={e=>{ const v = e.target.value; setRoleMove(a => a ? { ...a, date: v } : a); }} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base font-bold outline-none focus:border-emerald-500" style={{minHeight:44}}/>
+            {roleMove.field === 'role2' ? (<>
+              <div className="flex items-center justify-between mt-3 mb-1"><label className="block text-xs font-bold text-slate-600">いつまで</label>
+                {roleMove.dateTo && <button type="button" data-testid="staff-role-move-clear-to" onClick={()=>setRoleMove(a => a ? { ...a, dateTo: '', clr: (a.clr || 0) + 1 } : a)} className="tsu-tap text-xs font-bold text-emerald-800 underline">空にする（終わりなし）</button>}</div>
+              <input type="date" key={`rmt_${roleMove.clr || 0}`} data-testid="staff-role-move-date-to" value={roleMove.dateTo || ''} onChange={e=>{ const v = e.target.value; setRoleMove(a => a ? { ...a, dateTo: v } : a); }} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base font-bold outline-none focus:border-emerald-500" style={{minHeight:44}}/>
+              <div className="mt-2 text-xs text-slate-500">「いつから」が空 = はじめから、「いつまで」が空 = 終わりなし（いまも続く）です。</div>
+            </>) : (
+              <div className="mt-2 text-xs text-slate-500" data-testid="staff-role-move-to-note">いつまで: {roleMove.to ? String(roleMove.to).replace(/-/g, '/') : '現在'}（主の役職の終わりは、次の役職が始まる前の日です。次の役職の「いつから」で変わります）</div>)}
+            <div className="mt-2 text-xs text-slate-500">「保存」を押すと確定します。</div>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" data-testid="staff-role-move-cancel" onClick={()=>setRoleMove(null)} className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold" style={{minHeight:44}}>やめる</button>
-              <button type="button" data-testid="staff-role-move-ok" onClick={()=>{ const a = roleMove; if (!a.date) { alert('いつからの日付を入れてください'); return; } if (_applyRoleMove(a.i, a.from, a.date)) setRoleMove(null); }} className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold" style={{minHeight:44}}>直す</button>
+              <button type="button" data-testid="staff-role-move-ok" onClick={()=>{ const a = roleMove; if (a.field === 'role' && !a.date && a.k !== 1) { alert('いつからの日付を入れてください'); return; } if (_applyRoleMove(a)) setRoleMove(null); }} className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold" style={{minHeight:44}}>直す</button>
             </div>
           </div>
         </div>, document.body)}
@@ -55840,10 +55916,8 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       <span className="text-sm font-bold text-slate-900 leading-tight whitespace-nowrap">{String(s.name||'').trim().replace(/[\s　]+/g, ' ')}</span>{/* ★ trial786(本部「ほかの各種設定の字と同じくらいに」): 名前は 14px */}
                     </span><Edit3 size={13} className="text-slate-400 shrink-0"/>
                   </button>)}
-                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className={`w-[158px] sm:w-[140px] px-2 py-2 border rounded-lg text-[13px] outline-none focus:border-emerald-500 shrink-0 ${rn.role2 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-white border-slate-200 text-slate-400'}`}>
-                    <option value="">副の役職: なし</option>
-                    {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
-                  </select>
+                  {/* ★ 2026-12-23: 副の役職は 札で出すだけ(付ける・変える・終えるは「役職の変更」の小窓) */}
+                  {rn.role2 && <span data-testid="staff-role2" data-role2={rn.role2} className="inline-flex items-center px-2.5 py-1.5 rounded-lg border border-emerald-400 bg-emerald-50 text-emerald-900 text-[13px] font-bold whitespace-nowrap shrink-0">副: {rn.role2}</span>}
                   <div className="flex items-center gap-1.5 min-w-0 flex-1" style={{flexBasis:'260px'}}>
                   {[0,1].map(qi => { const opts = staffQualOptions(s.role, s.role2, ds.customQuals); const cur = (s.quals||[])[qi] || ''; const other = (s.quals||[])[qi===0?1:0] || ''; return (
                     <select key={qi} value={cur} onChange={e=>{ const q=[...(s.quals||['',''])]; q[qi]=e.target.value; onBlurStaff(i,'quals',q); setRenderKey(k=>k+1); }} title={`資格${qi+1}（任意）`} className={`flex-1 min-w-0 px-1.5 py-2 bg-white border rounded-lg text-[13px] outline-none focus:border-emerald-500 ${cur ? 'border-slate-300 text-slate-700 font-bold' : 'border-slate-200 text-slate-400'}`}>
@@ -55889,17 +55963,10 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                     {!(s._ouen && ouenCtx && !(ouenCtx.own && ouenCtx.own(s))) && (() => { const mem = _memOf(s, rn); return mem
                       ? <button type="button" data-testid={`staff-acct-${s.id}`} onClick={()=>onStaffAccount && onStaffAccount(mem)} data-pin={Array.isArray(noPinNames) ? (_noPin(s) ? 'none' : 'ok') : ''} className={`px-3 py-1.5 rounded-lg border text-sm font-bold whitespace-nowrap ${!Array.isArray(noPinNames) ? 'bg-white border-slate-300 text-slate-700' : _noPin(s) ? 'bg-orange-50 border-orange-400 text-orange-800' : 'bg-emerald-50 border-emerald-500 text-emerald-800'}`} style={{minHeight:36}}>ログイン・PIN{Array.isArray(noPinNames) ? (_noPin(s) ? '（未登録）' : '（登録済み）') : ''}</button>
                       : <span className="text-slate-400 whitespace-nowrap">ログイン・PIN は保存のあと</span>; })()}
-                    <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-2 py-1.5 bg-transparent border border-dashed border-slate-300 rounded-lg text-[13px] font-normal text-slate-500 outline-none" style={{minHeight:36}}>
-                      <option value="">役職を変える…</option>
-                      {_staffRoleList().filter(r=>r!==rn.role).map(r=><option key={r} value={r}>→ {r}</option>)}
-                    </select>
+                    <button type="button" data-testid={`staff-role-change-${s.id}`} onClick={()=>setRolePop({ id: s.id, mainVal: '', mainDate: _todayIsoS, subVal: '', subDate: _todayIsoS, endDate: _todayIsoS })} title="役職を変える・副の役職を付ける / 終える・役職の期間を直す" className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-700 whitespace-nowrap" style={{minHeight:36}}>役職の変更</button>
                     {tsuStaffRolePending(s, _todayIsoS).map(pc => (
                       <span key={pc.from} data-testid={`staff-role-pending-${s.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold whitespace-nowrap">予定: {pc.from.replace(/-/g, '/')} から {pc.role || '（役職なし）'}{pc.role2 ? `（副: ${pc.role2}）` : ''}
                         <button type="button" data-testid={`staff-role-pending-cancel-${s.id}`} onClick={()=>_cancelStaffRole(i, pc.from)} className="ml-1 underline font-normal text-orange-800">取り消す</button></span>))}
-                    {/* ★ 2026-12-23: もう始まっている役職の変更(いつから その役職か)と「日付を直す」 */}
-                    {staffRoleStarted(s, _todayIsoS).map(sc => { const lab = sc.role !== sc.prevRole ? (sc.role || '（役職なし）') : `副: ${sc.role2 || 'なし'}`; return (
-                      <span key={'since' + sc.from} data-testid={`staff-role-since-${s.id}`} data-from={sc.from} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-600 font-bold whitespace-nowrap">{sc.from.replace(/-/g, '/')} から {lab}
-                        <button type="button" data-testid={`staff-role-since-edit-${s.id}`} data-from={sc.from} onClick={()=>setRoleMove({ i, from: sc.from, date: sc.from, name: s.name || '', label: lab })} className="tsu-tap ml-1 px-2 rounded-md border border-emerald-400 bg-emerald-50 text-emerald-800 font-bold" style={{minHeight:28}}>日付を直す</button></span>); })}
                     {/* ★ trial781(本部「同姓同名がいたらどうするか」): 同じ名前の行 = 同じ方として扱う。別の方のときは 名前に印を付けて見分ける */}
                     {(() => { const oth = (ds.staff || []).filter((x, j) => j !== i && x && !x._tempHelp && !(x._to && x._to < _todayIsoS) && rosterNameKey(x.name) && rosterNameKey(x.name) === rosterNameKey(s.name));
                       const rl = Array.from(new Set(oth.map(x => tsuStaffRoleOn(x, _todayIsoS).role || '').filter(r => r && r !== (rn.role || '')))); if (!rl.length) return null; /* ★ trial782: 同じ役職の重なり(前に役職を変えた方の、画面に出ていない行)は知らせない */ return (
@@ -56552,10 +56619,14 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   });
   // ★ 副役職(role2)の人もその欄に載せる(2026-09-28 ユーザー要望)。副で載る人は「不在時」の印を付ける(管理者が2名並んだときの区別)
   const _dsAsOf = tsuStaffAsOf(ds.staff, _diaryIsoDate); // ★ 2026-11-04 trial519: その日の名簿(退職した方・役職が変わった方も、その日の役職で残る)
-  const _byRole = (role) => _dedupByName([
+  // ★ 2026-12-23(本部「日誌の生活相談員に 同じ方が 2 人いる」): 同じ名前の行 = 同じ方(trial781)。同じ役職の欄に
+  //   「主の役職の行」と「副の役職の行」(または 同じ役職の 2 行)で 2 回出ていた → 1 つにする。チェックの入っている行を残す(どちらも同じなら 主の役職の行)
+  const _byRole = (role) => { const arr = _dedupByName([
     ..._dsAsOf.filter(s=>s.role===role && _staffOk(s)),
     ..._dsAsOf.filter(s=>s.role2===role && s.role!==role && _staffOk(s)).map(s=>({ ...s, _sub:true, _subRole:role })),
-  ]);
+  ]); const out = []; const at = new Map();
+    arr.forEach(s => { const k = rosterNameKey(s.name); if (!k) { out.push(s); return; } if (!at.has(k)) { at.set(k, out.length); out.push(s); return; } const j = at.get(k); if (!_staffOn(out[j]) && _staffOn(s)) out[j] = s; });
+    return out; };
   const managers  = _byRole('管理者');
   const seikatsu  = _byRole('生活相談員');
   const kinou     = _byRole('機能訓練指導員');
@@ -56634,7 +56705,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   ); };
 
   const StaffBox = ({label, list, flexWeight}) => (
-    <div style={{border:'1px solid #888',borderRadius:3,padding:0,flex:flexWeight||'1 1 0',minWidth:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
+    <div data-testid={`diary-staffbox-${label}`} style={{border:'1px solid #888',borderRadius:3,padding:0,flex:flexWeight||'1 1 0',minWidth:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
       <div style={{backgroundColor:'#dde',fontSize:7.5,color:'#000',fontWeight:'bold',padding:'1px 4px',textAlign:'left',borderBottom:'1px solid #aab',whiteSpace:'nowrap'}}>{label}</div>
       {/* ★ 画面では人数に応じて高さを伸ばす(副役職の2人目が隠れていた・2026-09-28)。印刷プレビューは従来どおり30pxに固定 */}
       <div style={{display:'flex',flexWrap:'wrap',gap:'2px 10px',justifyContent:'flex-start',alignItems:'flex-start',padding:'2px 4px',minWidth:0,minHeight:30,maxHeight:isPrintPreview?30:'none',overflow:'hidden'}}>

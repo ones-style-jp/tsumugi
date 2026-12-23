@@ -91,8 +91,8 @@ const everyDay = (page) => page.evaluate(() => { const d = JSON.parse(localStora
     await go('settings'); await w(page, 600);
     const openTab = async (re) => { await page.locator('button:visible', { hasText: re }).first().click({ timeout: 4000 }).catch(() => {}); await w(page, 900); };
     await openTab(/^従業員名簿$/); await shot('D_set_diary_390'); // ★ trial780: 担当職員の表は「従業員名簿」へ
-    const r2 = await page.evaluate(() => [...document.querySelectorAll('[data-testid="staff-role2"]')].map(e => Math.round(e.getBoundingClientRect().width)).slice(0, 3));
-    ok(r2.length > 0 && r2.every(x => x >= 150), `D 副の役職の選ぶ欄 150px 以上 (${r2.join(',')})`);
+    const r2 = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="staff-role-change-"]')].map(e => Math.round(e.getBoundingClientRect().height)).slice(0, 3)); // ★ 2026-12-23: 副の役職の選ぶ欄は「役職の変更」の小窓へ
+    ok(r2.length > 0 && r2.every(x => x >= 36), `D「役職の変更」のボタン 高さ 36px 以上 (${r2.join(',')})`);
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(over <= 1, `D 従業員名簿: 画面が横にはみ出さない (${over})`);
     await openTab(/運動|サービス提供内容/); await shot('D_set_ex_390');

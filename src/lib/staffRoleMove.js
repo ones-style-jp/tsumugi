@@ -1,35 +1,70 @@
-// ★ 2026-12-23(本部「12/1 から管理者が変わっているのに、12/1 の日誌は前の管理者のまま」):
-//   役職の変更の「いつから」を、あとから直す。
+// ★ 2026-12-23(本部「12/1 から管理者が変わっているのに、12/1 の日誌は前の管理者のまま」
+//   「主の役職は 何日からがあるのに、副の役職には無い。役職も それぞれ 何日から何日まで があればいい」):
+//   役職の期間(主の役職 / 副の役職 それぞれ いつから〜いつまで)を出して、あとから直す。
 //   管理者の交代は 本部が承認した日から名簿の役職が変わる(承認が 1 日おくれると、交代の日の日誌は前の管理者のまま)。
-//   名簿の画面では いまの役職と同じ役職を選べないので、日付だけを直す入口が無かった。
-//   担当職員(diarySettings.staff)の 1 行 = { role, role2, _from, _to, _roles:[{ until, role, role2 }] }(_roles = その日まで有効だった前の役職)
+//   名簿の「役職を変える…」は いまと同じ役職を選べないので、日付だけを直す入口が無かった。
+//   担当職員(diarySettings.staff)の 1 行 = { role, role2, _from, _to, _roles:[{ until, role, role2 }] }(_roles = その日まで有効だった前の役職の組)
 const dayShift = (iso, n) => { const d = new Date(String(iso) + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const segsOf = (st) => { const s0 = st || {}; const hist = (Array.isArray(s0._roles) ? s0._roles : []).filter(x => x && x.until).map(x => ({ until: String(x.until), role: x.role || '', role2: x.role2 || '' })).sort((a, b) => a.until.localeCompare(b.until)); return [...hist, { until: '', role: s0.role || '', role2: s0.role2 || '' }]; };
-const fromSegs = (st, segs) => { const merged = []; segs.forEach(g => { const pz = merged[merged.length - 1]; if (pz && pz.role === g.role && pz.role2 === g.role2) merged[merged.length - 1] = g; else merged.push(g); });
+const fromSegs = (st, segs) => { const norm = segs.map(g => (g.role2 && g.role2 === g.role) ? { ...g, role2: '' } : g); const merged = []; norm.forEach(g => { const pz = merged[merged.length - 1]; if (pz && pz.role === g.role && pz.role2 === g.role2) merged[merged.length - 1] = g; else merged.push(g); });
   const last = merged[merged.length - 1]; const roles = merged.slice(0, -1).map(g => ({ until: g.until, role: g.role, role2: g.role2 })); const next = { ...(st || {}), role: last.role, role2: last.role2 }; if (roles.length) next._roles = roles; else delete next._roles; return next; };
 
-// もう始まっている役職の変更(今日までに始まったもの)。古い順。
-//   { from: 'YYYY-MM-DD', role, role2, prevRole, prevRole2 }
-export function staffRoleStarted(st, todayIso) {
-  const segs = segsOf(st); const out = [];
-  segs.forEach((g, i) => { if (i === 0) return; const from = dayShift(segs[i - 1].until, 1); if (todayIso && from > todayIso) return; out.push({ from, role: g.role, role2: g.role2, prevRole: segs[i - 1].role, prevRole2: segs[i - 1].role2 }); });
+// 項目(role = 主の役職 / role2 = 副の役職)ごとの期間。古い順。
+//   [{ from, to, val }]  from '' = はじめから・to '' = 終わりなし(いまも)。副の役職が無い期間は val ''
+export function staffRolePeriods(st, field) {
+  const out = []; let from = '';
+  segsOf(st).forEach(g => { const v = g[field] || ''; const pz = out[out.length - 1]; if (pz && pz.val === v) pz.to = g.until; else out.push({ from, to: g.until, val: v }); from = g.until ? dayShift(g.until, 1) : ''; });
   return out;
 }
+// 2 つの項目の期間から 行を組み直す
+const fromPeriods = (st, main, sub) => {
+  const cuts = Array.from(new Set([...main, ...sub].map(p => p.to).filter(Boolean))).sort();
+  const at = (ps, b) => (ps.find(p => !p.to || (b && p.to >= b)) || ps[ps.length - 1]).val;
+  return fromSegs(st, [...cuts, ''].map(b => ({ until: b, role: at(main, b), role2: at(sub, b) })));
+};
 
-// fromIso から始まっている変更を、newIso からに直す。
-//   返り値 { st } か { err }。err = 'none'(その変更が無い)/ 'same'(同じ日)/ 'future'(今日より先)/ 'prev'(その前の変更より前)/ 'next'(次の変更より後)
-//   その前の役職が 1 日も残らないとき(在籍の始まりより前・最初の役職)は、前の役職の区切りを消す(はじめから その役職)
-export function staffRoleMove(st, fromIso, newIso, todayIso) {
-  const segs = segsOf(st);
-  const i = segs.findIndex((g, k) => k > 0 && dayShift(segs[k - 1].until, 1) === fromIso);
-  if (i < 1 || !newIso) return { err: 'none' };
-  if (newIso === fromIso) return { err: 'same' };
-  if (todayIso && newIso > todayIso) return { err: 'future' };
-  if (segs[i].until && newIso > segs[i].until) return { err: 'next', at: dayShift(segs[i].until, 1) };
-  const prevStart = i - 1 > 0 ? dayShift(segs[i - 2].until, 1) : ((st && st._from) || '');
-  if (i - 1 > 0 && newIso <= prevStart) return { err: 'prev', at: prevStart };
-  const out = segs.map(g => ({ ...g }));
-  if (i - 1 === 0 && prevStart && newIso <= prevStart) out.splice(0, 1); // 在籍の始まりから その役職
-  else out[i - 1].until = dayShift(newIso, -1);
-  return { st: fromSegs(st, out) };
+// k 番めの期間(staffRolePeriods の並び)の いつから / いつまで を直す。返り値 { st } か { err, at }
+//   主の役職: いつからだけ(いつまで = 次の役職が始まる前の日)。副の役職: いつから・いつまで(空 = はじめから / 終わりなし)
+//   err = 'none'(その期間が無い)/ 'same'(変わっていない)/ 'future'(いつからが 今日より先)/ 'order'(いつまでが いつからより前)
+//         'prev'(前の期間より前・at = 前の期間の始まり)/ 'next'(次の期間より後・at = 次の期間の終わり)/ 'needFrom' / 'needTo'(空にできない)/ 'fixed'(主の役職の いつまで・最初の いつから は直せない)
+export function staffRolePeriodSet(st, field, k, newFrom, newTo, todayIso) {
+  const other = field === 'role' ? 'role2' : 'role';
+  const P = staffRolePeriods(st, field).map(p => ({ ...p })); const p = P[k];
+  if (!p || (field !== 'role' && field !== 'role2')) return { err: 'none' };
+  const nf = newFrom || '', nt = newTo || '';
+  if (nf === p.from && nt === p.to) return { err: 'same' };
+  if (nf && todayIso && nf > todayIso) return { err: 'future' };
+  if (nf && nt && nt < nf) return { err: 'order' };
+  const isMain = field === 'role';
+  if (isMain && nt !== p.to) return { err: 'fixed' };
+  let k2 = k; // 直したあとの この期間の番号
+  // ---- いつから ----
+  if (nf !== p.from) {
+    if (k === 0) { // 最初の期間に いつからを付ける = その前は 役職なし(副の役職だけ)
+      if (isMain || !p.val) return { err: 'fixed' };
+      if (p.to && nf > p.to) return { err: 'order' };
+      P.unshift({ from: '', to: dayShift(nf, -1), val: '' }); p.from = nf; k2 = 1;
+    } else {
+      const pv = P[k - 1];
+      if (!nf) { if (k !== 1) return { err: 'needFrom' }; P.splice(0, 1); p.from = ''; k2 = 0; } // はじめから
+      else {
+        if (p.to && nf > p.to) return { err: 'order' };
+        const pvStart = pv.from || ((k - 1 === 0 && st && st._from) || '');
+        if (k - 1 > 0 && nf <= pv.from) return { err: 'prev', at: pv.from };
+        if (k - 1 === 0 && pvStart && nf <= pvStart) { P.splice(0, 1); p.from = ''; k2 = 0; } // 在籍の始まりから その役職
+        else { pv.to = dayShift(nf, -1); p.from = nf; }
+      }
+    }
+  }
+  // ---- いつまで(副の役職だけ) ----
+  if (nt !== p.to) {
+    const nx = P[k2 + 1];
+    if (!nt) { // 終わりを消す = このまま続く(次が「副の役職なし」で終わりなしのときだけ)
+      if (!nx || nx.val || nx.to) return { err: 'needTo' };
+      P.splice(k2 + 1, 1); p.to = '';
+    } else if (!nx) { P.push({ from: dayShift(nt, 1), to: '', val: '' }); p.to = nt; } // 終わりを付ける = 次の日から 副の役職なし
+    else { if (nx.to && nt >= nx.to) return { err: 'next', at: nx.to }; p.to = nt; nx.from = dayShift(nt, 1); }
+  }
+  const O = staffRolePeriods(st, other);
+  return { st: isMain ? fromPeriods(st, P, O) : fromPeriods(st, O, P) };
 }
