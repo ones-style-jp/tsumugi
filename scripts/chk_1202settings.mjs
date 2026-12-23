@@ -22,7 +22,7 @@ await page.getByTestId('settings-vtab-staff').click(); await page.waitForTimeout
 // ★ 2026-12-23: 副の役職は「役職の変更」の小窓で付ける(画面の中の小窓・ブラウザの入力の窓は出さない)。行には 札で出る
 const d0 = dialogs; await page.getByTestId('staff-role-change-stB').click(); await page.waitForTimeout(300);
 r.role2_inapp = (await page.getByTestId('staff-role-pop').count()) === 1 && dialogs === d0;
-await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); await page.getByTestId('staff-role-pop-sub-ok').click(); await page.waitForTimeout(400); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(300);
+await page.getByTestId('staff-role-pop-act-sub').click(); await page.waitForTimeout(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); { const q = page.getByTestId('staff-role-pop-qual'); if (await q.count()) await q.selectOption({ index: 1 }); } await page.getByTestId('staff-role-pop-sub-ok').click(); await page.waitForTimeout(400); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(300);
 r.role2_inapp = r.role2_inapp && dialogs === d0;
 r.role2_kept = (await page.getByTestId('staff-row-stB').getByTestId('staff-role2').getAttribute('data-role2').catch(() => '')) === '生活相談員';
 // ③

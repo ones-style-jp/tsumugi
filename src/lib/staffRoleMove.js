@@ -91,3 +91,22 @@ export function staffRoleCopy(from, to) {
   if (from && Array.isArray(from._roles) && from._roles.length) n._roles = from._roles.map(x => ({ ...x })); else delete n._roles;
   return n;
 }
+
+// ★ 2026-12-23(本部「生活相談員や機能訓練指導員は 資格が必要なので、役職に足すときは 必ず資格を入力するように」):
+//   資格が要る役職。足した方・その役職に変えた / 付けた方は、資格を入れるまで 保存を止める(前から資格が空の方は 印だけ・保存は止めない)
+export const STAFF_QUAL_ROLES = ['生活相談員', '機能訓練指導員', '看護師'];
+const hasQual = (st) => Array.isArray(st && st.quals) && st.quals.some(q => q && String(q).trim());
+const needRoles = (st, todayIso) => { const a = roleAt(st, todayIso); return [...new Set([a.role, a.role2, st.role, st.role2].filter(r => STAFF_QUAL_ROLES.includes(r)))]; };
+// その行で、資格が要るのに 資格が 1 つも無い役職(今日の主 / 副・これからの役職)
+export function staffQualNeed(st, todayIso) { return (!st || hasQual(st)) ? [] : needRoles(st, todayIso); }
+// 保存を止める行。同じ名前の行は 同じ方(どれかの行に資格があれば よい)。応援の方・1 日だけの手伝い・在籍の終わった方・名前の無い行は 見ない
+export function staffQualNeedRows(draft, saved, todayIso) {
+  const rows = (draft || []).filter(st => st && !st._tempHelp && String(st.name || '').trim());
+  const qualOf = new Set(rows.filter(hasQual).map(st => rosterNameKey(st.name)));
+  const sv = new Map((saved || []).filter(Boolean).map(x => [String(x.id), x])); const out = []; const seen = new Set();
+  rows.forEach(st => { if (st._ouen || (st._to && st._to < todayIso)) return; const k = rosterNameKey(st.name); if (qualOf.has(k) || seen.has(k)) return;
+    const need = needRoles(st, todayIso); if (!need.length) return;
+    const old = sv.get(String(st.id)); const oldNeed = old ? needRoles(old, todayIso) : [];
+    if (!old || hasQual(old) || need.some(r => !oldNeed.includes(r))) { seen.add(k); out.push({ id: st.id, name: st.name, roles: need }); } });
+  return out;
+}

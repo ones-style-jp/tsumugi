@@ -56,6 +56,7 @@ r.orphans_listed = (await orph.count()) === 1 && /2 名/.test(await orph.innerTe
 r.help_today_box = (await page.getByTestId('roster-help-today').count()) === 1 && /検 応援介護/.test(await page.getByTestId('roster-help-today').innerText());
 await page.getByTestId('roster-adopt').click(); await w(600);
 r.orphans_gone_after_adopt = (await page.getByTestId('roster-orphans').count()) === 0 && (await page.locator('[data-testid="staff-row-ds_sync_m4"]').count()) === 1;
+{ const q = page.locator('[data-testid^="staff-row-"]', { hasText: '検 前から' }).locator('select[data-need="1"]'); r.adopt_needs_qual = (await q.count()) === 1; if (await q.count()) { await q.first().selectOption({ index: 1 }); await w(300); } } // ★ 2026-12-23: 資格が要る役職(看護師)で名簿に入った方は 資格を入れてから保存
 await save();
 let d1 = await data(); const rNew = d1.staff.find(s => s.id === 'ds_sync_m4'); const rOld = d1.staff.find(s => !s._tempHelp && s.name === '検 前から');
 r.adopt_saved = !!rNew && rNew.role === '介護職員' && !rNew._from && !!rOld && rOld._from === T && rOld._syncedFromMemberId === 'm5' && rOld.role === '看護師';

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { staffRolePeriods, staffRolePeriodSet, staffRoleTwins, staffRoleSame, staffRoleCopy } from './staffRoleMove.js';
+import { staffRolePeriods, staffRolePeriodSet, staffRoleTwins, staffRoleSame, staffRoleCopy, staffQualNeed, staffQualNeedRows } from './staffRoleMove.js';
 
 // 架空の職員(検査用)
 const mk = (o = {}) => ({ id: 'ds1', name: '検査 職員A', role: '管理者', ...o });
@@ -118,5 +118,32 @@ describe('staffRoleTwins(同じ方の 同じ役職の行)', () => {
     const Bp = { ...B, _to: '2026-12-18', quals: ['看護師'] }; const r = staffRoleCopy(A, Bp);
     expect(r.id).toBe('b'); expect(r._to).toBe('2026-12-18'); expect(r.quals).toEqual(['看護師']); expect(staffRoleSame(A, r)).toBe(true);
     const r2 = staffRoleCopy({ role: '管理者' }, Bp); expect(r2._roles).toBeUndefined(); expect(r2.role).toBe('管理者');
+  });
+});
+
+describe('資格が要る役職(生活相談員・機能訓練指導員・看護師)', () => {
+  const q = (o) => ({ id: 'n1', name: '検査 職員B', role: '生活相談員', ...o });
+  it('staffQualNeed: 資格が無ければ その役職を返す・あれば 空・要らない役職は 空', () => {
+    expect(staffQualNeed(q(), T)).toEqual(['生活相談員']);
+    expect(staffQualNeed(q({ quals: ['社会福祉士', ''] }), T)).toEqual([]);
+    expect(staffQualNeed(q({ quals: ['', ''] }), T)).toEqual(['生活相談員']);
+    expect(staffQualNeed(q({ role: '介護職員' }), T)).toEqual([]);
+    expect(staffQualNeed(q({ role: '管理者', role2: '機能訓練指導員' }), T)).toEqual(['機能訓練指導員']);
+  });
+  it('足した行は 保存を止める・前から資格が空の行は 止めない', () => {
+    expect(staffQualNeedRows([q()], [], T).map(x => x.id)).toEqual(['n1']);
+    expect(staffQualNeedRows([q()], [q()], T)).toEqual([]);
+    expect(staffQualNeedRows([q({ quals: ['社会福祉士'] })], [], T)).toEqual([]);
+  });
+  it('資格が要る役職に 変えた / 副で付けた・資格を消した ときは 止める', () => {
+    expect(staffQualNeedRows([q()], [q({ role: '介護職員' })], T).length).toBe(1);
+    expect(staffQualNeedRows([q({ role: '管理者', role2: '看護師' })], [q({ role: '管理者' })], T)[0].roles).toEqual(['看護師']);
+    expect(staffQualNeedRows([q()], [q({ quals: ['社会福祉士'] })], T).length).toBe(1);
+  });
+  it('同じ名前の行に資格があれば よい・応援 / 在籍の終わった方 / 名前の無い行は 見ない', () => {
+    expect(staffQualNeedRows([q(), { id: 'n2', name: '検査　職員B', role: '管理者', quals: ['介護福祉士'] }], [], T)).toEqual([]);
+    expect(staffQualNeedRows([q({ _ouen: true })], [], T)).toEqual([]);
+    expect(staffQualNeedRows([q({ _to: '2026-12-01' })], [], T)).toEqual([]);
+    expect(staffQualNeedRows([q({ name: '' })], [], T)).toEqual([]);
   });
 });

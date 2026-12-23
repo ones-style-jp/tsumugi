@@ -71,12 +71,12 @@ const run = async (vw) => {
     const rowN = (n) => page.locator('[data-testid^="staff-row-"]').nth(n); const r2of = async (n) => (await rowN(n).getByTestId('staff-role2').count()) ? await rowN(n).getByTestId('staff-role2').getAttribute('data-role2') : '';
     const before = dialogs; await rowN(1).locator('[data-testid^="staff-role-change-"]').click(); await page.waitForTimeout(400);
     r.role2_ask_inapp = (await page.getByTestId('staff-role-pop').count()) === 1 && dialogs === before;
-    await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); await page.getByTestId('staff-role-pop-sub-ok').click(); await page.waitForTimeout(400); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(400);
+    await page.getByTestId('staff-role-pop-act-sub').click(); await page.waitForTimeout(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); { const q = page.getByTestId('staff-role-pop-qual'); if (await q.count()) await q.selectOption({ index: 1 }); } await page.getByTestId('staff-role-pop-sub-ok').click(); await page.waitForTimeout(400); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(400);
     r.role2_kept = (await r2of(1)) === '生活相談員';
     await page.waitForTimeout(3000); r.role2_kept_3s = (await r2of(1)) === '生活相談員';
     // 選んだだけで 閉じる → 元のまま
     const v0 = await r2of(0);
-    await rowN(0).locator('[data-testid^="staff-role-change-"]').click(); await page.waitForTimeout(300); await page.getByTestId('staff-role-pop-sub-sel').selectOption({ index: 1 }); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(300);
+    await rowN(0).locator('[data-testid^="staff-role-change-"]').click(); await page.waitForTimeout(300); await page.getByTestId('staff-role-pop-act-sub').click(); await page.waitForTimeout(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption({ index: 1 }); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(300);
     r.role2_cancel_keeps = (await r2of(0)) === v0;
   }
   r[P + 'no_pageerror'] = errs.length === 0; if (errs.length) console.log(errs);

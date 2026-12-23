@@ -40,11 +40,12 @@ await page.getByTestId('staff-add-機能訓練指導員').click(); await w(500);
   r.same_notice_right_after_typing = (await page.getByTestId('staff-same-' + nid).count()) === 1 && (await page.getByTestId('staff-same-stC').count()) === 1;
   await openName(row);
   await row.locator('input[placeholder="名"]').fill('機能'); await row.locator('input[placeholder="名"]').blur(); await w(500);
-  r.same_notice_gone_after_rename = (await page.getByTestId('staff-same-' + nid).count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0; }
+  r.same_notice_gone_after_rename = (await page.getByTestId('staff-same-' + nid).count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0;
+  await page.getByTestId('staff-qual1-' + nid).selectOption({ index: 1 }); await w(300); } // ★ 2026-12-23: 資格が要る役職に足した方は 資格を入れてから保存
 
 // ① 副の役職
 await page.getByTestId('staff-role-change-stB').click(); await w(400); // ★ 2026-12-23: 副の役職は「役職の変更」の小窓で
-await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); await page.getByTestId('staff-role-pop-sub-ok').click(); await w(500); await page.getByTestId('staff-role-pop-close').click(); await w(400);
+await page.getByTestId('staff-role-pop-act-sub').click(); await w(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); { const q = page.getByTestId('staff-role-pop-qual'); if (await q.count()) await q.selectOption({ index: 1 }); } await page.getByTestId('staff-role-pop-sub-ok').click(); await w(500); await page.getByTestId('staff-role-pop-close').click(); await w(400);
 r.role2_shown_in_row = (await page.getByTestId('staff-row-stB').getByTestId('staff-role2').getAttribute('data-role2')) === '生活相談員';
 
 // ② 在籍・区分: 同じ名前の行にも
