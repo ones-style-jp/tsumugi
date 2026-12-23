@@ -56544,10 +56544,14 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   });
   // ★ 副役職(role2)の人もその欄に載せる(2026-09-28 ユーザー要望)。副で載る人は「不在時」の印を付ける(管理者が2名並んだときの区別)
   const _dsAsOf = tsuStaffAsOf(ds.staff, _diaryIsoDate); // ★ 2026-11-04 trial519: その日の名簿(退職した方・役職が変わった方も、その日の役職で残る)
-  const _byRole = (role) => _dedupByName([
+  // ★ 2026-12-23(本部「日誌の生活相談員に 同じ方が 2 人いる」): 同じ名前の行 = 同じ方。同じ役職の欄に
+  //   「主の役職の行」と「副の役職の行」(または 同じ役職の 2 行)で 2 回出ていた → 1 つにする。チェックの入っている行を残す(どちらも同じなら 主の役職の行)
+  const _byRole = (role) => { const arr = _dedupByName([
     ..._dsAsOf.filter(s=>s.role===role && _staffOk(s)),
     ..._dsAsOf.filter(s=>s.role2===role && s.role!==role && _staffOk(s)).map(s=>({ ...s, _sub:true, _subRole:role })),
-  ]);
+  ]); const out = []; const at = new Map();
+    arr.forEach(s => { const k = rosterNameKey(s.name); if (!k) { out.push(s); return; } if (!at.has(k)) { at.set(k, out.length); out.push(s); return; } const j = at.get(k); if (!_staffOn(out[j]) && _staffOn(s)) out[j] = s; });
+    return out; };
   const managers  = _byRole('管理者');
   const seikatsu  = _byRole('生活相談員');
   const kinou     = _byRole('機能訓練指導員');
@@ -56626,7 +56630,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   ); };
 
   const StaffBox = ({label, list, flexWeight}) => (
-    <div style={{border:'1px solid #888',borderRadius:3,padding:0,flex:flexWeight||'1 1 0',minWidth:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
+    <div data-testid={`diary-staffbox-${label}`} style={{border:'1px solid #888',borderRadius:3,padding:0,flex:flexWeight||'1 1 0',minWidth:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
       <div style={{backgroundColor:'#dde',fontSize:7.5,color:'#000',fontWeight:'bold',padding:'1px 4px',textAlign:'left',borderBottom:'1px solid #aab',whiteSpace:'nowrap'}}>{label}</div>
       {/* ★ 画面では人数に応じて高さを伸ばす(副役職の2人目が隠れていた・2026-09-28)。印刷プレビューは従来どおり30pxに固定 */}
       <div style={{display:'flex',flexWrap:'wrap',gap:'2px 10px',justifyContent:'flex-start',alignItems:'flex-start',padding:'2px 4px',minWidth:0,minHeight:30,maxHeight:isPrintPreview?30:'none',overflow:'hidden'}}>
