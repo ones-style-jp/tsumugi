@@ -30,20 +30,20 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
 await goSettings();
 
 // ③ 見出しの帯
-r.head_band = await page.getByTestId('staff-head-管理者').evaluate(e => { const c = getComputedStyle(e); return c.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(getComputedStyle(e.querySelector('span')).fontSize) >= 16; });
+r.head_band = await page.getByTestId('staff-head-管理者').evaluate(e => { const c = getComputedStyle(e); return c.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(getComputedStyle(e.querySelector('span')).fontSize) >= 13; }); // trial785: 帯の字は 左の項目と同じ 14px
 
 // ① 名前
 r.name_one_text = (await page.getByTestId('staff-name-stA').innerText()).trim() === '検 管理' && (await page.getByTestId('staff-row-stA').locator('input[placeholder="姓"]').count()) === 0;
 await page.getByTestId('staff-name-stB').click(); await w(300);
 { const row = page.getByTestId('staff-row-stB'); r.name_click_opens = (await row.locator('input[placeholder="姓"]').inputValue()) === '検' && (await row.locator('input[placeholder="名"]').inputValue()) === '介護' && await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('placeholder') === '姓');
   await page.keyboard.press('Tab'); await w(200); r.name_stays_open_between = (await row.locator('input[placeholder="名"]').count()) === 1 && await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('placeholder') === '名');
-  await row.locator('input[placeholder="名"]').fill('介護二'); await page.keyboard.press('Tab'); await w(400);
+  await row.locator('input[placeholder="名"]').fill('介護二'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await w(400); // trial785: 名 → セイ → メイ → 外
   r.name_collapses = (await page.getByTestId('staff-name-stB').count()) === 1 && (await page.getByTestId('staff-name-stB').innerText()).trim() === '検 介護二'; }
 // 足した行は 姓 の欄から(キーボードだけで 姓 → 名)
 await page.getByTestId('staff-add-看護師').click(); await w(500);
 const nrow = page.locator('[data-testid="staff-group-看護師"] [data-testid^="staff-row-"]').last(); const nid = (await nrow.getAttribute('data-testid')).replace('staff-row-', '');
 r.new_row_focus_sei = await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('placeholder') === '姓');
-await page.keyboard.type('検'); await page.keyboard.press('Tab'); await w(200); await page.keyboard.type('応援'); await page.keyboard.press('Tab'); await w(400);
+await page.keyboard.type('検'); await page.keyboard.press('Tab'); await w(200); await page.keyboard.type('応援'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await w(400); // trial785: 名 → セイ → メイ → 外
 r.new_row_one_text = (await page.getByTestId('staff-name-' + nid).count()) === 1 && (await page.getByTestId('staff-name-' + nid).innerText()).trim() === '検 応援';
 
 // ② 応援用の PIN
