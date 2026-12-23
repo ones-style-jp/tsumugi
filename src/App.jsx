@@ -45,7 +45,6 @@ import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrp
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
-import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry, rosterOuenPinPlan, rosterOuenPinOf } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { autoDeleteSoon } from './lib/autoDeleteNotice.js'; // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
