@@ -960,3 +960,17 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
   .tsu-pd-tabs { padding-left: 8px !important; padding-right: 8px !important; gap: 2px !important; }
   .tsu-pd-tabs > button { padding: 8px 8px !important; min-height: 44px !important; flex: 1 0 auto; }
 }
+/* ★ 2026-12-22(本部「場所によって 日付の欄だけ 大きさが違う・細い・隣の欄に重なる」):
+   iPad・iPhone の 日付 / 月 / 時刻の欄は、OS の部品のままだと ①中身の幅より狭くならず 隣に重なる ②ほかの欄より少し高い ③値が空だと低くなる。
+   見た目の部品を外して、文字の欄と同じ決まり(幅は枠に合わせる・高さは 行の高さ + 余白)で出す。押したときの日付の選び方は 今までどおり。
+   10/8 に スマホの .w-full と .tsu-fit の欄だけに入れていた決まりを、iPad も含めて 全部の欄に広げた */
+html.tsu-ios input[type="date"], html.tsu-ios input[type="month"], html.tsu-ios input[type="time"], html.tsu-ios input[type="datetime-local"] {
+  -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+input[type="date"]::-webkit-date-and-time-value, input[type="month"]::-webkit-date-and-time-value, input[type="time"]::-webkit-date-and-time-value, input[type="datetime-local"]::-webkit-date-and-time-value {
+  min-height: 1lh; margin: 0; text-align: inherit;
+}
+/* パソコン(Chrome・Edge)は、日付の欄の中の数字に上下 1px の余白があり、文字の欄より 2px 高くなる。外して同じ高さに */
+input::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+input::-webkit-datetime-edit, input::-webkit-datetime-edit-year-field, input::-webkit-datetime-edit-month-field, input::-webkit-datetime-edit-day-field,
+input::-webkit-datetime-edit-hour-field, input::-webkit-datetime-edit-minute-field, input::-webkit-datetime-edit-second-field, input::-webkit-datetime-edit-meridiem-field { padding-top: 0; padding-bottom: 0; }
