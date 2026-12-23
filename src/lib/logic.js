@@ -444,6 +444,27 @@ export const healPausedAttendRecords = (records, patients, isPausedOn, opts) => 
 //   日常生活自立度の保存先は personalFile.faceSheet(LIFE・計画書の新規作成/複製が読む)。10/3 にフェイスシートの画面から欄を外したあと、
 //   Excel/CSV の取込以外に入れる手段がなくなっていた。計画書(3-3/3-4)を完成で保存したとき、その自立度をフェイスシートへ反映する
 //   (値があって違うときだけ=新しい方が勝つ。計画書側が空の項目は触らない)。変わらなければ null を返す(呼び出し側は患者の配列を差し替えない)。
+// ★ 2026-12-22 trial802: 計画書に入っている 通所の経緯 / 本人・家族の希望 を、フェイスシートの「空いている欄」へ写す(入っている欄は 変えない)。
+//   通所の経緯(lifeHistory)は 現在の状況(currentSituation)も空のときだけ(計画書の経緯は この 2 つをつないで作るため・二重にしない)。400 字まで(フェイスシートの欄の上限)
+export const backfillFaceSheetText = (patients, patientId, src) => {
+  if (!Array.isArray(patients) || patientId == null) return null;
+  const t = (v) => String(v == null ? '' : v).trim();
+  const keii = t(src && src.keii), hon = t(src && src.honninKibou), kaz = t(src && src.kazokuKibou);
+  if (!keii && !hon && !kaz) return null;
+  let changed = false;
+  const out = patients.map(p => {
+    if (!p || String(p.id) !== String(patientId)) return p;
+    const pf = (p.personalFile && typeof p.personalFile === 'object') ? p.personalFile : {};
+    const fs = (pf.faceSheet && typeof pf.faceSheet === 'object') ? pf.faceSheet : {};
+    const patch = {};
+    if (keii && !t(fs.lifeHistory) && !t(fs.currentSituation)) patch.lifeHistory = keii.slice(0, 400);
+    if ((hon || kaz) && !t(fs.needs)) patch.needs = [hon && (kaz ? `本人：${hon}` : hon), kaz && `家族：${kaz}`].filter(Boolean).join('\n').slice(0, 400);
+    if (!Object.keys(patch).length) return p;
+    changed = true;
+    return { ...p, personalFile: { ...pf, faceSheet: { ...fs, ...patch, updatedAt: new Date().toISOString() } } };
+  });
+  return changed ? out : null;
+};
 export const backfillFaceSheetLevels = (patients, patientId, levels) => {
   if (!Array.isArray(patients) || patientId == null) return null;
   const adl = String((levels && levels.adlLevel) || '').trim(), dem = String((levels && levels.dementiaLevel) || '').trim();

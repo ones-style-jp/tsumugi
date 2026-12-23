@@ -25,7 +25,7 @@ try {
     d.patients = d.patients.map(p => p.id === 1 ? { ...p, insuranceNo: p.insuranceNo || '0000012345', faceSheet: { ...(p.faceSheet || {}), adlLevel: 'J2', dementiaLevel: 'Ⅱa' } } : p); localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
   await go('life_hub', 1);
   const name = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = d.patients.find(x => x.id === 1); return p ? p.name : ''; });
-  await page.locator('button:visible', { hasText: 'ADL評価を新規作成' }).first().click(); await page.waitForTimeout(700);
+  await ((await page.getByTestId('life-new').count()) ? page.getByTestId('life-new') : page.locator('button:visible', { hasText: 'ADL評価を新規作成' }).first()).click(); /* ★ trial774: ボタンの名前が「＋ ADL評価を新しく作る」に */ await page.waitForTimeout(700);
   for (const t of ['10点 自立', '15点 自立', '5点 自立', '10点 失禁なし']) { const bt = page.locator('button:visible', { hasText: new RegExp('^' + t + '$') }); const n = await bt.count(); for (let i = 0; i < n; i++) await bt.nth(i).click(); }
   const num = page.locator('input[type=number]:visible'); await num.nth(0).fill('150'); await num.nth(1).fill('50');
   const rowBtn = (lb, yn) => page.locator('div.w-40', { hasText: new RegExp('^' + lb) }).first().locator('xpath=..').locator('button', { hasText: new RegExp('^' + yn + '$') });

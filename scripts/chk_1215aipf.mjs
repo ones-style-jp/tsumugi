@@ -2,6 +2,8 @@
 //   ケアプラン・担当者会議 → 計画書 の書類だけ先に出す・「ほかの書類も出す」・選ぶと読み取りの一覧に入る・読み取りに送られる
 //   実行: node chk/chk_1215aipf.mjs --port 4175
 import { chromium } from 'playwright';
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -25,7 +27,7 @@ await page.evaluate(([pdfUrl, pngUrl]) => { const d = JSON.parse(localStorage.ge
   d.tsushoKeikakuRecords = (d.tsushoKeikakuRecords || []).filter(x => x.patientId !== p.id);
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'tsusho_keikaku', pid: p.id, date: null, ampm: 'AM', t: Date.now() })); }, [pdfUrl, pngUrl]);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
-await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(700);
+await (await _kkNew(page)).click(); await page.waitForTimeout(700);
 await page.getByTestId('tk-ai-open').click(); await page.waitForTimeout(300);
 const btn = page.getByTestId('tk-ai-pf-open');
 R((await btn.count()) === 1 && /3 件/.test(await btn.innerText()), '個人ファイルから選ぶ ボタン(件数つき)', await btn.innerText().catch(() => ''));

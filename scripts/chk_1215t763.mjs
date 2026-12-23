@@ -4,6 +4,9 @@
 //   C スマホ(390px)の編集の上の段は 3 段(160px)まで・名前は短い(AI 下書き / 未入力 N)
 //   実行: node chk/chk_1215t763.mjs --port 4175
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -13,7 +16,7 @@ const seed = async (page, shien) => page.evaluate((shien) => { const d = JSON.pa
     services: [{ from: '令和8年12月1日', to: '令和9年5月31日', content: '見本の前の内容', jisshi: '', tassei: '', effect: '' }] }];
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'tsusho_keikaku', pid: p.id, date: null, ampm: 'AM', t: Date.now() })); return p.id; }, shien);
 const open = async (page) => { await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
-  await page.locator('button:visible', { hasText: /^編集$/ }).first().click({ timeout: 3000 }).catch(async () => { await page.locator('button:visible', { hasText: '複製して更新' }).first().click(); }); await page.waitForTimeout(900); };
+  await page.locator('button:visible', { hasText: /^編集$/ }).first().click({ timeout: 3000 }).catch(async () => { await (await _kkNew(page, true)).click(); }); await page.waitForTimeout(900); };
 const svcVals = (page) => page.evaluate(() => [...document.querySelectorAll('label.tsu-kk-lbl')].filter(l => l.textContent.trim() === '目的とケアの提供方針・内容').map(l => { const ta = l.parentElement.parentElement.querySelector('textarea'); return ta ? ta.value : ''; }).filter(Boolean));
 // A
 { const ctx = await b.newContext({ viewport: { width: 1366, height: 1000 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); const page = await ctx.newPage(); let dlg = '';

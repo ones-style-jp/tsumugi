@@ -1,6 +1,9 @@
 // 2026-12-15 trial756: 通所介護計画書 = 自立度を説明つきで選ぶ(計画書・フェイスシート)・利用予定の欄を外して特記事項に印刷しない・既往歴は利用者マスタ → 空ならフェイスシート
 // 使い方: node chk/chk_1215t756.mjs --port 4175
 import { chromium, devices } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -19,7 +22,7 @@ const prep = async (vp, kiouMaster) => {
 };
 const ta = (page, label) => page.locator('[data-tk-edit] label', { hasText: label }).first().locator('xpath=ancestor::div[1]/..').locator('textarea').first();
 { const { ctx, page } = await prep({ width: 1280, height: 900 }, '');
-  await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(700);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(700);
   const kenko = await ta(page, '健康状態').inputValue();
   R(/病名：見本の病気F/.test(kenko), '利用者マスタの既往歴が空なら フェイスシートの既往歴が健康状態に', kenko);
   // 自立度
@@ -44,13 +47,13 @@ const ta = (page, label) => page.locator('[data-tk-edit] label', { hasText: labe
   R(!!fs2 && fs2.adlLevel === 'A2', '計画書で選んだ自立度は フェイスシートにも入る(前からの作り)', fs2 && fs2.adlLevel);
   await ctx.close(); }
 { const { ctx, page } = await prep({ width: 1280, height: 900 }, '見本の病気M');
-  await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(700);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(700);
   const kenko = await ta(page, '健康状態').inputValue();
   R(/病名：見本の病気M/.test(kenko) && !/見本の病気F/.test(kenko), '担当者会議記録などで直した既往歴(利用者マスタ)が先', kenko);
   await ctx.close(); }
 // スマホ: 自立度の行がはみ出さない
 { const { ctx, page } = await prep(devices['iPhone 13'], '');
-  await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(900);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(900);
   const over = await page.getByTestId('tk-dem-pick').evaluate(el => [...el.querySelectorAll('*')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length);
   R(over === 0, 'スマホでも 自立度の行がはみ出さない', over);
   if (process.argv.includes('--shot')) { await page.getByTestId('tk-adl-pick').scrollIntoViewIfNeeded(); await page.screenshot({ path: process.argv[process.argv.indexOf('--shot') + 1] }); }

@@ -1,6 +1,9 @@
 // 2026-10-28 計画書の欄の制限(印刷の枠に入る量): 上限いっぱいに入れても印刷の枠が伸びない・A4からはみ出さない(長い1行・改行で行いっぱい の2通り)
 //   と、画面で上限を超えて入れると入る分だけになる。枠の値は App.jsx の TSU_BOXCAP をそのまま読む
 import { chromium } from 'playwright'; import fs from 'node:fs';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4173'; })();
 const src = fs.readFileSync('src/App.jsx', 'utf8'); const CAP = Function('return ' + src.match(/const TSU_BOXCAP = (\{[\s\S]*?\n\});/)[1])();
 const wrap = (b) => 'あ'.repeat(Math.floor(b.l * b.c - (b.p || 0)));
@@ -42,7 +45,7 @@ for (const kind of Object.keys(SHEETS)) {
 // 画面: 上限を超えて入れると入る分だけ(1行の目標・改行で行いっぱい・1行目に（機能）がある欄)・残りの字数
 await page.evaluate(([K, pid]) => { const d = JSON.parse(localStorage.getItem(K)); d.tsushoKeikakuRecords = (d.tsushoKeikakuRecords || []).filter(x => x.patientId !== pid); d.kinouKeikakuRecords = (d.kinouKeikakuRecords || []).filter(x => x.patientId !== pid); localStorage.setItem(K, JSON.stringify(d)); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'tsusho_keikaku', pid, t: Date.now() })); }, [K, ids.A]);
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800);
-await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(500);
+await (await _kkNew(page)).click(); await page.waitForTimeout(500);
 const box = (label) => page.locator('label', { hasText: new RegExp('^' + label) }).first().locator('xpath=../..'); const fld = (label) => box(label).locator('textarea, input').first();
 await fld('通所介護利用までの経緯').fill('あ\nい\nう\nえ\nお\nか\nき'); await page.waitForTimeout(150); // ★ trial757: 経緯は 5 行 → trial762 で 4 行
 r.uiLinesCut = (await fld('通所介護利用までの経緯').inputValue()) === 'あ\nい\nう\nえ'; // ★ trial762: 経緯は 4 行(縦を詰めた)
@@ -51,7 +54,7 @@ r.uiLeft = (await box('通所介護利用までの経緯').getByTestId('box-coun
 const sv = page.getByText('目的とケアの提供方針・内容', { exact: true }).first().locator('xpath=../..').locator('textarea').first();
 await sv.fill('あ'.repeat(CAP.tk.svcContent.c * CAP.tk.svcContent.l + 20)); await page.waitForTimeout(150); r.uiOneLine = (await sv.inputValue()).length === CAP.tk.svcContent.c * CAP.tk.svcContent.l; // ★ trial762: ①〜⑤ は 2 行
 await page.evaluate(([K, pid]) => { sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'kinou_keikaku', pid, t: Date.now() })); }, [K, ids.A]);
-await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(500);
+await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1800); await (await _kkNew(page)).click(); await page.waitForTimeout(500);
 const kf = page.getByText('（機能）', { exact: true }).first().locator('xpath=../..').locator('textarea').first();
 await kf.fill('あ'.repeat(60)); await page.waitForTimeout(150); r.uiPrefix = (await kf.inputValue()).length === CAP.kk.shortKinou.c - CAP.kk.shortKinou.p;
 console.log(r, Object.values(r).every(Boolean) ? 'PASS' : 'FAIL'); await b.close();

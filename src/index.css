@@ -944,12 +944,6 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
 @media screen and (max-resolution: 1.49dppx) and (min-width: 1600px) and (pointer: fine) {
   html.tsu-win body { -webkit-text-stroke: 0.35px; }
 }
-/* ★ 2026-12-22 1221f(本部「提供記録入力で、押した行と違う利用者の行が 横一列で色付きになることがある」):
-   行に合わせると薄い黄色になる飾りは、マウスのある端末だけ。iPad・スマホは 指が触れた行に :hover が残り、次の行を入力していても 前の行が色付きのままだった */
-@media (hover: hover) and (pointer: fine) {
-  #record-table tr.tsu-rv-hov:hover { background-color: rgb(254 252 232 / 0.5); }
-  #record-table tr.tsu-rv-hov:hover > td.tsu-rv-hovc { background-color: #fefce8; }
-}
 
 /* ★ 2026-12-22 trial797: 職員の 分析(個人)で「モニタリング」「計画書」のタブを開いているあいだは、期間の選ぶ欄と「表示内容」を出さない(通所記録だけに効くもの) */
 .tsu-pd-only .tsu-period-sel, .tsu-pd-only .tsu-period-tabs, .tsu-pd-only .tsu-o-month, .tsu-pd-only .tsu-o-tilde, .tsu-pd-only .tsu-o-range, .tsu-pd-only .tsu-o-dm, .tsu-pd-only .tsu-o-scope, .tsu-pd-only .tsu-o-break { display: none !important; }
@@ -960,7 +954,13 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
   .tsu-pd-tabs { padding-left: 8px !important; padding-right: 8px !important; gap: 2px !important; }
   .tsu-pd-tabs > button { padding: 8px 8px !important; min-height: 44px !important; flex: 1 0 auto; }
 }
-/* ★ 2026-12-22(本部「場所によって 日付の欄だけ 大きさが違う・細い・隣の欄に重なる」):
+/* ★ 2026-12-22 trial799(本部「提供記録入力で、押した行と違う利用者の行が 横一列で色付きになることがある」):
+   行に合わせると薄い黄色になる飾りは、マウスのある端末だけ。iPad・スマホは 指が触れた行に :hover が残り、次の行を入力していても 前の行が色付きのままだった */
+@media (hover: hover) and (pointer: fine) {
+  #record-table tr.tsu-rv-hov:hover { background-color: rgb(254 252 232 / 0.5); }
+  #record-table tr.tsu-rv-hov:hover > td.tsu-rv-hovc { background-color: #fefce8; }
+}
+/* ★ 2026-12-22 trial800(本部「場所によって 日付の欄だけ 大きさが違う・細い・隣の欄に重なる」):
    iPad・iPhone の 日付 / 月 / 時刻の欄は、OS の部品のままだと ①中身の幅より狭くならず 隣に重なる ②ほかの欄より少し高い ③値が空だと低くなる。
    見た目の部品を外して、文字の欄と同じ決まり(幅は枠に合わせる・高さは 行の高さ + 余白)で出す。押したときの日付の選び方は 今までどおり。
    10/8 に スマホの .w-full と .tsu-fit の欄だけに入れていた決まりを、iPad も含めて 全部の欄に広げた */
@@ -974,3 +974,8 @@ input[type="date"]::-webkit-date-and-time-value, input[type="month"]::-webkit-da
 input::-webkit-datetime-edit-fields-wrapper { padding: 0; }
 input::-webkit-datetime-edit, input::-webkit-datetime-edit-year-field, input::-webkit-datetime-edit-month-field, input::-webkit-datetime-edit-day-field,
 input::-webkit-datetime-edit-hour-field, input::-webkit-datetime-edit-minute-field, input::-webkit-datetime-edit-second-field, input::-webkit-datetime-edit-meridiem-field { padding-top: 0; padding-bottom: 0; }
+
+/* 2026-12-22 trial802: 署名だけの画面(sign-full)が出ているあいだは、右上の保存の知らせ(save-toast)を出さない。
+   知らせの帯が 署名の画面のボタン(一筆戻す・書き直す)の上に重なり、押しても反応しないことがあった(知らせの文が長いときほど覆う)。
+   署名の画面を閉じたあと まだ時間内なら 知らせは そのまま見える。 */
+body:has([data-testid="sign-full"]) [data-testid="save-toast"] { display: none !important; }

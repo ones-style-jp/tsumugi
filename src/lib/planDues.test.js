@@ -1,6 +1,7 @@
 // 2026-12-22 trial802: 計画書・加算の「次に作る時期」(App.jsx から移した計算)と 段階
 import { describe, it, expect } from 'vitest';
 import { parseJpDate, parseJpMonth, kpCareGroup, tkPlanTypeOf, isPatientResigned, isPatientListable, computePlanDues, planDueStage, planDueStageCounts, PLAN_STAGES } from './planDues.js';
+import { TSU_ESIGN } from './releaseFlags.js';
 
 const D = (y, m, d) => new Date(y, m - 1, d);
 const P = (id, o) => ({ id, name: `見本 ${id}`, kana: `ミホン${id}`, status: '利用中', careLevel: '要介護1', startDate: '2026-01-01', ...(o || {}) });
@@ -111,7 +112,7 @@ describe('署名の状態・朝の通知の数', () => {
       tk('b', 2, { createdDate: '令和8年7月10日', setsumeiDate: '令和8年7月11日' }), // 1/10 が期限 → 1 か月以内・紙で同意
       tk('c', 3, { createdDate: '令和8年12月1日' }),                      // 先
     ] };
-    expect(planDueNotice(app, base)).toEqual({ over: 1, m1: 1, unsigned: 2, fresh: 0 });
+    expect(planDueNotice(app, base)).toEqual({ over: 1, m1: 1, unsigned: TSU_ESIGN ? 2 : 0, fresh: 0 }); // 画面での署名を出さない版は「署名がまだ」を数えない
   });
   it('fresh: きょう 新しく 1 か月以内・期限切れに入った方', () => {
     const app = { patients: [P(1), P(2)], tsushoKeikakuRecords: [tk('a', 1, { createdDate: '令和8年7月21日', setsumeiDate: '令和8年7月21日' }), tk('b', 2, { createdDate: '令和8年6月22日', setsumeiDate: '令和8年6月22日' })] };
@@ -119,5 +120,47 @@ describe('署名の状態・朝の通知の数', () => {
     expect(planDueNotice(app, base)).toEqual({ over: 0, m1: 2, unsigned: 0, fresh: 1 });
     expect(planDueNotice(app, D(2026, 12, 23))).toEqual({ over: 1, m1: 1, unsigned: 0, fresh: 1 }); // 2 が 期限切れに入った
     expect(planDueNotice(app, D(2026, 12, 24)).fresh).toBe(0);
+  });
+});
+
+// ★ trial804: 評価(目標の達成度)がまだか
+import { planEvalNeed, planEvalOf, planEvalIds } from './planDues.js';
+describe('planEvalNeed(評価がまだ)', () => {
+  const base = new Date(2026, 11, 23); // 2026-12-23
+  const rec = (o) => ({ id: 'r1', patientId: 1, createdDate: '令和8年7月1日', ...o });
+  it('通所介護計画書: 短期目標の達成予定の 30 日前から(達成度が空のとき)', () => {
+    expect(planEvalNeed('tsusho', rec({ shortDueDate: '令和9年3月', longDueDate: '令和9年6月' }), base)).toBe(null); // まだ先
+    const r = planEvalNeed('tsusho', rec({ shortDueDate: '令和9年1月', longDueDate: '令和9年6月' }), base); // 1/1 = あと 9 日
+    expect(r.need.map(x => x.key)).toEqual(['shortAchieve']); expect(r.daysLeft).toBe(9);
+    expect(planEvalNeed('tsusho', rec({ shortDueDate: '令和9年1月', longDueDate: '令和9年6月', shortAchieve: '一部' }), base)).toBe(null); // 入れたら 消える
+  });
+  it('通所介護計画書: 過ぎたあとも 入れるまで・短期と長期の両方', () => {
+    const r = planEvalNeed('tsusho', rec({ shortDueDate: '令和8年10月', longDueDate: '令和9年1月' }), base);
+    expect(r.need.map(x => x.label)).toEqual(['短期目標', '長期目標']); expect(r.daysLeft).toBeLessThan(0);
+    const r2 = planEvalNeed('tsusho', rec({ shortDueDate: '令和8年10月', longDueDate: '令和9年1月', shortAchieve: '達成' }), base);
+    expect(r2.need.map(x => x.key)).toEqual(['longAchieve']);
+  });
+  it('通所介護計画書: 達成予定日が無いときは 作成から 6 か月(どちらかの達成度があれば 済み)', () => {
+    expect(planEvalNeed('tsusho', rec({ createdDate: '令和8年7月1日' }), base).need[0].label).toBe('目標'); // 1/1 まで 9 日
+    expect(planEvalNeed('tsusho', rec({ createdDate: '令和8年7月1日', longAchieve: '達成' }), base)).toBe(null);
+    expect(planEvalNeed('tsusho', rec({ createdDate: '令和8年11月1日' }), base)).toBe(null);
+  });
+  it('個別機能訓練計画書: 作成から 3 か月の 30 日前から(短期目標)・一時保存と ほかの書類は 見ない', () => {
+    expect(planEvalNeed('kinou', rec({ createdDate: '令和8年10月10日' }), base).need[0].key).toBe('shortAchieve'); // 1/10 まで 18 日
+    expect(planEvalNeed('kinou', rec({ createdDate: '令和8年12月1日' }), base)).toBe(null);
+    expect(planEvalNeed('kinou', rec({ createdDate: '令和8年10月10日', shortAchieve: '達成' }), base)).toBe(null);
+    expect(planEvalNeed('tsusho', rec({ shortDueDate: '令和9年1月', draft: true }), base)).toBe(null);
+    expect(planEvalNeed('undouki', rec({ createdDate: '令和8年1月1日' }), base)).toBe(null);
+  });
+  it('planEvalOf / planEvalIds: いちばん新しい計画書だけを見る', () => {
+    const p = { id: 1, name: '見本 一郎', status: '利用中' };
+    const app = { patients: [p], tsushoKeikakuRecords: [
+      { id: 'old', patientId: 1, createdDate: '令和8年1月1日', shortDueDate: '令和8年4月' },
+      { id: 'new', patientId: 1, createdDate: '令和8年10月1日', shortDueDate: '令和9年1月', longDueDate: '令和9年4月' } ] };
+    expect(planEvalOf(app, 'tsusho', 1, base).need.length).toBe(1);
+    expect([...planEvalIds(app, [{ patient: p, kind: 'tsusho' }], base)]).toEqual(['1']);
+    app.tsushoKeikakuRecords[1].shortAchieve = '達成';
+    expect(planEvalOf(app, 'tsusho', 1, base)).toBe(null);
+    expect(planEvalIds(app, [{ patient: p, kind: 'tsusho' }, { patient: p, kind: 'adl' }], base).size).toBe(0);
   });
 });

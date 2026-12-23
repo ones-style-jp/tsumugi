@@ -44,3 +44,33 @@ describe('trial799 署名の画面: 手のひらの見分け', () => {
   it('先に置いた手のひら(動かない触れ)があっても あとの指で書ける', () => { expect(signPalmDown({ type: 'touch', w: 40, h: 40, active: { type: 'touch', moved: 2, age: 600 } })).toBe('replace'); expect(signPalmDown({ type: 'touch', w: 40, h: 40, active: { type: 'touch', moved: 2, age: 50 } })).toBe('ignore'); });
   it('動かないまま長く触れた 指・手のひらは 点にしない(短い点・ペンの点は残す)', () => { expect(signPalmRest({ type: 'touch', moved: 1, age: 1500 })).toBe(true); expect(signPalmRest({ type: 'touch', moved: 1, age: 200 })).toBe(false); expect(signPalmRest({ type: 'touch', moved: 30, age: 1500 })).toBe(false); expect(signPalmRest({ type: 'pen', moved: 0, age: 3000 })).toBe(false); expect(signPalmRest({})).toBe(false); });
 });
+
+// ★ trial804: 評価の欄は 中身の印に入れない(署名のあとに 評価を入れても 署名は そのまま)
+import { planSignHashFull } from './planSign.js';
+describe('planSignHash: 評価の欄', () => {
+  const rec = { id: 'r1', patientId: 1, createdDate: '令和8年10月1日', shortGoal: '歩く', longGoal: '買い物', services: [{ content: '歩行訓練', from: '10月1日', to: '3月31日' }, { content: '体操' }] };
+  it('目標の達成度・総括・再評価日・①〜⑤の 実施 / 達成 / 効果 を入れても 署名は通る', () => {
+    const sign = { planId: 'r1', hash: planSignHash(rec) };
+    const ev = { ...rec, shortAchieve: '一部', longAchieve: '未達', soukatsu: '歩く距離が伸びた', saihyokaDate: '令和9年3月20日', evaluator: '職員A',
+      services: [{ content: '歩行訓練', from: '10月1日', to: '3月31日', jisshi: '実施', tassei: '達成', effect: '良い' }, { content: '体操', jisshi: '一部' }] };
+    expect(planSignValid(sign, ev)).toBe(true);
+    expect(planSignHash(ev)).toBe(planSignHash(rec));
+    expect(planSignHashFull(ev)).not.toBe(planSignHashFull(rec));
+  });
+  it('目標や サービス提供内容を変えたら 署名は外れる', () => {
+    const sign = { planId: 'r1', hash: planSignHash(rec) };
+    expect(planSignValid(sign, { ...rec, shortGoal: '歩く(杖なし)' })).toBe(false);
+    expect(planSignValid(sign, { ...rec, services: [{ content: '歩行訓練(屋外)', from: '10月1日', to: '3月31日' }, { content: '体操' }] })).toBe(false);
+  });
+  it('前の決まり(評価も入れた印)で付けた署名は そのまま通る・評価が空のときは 2 つの印は同じ', () => {
+    expect(planSignHash(rec)).toBe(planSignHashFull(rec));
+    const old = { ...rec, shortAchieve: '達成', soukatsu: '良好' };
+    const sign = { planId: 'r1', hash: planSignHashFull(old) }; // 評価を入れたあとに もらった 前の署名
+    expect(planSignValid(sign, old)).toBe(true);
+    expect(planSignValid(sign, { ...old, longGoal: '旅行' })).toBe(false);
+  });
+  it('個別機能訓練計画書の 実施後の変化・課題 も 評価の欄', () => {
+    const k = { id: 'k1', patientId: 1, shortKinou: '立つ' };
+    expect(planSignHash({ ...k, henka: '立ち上がりが楽に', kadai: '膝の痛み' })).toBe(planSignHash(k));
+  });
+});

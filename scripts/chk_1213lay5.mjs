@@ -32,7 +32,7 @@ const barH = (page) => page.evaluate(() => { const c = document.querySelector('[
 // ===== B スマホ: 興味・関心 のチェック・編集の上の段 =====
 { const { ctx, page } = await mk(devices['iPhone 13']); await adm(page); const P = await pid1(page);
   await go(page, 'kyomi_kanshin', P); await w(page, 1000);
-  const nw = page.locator('button:visible', { hasText: /新規作成/ }).first(); if (await nw.count()) { await nw.click(); await w(page, 1000); }
+  const nw = (await page.getByTestId('kk-flow-blank').count()) ? page.getByTestId('kk-flow-blank') : (await page.getByTestId('kk-flow-start').count()) ? page.getByTestId('kk-flow-start') : page.locator('button:visible', { hasText: /新規作成/ }).first(); /* ★ trial774: 新規作成は「作成の流れ」の白紙から */ if (await nw.count()) { await nw.click(); await w(page, 1000); }
   const m = await page.evaluate(() => { const ls = [...document.querySelectorAll('[data-testid="ki-chk"]')].filter(l => l.offsetParent); const rs = ls.map(l => l.getBoundingClientRect()); return { n: ls.length, minH: Math.round(Math.min(...rs.map(r => r.height))), sameRow: Math.round(rs[0].top) === Math.round(rs[2].top), right: Math.round(Math.max(...rs.map(r => r.right))), gap: Math.round(rs[3].top - rs[0].top), doc: [document.documentElement.scrollWidth, document.documentElement.clientWidth] }; });
   ok(m.n >= 90 && m.minH >= 40, `B チェックの行は 指で押せる高さ (${m.n} 個・いちばん低い ${m.minH}px)`);
   ok(m.sameRow && m.right <= 390 && m.doc[0] <= m.doc[1], `B 3 つのチェックは 1 行に並び、はみ出さない (右端 ${m.right})`);
@@ -47,7 +47,7 @@ const barH = (page) => page.evaluate(() => { const c = document.querySelector('[
 // ===== C スマホ: 通所介護計画書 の編集(上の段・実施 / 一部 / 未実施・1 日の流れの 削除) =====
 { const { ctx, page } = await mk(devices['iPhone 13']); await adm(page); const P = await pid1(page);
   await go(page, 'tsusho_keikaku', P); await w(page, 1000);
-  const nw = page.locator('button:visible', { hasText: /新規作成/ }).first(); if (await nw.count()) { await nw.click(); await w(page, 1200); }
+  const nw = (await page.getByTestId('kk-flow-blank').count()) ? page.getByTestId('kk-flow-blank') : (await page.getByTestId('kk-flow-start').count()) ? page.getByTestId('kk-flow-start') : page.locator('button:visible', { hasText: /新規作成/ }).first(); /* ★ trial774: 新規作成は「作成の流れ」の白紙から */ if (await nw.count()) { await nw.click(); await w(page, 1200); }
   const bh = await barH(page);
   ok(bh && bh.h <= 160, `C 編集の上の段は 3 段まで (${bh && bh.h}px・前は 207px)`);
   const iSave = bh ? bh.btn.findIndex(x => /保存して閉じる/.test(x.t)) : -1; const sv = bh && bh.btn[iSave]; const later = bh ? bh.btn.filter(x => /ダウンロード|送付セット|下書き/.test(x.t)) : [];
@@ -64,7 +64,7 @@ const barH = (page) => page.evaluate(() => { const c = document.querySelector('[
 // ===== D スマホ: ADL評価 の選ぶ所 =====
 { const { ctx, page } = await mk(devices['iPhone 13']); await adm(page); const P = await pid1(page);
   await go(page, 'life_hub', P); await w(page, 1000);
-  const nw = page.locator('button:visible', { hasText: /ADL評価を新規作成/ }).first(); if (await nw.count()) { await nw.click(); await w(page, 1000); }
+  const nw = page.locator('button:visible', { hasText: /ADL評価を新規作成|ADL評価を新しく作る/ }).first(); if (await nw.count()) { await nw.click(); await w(page, 1000); }
   const m = await page.evaluate(() => { const bs = [...document.querySelectorAll('[data-testid="adl-opt"]')].filter(x => x.offsetParent).map(x => x.getBoundingClientRect()); return { n: bs.length, minH: bs.length ? Math.round(Math.min(...bs.map(r => r.height))) : 0, right: bs.length ? Math.round(Math.max(...bs.map(r => r.right))) : 0, doc: [document.documentElement.scrollWidth, document.documentElement.clientWidth] }; });
   ok(m.n >= 20 && m.minH >= 40, `D ADL の点数は 指で押せる高さ (${m.n} 個・いちばん低い ${m.minH}px)`);
   ok(m.right <= 390 && m.doc[0] <= m.doc[1], 'D はみ出さない');
@@ -112,7 +112,7 @@ const barH = (page) => page.evaluate(() => { const c = document.querySelector('[
 // ===== G PC: 見た目は今までどおり =====
 { const { ctx, page } = await mk({ width: 1280, height: 800 }); await adm(page); const P = await pid1(page);
   await go(page, 'kyomi_kanshin', P); await w(page, 1000);
-  const nw = page.locator('button:visible', { hasText: /新規作成/ }).first(); if (await nw.count()) { await nw.click(); await w(page, 1000); }
+  const nw = (await page.getByTestId('kk-flow-blank').count()) ? page.getByTestId('kk-flow-blank') : (await page.getByTestId('kk-flow-start').count()) ? page.getByTestId('kk-flow-start') : page.locator('button:visible', { hasText: /新規作成/ }).first(); /* ★ trial774: 新規作成は「作成の流れ」の白紙から */ if (await nw.count()) { await nw.click(); await w(page, 1000); }
   const bh = await barH(page);
   const m = await page.evaluate(() => { const l = document.querySelector('[data-testid="ki-chk"]'); return Math.round(l.getBoundingClientRect().height); });
   ok(bh && bh.ttlFs === '14px' && bh.h <= 60, `G PC の編集の上の段は 1 段・題名も出る (${bh && bh.h}px・${bh && bh.ttlFs})`);

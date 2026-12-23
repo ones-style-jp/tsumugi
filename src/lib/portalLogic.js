@@ -421,6 +421,25 @@ export function portalCleanConsents(c) {
   return { version: v, termsVersion: s(c.termsVersion) || v, privacyVersion: s(c.privacyVersion) || v, acceptedAt: /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? at : new Date().toISOString(), ...(c.src === 'device' ? { src: 'device' } : {}) };
 }
 export const PORTAL_SETTINGS_KEYS = ['facilityInfo', 'cmOffices', 'careManagers', 'policies']; // ポータル画面が参照する項目(2026-10-18 調査: facilityInfo/cmOffices/careManagers/policies)
+// ★ 2026-12-21 段 ②: ケアマネの画面の「計画書」に出す署名の一覧。
+//   出すのは 画面で署名をもらい、署名のときの紙を控えてある(snap)もの。計画書ごとに いちばん新しい署名 1 つ(いちばん新しい署名の紙がまだ控えられていなければ その計画書は出さない)。
+//   消した計画書の分は出さない(計画書の並びを持っていないデータ = ポータルが受け取った後の形 では この確かめを飛ばす)。署名の線(path)は渡さない(紙の控えに入っている)
+export function portalPlanSigns(cloud, pids) {
+  if (!cloud || typeof cloud !== 'object') return [];
+  const allow = new Set((pids || []).map(String));
+  const keys = ['tsushoKeikakuRecords', 'kinouKeikakuRecords', 'undoukiRecords'];
+  const hasPlans = keys.some(k => Array.isArray(cloud[k]));
+  const planIds = new Set(); keys.forEach(k => (Array.isArray(cloud[k]) ? cloud[k] : []).forEach(r => { if (r && r.id != null) planIds.add(String(r.id)); }));
+  const best = new Map();
+  (Array.isArray(cloud.planSigns) ? cloud.planSigns : []).forEach(s => {
+    if (!s || s.planId == null || !allow.has(String(s.patientId))) return;
+    if (hasPlans && !planIds.has(String(s.planId))) return;
+    const b = best.get(String(s.planId)); if (!b || (Number(s.at) || 0) > (Number(b.at) || 0)) best.set(String(s.planId), s);
+  });
+  return [...best.values()].filter(s => !!s.snap)
+    .map(s => ({ id: s.id, planId: s.planId, kind: s.kind, patientId: s.patientId, date: s.date || '', at: s.at || 0, signer: s.signer || 'self', signerName: s.signerName || '', relation: s.relation || '', staffName: s.staffName || '', title: s.title || '', planDate: s.planDate || '', snap: s.snap }))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.at - a.at));
+}
 export function portalSliceState(cloud, pids, opt) {
   if (!cloud || typeof cloud !== 'object') return null;
   const allow = new Set((pids || []).map(String));
@@ -441,6 +460,7 @@ export function portalSliceState(cloud, pids, opt) {
     //   体力測定 = その利用者の分。モニタリング = ケアマネだけ・確定した分だけ(下書きは渡さない。ご家族の画面には この欄が無い)
     fitnessRecords: pick(cloud.fitnessRecords),
     monitoringRecords: (opt && opt.cm) ? pick(cloud.monitoringRecords).filter(r => r.confirmed) : [],
+    planSigns: (opt && opt.cm) ? portalPlanSigns(cloud, pids) : [], // ★ 2026-12-21 段 ②: 署名済みの計画書(ケアマネだけ・紙は plan_paper で 1 件ずつ)
     _lastSync: cloud._lastSync ? { device: cloud._lastSync.device, at: cloud._lastSync.at } : null, // ★ 2026-12-22: 端末と時刻だけ(最終更新に入る 職員の名前は ご家族・ケアマネの画面へ渡さない)
     __clock: cloud.__clock || 0,
   };

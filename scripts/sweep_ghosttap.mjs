@@ -20,7 +20,8 @@ const install = () => page.evaluate(() => { if (window.__gt) return; window.__gt
   window.addEventListener('pointerdown', (e) => { const L = layerOf(e.target); window.__gt.tap = { L, from: desc(e.target), layer: L ? desc(L).slice(0, 60) : '', x: e.clientX, y: e.clientY }; }, true);
   window.addEventListener('click', (e) => { const t = window.__gt.tap; if (!t || !t.L) return; if (e.detail === 0 && !e.clientX && !e.clientY) return; const gone = !t.L.isConnected || t.L.offsetParent === null && getComputedStyle(t.L).display === 'none'; if (!gone) return; if (t.L.contains(e.target)) return; const L2 = layerOf(e.target);
     window.__gt.leaks.push({ from: t.from, layer: t.layer, to: desc(e.target), toLayer: L2 ? desc(L2).slice(0, 40) : '(後ろの画面)', reached: null }); const ix = window.__gt.leaks.length - 1; const mark = () => { window.__gt.leaks[ix].reached = true; }; document.body.addEventListener('click', mark, { once: true }); setTimeout(() => { document.body.removeEventListener('click', mark); if (window.__gt.leaks[ix].reached === null) window.__gt.leaks[ix].reached = false; }, 0); }, true); });
-const go = async (view) => { await page.evaluate((v) => { localStorage.setItem('tsumugiSidebarOpen', '0'); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: v, pid: null, ampm: 'AM', t: Date.now() })); }, view); await page.reload({ waitUntil: 'networkidle' }); await w(2000); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 300 }).catch(() => {}); await install(); };
+let guardN = 0; // 全体の守り(lib/ghostTap.js)が click を止めた回数(ふつうの操作では 0 のはず)
+const go = async (view) => { guardN += await page.evaluate(() => window.__tsuGhostN || 0).catch(() => 0); await page.evaluate((v) => { localStorage.setItem('tsumugiSidebarOpen', '0'); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: v, pid: null, ampm: 'AM', t: Date.now() })); }, view); await page.reload({ waitUntil: 'networkidle' }); await w(2000); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 300 }).catch(() => {}); await install(); };
 const layers = () => page.evaluate(() => [...document.querySelectorAll('body > *:not(#root):not(script):not(style)'), ...document.querySelectorAll('#root [role="dialog"]')].filter(el => { const r = el.getBoundingClientRect(); const fx = el.querySelector && (getComputedStyle(el).position === 'fixed' || [...el.children].some(c => getComputedStyle(c).position === 'fixed')); return (r.width > 40 && r.height > 40) || fx; }).filter(el => el.getAttribute('data-testid') !== 'tsu-kb-close' && el.getAttribute('data-testid') !== 'tsu-edge-band').length);
 const tapXY = async (x, y) => { await page.touchscreen.tap(x, y); };
 const out = []; let tested = 0, popups = 0;
@@ -55,6 +56,7 @@ for (const view of VIEWS) {
   console.log(`${view}: ボタン ${n} / 小窓 ${vp}`);
 }
 console.log(`\n押したボタン ${tested}・開いた小窓 ${popups}・後ろに届いたタップ ${out.length}(うち 画面まで届いた ${out.filter(o => o.reached).length})`);
+guardN += await page.evaluate(() => window.__tsuGhostN || 0).catch(() => 0); console.log(`全体の守りが止めた回数 ${guardN}`);
 out.forEach(o => console.log('  LEAK', JSON.stringify(o)));
 if (perr.length) console.log('pageerror', [...new Set(perr)].slice(0, 5));
 await b.close(); process.exit(out.filter(o => o.reached).length ? 1 : 0);

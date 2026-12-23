@@ -4,6 +4,7 @@
 import { addMonthsClamp } from './mdYear.js';
 import { dateIsoAny } from './logic.js';
 import { planSignOf, planSignValid } from './planSign.js';
+import { TSU_ESIGN } from './releaseFlags.js';
 
 const addMonths = (d, n) => addMonthsClamp(d, n);
 const ymKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -178,5 +179,41 @@ export const planDueNotice = (appData, baseDate) => {
   const now = stageMap(dues), prev = stageMap(computePlanDues(appData, y0, { includeFuture: true }));
   let over = 0, m1 = 0, fresh = 0;
   now.forEach((st, id) => { if (st === 'over') over += 1; else if (st === 'm1') m1 += 1; else return; const p = prev.get(id); if (p !== st && !(st === 'm1' && p === 'over')) fresh += 1; });
-  return { over, m1, unsigned: planUnsignedIds(appData, dues).size, fresh };
+  return { over, m1, unsigned: TSU_ESIGN ? planUnsignedIds(appData, dues).size : 0, fresh }; // 画面での署名を出さない版は「署名がまだ」を数えない
 };
+
+// ★ 2026-12-23 trial804(本部「計画書で 評価がまだの人も。目標の期間が切れる 1 か月前ぐらいに『評価 未入力』と分かりやすく」):
+//   いちばん新しい計画書の 目標の達成度(短期・長期)が 入っていないか。目標の達成予定日の 30 日前から(過ぎたあとも 入れるまで)
+//   通所介護計画書 = 短期・長期 それぞれの達成予定日(どちらも無ければ 作成から 6 か月・どちらかの達成度が入っていれば 済み)
+//   個別機能訓練計画書 = 作成から 3 か月(短期目標の達成度)
+//   返す値: null(まだ早い・入っている)/ { need: [{ key, label, due }], due, daysLeft }
+export const PLAN_EVAL_LEAD_DAYS = 30;
+export const planEvalNeed = (kind, rec, baseDate) => {
+  if (!rec || rec.draft) return null;
+  const today = baseDate ? new Date(baseDate) : new Date(); today.setHours(0, 0, 0, 0);
+  const left = (d) => Math.round((d - today) / 86400000);
+  const has = (k) => !!String(rec[k] || '').trim();
+  const need = [];
+  if (kind === 'tsusho') {
+    const sd = parseJpMonth(rec.shortDueDate) || parseJpMonth(rec.shortPeriod); const ld = parseJpMonth(rec.longDueDate) || parseJpMonth(rec.longPeriod);
+    if (sd || ld) {
+      if (sd && !has('shortAchieve') && left(sd) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'shortAchieve', label: '短期目標', due: sd });
+      if (ld && !has('longAchieve') && left(ld) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'longAchieve', label: '長期目標', due: ld });
+    } else {
+      const c = parseJpDate(rec.createdDate); const due = c ? addMonths(c, 6) : null;
+      if (due && !has('shortAchieve') && !has('longAchieve') && left(due) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'shortAchieve', label: '目標', due });
+    }
+  } else if (kind === 'kinou') {
+    const c = parseJpDate(rec.createdDate); const due = c ? addMonths(c, 3) : null;
+    if (due && !has('shortAchieve') && left(due) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'shortAchieve', label: '短期目標', due });
+  } else return null;
+  if (!need.length) return null;
+  const due = need.map(x => x.due).sort((a, b) => a - b)[0];
+  return { need, due, daysLeft: left(due) };
+};
+// その方の いちばん新しい計画書の 評価がまだか(kind = tsusho / kinou)
+export const planEvalOf = (appData, kind, pid, baseDate) => { if (kind !== 'tsusho' && kind !== 'kinou') return null; const r = planLatestOf(appData, kind, pid); return r ? planEvalNeed(kind, r, baseDate) : null; };
+// 評価がまだの方の 利用者番号(作成予定の並びから)
+export const planEvalIds = (appData, dues, baseDate) => { const ids = new Set();
+  (dues || []).forEach(d => { if (!d || !d.patient) return; if (planEvalOf(appData, d.kind, d.patient.id, baseDate)) ids.add(String(d.patient.id)); });
+  return ids; };

@@ -67,16 +67,17 @@ const run = async (vw) => {
   if (vw.width >= 640) {
     await page.evaluate(() => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'settings', pid: null, t: Date.now() }))); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2000);
     const tab = page.locator('button:visible', { hasText: /^従業員名簿$/ }); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(800); } // ★ trial780
-    const before = dialogs; const sel = page.locator('select[title^="副の役職"]').nth(1);
-    await sel.selectOption({ label: '副: 生活相談員' }); await page.waitForTimeout(400);
-    r.role2_ask_inapp = (await page.getByTestId('staff-role-ask').count()) === 1 && dialogs === before;
-    await page.getByTestId('staff-role-ask-ok').click(); await page.waitForTimeout(500);
-    r.role2_kept = (await sel.inputValue()) === '生活相談員';
-    await page.waitForTimeout(3000); r.role2_kept_3s = (await sel.inputValue()) === '生活相談員';
-    // やめる → 元のまま
-    const sel0 = page.locator('select[title^="副の役職"]').nth(0); const v0 = await sel0.inputValue();
-    await sel0.selectOption({ index: 2 }); await page.waitForTimeout(300); await page.getByTestId('staff-role-ask-cancel').click(); await page.waitForTimeout(300);
-    r.role2_cancel_keeps = (await sel0.inputValue()) === v0;
+    // ★ 2026-12-23: 副の役職は「役職の変更」の小窓で付ける(行には 札で出る)
+    const rowN = (n) => page.locator('[data-testid^="staff-row-"]').nth(n); const r2of = async (n) => (await rowN(n).getByTestId('staff-role2').count()) ? await rowN(n).getByTestId('staff-role2').getAttribute('data-role2') : '';
+    const before = dialogs; await rowN(1).locator('[data-testid^="staff-role-change-"]').click(); await page.waitForTimeout(400);
+    r.role2_ask_inapp = (await page.getByTestId('staff-role-pop').count()) === 1 && dialogs === before;
+    await page.getByTestId('staff-role-pop-act-sub').click(); await page.waitForTimeout(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); { const q = page.getByTestId('staff-role-pop-qual'); if (await q.count()) await q.selectOption({ index: 1 }); } await page.getByTestId('staff-role-pop-sub-ok').click(); await page.waitForTimeout(400); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(400);
+    r.role2_kept = (await r2of(1)) === '生活相談員';
+    await page.waitForTimeout(3000); r.role2_kept_3s = (await r2of(1)) === '生活相談員';
+    // 選んだだけで 閉じる → 元のまま
+    const v0 = await r2of(0);
+    await rowN(0).locator('[data-testid^="staff-role-change-"]').click(); await page.waitForTimeout(300); await page.getByTestId('staff-role-pop-act-sub').click(); await page.waitForTimeout(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption({ index: 1 }); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(300);
+    r.role2_cancel_keeps = (await r2of(0)) === v0;
   }
   r[P + 'no_pageerror'] = errs.length === 0; if (errs.length) console.log(errs);
   await ctx.close();

@@ -81,7 +81,7 @@ await page.getByTestId('staff-kind-' + nid).selectOption(''); await w(400); awai
 r.ouen_revoked_when_shozoku = f.pins[nid] === undefined && f.calls.some(c => c[0] === 'revoke' && c[1] === nid) && (await page.getByTestId('staff-ouenpin-' + nid).count()) === 0;
 // ③ 広い画面では名簿が広がる
 await page.setViewportSize({ width: 1920, height: 1080 }); await w(600);
-r.wide_roster = await page.getByTestId('staff-row-stA').evaluate(e => e.getBoundingClientRect().width) >= 1000;
+r.wide_roster = await page.getByTestId('staff-row-stA').evaluate(e => { const w = e.getBoundingClientRect().width; return w >= 700 && w <= 900; }); // ★ 2026-12-23(本部「横いっぱいに広がって 資格の欄が無駄に長い」): 広い画面でも ほかの設定と同じ幅(前は 1000px 以上に広げていた)
 r.wide_no_overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0;
 r.no_pageerror = errs.length === 0;
 console.log(r, errs.length ? errs : ''); const bad = Object.entries(r).filter(([, v]) => v !== true).map(([k]) => k);

@@ -3,6 +3,8 @@
 //   B ケアプランを置き換えたら: 読み取ったあとに入れたケアプランを知らせて選べる → 中身が違うので AI でもう一度読む・一覧に読み取った時刻
 //   実行: node chk/chk_1215t761.mjs --port 4175
 import { chromium } from 'playwright';
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -60,7 +62,7 @@ R((await page.getByTestId('pf-sub-pick').count()) === 0, 'A ほかの分類は�
 
 // ---------- B ケアプランの置き換え
 await go('tsusho_keikaku');
-await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(700);
+await (await _kkNew(page)).click(); await page.waitForTimeout(700);
 await page.getByTestId('tk-ai-open').click(); await page.waitForTimeout(500);
 await page.getByTestId('tk-ai-pf-open').click(); await page.waitForTimeout(200);
 const pfTxt = await page.getByTestId('tk-ai-pf-list').innerText();

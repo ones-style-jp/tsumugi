@@ -204,6 +204,17 @@ export default async function handler(req, res) {
 
     const patientId = String(body.patient_id || '');
     const needPatient = () => { if (!canPatient(t, storeId, patientId)) { res.status(403).json({ error: 'この利用者のデータは扱えません' }); return false; } return true; };
+    // ★ 2026-12-21 段 ②: 署名済みの計画書の紙(署名のときの控え・store_items 種類 plansnap)。ケアマネの証 + その利用者の分だけ
+    if (action === 'plan_paper') {
+      if (!needPatient()) return;
+      if (!(t.cm === 1 || t.k === 'caremanager')) return res.status(403).json({ error: 'この書類は見られません' });
+      const signId = String(body.sign_id || '');
+      if (!/^ps_[A-Za-z0-9_]{1,120}$/.test(signId)) return res.status(400).json({ error: '書類の指定が正しくありません' });
+      const rows = await sb(`store_items?select=data,deleted_at&store_id=eq.${enc(storeId)}&kind=eq.plansnap&item_id=eq.${enc(patientId + '_' + signId)}&limit=1`);
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row || row.deleted_at) return res.status(200).json({ html: '', title: '' });
+      return res.status(200).json({ html: String((row.data && row.data.html) || ''), title: String((row.data && row.data.title) || '') });
+    }
     if (action === 'merge_patient') {
       if (!needPatient()) return;
       const r = await casUpdate(storeId, (cloud) => portalMergePatientFromFamily(cloud, patientId, body.patch || {}, body.extra || null));

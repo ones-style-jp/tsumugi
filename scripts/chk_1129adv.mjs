@@ -98,7 +98,7 @@ const staffRow = (page) => page.evaluate((id) => { const d = JSON.parse(localSto
   ok('E3 各種設定: 「まだ始まっていない変更があります」の知らせが出る・一覧は変更後の項目', await note.count() === 1 && /まだ始まっていない変更/.test(await note.innerText()) && (await page.locator(`input[value="${NEWEX}"]`).count() > 0 || (await body(page)).includes(NEWEX)), await note.count() ? (await note.innerText()).slice(0, 40) : null);
   ok('E3b エラーなし', errs.length === 0, errs); await ctx.close(); }
 
-const _askRole = async (page, iso) => { const a = page.getByTestId('staff-role-ask'); if (!(await a.count())) return false; await page.getByTestId('staff-role-ask-date').fill(iso); await page.getByTestId('staff-role-ask-ok').click(); await page.waitForTimeout(600); return true; }; // ★ 1202d: いつからは画面の中の小窓
+const _chgRole = async (page, id, role, iso) => { await page.getByTestId(`staff-role-change-${id}`).click(); await page.waitForTimeout(400); await page.getByTestId('staff-role-pop-act-main').click(); await page.waitForTimeout(200); await page.getByTestId('staff-role-pop-main-sel').selectOption(role); await page.getByTestId('staff-role-pop-main-date').fill(iso); { const q = page.getByTestId('staff-role-pop-qual'); if (await q.count()) await q.selectOption({ index: 1 }); } /* ★ 2026-12-23: することを選んでから入力・資格が要る役職は 資格も */ await page.getByTestId('staff-role-pop-main-ok').click(); await page.waitForTimeout(500); await page.getByTestId('staff-role-pop-close').click(); await page.waitForTimeout(400); }; // ★ 2026-12-23: 役職は「役職の変更」の小窓で(次の役職 + いつから) // // ★ 1202d: いつからは画面の中の小窓
 // ===== R スタッフの役職 =====
 { const { page, ctx, errs, dlg } = await boot({ v: 'settings' }, 'staff');
   await page.getByTestId('settings-vtab-staff').click(); await page.waitForTimeout(800); // ★ trial780: 担当職員の表は「従業員名簿」へ
@@ -107,10 +107,10 @@ const _askRole = async (page, iso) => { const a = page.getByTestId('staff-role-a
   ok('R1 各種設定: 今日の役職(介護職員)の枠に出る・先の役職(生活相談員)の枠には出ない', await inGroup('介護職員') === 1 && await inGroup('生活相談員') === 0, { kaigo: await inGroup('介護職員'), soudan: await inGroup('生活相談員') });
   const p1 = await pend(); ok('R2 「予定: ○/○ から 生活相談員」の札が出る', p1.length === 1 && p1[0].includes(FUT.replace(/-/g, '/')) && p1[0].includes('生活相談員'), p1);
   // もっと先の日から看護師へ(先に入っている変更を壊さない)
-  dlg.prompt = D(40); await page.getByTestId(`staff-role-change-${ST.id}`).selectOption('看護師'); await _askRole(page, D(40)); await page.waitForTimeout(700);
+  dlg.prompt = D(40); await _chgRole(page, ST.id, '看護師', D(40)); await page.waitForTimeout(700);
   const p2 = await pend(); ok('R3 もっと先の日の変更を足しても、前の予定はそのまま(予定が 2 つ・今日の枠は変わらない)', p2.length === 2 && p2[0].includes('生活相談員') && p2[1].includes(D(40).replace(/-/g, '/')) && p2[1].includes('看護師') && await inGroup('介護職員') === 1, p2);
   // 管理者は前もって入れられない
-  dlg.prompt = D(50); dlg.msgs.length = 0; await page.getByTestId(`staff-role-change-${ST.id}`).selectOption('管理者'); await _askRole(page, D(50)); await page.waitForTimeout(700);
+  dlg.prompt = D(50); dlg.msgs.length = 0; await _chgRole(page, ST.id, '管理者', D(50)); await page.waitForTimeout(700);
   ok('R4 管理者への変更は前もって入れられない(知らせが出て、何も変わらない)', dlg.msgs.some(m => m.startsWith('alert:') && m.includes('前もって入れることができません')) && (await pend()).length === 2, dlg.msgs);
   // 手前の予定を取り消す
   dlg.prompt = null; await page.getByTestId(`staff-role-pending-cancel-${ST.id}`).first().click(); await page.waitForTimeout(700);

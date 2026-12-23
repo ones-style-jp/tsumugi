@@ -17,7 +17,7 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
   d.diarySettings = d.diarySettings || {};
   d.diarySettings.staff = [
     { id: 'stA', role: '管理者', name: '検 管理' },
-    { id: 'stA2', role: '生活相談員', name: '検　管理', _from: '2026-10-01' },          // 同じ方の役職ちがいの行(空白のちがい)
+    { id: 'stA2', role: '生活相談員', name: '検　管理', _from: '2026-10-01', quals: ['社会福祉士'] },          // 同じ方の役職ちがいの行(空白のちがい)
     { id: 'stA0', role: '介護職員', name: '検 管理', _from: '2026-01-01', _to: '2026-06-30' }, // 在籍の終わった前の行
     { id: 'stB', role: '介護職員', name: '検 介護' },
     { id: 'stB2', role: '介護職員', name: '検 介護' },                                   // 同じ役職の重なり(画面に出ない行)→ 知らせない(trial782)
@@ -40,12 +40,13 @@ await page.getByTestId('staff-add-機能訓練指導員').click(); await w(500);
   r.same_notice_right_after_typing = (await page.getByTestId('staff-same-' + nid).count()) === 1 && (await page.getByTestId('staff-same-stC').count()) === 1;
   await openName(row);
   await row.locator('input[placeholder="名"]').fill('機能'); await row.locator('input[placeholder="名"]').blur(); await w(500);
-  r.same_notice_gone_after_rename = (await page.getByTestId('staff-same-' + nid).count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0; }
+  r.same_notice_gone_after_rename = (await page.getByTestId('staff-same-' + nid).count()) === 0 && (await page.getByTestId('staff-same-stC').count()) === 0;
+  await page.getByTestId('staff-qual1-' + nid).selectOption({ index: 1 }); await w(300); } // ★ 2026-12-23: 資格が要る役職に足した方は 資格を入れてから保存
 
 // ① 副の役職
-const sel = page.getByTestId('staff-row-stB').getByTestId('staff-role2');
-await sel.selectOption('生活相談員'); await w(400); await page.getByTestId('staff-role-ask-ok').click(); await w(500);
-r.role2_shown_in_row = (await page.getByTestId('staff-row-stB').getByTestId('staff-role2').inputValue()) === '生活相談員';
+await page.getByTestId('staff-role-change-stB').click(); await w(400); // ★ 2026-12-23: 副の役職は「役職の変更」の小窓で
+await page.getByTestId('staff-role-pop-act-sub').click(); await w(200); await page.getByTestId('staff-role-pop-sub-sel').selectOption('生活相談員'); { const q = page.getByTestId('staff-role-pop-qual'); if (await q.count()) await q.selectOption({ index: 1 }); } await page.getByTestId('staff-role-pop-sub-ok').click(); await w(500); await page.getByTestId('staff-role-pop-close').click(); await w(400);
+r.role2_shown_in_row = (await page.getByTestId('staff-row-stB').getByTestId('staff-role2').getAttribute('data-role2')) === '生活相談員';
 
 // ② 在籍・区分: 同じ名前の行にも
 await page.getByTestId('staff-from-stA').fill('2026-04-01'); await w(400);
@@ -67,7 +68,7 @@ const side = await page.evaluate(() => { const el = document.querySelector('[dat
 r.switch_shows_role2 = /検 介護\s*\(介護職員／生活相談員\)/.test(side.replace(/\n/g, ' '));
 r.switch_text = side.replace(/\n/g, ' | ').slice(0, 260);
 await goSettings();
-r.role2_after_reload = (await page.getByTestId('staff-row-stB').getByTestId('staff-role2').inputValue()) === '生活相談員';
+r.role2_after_reload = (await page.getByTestId('staff-row-stB').getByTestId('staff-role2').getAttribute('data-role2')) === '生活相談員';
 
 // ② 外す(いつまで)も 同じ名前の行に
 const y = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
@@ -83,10 +84,11 @@ await save();
 await goSettings();
 r.merge_button_on_both = (await page.getByTestId('staff-merge-stA').count()) === 1 && (await page.getByTestId('staff-merge-stA2').count()) === 1 && (await page.getByTestId('staff-merge-stB').count()) === 0;
 await page.getByTestId('staff-merge-stA2').click(); await w(700);
-r.merge_one_row_in_ui = (await page.locator('[data-testid="staff-row-stA"]').count()) === 1 && (await page.locator('[data-testid="staff-row-stA2"]').count()) === 0 && (await page.getByTestId('staff-same-stA').count()) === 0 && (await page.getByTestId('staff-row-stA').getByTestId('staff-role2').inputValue()) === '生活相談員';
+r.merge_one_row_in_ui = (await page.locator('[data-testid="staff-row-stA"]').count()) === 1 && (await page.locator('[data-testid="staff-row-stA2"]').count()) === 0 && (await page.getByTestId('staff-same-stA').count()) === 0 && (await page.getByTestId('staff-row-stA').getByTestId('staff-role2').getAttribute('data-role2')) === '生活相談員';
 await save();
 const d3 = await data(); const g3 = (id) => d3.staff.find(s => s.id === id) || {};
 r.merge_saved = g3('stA').role === '管理者' && g3('stA').role2 === '生活相談員' && g3('stA2')._to === y && g3('stA2')._mergedInto === 'stA' && g3('stA0')._to === '2026-06-30';
+r.merge_quals_carried = (g3('stA').quals || []).includes('社会福祉士'); // 12/23: 資格の要る役職は 資格を入れてから保存 → まとめるときに ほかの行の資格を引き継ぐ
 r.merge_role2_from_today = Array.isArray(g3('stA')._roles) && g3('stA')._roles.some(x => x.until === y && !x.role2); // 前の日の日誌に二重に出さない
 await page.locator('button', { hasText: 'スタッフ切替' }).first().click(); await w(600);
 const side2 = (await page.evaluate(() => { const el = document.querySelector('[data-testid="side-open-roster"]'); const box = el && el.parentElement; return box ? box.innerText : ''; })).replace(/\n/g, ' | ');

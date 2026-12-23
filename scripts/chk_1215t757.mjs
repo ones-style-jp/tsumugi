@@ -1,6 +1,9 @@
 // 2026-12-15 trial757: 計画書の上の段 = 氏名・生年月日を短く・計画作成者を広く・職種は計画作成者の名前の右(通所介護 / 要支援 / 個別機能訓練)
 // 使い方: node chk/chk_1215t757.mjs --port 4175
 import { chromium } from 'playwright';
+
+// ★ 2026-12-18 trial774: 計画書の「＋ 新規作成」「複製して更新」は ③ の画面の「作成の流れ」のボタン(kk-flow-start / 白紙は kk-flow-blank)にまとめた。無い画面(生活機能チェック等)は前のボタン
+const _kkNew = async (page, dup) => { if (!dup && await page.getByTestId('kk-flow-blank').count()) return page.getByTestId('kk-flow-blank'); if (await page.getByTestId('kk-flow-start').count()) return page.getByTestId('kk-flow-start'); return dup ? page.locator('button:visible', { hasText: '複製して更新' }).first() : page.locator('button', { hasText: '＋ 新規作成' }).first(); };
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
 const b = await chromium.launch();
@@ -32,7 +35,7 @@ const measure = async (page, html) => page.evaluate(async (html) => {
 }, html);
 for (const [care, label] of [['要介護1', '通所介護'], ['要支援1', '要支援']]) {
   const { ctx, page } = await open('tsusho_keikaku', care);
-  await page.locator('button', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(700);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(700);
   const sel = page.getByTestId('tk-author').locator('select');
   const v = await sel.locator('option').evaluateAll(os => (os.find(o => o.textContent === '見本 一郎') || {}).value || '');
   if (v) await sel.selectOption(v); await page.waitForTimeout(200);
@@ -50,7 +53,7 @@ for (const [care, label] of [['要介護1', '通所介護'], ['要支援1', '要
   await ctx.close();
 }
 { const { ctx, page } = await open('kinou_keikaku', '要介護1');
-  await page.locator('button:visible', { hasText: '新規作成' }).first().click(); await page.waitForTimeout(1200);
+  await (await _kkNew(page)).click(); await page.waitForTimeout(1200);
   const cell = page.getByTestId('kk-author-cell').first();
   if (!(await cell.count())) { R(false, '個別機能訓練: 計画作成者の枠が見つからない'); }
   else {
@@ -76,7 +79,7 @@ for (const [care, label] of [['要介護1', '通所介護'], ['要支援1', '要
       const o = { kids, inner, shFs: getComputedStyle(sh).fontSize, fit: box.querySelectorAll('[data-fit]').length, svcH: Math.round(svc.getBoundingClientRect().height), rootH: Math.round(root.getBoundingClientRect().height),
         over: [...box.querySelectorAll('[data-cap]')].some(td => td.scrollHeight > td.clientHeight + 2) }; box.remove(); return o; }, html); };
   const a = await sheet(false); const z = await sheet(true);
-  R(a.shFs === '9px' && a.fit === 0, '社会参加 2 行(150 字)は 9px のまま入る', a.shFs);
+  R(parseFloat(a.shFs) >= 9 && a.fit === 0 && !a.over, '社会参加 2 行(150 字)は 小さくならずに入る(trial804 から: 余裕があれば 少し大きく)', a.shFs);
   R(a.svcH <= 50, '①〜⑤ の 1 段が低くなった(前は 65px)', a.svcH);
   R(z.rootH === a.rootH && JSON.stringify(z.inner) === JSON.stringify(a.inner) && JSON.stringify(z.kids) === JSON.stringify(a.kids), '文字が多くても 枠は縦に伸びない(段の高さが同じ)', { a: a.inner, z: z.inner });
   R(z.fit > 0 && parseFloat(z.shFs) < 9, '入りきらない欄は 文字が小さくなる', { fit: z.fit, fs: z.shFs });
