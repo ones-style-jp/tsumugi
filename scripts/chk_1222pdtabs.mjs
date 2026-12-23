@@ -28,7 +28,7 @@ const shot = async (page, name) => { if (OUT) await page.screenshot({ path: OUT 
   const planId = await page.evaluate((pid) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const r = (d.tsushoKeikakuRecords || []).filter(x => String(x.patientId) === String(pid)).pop(); return r && r.id; }, pid);
   await nav(page, 'dash_personal', pid); await page.waitForTimeout(800);
   const tabs = await page.locator('[data-testid^="pd-tab-"]:visible').allInnerTexts();
-  R(tabs.join('|') === '通所記録|モニタリング|計画書', 'A 分析(個人): タブは 通所記録・モニタリング・計画書', tabs);
+  R(tabs.join('|') === '通所記録|モニタリング|計画書|支援経過表', 'A 分析(個人): タブは 通所記録・モニタリング・計画書・支援経過表(trial798 で 4 つに)', tabs);
   const s1 = await secs(page); const c1 = await chips(page);
   R(s1.basicinfo && s1.trend && s1.detail && !s1.monitoring && !s1.plans, 'A 通所記録のタブ(初め): 記録だけ(モニタリングは出ない)', s1);
   R(c1.includes('詳細記録') && c1.includes('通所') && !c1.includes('モニタリング'), 'A 通所記録の 項目の並びから モニタリングを外した', c1);
@@ -74,7 +74,7 @@ const shot = async (page, name) => { if (OUT) await page.screenshot({ path: OUT 
 { const { ctx, page } = await mk(390, 844, true); const [pid] = await pats(page);
   await nav(page, 'dash_personal', pid); await page.waitForTimeout(800);
   const g = await page.evaluate(() => { const t = document.querySelector('[data-testid="pd-tabs"]'); const r = t && t.getBoundingClientRect(); const bs = t ? [...t.querySelectorAll('button')].map(x => Math.round(x.getBoundingClientRect().height)) : []; return { top: r && Math.round(r.top), bottom: r && Math.round(r.bottom), bs, sx: document.documentElement.scrollWidth, vw: window.innerWidth }; });
-  R(g.top != null && g.bs.length === 3 && g.bs.every(h => h >= 40) && g.sx <= g.vw && g.bottom < 260, 'A2 スマホ: タブが出る(押せる高さ 40px 以上・上の段は 260px まで・横にはみ出さない)', g);
+  R(g.top != null && g.bs.length === 4 && g.bs.every(h => h >= 40) && g.sx <= g.vw && g.bottom < 260, 'A2 スマホ: タブが出る(押せる高さ 40px 以上・上の段は 260px まで・横にはみ出さない)', g);
   await page.getByTestId('pd-tab-monitoring').click(); await page.waitForTimeout(800);
   R(await vis(page, 'pd-pane-monitoring') === 1, 'A2 スマホ: モニタリングのタブ'); await shot(page, 'a2_phone_mon.png');
   await page.getByTestId('pd-tab-plans').click(); await page.waitForTimeout(800);

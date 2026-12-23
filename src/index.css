@@ -953,3 +953,10 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
 
 /* ★ 2026-12-22 trial797: 職員の 分析(個人)で「モニタリング」「計画書」のタブを開いているあいだは、期間の選ぶ欄と「表示内容」を出さない(通所記録だけに効くもの) */
 .tsu-pd-only .tsu-period-sel, .tsu-pd-only .tsu-period-tabs, .tsu-pd-only .tsu-o-month, .tsu-pd-only .tsu-o-tilde, .tsu-pd-only .tsu-o-range, .tsu-pd-only .tsu-o-dm, .tsu-pd-only .tsu-o-scope, .tsu-pd-only .tsu-o-break { display: none !important; }
+/* ★ 2026-12-22 trial798: 職員の 分析(個人)のタブが 4 つに(支援経過表)。スマホの幅でも 1 行に入るように詰め、入りきらない幅では横に送れる */
+.tsu-pd-tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.tsu-pd-tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 640px) {
+  .tsu-pd-tabs { padding-left: 8px !important; padding-right: 8px !important; gap: 2px !important; }
+  .tsu-pd-tabs > button { padding: 8px 8px !important; min-height: 44px !important; flex: 1 0 auto; }
+}

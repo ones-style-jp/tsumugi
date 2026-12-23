@@ -21507,13 +21507,31 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
       )}
   </>);
 }
+// ★ 2026-12-22 trial798(本部「パスキーで 顔認証をしたのに、もう 1 回 顔認証になるときがある。普通に入れるときもある」):
+//   端末(「パスワード」アプリ・Chrome など)に、登録し直す前の古いパスキーが残っていて そちらが選ばれると、つむぎは 登録済みのパスキーだけを出して もう 1 回 確かめる(11/16 からの作り)。
+//   だまって 2 回になるので 理由が分からなかった → そうなったときは、入ったあとに 1 回だけ 理由と直し方を出す(印は この窓の sessionStorage)
+const tsuPkStaleMark = () => { try { sessionStorage.setItem('tsumugiPkStaleNote', '1'); } catch {} };
+function TsuPkStaleNote() {
+  const [on, setOn] = React.useState(() => { try { return sessionStorage.getItem('tsumugiPkStaleNote') === '1'; } catch { return false; } });
+  if (!on) return null;
+  const close = () => { try { sessionStorage.removeItem('tsumugiPkStaleNote'); } catch {} setOn(false); };
+  return (
+    <div role="dialog" aria-modal="true" data-testid="pk-stale-note" style={{position:'fixed',inset:0,zIndex:2000015,background:'rgba(15,23,42,0.45)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
+      <div style={{width:'100%',maxWidth:440,background:'white',borderRadius:16,padding:'20px 20px 16px',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+        <div style={{fontSize:16,fontWeight:'bold',color:'#3d5021',marginBottom:8}}>顔・指紋の確認が 2 回になった理由</div>
+        <div style={{fontSize:14,color:'#334155',lineHeight:1.8}}>この端末に、つむぎの<b>古いパスキー</b>（登録し直す前のもの）が残っていて、いま そちらが選ばれました。つむぎが 登録済みのパスキーで確かめ直したので、2 回になっています。</div>
+        <div style={{fontSize:14,color:'#334155',lineHeight:1.8,marginTop:8}}>古い方を消すと、次から 1 回で入れます。iPad・iPhone・Mac は「パスワード」アプリ、Chrome に入れた方は Chrome の「Google パスワード マネージャー」で、つむぎのパスキーのうち 古い方を消してください。</div>
+        <div style={{display:'flex',justifyContent:'flex-end',marginTop:14}}><button type="button" data-testid="pk-stale-note-close" onClick={close} style={{minHeight:44,padding:'0 22px',background:'#5e8030',color:'white',border:'none',borderRadius:10,fontSize:14,fontWeight:'bold',cursor:'pointer'}}>閉じる</button></div>
+      </div>
+    </div>);
+}
 // ★ 2026-12-09 trial714(本部「PIN で入ったあとに、管理者か生活相談員かを選ぶのは、かえって手間が 1 つ増えている」):
 //   同じ名前の行(役職ちがい)が複数ある方は、聞かずに入る。管理者の行があれば その行(できることが多い方)、無ければ PIN・アカウントに結ばれた行。
 //   記録に残るのは名前だけで、役職で変わるのは「管理者としてできること」と サイドバーの表示だけ(10/26 の役職の選択 trial411 はやめた)
 const tsuPickRoleRow = (m, members) => { if (!m || m.id === 'hq_viewer') return m; const k = normalizeName(m.name || '').trim(); if (!k) return m;
   const rows = (members || []).filter(x => x && x.id !== 'hq_viewer' && normalizeName(x.name || '').trim() === k); if (rows.length < 2) return m;
   const adm = rows.find(x => x.isAdmin || x.roleLabel === '管理者'); return adm ? { ...adm, isAdmin: true } : m; };
-function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManage, isSuperAdmin, onSelect, onAddMember, onRemoveMember, onTransferAdmin, onLogout, onBackToStores, adminAuth, onSetAdminAuth, pinDeadline, loading, roleChoices, pinMembers, onVerifyPin, pinRequired, onPinLogin }) {
+function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManage, isSuperAdmin, onSelect, onAddMember, onRemoveMember, onTransferAdmin, onLogout, onBackToStores, adminAuth, onSetAdminAuth, pinDeadline, loading, roleChoices, pinMembers, onVerifyPin, pinRequired, onPinLogin, pinLoading = false }) {
   // ★ 2026-10-19(ユーザー要望「ステップを減らす」): PIN を持つ職員がいる店舗では、名前をタップせずに PIN を入れるだけで本人として入れる
   const [quickPin, setQuickPin] = React.useState(''); const [quickErr, setQuickErr] = React.useState(''); const [quickBusy, setQuickBusy] = React.useState(false);
   const quickPress = async (d) => {
@@ -21534,6 +21552,16 @@ function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManag
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [isSuperAdmin, onPinLogin, pinMembers]);
   const [pendingAdmin, setPendingAdmin] = React.useState(null); // 管理者選択 → 認証待ち
+  // ★ 2026-12-22 trial798(本部「PIN がもう設定されている従業員は、名前から選ぶ所から なくして、全て PIN で入力してもらう。誰が登録して 誰が登録していないかが分かるし、PIN が普及しやすい」):
+  //   PIN を登録した方(同じ名前の別の役職の行も)は 名前の一覧に出さない。本部(管理局)として入るときは 今までどおり全員。
+  //   PIN の登録の読み込みが済むまで(長くて 5 秒)は 名前を出さない(読み込み前に名前を押すと PIN なしで入れてしまうため)
+  const _pinHide = !isSuperAdmin && !!onPinLogin && !!pinMembers && pinMembers.size > 0;
+  const _hasPinRow = (m) => { if (!_pinHide || !m || m.id === 'hq_viewer') return false; if (pinMembers.has(String(m.id))) return true; const k = normalizeName(m.name || '').trim(); return !!k && (members || []).some(x => x && x.id !== 'hq_viewer' && pinMembers.has(String(x.id)) && normalizeName(x.name || '').trim() === k); };
+  const _listMembers = (members || []).filter(m => m && !_hasPinRow(m));
+  const _pinDone = _pinHide ? new Set((members || []).filter(m => m && _hasPinRow(m)).map(m => normalizeName(m.name || '').trim())).size : 0;
+  const [pinWaitOver, setPinWaitOver] = React.useState(false);
+  React.useEffect(() => { if (!pinLoading) return undefined; const t = setTimeout(() => setPinWaitOver(true), 5000); return () => clearTimeout(t); }, [pinLoading]);
+  const _pinWaiting = !isSuperAdmin && !!pinLoading && !pinWaitOver;
   // ★ 2026-11-22 trial608 案B(ユーザー決定「管理者が急に代わったとき、店舗だけで進められて本部は承認1回」):
   //   店舗はここから「管理者の交代」を申請(新しい管理者・前の管理者の新しい役職・申請者)。申請は adminAuth.handover に控え、本部へメール。
   //   本部が管理局で承認すると 役職の入れ替え＋管理者パスワードの消去が全端末に届き、新しい管理者は自分を選んで(自分の PIN)そのまま使える。
@@ -21588,7 +21616,7 @@ function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManag
                 名前を押したあとと同じ電卓の並び(3 列)に。説明と入力の丸は左、数字は右(幅が足りない画面では下に回る)。PC はキーボードの数字でも入る */}
             <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:16,flexWrap:'wrap'}}>
               <div style={{flex:'1 1 220px',minWidth:0}}>
-                <div style={{fontSize:15,fontWeight:'bold',color:'#1e293b'}}>PIN で入る</div><div style={{fontSize:12,color:'#64748b'}}>4桁を入れるだけで、あなたとして記録を始めます{_pinReq ? '' : '（PIN が無い方は下の名前から）'}</div>
+                <div style={{fontSize:15,fontWeight:'bold',color:'#1e293b'}}>PIN で入る</div><div style={{fontSize:12,color:'#64748b'}}>4桁を入れるだけで、あなたとして記録を始めます{_pinReq ? '' : '（PIN をまだ登録していない方は下の名前から）'}</div>
                 <div data-testid="quick-pin-dots" style={{display:'flex',gap:12,marginTop:12}}>{[0,1,2,3].map(i => <div key={i} style={{width:16,height:16,borderRadius:8,background: quickPin.length > i ? '#3d5021' : '#e2e8f0'}}/>)}</div>
                 <div data-testid="quick-pin-msg" data-err={quickErr ? '1' : '0'} aria-live="polite" style={{minHeight:40,marginTop:8,color:'#b45309',fontSize:13,lineHeight:'20px',fontWeight:'bold'}}>{quickErr}</div>{/* ★ 1221f: 場所を いつも取っておく(出ても消えても 画面が動かない) */}
               </div>
@@ -21602,7 +21630,7 @@ function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManag
           </div>
         )}
         <div style={{background:'white',borderRadius:20,padding:24,boxShadow:'0 8px 28px rgba(0,0,0,0.08)'}}>
-          {loading && (members || []).length === 0 ? (
+          {(loading && (members || []).length === 0) || (_pinWaiting && (members || []).length > 0) ? (
             /* ★ 2026-09-03: 店舗データ読込前に「メンバーなし」画面が出て、数秒後に突然スタッフが
                現れるのを防ぐ。読込が終わるまでは読み込み中表示にする。 */
             <div style={{textAlign:'center',padding:40}}>
@@ -21628,8 +21656,16 @@ function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManag
             <>
               {/* ★ 2026-12-19 trial780(本部「追加・削除は 各種設定の従業員名簿の 1 か所だけ」): ここでの「追加」と「×」は外した。
                   所属の方(役職ごと) → 応援の方 → 日誌で足した「この日だけ」の方(今日だけ・午前だけの方は午後に出ない)の順 */}
-              {[...groupStaffByRole((members || []).filter(m => m && !m.ouen)),
-                ...((members || []).some(m => m && m.ouen) ? [{ label: '応援', kind: 'ouen', members: (members || []).filter(m => m && m.ouen) }] : []),
+              {_pinHide && (
+                <div data-testid="picker-pin-note" data-done={_pinDone} data-left={_listMembers.length} style={{marginBottom:14,padding:'10px 14px',background:'#f4f8ed',border:'1px solid #cfe0b0',borderRadius:12,fontSize:13,color:'#3d5021',lineHeight:1.7}}>
+                  {_listMembers.length > 0
+                    ? <><b>PIN をまだ登録していない方</b>だけ、下に名前が出ます。PIN を登録した方（{_pinDone} 名）は、上の「PIN で入る」から入ってください。</>
+                    : <><b>この店舗の方は、全員 PIN を登録しています。</b>上の「PIN で入る」から入ってください。</>}
+                  <TsuHint>PIN を忘れたときは、管理者が 入ったあとの「各種設定」→「従業員名簿」で、その方の PIN を出し直せます。</TsuHint>
+                </div>
+              )}
+              {[...groupStaffByRole(_listMembers.filter(m => m && !m.ouen)),
+                ...(_listMembers.some(m => m && m.ouen) ? [{ label: '応援', kind: 'ouen', members: _listMembers.filter(m => m && m.ouen) }] : []),
                 ...((helpMembers || []).length ? [{ label: 'この日だけ', kind: 'help', members: helpMembers }] : [])].map(g => (
               <div key={g.label} data-testid={g.kind ? `picker-group-${g.kind}` : undefined} style={{marginBottom:14}}>
                 <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><span style={{fontSize:12,fontWeight:'bold',color:'#3d5021',background:'#e9f2d6',borderRadius:8,padding:'3px 10px'}}>{g.label}</span><span style={{fontSize:10,color:'#7a8f5a'}}>{g.members.length}名</span><span style={{flex:1,height:1,background:'#dbe7c4'}}/></div>
@@ -21703,7 +21739,7 @@ function RecorderPickerGate({ storeName, storeId, members, helpMembers, canManag
         return (
           <div data-testid="pin-deadline-banner" style={{maxWidth:720,margin:'10px auto 0',padding:'10px 14px',borderRadius:12,fontSize:13,lineHeight:1.7,background: days > 0 ? '#fff8ea' : '#fef2f2',border:`1px solid ${days > 0 ? '#f0c66b' : '#fca5a5'}`,color: days > 0 ? '#7a4b00' : '#991b1b'}}>
             {days > 0
-              ? <><b>{lbl}から、本人登録（PIN）が済んでいない方は選べなくなります（あと {days} 日）。</b>それまでは PIN でも名前の選択でも入れます。管理者から招待を受けて本人登録をお願いします。</>
+              ? <><b>{lbl}から、本人登録（PIN）が済んでいない方は選べなくなります（あと {days} 日）。</b>それまでは、PIN をまだ登録していない方は 名前の選択で入れます。管理者から招待を受けて本人登録をお願いします。</>
               : <><b>{lbl}から、本人登録（PIN）が済んだ方だけ選べます。</b>まだの方は管理者から招待を受けて本人登録をしてください。</>}
           </div>
         );
@@ -23529,7 +23565,7 @@ function StaffLoginGate({ onLogin }) {
     }
   };
   // ★ 2026-11-16 trial580: ボタンのパスキー。サーバーが「古いパスキー」と返したら、その人の登録済みパスキーだけを出して1回やり直す(登録済みが無ければそのまま案内)
-  const _pkLoginWithRetry = async () => { try { return await supabaseHqPasskeyLogin({ onAuth: _pkAuthed }); } catch (e) { if (e && e.pkStale && Array.isArray(e.pkAllow) && e.pkAllow.length) return supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: e.pkAllow, expectSid: e.pkSid }); if (e && e.pkStale) { const e2 = new Error('この端末のパスキーは古いものです。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください'); throw e2; } throw e; } };
+  const _pkLoginWithRetry = async () => { try { return await supabaseHqPasskeyLogin({ onAuth: _pkAuthed }); } catch (e) { if (e && e.pkStale && Array.isArray(e.pkAllow) && e.pkAllow.length) { const _st = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: e.pkAllow, expectSid: e.pkSid }); tsuPkStaleMark(); return _st; } /* ★ trial798: 古いパスキーが選ばれて 2 回になった → 入ったあとに 1 回だけ知らせる */ if (e && e.pkStale) { const e2 = new Error('この端末のパスキーは古いものです。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください'); throw e2; } throw e; } };
   // ★ 2026-10-23 本部のパスキー(Touch ID・Face ID): ID・パスワード・確認コードなしで入る(登録は管理局の「パスキー」から)
   const passkeyLogin = async () => {
     if (!isSupabaseEnabled) { setForm(f=>({...f, error:'Supabase が未接続です'})); return; }
@@ -23586,7 +23622,7 @@ function StaffLoginGate({ onLogin }) {
       if (err && err.pkStale && !c.retried) {
         c.retried = true;
         if (!(Array.isArray(err.pkAllow) && err.pkAllow.length)) { setForm(f=>({...f, loading:false, pkBusy:'', error: 'この端末のパスキーは古いものです。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください'})); return; }
-        try { setForm(f=>({...f, loading:true, error:''})); const staff2 = await supabaseHqPasskeyLogin({ onAuth: () => { if (gen === c.gen) _pkAuthed(); }, allow: err.pkAllow, expectSid: err.pkSid }); if (gen !== c.gen) return; _condStop(); try { localStorage.setItem(staff2 && staff2.role === 'super_admin' ? 'tsumugiHqPasskeyDev' : 'tsumugiStaffPasskeyDev', '1'); } catch {} _pkAuthed(); await finishLogin(staff2); return; }
+        try { setForm(f=>({...f, loading:true, error:''})); const staff2 = await supabaseHqPasskeyLogin({ onAuth: () => { if (gen === c.gen) _pkAuthed(); }, allow: err.pkAllow, expectSid: err.pkSid }); if (gen !== c.gen) return; tsuPkStaleMark(); _condStop(); try { localStorage.setItem(staff2 && staff2.role === 'super_admin' ? 'tsumugiHqPasskeyDev' : 'tsumugiStaffPasskeyDev', '1'); } catch {} _pkAuthed(); await finishLogin(staff2); return; }
         catch (e2) { if (gen !== c.gen) return; setForm(f=>({...f, loading:false, pkBusy:'', error: (e2 && e2.name === 'NotAllowedError') ? 'この端末に登録済みのパスキーが見つかりませんでした。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）。ID とパスワードで入ってください`})); c.timer = setTimeout(() => { if (gen === c.gen) _condStart(); }, 1500 * Math.pow(2, c.fails - 1)); return; }
       }
       if (!(err && err.name === 'NotAllowedError')) setForm(f=>({...f, loading:false, error: `パスキーで入れませんでした（${(err && err.message) || ''}）。ID とパスワードで入ってください`}));
@@ -26493,7 +26529,7 @@ export default function App() {
   //   ・店舗共通ログインでは、本人アカウント＋PIN を持つ職員の一覧を取り、選択時に PIN を求める
   //   ・店舗共通ログインは 30 分操作が無いと記録者の選択に戻る(自動ロック)
   const [_staffAcct, _setStaffAcct] = useState({ accounts: [], invites: [] });
-  const _reloadStaffAcct = React.useCallback(async () => { if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId) return; try { const r = await supabaseStaffMembersStatus(staffSession.token, staffSession.storeId); if (r) _setStaffAcct(r); } catch {} }, [staffSession?.token, staffSession?.storeId]);
+  const _reloadStaffAcct = React.useCallback(async () => { if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId) return; try { const r = await supabaseStaffMembersStatus(staffSession.token, staffSession.storeId); if (r) _setStaffAcct({ ...r, _loaded: true }); else _setStaffAcct(p => ({ ...p, _loaded: true })); } catch { _setStaffAcct(p => ({ ...p, _loaded: true })); /* ★ trial798: 読み込みが済んだ印(失敗でも)。最初の画面は これを待ってから名前を出す */ } }, [staffSession?.token, staffSession?.storeId]);
   useEffect(() => { _reloadStaffAcct(); }, [_reloadStaffAcct]);
   // ★ 2026-12-19 trial781(本部「PIN を設定したのに未登録と出る。同じ名前の人がいたら そっちでも同期するように」): PIN の結び先の番号が いまの一覧の行と違っても(役職ちがいの行・作り直した行)、同じ名前なら その方の PIN として扱う(lib/roster.js)
   const _pinIdx = React.useMemo(() => { const e = _e2eNow(); const acc = (e && Array.isArray(e.pinMembers)) ? e.pinMembers.map(id => ({ member_id: String(id), has_pin: true, is_active: true })) /* 自動テストの見本 */ : (_staffAcct.accounts || []); return rosterPinIndex(acc, appData.storeMembers, appData.diarySettings?.staff); }, [_staffAcct, appData.storeMembers, appData.diarySettings?.staff]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -27709,7 +27745,7 @@ export default function App() {
   }
   // ★ ログイン済み + 店舗確定 + 記録者未選択 → RecorderPicker
   if (isSupabaseEnabled && staffSession?.storeId && !activeRecorder) {
-    return <RecorderPickerGate roleChoices={staffRoleChoices(appData)} pinMembers={_pinMembers} onVerifyPin={_verifyPin} pinRequired={!!_sec.pinRequired || tsuPinForced(_sec)} pinDeadline={tsuPinDeadline(_sec)} onPinLogin={_pinLogin} /* ★ 2026-11-22 trial609: 期限を過ぎたら PIN 必須 */
+    return <RecorderPickerGate roleChoices={staffRoleChoices(appData)} pinMembers={_pinMembers} pinLoading={!!(isSupabaseEnabled && staffSession?.token && staffSession?.storeId && staffSession.role !== 'super_admin' && !_staffAcct._loaded)} onVerifyPin={_verifyPin} pinRequired={!!_sec.pinRequired || tsuPinForced(_sec)} pinDeadline={tsuPinDeadline(_sec)} onPinLogin={_pinLogin} /* ★ 2026-11-22 trial609: 期限を過ぎたら PIN 必須 */
       storeName={staffSession.storeName || staffSession.storeShortName}
       storeId={staffSession.storeId}
       loading={isSupabaseEnabled && (!appData._sbStoreId || appData._sbStoreId !== staffSession.storeId)}
@@ -27797,8 +27833,8 @@ export default function App() {
   }
   if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#picker') { // ★ 段階4 の自動テスト: PIN 先行の「どなたですか」(本番では空)
     const _ms = [{ id: 'm1', name: '見本 花子', roleLabel: '介護職員' }, { id: 'm2', name: '見本 次郎', roleLabel: '生活相談員' }, ...((window.__tsumugiE2E && window.__tsumugiE2E.multiRole) ? [{ id: 'm3', name: '見本 花子', roleLabel: window.__tsumugiE2E.multiRole === 'admin' ? '管理者' : '生活相談員' }] : [])]; // ★ 2026-10-26: 同じ名前で役職が複数(役職の選択の自動テスト)
-    return <RecorderPickerGate storeName="テスト店" storeId="s1" members={_ms} canManage={false} isSuperAdmin={false} roleChoices={['介護職員']} pinMembers={new Set(['m1'])} pinRequired={!!(window.__tsumugiE2E && window.__tsumugiE2E.pinRequired)} pinDeadline={(window.__tsumugiE2E && window.__tsumugiE2E.pinDeadline) || ''}
-      onPinLogin={async (pin) => { if (pin === '1234') return _ms[0]; throw new Error('PIN が違います'); }} onVerifyPin={async (m, pin) => { if (pin !== '1234') throw new Error('PIN が違います'); }}
+    return <RecorderPickerGate storeName="テスト店" storeId="s1" members={_ms} canManage={false} isSuperAdmin={false} roleChoices={['介護職員']} pinMembers={new Set(['m1'])} pinLoading={!!(window.__tsumugiE2E && window.__tsumugiE2E.pinLoading)} pinRequired={!!(window.__tsumugiE2E && window.__tsumugiE2E.pinRequired)} pinDeadline={(window.__tsumugiE2E && window.__tsumugiE2E.pinDeadline) || ''}
+      onPinLogin={async (pin) => { if (pin === '1234') return _ms[0]; if (pin === '9998') throw new Error('PIN の間違いが続いたため停止しました。管理者が解除するまで PIN は使えません'); /* ★ trial798: 長い注意書きの見本 */ throw new Error('PIN が違います'); }} onVerifyPin={async (m, pin) => { if (pin !== '1234') throw new Error('PIN が違います'); }}
       onSelect={(m) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), picked: m.id }; }} onLogout={() => {}} />;
   }
   if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#pinchange') { // ★ trial715 の自動テスト: PIN を自分で決める小窓(本番では空)。今の PIN は 7391・ほかの方の番号は 4827 とする
@@ -27807,7 +27843,7 @@ export default function App() {
       onSubmit={async (o, n) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinSubmit: [o, n] }; if (!_noOld && o !== '7391') { const e = new Error('今の PIN が違います'); e.status = 401; e.data = { old_ng: true }; throw e; } if (n === '4827') { const e = new Error('この番号は使えません。別の番号にしてください'); e.status = 409; throw e; } window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinChanged: n }; }} /></div>;
   }
   if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#pinprompt') {
-    return <div style={{minHeight:'100vh'}}><TsuPinPrompt member={{ id: 'm1', name: '見本 花子' }} onCancel={() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinCancel: true }; }} onVerify={async (pin) => { if (pin !== '1234') throw new Error('PIN が違います'); window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinOk: true }; }} /></div>;
+    return <div style={{minHeight:'100vh'}}><TsuPinPrompt member={{ id: 'm1', name: '見本 花子' }} onCancel={() => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinCancel: true }; }} onVerify={async (pin) => { if (pin === '9998') throw new Error('PIN の間違いが続いたため停止しました。管理者が解除するまで PIN は使えません'); if (pin !== '1234') throw new Error('PIN が違います'); window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), pinOk: true }; }} /></div>;
   }
   if (String(import.meta.env.VITE_E2E_DEMO || '') === '1' && typeof window !== 'undefined' && window.location.hash === '#devname') {
     return <div style={{minHeight:'100vh',background:'#f0f7e0'}}><TsuDeviceNamePrompt suggested="テスト店1" onDone={(v) => { window.__tsumugiE2E = { ...(window.__tsumugiE2E || {}), devName: String(v || '').trim() || 'テスト店1' }; }} /></div>;
@@ -27993,6 +28029,7 @@ export default function App() {
       {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
       {photoPin && staffSession && <TsuPhotoPinPrompt info={photoPin} storeId={staffSession.storeId} onSend={async (pn) => { const f = _photoRunRef.current; return f ? f(pn) : null; }} onLater={() => { _photoLaterRef.current = true; setPhotoPin(null); }} />}
       {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} day0={meetPrep.day} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
+      {!personLocked && <TsuPkStaleNote/>}{/* ★ trial798: 古いパスキーで 顔・指紋が 2 回になったときの知らせ(1 回だけ) */}
       {personLocked && staffSession && <TsuPinPrompt member={{ id: staffSession.memberId, name: staffSession.displayName }} onCancel={() => { handleStaffLogout(); }} onVerify={async (pin) => { await supabaseStaffPinVerify(staffSession.token, staffSession.memberId, pin); try { sessionStorage.setItem('tsumugiIdleAt', String(Date.now())); } catch {} setPersonLocked(false); }} />}
       {deviceNamePrompt && <TsuDeviceNamePrompt suggested={deviceNamePrompt.suggested} others={deviceNamePrompt.others} onDone={(v) => { const nm = String(v || '').trim() || deviceNamePrompt.suggested; updateDeviceName(nm); setDeviceNamePrompt(null); try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg: `この端末の名前は「${nm}」です（設定 → システム → 端末名 で変更できます）` } })); } catch {}
         // ★ 2026-12-08 trial703: 決めた名前をすぐ端末の控えへ(次の定時の知らせは 5 分後。そのあいだに同じスマホの別のブラウザで開くと、前の仮の名前を拾ってしまうため)
@@ -33123,7 +33160,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   const compactMode = familyMode || cmViewerMode; // 基本指標を縦並びにする判定
   const [basicOpen, setBasicOpen] = useState(false); // ★ 2026-09-28: ご家族/ケアマネでは基本情報を折りたたみ(既定は閉)
   const [anaNarrow, setAnaNarrow] = useState(false); // ★ 2026-10-21: ダウンロードの間だけ今までの幅(1280px)に戻す(画面を広げた分が紙に出ないように)
-  const [pdTab, setPdTab] = useState('records'); // ★ 2026-12-22 trial797: 職員の 分析(個人)のタブ(records / monitoring / plans)
+  const [pdTab, setPdTab] = useState('records'); // ★ 2026-12-22 trial797: 職員の 分析(個人)のタブ(records / monitoring / plans)・trial798: support(支援経過表)
   // ★ 2026-10-20(ユーザー要望): グラフの入れ物の幅を測り、記録が少ないときは間隔を広げて枠の幅いっぱいに描く
   const [_chW, _setChW] = useState({});
   // ★ 2026-10-20(不具合修正・スマホでエラー React #185): 体温・血圧・脈拍が同じ印で測り、入れ物の幅が少しずつ違うと「測る→描き直す」が交互に続いた。
@@ -33688,10 +33725,12 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   //   通所記録の中身(グラフ)は 隠すだけで外さない(戻ったときに描き直さない)。会議の控え(offlinePack)・ご家族・ケアマネの画面は ここでは変えない
   const _stTabs = !familyMode && !cmViewerMode && !selfMode && !offlinePack;
   const _stPane = (_stTabs && !anaNarrow) ? pdTab : null;
-  const _stOnly = _stPane === 'monitoring' || _stPane === 'plans';
+  const _stOnly = _stPane === 'monitoring' || _stPane === 'plans' || _stPane === 'support';
+  // ★ 2026-12-22 trial798(本部「職員の分析(個人)に、3 つとプラスで 支援経過表があるといい」): 見るだけの一覧(新しい日が上)。書く・直すのは 個人ファイルの支援経過表(ボタンで開く)
+  const _stSupport = (_stPane === 'support' && selectedPatient) ? <TsuPdSupport appData={appData} patient={selectedPatient} onEdit={navigateTo ? () => { try { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify({ patientId: selectedPatient.id, tab: 'cat_9' })); sessionStorage.setItem('tsumugiPFOrigin', 'dash_personal'); } catch {} navigateTo('master', selectedPatient.id); } : null}/> : null;
   const _stPlans = (_stTabs && selectedPatient) ? (<div data-testid="pd-plans">
     <div data-testid="pd-plans-made" style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #d1fae5',overflow:'hidden',marginBottom:16}}>
-      <div style={{padding:'12px 20px',borderBottom:'1px solid #d1fae5',background:'#f0fdf4',fontSize:14,fontWeight:'bold',color:'#065f46',display:'flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,background:'#10b981',borderRadius:'50%',display:'inline-block'}}/>つむぎで作った計画書<TsuHint>押すと その計画書を開きます（直す・署名をもらう・ダウンロード）。</TsuHint></div>
+      <div style={{padding:'12px 20px',borderBottom:'1px solid #d1fae5',background:'#f0fdf4',fontSize:14,fontWeight:'bold',color:'#065f46',display:'flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,background:'#10b981',borderRadius:'50%',display:'inline-block'}}/>つむぎで作った計画書<TsuHint>押すと その計画書を開きます（直す・ダウンロード）。</TsuHint></div>
       <div style={{padding:'12px 16px 4px'}}>
         {TSU_PF_PLAN_SUBS.some(sb => tsuPfPlanRecs(appData, selectedPatient.id, sb.id).length)
           ? TSU_PF_PLAN_SUBS.map(sb => <TsuPfPlanRows key={sb.id} appData={appData} pid={selectedPatient.id} sub={sb.id} title={sb.name} onOpen={navigateTo ? (view, id) => navigateTo(view, selectedPatient.id, `edit:${id}`) : null}/>)
@@ -34236,7 +34275,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
       {/* ★ trial797: 職員の 分析(個人)のタブ */}
       {_stTabs && (
       <div data-testid="pd-tabs" role="tablist" className="tsu-pd-tabs" style={{background:'white',borderBottom:'1px solid #cbd5e1',padding:'4px 24px 0',display:'flex',gap:4,justifyContent:'flex-start'}}>
-        {[['records','通所記録'],['monitoring','モニタリング'],['plans','計画書']].map(([k,l]) => (
+        {[['records','通所記録'],['monitoring','モニタリング'],['plans','計画書'],['support','支援経過表']].map(([k,l]) => (
           <button key={k} type="button" role="tab" aria-selected={pdTab === k} data-testid={`pd-tab-${k}`} data-on={pdTab === k ? '1' : '0'} onClick={() => setPdTab(k)}
             style={{padding:'8px 18px',minHeight:40,fontSize:14,fontWeight:'bold',border:'none',borderBottom: pdTab === k ? '3px solid #2f7d3b' : '3px solid transparent',background:'transparent',color: pdTab === k ? '#1f5c2b' : '#475569',cursor:'pointer',whiteSpace:'nowrap'}}>{l}</button>
         ))}
@@ -34256,7 +34295,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
       </div>
       )}
       </div></TsuPhonePin>{/* end sticky wrapper */}
-      {_stOnly && <div data-testid={`pd-pane-${_stPane}`} className="tsu-ph-cards" style={{padding:'20px 24px',maxWidth:1000,margin:'0 auto'}}>{_stPane === 'monitoring' ? _monBlock : _stPlans}</div>}
+      {_stOnly && <div data-testid={`pd-pane-${_stPane}`} className="tsu-ph-cards" style={{padding:'20px 24px',maxWidth:1000,margin:'0 auto'}}>{_stPane === 'monitoring' ? _monBlock : _stPane === 'support' ? _stSupport : _stPlans}</div>}
       <div id="print-content-analysis" className={`tsu-ph-cards${!anaNarrow ? ' tsu-wide' : ''}`} style={{padding:'20px 24px',maxWidth:1280,margin:'0 auto',...(_stOnly ? {display:'none'} : null)}}>
 
         {/* ★ 表示内容ポップアップ(2026-08-28): 事業所のみ。 ご本人/ご家族/ケアマネ・他関係者の閲覧範囲一覧 */}
@@ -67510,6 +67549,43 @@ const tsuSpMergedRows = (appData, patient) => {
       .map(e => ({ date: String(e.date || '').slice(0, 10), staff: String(e.staff || ''), from: String(e.from || ''), content: String(e.content || '') }));
   } catch { return []; }
 };
+// ★ 2026-12-22 trial798: 職員の 分析(個人)の「支援経過表」のタブ。個人ファイルの支援経過表と同じ行(tsuSpMergedRows)を 見るだけで出す(新しい日が上・年で絞る)
+function TsuPdSupport({ appData, patient, onEdit }) {
+  const all = React.useMemo(() => tsuSpMergedRows(appData, patient), [appData, patient]);
+  const [spY, setSpY] = React.useState('');
+  const _pid = patient && patient.id;
+  React.useEffect(() => { setSpY(''); }, [_pid]);
+  const years = [...new Set(all.map(e => String(e.date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort().reverse();
+  const rows = all.filter(e => !spY || String(e.date || '').slice(0, 4) === spY).slice().reverse();
+  const dl = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : '日付なし'; };
+  const yb = (on) => ({minHeight:40,padding:'0 14px',borderRadius:10,border:on ? '2px solid #16a34a' : '1px solid #cbd5e1',background:on ? '#ecfdf5' : 'white',color:on ? '#065f46' : '#475569',fontWeight:'bold',fontSize:14,cursor:'pointer',whiteSpace:'nowrap'});
+  return (
+    <div data-testid="pd-support" style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #d1fae5',overflow:'hidden',marginBottom:16}}>
+      <div style={{padding:'10px 20px',borderBottom:'1px solid #d1fae5',background:'#f0fdf4',display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',justifyContent:'flex-start'}}>
+        <span style={{fontSize:14,fontWeight:'bold',color:'#065f46',display:'flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,background:'#10b981',borderRadius:'50%',display:'inline-block'}}/>支援経過表<TsuHint>個人ファイルの支援経過表と同じ内容です（新しい日が上）。ここは見るだけで、書く・直すのは 個人ファイルの支援経過表で行います。</TsuHint></span>
+        <span data-testid="pd-support-count" style={{fontSize:13,color:'#475569'}}>{rows.length} 件</span>
+        {onEdit && <button type="button" data-testid="pd-support-edit" className="tsu-tap" onClick={onEdit} style={{marginLeft:'auto',minHeight:36,padding:'0 14px',background:'#5e8030',color:'white',border:'none',borderRadius:10,fontSize:13,fontWeight:'bold',cursor:'pointer',whiteSpace:'nowrap'}}>書く・直す（個人ファイルへ）</button>}
+      </div>
+      <div style={{padding:'12px 16px 16px'}}>
+        {years.length > 1 && <div data-testid="pd-support-years" style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:10,justifyContent:'flex-start'}}>
+          <button type="button" data-testid="pd-support-y-all" className="tsu-tap" onClick={() => setSpY('')} style={yb(!spY)}>すべて</button>
+          {years.map(y => <button key={y} type="button" data-testid={`pd-support-y-${y}`} className="tsu-tap" onClick={() => setSpY(y)} style={yb(spY === y)}>{y}年</button>)}
+        </div>}
+        {rows.length === 0 ? <div data-testid="pd-support-none" style={{padding:'12px 4px 8px',textAlign:'center',fontSize:13,color:'#475569'}}>支援経過表の記録は まだありません。</div> : (
+          <div style={{border:'1px solid #e2e8f0',borderRadius:12,overflow:'hidden'}}>
+            {rows.map((e, i) => (
+              <div key={i} data-testid="pd-support-row" style={{padding:'10px 14px',borderTop:i ? '1px solid #eef2f6' : 'none'}}>
+                <div style={{display:'flex',flexWrap:'wrap',alignItems:'baseline',columnGap:10,rowGap:2,justifyContent:'flex-start'}}>
+                  <span style={{fontSize:14,fontWeight:'bold',color:'#1e293b',fontVariantNumeric:'tabular-nums'}}>{dl(e.date)}</span>
+                  {e.from ? <span style={{fontSize:12,fontWeight:'bold',color:'#065f46',background:'#ecfdf5',border:'1px solid #a7f3d0',borderRadius:8,padding:'1px 8px'}}>{e.from}</span> : null}
+                  {e.staff ? <span style={{fontSize:12,color:'#64748b'}}>担当: {e.staff}</span> : null}
+                </div>
+                <div style={{fontSize:14,color:'#1e293b',lineHeight:1.7,marginTop:3,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{e.content}</div>
+              </div>))}
+          </div>)}
+      </div>
+    </div>);
+}
 // モニタリングの要約に渡す、その月の支援経過表の行(日付順)。
 //   ・手で足した行・申し送りから残した行・自動の行を書き足したものは入れる
 //   ・自動の行のうち、提供記録から同じ内容を渡してあるもの(特記・欠席・休み連絡)と、作った・測った・発行しただけの行(モニタリング・体力測定・アカウント・書類の更新・初回報告)は入れない
