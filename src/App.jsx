@@ -44,7 +44,7 @@ import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
-import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
+import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -26392,9 +26392,9 @@ export default function App() {
     const _stf = appData.diarySettings?.staff || []; const _tdM = tsuTodayIso(); // ★ trial663: 役職は今日のもの(先の日からの変更は その日から)
     // ★ 2026-12-19 trial780(本部「追加・変更・削除は 各種設定の従業員名簿だけ。最初の画面はそこから」): 従業員名簿で在籍の終わった方は、最初の画面・スタッフ切替に出さない
     //   (前は 名簿 storeMembers に残っていれば出ていて、選ぶと日誌の担当職員に足し直されていた)。名簿の行がまだ無い方(前からの方)と管理者は今までどおり出す。応援の方には ouen の印
-    (appData.storeMembers||[]).forEach(m => { if(!m||!m.name||!m.name.trim()||_isHq(m)) return; if (!rosterMemberShown(m, _stf, _tdM)) return; const _rl = tsuMemberRoleNow(m, _stf, _tdM); const k=mk(m.name,_rl); if(seen.has(k))return; seen.add(k); out.push({ id:m.id, name:m.name, lastName:m.lastName, firstName:m.firstName, roleLabel:_rl||'', isAdmin: m.isAdmin||_rl==='管理者', ...(rosterIsOuen(_stf, m.name, _tdM) ? { ouen: true } : {}) }); });
+    (appData.storeMembers||[]).forEach(m => { if(!m||!m.name||!m.name.trim()||_isHq(m)) return; if (!rosterMemberShown(m, _stf, _tdM)) return; const _rl = tsuMemberRoleNow(m, _stf, _tdM); const k=mk(m.name,_rl); if(seen.has(k))return; seen.add(k); const _st2 = _stf.find(x => x && !x._tempHelp && tsuStaffActiveOn(x, _tdM) && normalizeName(x.name||'').trim() === normalizeName(m.name||'').trim() && (tsuStaffRoleOn(x, _tdM).role||'') === (_rl||'')); const _r2 = _st2 ? (tsuStaffRoleOn(_st2, _tdM).role2 || '') : (m.role2 || ''); /* ★ trial781: 副の役職も(名簿の今日の値) */ out.push({ id:m.id, name:m.name, lastName:m.lastName, firstName:m.firstName, roleLabel:_rl||'', ...(_r2 && _r2 !== (_rl||'') ? { role2: _r2 } : {}), isAdmin: m.isAdmin||_rl==='管理者', ...(rosterIsOuen(_stf, m.name, _tdM) ? { ouen: true } : {}) }); });
     // ★ 1日ヘルプ(日誌で追加)はスタッフ切替に出さない(2026-09-03)
-    (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; const _rn = tsuStaffRoleOn(s, _tdM).role || ''; const k=mk(s.name,_rn); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:_rn, isAdmin: _rn==='管理者', ...(rosterIsOuen(_stf, s.name, _tdM) ? { ouen: true } : {}) }); });
+    (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; const _rr = tsuStaffRoleOn(s, _tdM); const _rn = _rr.role || ''; const k=mk(s.name,_rn); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:_rn, ...(_rr.role2 && _rr.role2 !== _rn ? { role2: _rr.role2 } : {}), isAdmin: _rn==='管理者', ...(rosterIsOuen(_stf, s.name, _tdM) ? { ouen: true } : {}) }); });
     return out;
   }, [appData.storeMembers, appData.diarySettings?.staff]);
   // ★ trial780(本部「日誌で『この日だけ』の方を足したら、その日だけ 最初の画面に。次の日・午前だけの方は午後には出さない」):
@@ -26414,31 +26414,33 @@ export default function App() {
   const [_staffAcct, _setStaffAcct] = useState({ accounts: [], invites: [] });
   const _reloadStaffAcct = React.useCallback(async () => { if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId) return; try { const r = await supabaseStaffMembersStatus(staffSession.token, staffSession.storeId); if (r) _setStaffAcct(r); } catch {} }, [staffSession?.token, staffSession?.storeId]);
   useEffect(() => { _reloadStaffAcct(); }, [_reloadStaffAcct]);
-  const _pinMembers = React.useMemo(() => { const e = _e2eNow(); if (e && Array.isArray(e.pinMembers)) return new Set(e.pinMembers.map(String)); /* 自動テストの見本 */ return new Set((_staffAcct.accounts || []).filter(a => a.is_active && a.has_pin && a.member_id).map(a => String(a.member_id))); }, [_staffAcct]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ★ 2026-12-19 trial781(本部「PIN を設定したのに未登録と出る。同じ名前の人がいたら そっちでも同期するように」): PIN の結び先の番号が いまの一覧の行と違っても(役職ちがいの行・作り直した行)、同じ名前なら その方の PIN として扱う(lib/roster.js)
+  const _pinIdx = React.useMemo(() => { const e = _e2eNow(); const acc = (e && Array.isArray(e.pinMembers)) ? e.pinMembers.map(id => ({ member_id: String(id), has_pin: true, is_active: true })) /* 自動テストの見本 */ : (_staffAcct.accounts || []); return rosterPinIndex(acc, appData.storeMembers, appData.diarySettings?.staff); }, [_staffAcct, appData.storeMembers, appData.diarySettings?.staff]); // eslint-disable-line react-hooks/exhaustive-deps
+  const _pinMembers = React.useMemo(() => { const st = new Set(_pinIdx.ids); mergedStaffMembers.forEach(m => { if (m && m.id !== 'hq_viewer' && rosterPinIdOf(_pinIdx, m)) st.add(String(m.id)); }); return st; }, [_pinIdx, mergedStaffMembers]);
   // ★ 段階4 続き: 各種設定へ渡す(本人の PIN 設定・この端末をみんなで使う・未登録の職員)
   const _staffCtx = React.useMemo(() => {
     if (!isSupabaseEnabled || !staffSession?.token || !staffSession?.storeId) return null;
-    const withPin = new Set((_staffAcct.accounts || []).filter(a => a.is_active && a.has_pin).map(a => String(a.member_id)));
     return { enabled: true, kind: staffSession.kind || 'store', role: staffSession.role, displayName: staffSession.displayName, hasPin: !!staffSession.hasPin,
       token: staffSession.kind === 'person' ? staffSession.token : '', // ★ 2026-11-01: 本人のパスキーの登録に使う(本人アカウントのときだけ)
       hasManagerAccount: (_staffAcct.accounts || []).some(a => a.is_active && a.role === 'manager'), // ★ 2026-11-01: 共通ログインを止める前提
-      membersWithoutAccount: mergedStaffMembers.filter(m => m.id !== 'hq_viewer' && !withPin.has(String(m.id))).map(m => m.name),
+      membersWithoutAccount: Array.from(new Set(mergedStaffMembers.filter(m => m.id !== 'hq_viewer' && !rosterPinIdOf(_pinIdx, m)).map(m => m.name))), // ★ trial781: 同じ名前の行のどれかに PIN があれば 登録済み
       setPin: async (pin) => { await supabaseStaffPinSet(staffSession.token, pin); const next = { ...staffSession, hasPin: true }; sessionStorage.setItem('tsumugiStaffSession', JSON.stringify(next)); setStaffSession(next); _reloadStaffAcct(); },
       sharedDevice: async () => { const r = await supabaseStaffSharedDevice(staffSession.token); if (!r || !r.token) throw new Error('設定できませんでした'); const next = { ...r.session, token: r.token }; sessionStorage.setItem('tsumugiStaffSession', JSON.stringify(next)); sessionStorage.removeItem('tsumugiActiveRecorder'); window.location.reload(); },
       pinGuardStatus: async () => supabaseStaffPinGuardStatus(staffSession.token, staffSession.storeId),
       pinUnlock: async () => { await supabaseStaffPinUnlock(staffSession.token, staffSession.storeId); },
       // ★ trial715: みんなで使う端末で、いま入っている方が自分の PIN を変える(今の PIN を入れる)。PIN が結ばれている行は同じ名前で探す(役職ちがいの行で入っていても変えられる)
-      recorderPin: (() => { if (staffSession.kind === 'person' || !activeRecorder || activeRecorder.id === 'hq_viewer') return null; const k = normalizeName(activeRecorder.name || '').trim(); const row = mergedStaffMembers.find(x => _pinMembers.has(String(x.id)) && normalizeName(x.name || '').trim() === k); return row ? { id: row.id, name: row.name } : null; })(),
+      recorderPin: (() => { if (staffSession.kind === 'person' || !activeRecorder || activeRecorder.id === 'hq_viewer') return null; const k = normalizeName(activeRecorder.name || '').trim(); const row = mergedStaffMembers.find(x => _pinMembers.has(String(x.id)) && normalizeName(x.name || '').trim() === k); return row ? { id: rosterPinIdOf(_pinIdx, row) || row.id, name: row.name } : null; })(),
       changePin: async (memberId, oldPin, pin) => { await supabaseStaffPinChange(staffSession.token, staffSession.storeId, memberId, oldPin, pin); } };
-  }, [staffSession, _staffAcct, mergedStaffMembers, _reloadStaffAcct, activeRecorder, _pinMembers]); // eslint-disable-line react-hooks/exhaustive-deps
-  const _verifyPin = React.useCallback(async (m, pin) => { const e = _e2eNow(); if (e && Array.isArray(e.pinMembers)) { if (pin !== '1234') throw new Error('PIN が違います'); return; } /* 自動テストの見本 */ await supabaseStaffPinVerify(staffSession.token, m.id, pin); }, [staffSession?.token]); // eslint-disable-line react-hooks/exhaustive-deps
-  const _pinLogin = React.useCallback(async (pin) => { const r = await supabaseStaffPinLogin(staffSession.token, pin); const mid = r && r.staff && r.staff.member_id; const m = mergedStaffMembers.find(x => String(x.id) === String(mid));
+  }, [staffSession, _staffAcct, mergedStaffMembers, _reloadStaffAcct, activeRecorder, _pinMembers, _pinIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const _verifyPin = React.useCallback(async (m, pin) => { const e = _e2eNow(); if (e && Array.isArray(e.pinMembers)) { if (pin !== '1234') throw new Error('PIN が違います'); return; } /* 自動テストの見本 */ await supabaseStaffPinVerify(staffSession.token, rosterPinIdOf(_pinIdx, m) || m.id, pin); /* ★ trial781: PIN が結ばれている番号で確かめる */ }, [staffSession?.token, _pinIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const _pinLogin = React.useCallback(async (pin) => { const r = await supabaseStaffPinLogin(staffSession.token, pin); const mid = r && r.staff && r.staff.member_id; let m = mergedStaffMembers.find(x => String(x.id) === String(mid));
+    if (mid && !m) { const _a = (_staffAcct.accounts || []).find(x => String(x.member_id) === String(mid)); const _nm0 = ((appData.storeMembers || []).find(x => x && String(x.id) === String(mid)) || {}).name || (_a && _a.name) || r.staff.display_name || ''; const _k0 = rosterNameKey(_nm0); if (_k0) m = tsuPickRoleRow(mergedStaffMembers.find(x => x.id !== 'hq_viewer' && rosterNameKey(x.name) === _k0), mergedStaffMembers) || undefined; } // ★ trial781: 結び先の番号の行が出ていなくても、同じ名前の行で入る
     // ★ 2026-11-03 trial504: PIN は合っている(サーバーが本人を返した)のに、この店舗のスタッフ一覧にその職員が居ないときは「PIN が違います」ではなく理由を出す(11/2 テスト店で招待の結び先が一覧に無い登録を作って判明)
     if (mid && !m) throw new Error(`PIN は合っていますが、${r.staff.display_name ? '「' + r.staff.display_name + '」が' : 'この方が'}スタッフ一覧に見つかりません。管理者が「各種設定 → 従業員名簿」でこの方の行があるか（在籍が終わっていないか）を確認し、無ければ行を作って招待を出し直してください`);
-    if (m && (m.isAdmin || m.roleLabel === '管理者')) { try { sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} } return m || null; }, [staffSession?.token, mergedStaffMembers]);
+    if (m && (m.isAdmin || m.roleLabel === '管理者')) { try { sessionStorage.setItem('tsumugiAdminVerified', '1'); } catch {} } return m || null; }, [staffSession?.token, mergedStaffMembers, _staffAcct, appData.storeMembers]);
   useEffect(() => {
     if (!isSupabaseEnabled || !staffSession?.storeId || staffSession.kind !== 'person' || !staffSession.memberId || activeRecorder) return;
-    const m = tsuPickRoleRow(mergedStaffMembers.find(x => String(x.id) === String(staffSession.memberId)), mergedStaffMembers); // ★ trial714: 役職が 2 つある方は、管理者の行があれば その行
+    const _kS = rosterNameKey(staffSession.displayName || ''); const m = tsuPickRoleRow(mergedStaffMembers.find(x => String(x.id) === String(staffSession.memberId)) || (_kS ? mergedStaffMembers.find(x => x.id !== 'hq_viewer' && rosterNameKey(x.name) === _kS) : undefined) /* ★ trial781: 同じ名前の行 */, mergedStaffMembers); // ★ trial714: 役職が 2 つある方は、管理者の行があれば その行
     if (m) { sessionStorage.setItem('tsumugiActiveRecorder', JSON.stringify(m)); setActiveRecorder(m); }
   }, [staffSession?.storeId, staffSession?.kind, staffSession?.memberId, activeRecorder, mergedStaffMembers]); // eslint-disable-line react-hooks/exhaustive-deps
   const _sec = tsuSecurity(appData);
@@ -28939,8 +28941,9 @@ export default function App() {
             )}
             {/* ★ 2026-10-19 段階4: 本人アカウント(管理者だけ・編集時だけ) */}
             {staffAddForm.editId && isSupabaseEnabled && (staffSession?.role === 'manager' || staffSession?.role === 'super_admin') && (() => {
-              const mid = String(staffAddForm.editId); const acct = (_staffAcct.accounts || []).find(a => String(a.member_id) === mid) || null; const inv = (_staffAcct.invites || []).find(i => String(i.member_id) === mid) || null;
-              const nm = `${staffAddForm.lastName || ''} ${staffAddForm.firstName || ''}`.trim();
+              const mid = String(staffAddForm.editId); const nm = `${staffAddForm.lastName || ''} ${staffAddForm.firstName || ''}`.trim();
+              const _pid = rosterPinIdOf(_pinIdx, { id: mid, name: nm }); const _kN = rosterNameKey(nm); // ★ trial781: 同じ名前の方のログイン(役職ちがいの行・作り直した行に結ばれているもの)も ここに出す
+              const acct = (_staffAcct.accounts || []).find(a => String(a.member_id) === mid) || (_pid ? (_staffAcct.accounts || []).find(a => String(a.member_id) === _pid) : null) || (_kN ? (_staffAcct.accounts || []).find(a => a.is_active && rosterNameKey(a.name) === _kN) : null) || null; const inv = (_staffAcct.invites || []).find(i => String(i.member_id) === mid) || null;
               const url = inv ? `${location.origin}${location.pathname}?staffinvite=${inv.code}` : '';
               const _email = staffAddForm.inviteEmail !== undefined ? staffAddForm.inviteEmail : ((inv && inv.email) || '');
               const _setF = (patch) => setStaffAddForm(f => ({ ...f, ...patch }));
@@ -55449,7 +55452,8 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   const _md = () => { if (markDirty) markDirty(); };
 
   const mutate = (newDs) => { ['staff','cars','scheduleAM','schedulePM','customRoles','customQuals'].forEach(k => { if (newDs[k] !== (dsRef.current||{})[k]) _markEd(k); }); dsRef.current = newDs; setRenderKey(k=>k+1); _md(); };
-  const onBlurStaff = (i, field, val) => { _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i],[field]:val}; dsRef.current={...dsRef.current,staff:a}; _md(); };
+  // ★ trial781(本部「在籍は入社した時。同じ名前があれば そっちにも自動で」): 在籍(いつから・いつまで)と区分は 人にひもづく → いま名簿に出ている同じ名前の行にも同じ値を入れる
+  const onBlurStaff = (i, field, val) => { _markEd('staff'); const a = (field === '_from' || field === '_to' || field === '_ouen') ? rosterSetSameName(dsRef.current.staff, i, field, val, _todayIsoS) : (() => { const b=[...dsRef.current.staff]; b[i]={...b[i],[field]:val}; return b; })(); dsRef.current={...dsRef.current,staff:a}; _md(); };
   // ★ 2026-11-04 trial519(江古田店の事故): 削除は「いつまで」を付けるだけ・役職の変更は日付つき(前の日までは前の役職)
   const _todayIsoS = tpIsoOf(new Date());
   // ★ trial780: 外すのはここだけになったので、iPad のホーム画面アプリでも必ず出るように 画面の中の小窓で日付を聞く(前は window.prompt)
@@ -55460,8 +55464,8 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
   const _nmK = (n) => normalizeName(n || '').trim();
   // 完全に削除: 行を消し、名前を控える(保存のとき、最初の画面の名簿からも その方を消す。lib/roster.js rosterSyncMembers)
   const _hardDelete = (i) => { const st = (dsRef.current.staff || [])[i]; if (st && String(st.name || '').trim()) { if (!dsRef.removedNames) dsRef.removedNames = new Set(); dsRef.removedNames.add(String(st.name)); } mutate({ ...dsRef.current, staff: dsRef.current.staff.filter((_, j) => j !== i) }); };
-  const _memOf = (st, rn) => { const k = _nmK(st && st.name); if (!k) return null; const list = (staffMembers || []).filter(m => m && m.id !== 'hq_viewer' && _nmK(m.name) === k); return list.find(m => (m.roleLabel || '') === ((rn && rn.role) || '')) || list[0] || null; };
-  const _noPin = (st) => Array.isArray(noPinNames) && noPinNames.some(n => _nmK(n) === _nmK(st && st.name));
+  const _memOf = (st, rn) => { const k = _nmK(st && st.name); if (!k) return null; const list = (staffMembers || []).filter(m => m && m.id !== 'hq_viewer' && rosterNameKey(m.name) === rosterNameKey(st && st.name)); return list.find(m => (m.roleLabel || '') === ((rn && rn.role) || '')) || list[0] || null; };
+  const _noPin = (st) => Array.isArray(noPinNames) && noPinNames.some(n => rosterNameKey(n) === rosterNameKey(st && st.name)); // ★ trial781: 名前の鍵は lib/roster.js(空白・髙 / 高 を同じに見る)
   // ★ 2026-12-02 1202d(「副の役職を選ぶと すぐ『なし』に戻る」): 選ぶ欄の変更の中で window.prompt を出していたため、
   //   iPad のホーム画面アプリでは聞く画面が出ず(何も返らない=やめた扱い)、元の「なし」に戻っていた。画面の中の小窓で日付を聞く。
   const [roleAsk, setRoleAsk] = React.useState(null); // { i, field, newVal, date, name }
@@ -55524,7 +55528,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
       </SC>)}
       {part === 'staff' && (
       <SC title="従業員名簿">
-        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。</TsuHint></div>
+        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。同じ名前の行は同じ方として扱い、在籍・区分・PIN は共通です。</TsuHint></div>
         {(() => { const orph = rosterOrphans(ds.staff, appData.storeMembers || []); if (!orph.length) return null; return (
           <div data-testid="roster-orphans" className="mb-3 rounded-xl border border-orange-300 bg-orange-50 p-3">
             <div className="text-sm font-bold text-orange-900">最初の画面にだけ登録されている方が {orph.length} 名います</div>
@@ -55601,7 +55605,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                   </div>
                   <div className="tsu-sr-sub flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-slate-500" style={{justifyContent:'flex-start'}}>
                     {/* ★ trial519: いつから・いつまで(空なら制限なし)・役職の変更は日付つき */}
-                    <span className="flex items-center gap-1 whitespace-nowrap" title="在籍の期間。空なら制限なし">在籍
+                    <span className="flex items-center gap-1 whitespace-nowrap" title="この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）。空なら制限なし。同じ名前の行にも同じ日付が入ります">在籍
                       <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつから（この日から担当の一覧に出ます）"/>〜
                       <input type="date" key={`to_${s.id}_${s._to||''}`} defaultValue={s._to||''} onChange={()=>_md()} onBlur={e=>{ const v = e.target.value; if (v !== (s._to||'')) { onBlurStaff(i,'_to',v); setRenderKey(k=>k+1); } }} data-testid={`staff-to-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつまで（この日までは出て、翌日から出ません）"/>
                     </span>
@@ -55621,6 +55625,9 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                     {tsuStaffRolePending(s, _todayIsoS).map(pc => (
                       <span key={pc.from} data-testid={`staff-role-pending-${s.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold whitespace-nowrap">予定: {pc.from.replace(/-/g, '/')} から {pc.role || '（役職なし）'}{pc.role2 ? `（副: ${pc.role2}）` : ''}
                         <button type="button" data-testid={`staff-role-pending-cancel-${s.id}`} onClick={()=>_cancelStaffRole(i, pc.from)} className="ml-1 underline font-normal text-orange-800">取り消す</button></span>))}
+                    {/* ★ trial781(本部「同姓同名がいたらどうするか」): 同じ名前の行 = 同じ方として扱う。別の方のときは 名前に印を付けて見分ける */}
+                    {(() => { const o = rosterSameNameRoles(ds.staff, i, _todayIsoS); if (!o.length) return null; const rl = Array.from(new Set(o.filter(Boolean))).filter(r => r !== rn.role); return (
+                      <span data-testid={`staff-same-${s.id}`} className="basis-full text-[11px] font-bold text-orange-800 leading-5">同じ名前の行がほかにあります{rl.length ? `（${rl.join('・')}）` : ''}。同じ方として扱い、在籍・区分・PIN は共通です。別の方のときは、名前のあとに印を付けて見分けてください（例: 見本 花子（2））。</span>); })()}
                   </div>
                 </div>
                 </div>
