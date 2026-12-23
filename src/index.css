@@ -950,3 +950,6 @@ html.tsu-win .text-slate-400 { color: #556274 !important; }
   #record-table tr.tsu-rv-hov:hover { background-color: rgb(254 252 232 / 0.5); }
   #record-table tr.tsu-rv-hov:hover > td.tsu-rv-hovc { background-color: #fefce8; }
 }
+
+/* ★ 2026-12-22 trial797: 職員の 分析(個人)で「モニタリング」「計画書」のタブを開いているあいだは、期間の選ぶ欄と「表示内容」を出さない(通所記録だけに効くもの) */
+.tsu-pd-only .tsu-period-sel, .tsu-pd-only .tsu-period-tabs, .tsu-pd-only .tsu-o-month, .tsu-pd-only .tsu-o-tilde, .tsu-pd-only .tsu-o-range, .tsu-pd-only .tsu-o-dm, .tsu-pd-only .tsu-o-scope, .tsu-pd-only .tsu-o-break { display: none !important; }

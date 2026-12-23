@@ -112,6 +112,22 @@ export function rosterMergeDraft(draft, latest, baseIds, edited) {
   return extra.length ? [...d, ...extra] : d;
 }
 
+// ★ 2026-12-22 trial797(本部「日誌の担当追加は だいたいが応援。応援として 名簿に登録してほしい」): 日誌の「担当者を追加」で足す行。
+//   ・ふつう = 応援の行(従業員名簿に出る・その日(iso)から until まで。until が無い / 前の日なら その日だけ)。_viaDiary = 日誌から足した印
+//   ・役職が管理者 = 今までどおり「この日だけ」(日誌にだけ出る・最初の画面には出さない = 管理者の権限は 名簿で登録した方だけ)
+//   ・その日 名簿に在籍している方と同じ名前 = 今までどおり「この日だけ」(ご本人の行・ログインが もうある。役職ちがいで その日だけ入る、など)
+export function rosterDiaryAdd(staff, who, iso, until, now = Date.now()) {
+  const nm = String((who && who.name) || '').trim(); if (!nm || !iso) return null;
+  const role = (who && who.role) || '介護職員'; const ampm = (who && (who.ampm === 'AM' || who.ampm === 'PM')) ? who.ampm : 'both';
+  const k = rosterNameKey(nm);
+  const same = (Array.isArray(staff) ? staff : []).some(s => s && !s._tempHelp && rosterNameKey(s.name) === k && activeOn(s, iso));
+  if (role === '管理者' || same) return { id: `s${now}`, name: nm, role, ampm, _tempHelp: true, _helpDate: iso };
+  const to = (/^\d{4}-\d{2}-\d{2}$/.test(String(until || '')) && until >= iso) ? until : iso;
+  return { id: `s${now}`, name: nm, role, ampm, _ouen: true, _from: iso, _to: to, _viaDiary: true };
+}
+// 日誌から足した応援の方を、いまの時間帯に 最初の画面へ出すか(午前だけの方は 午後になったら出さない。午後だけの方は 朝から出す = rosterHelpOn の strict=false と同じ)
+export const rosterDiaryRowShown = (st, slot) => !(st && st._viaDiary && st.ampm === 'AM' && slot === 'PM');
+
 // ★ 2026-12-19 trial781(本部「同じ名前の人がいたら そっちでも同期するように」): 同じ名前の行 = 同じ方として扱う。
 //   名前の鍵: 空白を除く + よく打ち分けられる字(髙 / 高・﨑 / 崎)は同じに見る
 export const rosterNameKey = (s) => norm(s).replace(/髙/g, '高').replace(/﨑/g, '崎');
