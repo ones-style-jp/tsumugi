@@ -1,4 +1,4 @@
-// 2026-12-22 trial797(本部の 2 点)
+// 2026-12-22(本部の 2 点)・12/23 安定版の画面に合わせた(計画書の作り方・署名の枠なし)
 //   A 職員の 分析(個人)にも タブ(通所記録・モニタリング・計画書)。ダウンロードの書類は 今までどおり(モニタリングも入る)
 //   B 送迎表(iPad): 車の見出しの運転者は 上に小さく「運転」・下に名前を 1 行で(「運転 名字 / 名前」と折り返さない)
 //   実行: node chk/chk_1222pdtabs.mjs --port 4175 [--out <スクショの置き場>/]
@@ -23,7 +23,7 @@ const shot = async (page, name) => { if (OUT) await page.screenshot({ path: OUT 
   await page.evaluate((pid) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const now = Date.now(); d.monitoringRecords = [...(d.monitoringRecords || []), { id: 'mon_chk_' + now, patientId: pid, period: '2026年11月', createdAt: now, createdDate: '2026-12-01', summary: '検査のモニタリングの要約', monConfirmedAt: new Date(now).toISOString(), monStatus: 'confirmed', confirmed: true, _savedAt: now }]; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); }, pid);
   // 通所介護計画書を 1 つ作っておく
   await nav(page, 'tsusho_keikaku', pid);
-  await page.getByTestId('kk-flow-start').first().click(); await page.waitForTimeout(900);
+  await page.locator('button:visible', { hasText: '＋ 新規作成' }).first().click(); await page.waitForTimeout(900); // 安定版の計画書の画面(①②③ の流れは まだ無い)
   await page.locator('textarea:visible').first().fill('分析のタブの検査の文'); await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1500);
   const planId = await page.evaluate((pid) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const r = (d.tsushoKeikakuRecords || []).filter(x => String(x.patientId) === String(pid)).pop(); return r && r.id; }, pid);
   await nav(page, 'dash_personal', pid); await page.waitForTimeout(800);
@@ -42,7 +42,7 @@ const shot = async (page, name) => { if (OUT) await page.screenshot({ path: OUT 
   R(await page.locator('.tsu-o-dl:visible').count() === 1, 'A ダウンロードのボタンは 残る');
   await shot(page, 'a_monitoring.png');
   await page.getByTestId('pd-tab-plans').click(); await page.waitForTimeout(900);
-  R(await vis(page, 'pd-pane-plans') === 1 && await vis(page, 'cm-plans') === 1 && await vis(page, 'cm-plans-note') === 1 && await vis(page, 'pd-plans-made') === 1, 'A 計画書のタブ: 署名済みの計画書 と つむぎで作った計画書');
+  R(await vis(page, 'pd-pane-plans') === 1 && await vis(page, 'cm-plans') === 0 && await vis(page, 'pd-plans-made') === 1, 'A 計画書のタブ: つむぎで作った計画書(署名の枠は 安定版には まだ無い)');
   const madeTxt = await page.getByTestId('pd-plans-made').innerText();
   R(planId && await vis(page, `pf-plan-row-${planId}`) === 1 && /通所介護計画書/.test(madeTxt) && !/ファイルを追加/.test(madeTxt), 'A 作った通所介護計画書が 1 行で出る(見出しは書類の名前)', madeTxt.replace(/\n/g, ' / ').slice(0, 90));
   const sx = await page.evaluate(() => ({ sx: document.documentElement.scrollWidth, vw: window.innerWidth })); R(sx.sx <= sx.vw, 'A 横にはみ出さない', sx);
