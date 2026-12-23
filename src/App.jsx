@@ -55572,10 +55572,10 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
             const _addStaff = (role) => { const existingStaff = dsRef.current.staff || []; mutate({...dsRef.current,staff:[...existingStaff,{id:`ds${Date.now()}`,role,name:'',_from:_todayIsoS}]}); }; // ★ trial519: いつから=今日(前の日の日誌には出ない)
             return (<>
               {_roles.map(role => (
-                <div key={role} className="rounded-xl border border-slate-200 bg-slate-50/60 p-2" data-testid={`staff-group-${role}`}>
+                <div key={role} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-2" data-testid={`staff-group-${role}`}>{/* ★ trial783: 役職の見出しに色 */}
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-sm font-bold text-slate-700">{role}<span className="ml-2 text-[11px] font-normal text-slate-400">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
-                    <button type="button" data-testid={`staff-add-${role}`} onClick={(e)=>{ if (!tsuAdminClick(e, '従業員の追加')) return; _addStaff(role); }} className="text-xs font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1"><Plus size={13}/>{role}を追加</button>
+                    <span className="text-sm font-bold text-emerald-900 border-l-4 border-emerald-500 pl-2">{role}<span className="ml-2 text-[11px] font-normal text-slate-500">{_rows.filter(x=>(x.rn.role||'')===role).length}名</span></span>
+                    <button type="button" data-testid={`staff-add-${role}`} onClick={(e)=>{ if (!tsuAdminClick(e, '従業員の追加')) return; _addStaff(role); }} className="text-xs font-bold text-emerald-700 hover:text-emerald-900 flex items-center gap-1"><Plus size={13}/>{role}を追加</button>
                   </div>
                   <div className="space-y-2">
                     {_rows.filter(x=>(x.rn.role||'')===role).map(({s, i, rn}) => (
@@ -55596,7 +55596,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], lastName: last, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="姓"
-                    className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
+                    className="w-[88px] px-2 py-2 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
                   <input defaultValue={s.firstName ?? ((s.name||'').split(/[ 　]+/).slice(1).join(' ')||'')}
                     onBlur={e=>{
                       const first = e.target.value.trim();
@@ -55606,39 +55606,39 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       _markEd('staff'); const a=[...dsRef.current.staff]; a[i]={...a[i], firstName: first, name: combined}; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); /* ★ trial781: 同じ名前の知らせを すぐ出す */
                     }}
                     placeholder="名"
-                    className="w-[80px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none focus:border-blue-400"/>
+                    className="w-[88px] px-2 py-2 bg-white border-2 border-slate-400 rounded-lg text-base font-bold text-slate-900 outline-none focus:border-emerald-500"/>
                   </div>
-                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className="w-[158px] sm:w-[128px] px-2 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-blue-400 text-slate-600 shrink-0">
+                  <select value={rn.role2||''} onChange={e=>{ _changeStaffRole(i,'role2',e.target.value); }} title="副の役職（兼務）・変えるときは いつからかを入れます" data-testid="staff-role2" className={`w-[158px] sm:w-[128px] px-2 py-2 border rounded-lg text-xs outline-none focus:border-emerald-500 shrink-0 ${rn.role2 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-white border-slate-200 text-slate-400'}`}>
                     <option value="">副の役職: なし</option>
                     {[...STAFF_BASE_ROLES, ...((ds.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))].filter(r=>r!==rn.role).map(r=><option key={r} value={r}>副: {r}</option>)}
                   </select>
                   <div className="flex items-center gap-1.5 min-w-0 flex-1" style={{flexBasis:'260px'}}>
                   {[0,1].map(qi => { const opts = staffQualOptions(s.role, s.role2, ds.customQuals); const cur = (s.quals||[])[qi] || ''; const other = (s.quals||[])[qi===0?1:0] || ''; return (
-                    <select key={qi} value={cur} onChange={e=>{ const q=[...(s.quals||['',''])]; q[qi]=e.target.value; onBlurStaff(i,'quals',q); setRenderKey(k=>k+1); }} title={`資格${qi+1}（任意）`} className="flex-1 min-w-0 px-1.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-400">
+                    <select key={qi} value={cur} onChange={e=>{ const q=[...(s.quals||['',''])]; q[qi]=e.target.value; onBlurStaff(i,'quals',q); setRenderKey(k=>k+1); }} title={`資格${qi+1}（任意）`} className={`flex-1 min-w-0 px-1.5 py-2 bg-white border rounded-lg text-xs outline-none focus:border-emerald-500 ${cur ? 'border-slate-300 text-slate-700 font-bold' : 'border-slate-200 text-slate-400'}`}>
                       <option value="">資格{qi+1}: なし</option>
                       {opts.filter(o=>o!==other || o===cur).map(o=><option key={o} value={o}>{o}</option>)}
                       {cur && !opts.includes(cur) && <option value={cur}>{cur}</option>}
                     </select>
                   ); })}
                   </div>
-                  <button type="button" data-testid={`staff-retire-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, 'スタッフの削除')) return; _retireStaff(i); }} className="text-red-400 hover:text-red-600 shrink-0 ml-auto p-1" aria-label="いつまでを決めて外す" title="いつまで在籍かを入れて名簿から外します（過去の日誌・送迎表には残ります）"><X size={16}/></button>
+                  <button type="button" data-testid={`staff-retire-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, 'スタッフの削除')) return; _retireStaff(i); }} className="text-slate-400 hover:text-orange-600 shrink-0 ml-auto p-1" aria-label="いつまでを決めて外す" title="いつまで在籍かを入れて名簿から外します（過去の日誌・送迎表には残ります）"><X size={16}/></button>
                   </div>
-                  <div className="tsu-sr-sub flex items-center gap-x-4 gap-y-2 flex-wrap text-[13px] font-bold text-slate-600 mt-1.5 pt-1.5 border-t border-slate-100" style={{justifyContent:'flex-start'}}>
+                  <div className="tsu-sr-sub flex items-center gap-x-4 gap-y-2 flex-wrap text-[12px] font-bold text-slate-500 mt-1 px-2.5 py-2 rounded-lg bg-slate-100/80" style={{justifyContent:'flex-start'}}>
                     {/* ★ trial519: いつから・いつまで(空なら制限なし)・役職の変更は日付つき */}
                     <span className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap sm:whitespace-nowrap" title="この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）。空なら制限なし。同じ名前の行にも同じ日付が入ります">在籍
-                      <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 w-[176px] sm:w-[150px]" style={{minHeight:36}} title="いつから（この日から担当の一覧に出ます）"/>〜
-                      <input type="date" key={`to_${s.id}_${s._to||''}`} defaultValue={s._to||''} onChange={()=>_md()} onBlur={e=>{ const v = e.target.value; if (v !== (s._to||'')) { onBlurStaff(i,'_to',v); setRenderKey(k=>k+1); } }} data-testid={`staff-to-${s.id}`} className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 w-[176px] sm:w-[150px]" style={{minHeight:36}} title="いつまで（この日までは出て、翌日から出ません）"/>
+                      <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className={`px-2 py-1.5 bg-white border rounded-lg text-sm w-[176px] sm:w-[150px] ${s._from ? 'border-slate-300 text-slate-900 font-bold' : 'border-slate-200 text-slate-400 font-normal'}`} style={{minHeight:36}} title="いつから（この日から担当の一覧に出ます）"/>〜
+                      <input type="date" key={`to_${s.id}_${s._to||''}`} defaultValue={s._to||''} onChange={()=>_md()} onBlur={e=>{ const v = e.target.value; if (v !== (s._to||'')) { onBlurStaff(i,'_to',v); setRenderKey(k=>k+1); } }} data-testid={`staff-to-${s.id}`} className={`px-2 py-1.5 bg-white border rounded-lg text-sm w-[176px] sm:w-[150px] ${s._to ? 'border-orange-400 text-orange-900 font-bold' : 'border-slate-200 text-slate-400 font-normal'}`} style={{minHeight:36}} title="いつまで（この日までは出て、翌日から出ません）"/>
                     </span>
                     {/* ★ trial780: 区分(所属 / 応援)。応援 = ほかの店舗・本部から来る方。最初の画面・スタッフ切替では「応援」の枠に出る */}
                     <label className="flex items-center gap-1.5 whitespace-nowrap" title="所属 = この店舗の従業員／応援 = ほかの店舗・本部などから来る方">区分
-                      <select value={s._ouen ? 'ouen' : ''} data-testid={`staff-kind-${s.id}`} onChange={e=>{ onBlurStaff(i, '_ouen', e.target.value === 'ouen'); setRenderKey(k=>k+1); }} className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 outline-none" style={{minHeight:36}}><option value="">所属</option><option value="ouen">応援</option></select>
+                      <select value={s._ouen ? 'ouen' : ''} data-testid={`staff-kind-${s.id}`} onChange={e=>{ onBlurStaff(i, '_ouen', e.target.value === 'ouen'); setRenderKey(k=>k+1); }} className={`px-2 py-1.5 border rounded-lg text-sm font-bold outline-none ${s._ouen ? 'bg-orange-50 border-orange-400 text-orange-900' : 'bg-white border-slate-300 text-slate-700'}`} style={{minHeight:36}}><option value="">所属</option><option value="ouen">応援</option></select>
                     </label>
                     {s._ouen && <span data-testid={`staff-ouen-${s.id}`} className="inline-flex items-center px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold">応援</span>}
                     {/* ★ trial780: 本人のログイン(招待・PIN の作り直し)もここから。保存の前の行は 保存のあと */}
                     {(() => { const mem = _memOf(s, rn); return mem
-                      ? <button type="button" data-testid={`staff-acct-${s.id}`} onClick={()=>onStaffAccount && onStaffAccount(mem)} className="px-3 py-1.5 rounded-lg border border-emerald-500 bg-white text-emerald-800 text-sm font-bold whitespace-nowrap" style={{minHeight:36}}>ログイン・PIN{_noPin(s) ? '（未登録）' : ''}</button>
+                      ? <button type="button" data-testid={`staff-acct-${s.id}`} onClick={()=>onStaffAccount && onStaffAccount(mem)} data-pin={Array.isArray(noPinNames) ? (_noPin(s) ? 'none' : 'ok') : ''} className={`px-3 py-1.5 rounded-lg border text-sm font-bold whitespace-nowrap ${!Array.isArray(noPinNames) ? 'bg-white border-slate-300 text-slate-700' : _noPin(s) ? 'bg-orange-50 border-orange-400 text-orange-800' : 'bg-emerald-50 border-emerald-500 text-emerald-800'}`} style={{minHeight:36}}>ログイン・PIN{Array.isArray(noPinNames) ? (_noPin(s) ? '（未登録）' : '（登録済み）') : ''}</button>
                       : <span className="text-slate-400 whitespace-nowrap">ログイン・PIN は保存のあと</span>; })()}
-                    <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 outline-none" style={{minHeight:36}}>
+                    <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-2 py-1.5 bg-transparent border border-dashed border-slate-300 rounded-lg text-[13px] font-normal text-slate-500 outline-none" style={{minHeight:36}}>
                       <option value="">役職を変える…</option>
                       {_staffRoleList().filter(r=>r!==rn.role).map(r=><option key={r} value={r}>→ {r}</option>)}
                     </select>
