@@ -52755,9 +52755,10 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
   const markDirty = React.useCallback(()=>{ if(dirtyRef) dirtyRef.current=true; },[dirtyRef]);
   const [activeTab, setActiveTab] = useState(cmOnly ? 'cm' : 'facility');
   _activeTabRef.current = activeTab;
-  // ★ 2026-10-28 深夜: 左の項目の下の見出しを開いている項目(この端末に覚える)。押したら開く・選んでいる項目をもう一度押すと閉じる・ほかを選んでも閉じない
-  const [_secOpen, _setSecOpen] = useState(() => { try { const a = JSON.parse(localStorage.getItem('tsumugiSettingsOpenTabs') || 'null'); return new Set(Array.isArray(a) ? a : [cmOnly ? 'cm' : 'facility']); } catch { return new Set([cmOnly ? 'cm' : 'facility']); } });
-  const _secSetOpen = (id, on) => _setSecOpen(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); try { localStorage.setItem('tsumugiSettingsOpenTabs', JSON.stringify([...n])); } catch {} return n; });
+  // ★ 2026-10-28 深夜: 左の項目の下の見出しを開いている項目。押したら開く・選んでいる項目をもう一度押すと閉じる(trial786: 開くのは 今 選んでいる項目だけ)
+  // ★ 2026-12-23(本部「事業所情報などで 下の項目を開いて、利用者マスタ管理など ほかの画面へ行って戻ってきても まだ開いている。毎回 自動で閉じて」): 開いた項目は 端末に覚えない。各種設定を開き直したら 全部 閉じたところから(前の覚えは片付ける)
+  const [_secOpen, _setSecOpen] = useState(() => { try { localStorage.removeItem('tsumugiSettingsOpenTabs'); } catch {} return new Set(); });
+  const _secSetOpen = (id, on) => _setSecOpen(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n; });
   const _secTabClick = (id) => { if (activeTab !== id) { setActiveTab(id); _secSetOpen(id, true); } else _secSetOpen(id, !_secOpen.has(id)); };
   const _secGo = (tab, title, flash = false) => { if (activeTab !== tab) setActiveTab(tab); _secSetOpen(tab, true); setTimeout(() => { try { window.dispatchEvent(new CustomEvent('tsu:secgo', { detail: { tab, title, flash } })); } catch {} }, activeTab !== tab ? 180 : 0); };
   // 項目を切り替えたら中身は一番上から(iPad・PC の中身の箱)

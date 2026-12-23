@@ -65,6 +65,7 @@ r.b_pack_has_no_pin = !(await page.evaluate(() => JSON.stringify(window.__never 
 await page.getByTestId('meet-pack-close').click().catch(() => {}); await page.waitForTimeout(500);
 // ---- D モニタリングの表(閉じている → 開く → 閉じる)
 await go({ view: 'dash_personal', pid: S.pid });
+{ const t = page.getByTestId('pd-tab-monitoring'); if (await t.count()) { await t.click(); await page.waitForTimeout(900); } } // ★ 2026-12-23: 分析(個人)は 4 つのタブになった(trial797〜)→ モニタリングのタブを開いてから
 const tg = page.getByTestId('mon-sheet-toggle-mon_chk708'); await tg.scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(300);
 r.d_toggle_shown = await tg.isVisible().catch(() => false);
 r.d_closed_at_first = (await page.getByTestId('mon-sheet-preview').count()) === 0 && (await tg.getAttribute('aria-expanded')) === 'false';
@@ -73,6 +74,7 @@ r.d_opens = (await page.getByTestId('mon-sheet-preview').count()) === 1 && (awai
 await tg.click(); await page.waitForTimeout(300);
 r.d_closes = (await page.getByTestId('mon-sheet-preview').count()) === 0;
 // ---- E 詳細記録(日付と状態を固定)
+{ const t = page.getByTestId('pd-tab-records'); if (await t.count()) { await t.click(); await page.waitForTimeout(900); } } // ★ 2026-12-23: 詳細記録は「通所記録」のタブ
 const tbl = page.getByTestId('det-table'); await tbl.scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(400);
 const m = await page.evaluate(() => { const t = document.querySelector('[data-testid="det-table"]'); if (!t) return null; const box = t.parentElement; const th = t.querySelectorAll('thead th'); const row = Array.from(t.querySelectorAll('tbody tr')).find(x => x.querySelectorAll('td').length >= 5); if (!row) return { rows: 0, trs: t.querySelectorAll('tbody tr').length, first: (t.querySelector('tbody tr') || {}).outerHTML ? t.querySelector('tbody tr').querySelectorAll('td').length : -1 };
   const tds = row.querySelectorAll('td'); const L = (el) => Math.round(el.getBoundingClientRect().left); const W = (el) => Math.round(el.getBoundingClientRect().width);
