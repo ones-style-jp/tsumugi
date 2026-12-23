@@ -73,6 +73,6 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
 await go('keikaku_yotei');
 R(Number(await page.getByTestId('kk-stage-unsigned').getAttribute('data-n')) === 4, '紙の同意日が入っている方は「署名がまだ」に数えない', await page.getByTestId('kk-stage-unsigned').getAttribute('data-n'));
 await page.getByTestId('kk-stage-unsigned').click(); await page.waitForTimeout(400); L = await rows();
-R(L.length === 4 && L.every(t => /署名 まだ/.test(t)) && !has(L, seed.names[4]), '「署名がまだ」を押すと その方だけ・行に「署名 まだ」', L.length);
-} else { await page.setViewportSize({ width: 1366, height: 900 }); await go('keikaku_yotei'); R((await page.getByTestId('kk-stage-unsigned').count()) === 0, '署名を出さない版: 「署名がまだ」の札は出ない'); }
+R(L.length === 4 && L.every(t => /未署名/.test(t)) && !has(L, seed.names[4]), '「署名がまだ」を押すと その方だけ・行に「署名 まだ」', L.length);
+} else { await page.setViewportSize({ width: 1366, height: 900 }); await go('keikaku_yotei'); R((await page.getByTestId('kk-stage-unsigned').count()) === 1 && /未署名/.test(await page.getByTestId('kk-stage-unsigned').innerText()), '署名を出さない版: 「未署名」の札は出る(説明・同意日で数える・trial813)'); }
 console.log(`\n結果: PASS ${ok} / FAIL ${ng}`); await b.close(); process.exit(ng ? 1 : 0);

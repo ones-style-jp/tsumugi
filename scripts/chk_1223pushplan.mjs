@@ -14,13 +14,13 @@ R(planDueWanted({ storeId: S, cfg: { planDue: true, on: false } }, at(2026, 12, 
 R(planDueWanted({ storeId: S, cfg: { planDue: true } }, at(2026, 12, 28, 20, 30), {}) === false, '夜は 読まない');
 const mon = at(2026, 12, 28, 9, 1), tue = at(2026, 12, 29, 9, 1);
 let it = planDueItem({ storeId: S, notice: { over: 2, m1: 3, unsigned: 1, fresh: 0 } }, mon);
-R(it.kind === 'planDue' && it.title === '計画書の見直し 期限切れ 2名・1か月以内 3名' && /署名がまだ 1名/.test(it.body) && it.key === `${S}|pd|2026-12-28` && it.path === '/?tsugo=keikaku_yotei' && !it.skip, '月曜: 人数だけの文(名前は出ない)・押すと 作成予定', it);
+R(it.kind === 'planDue' && it.title === '計画書の見直し 期限切れ 2名・1か月以内 3名' && /未署名 1名/.test(it.body) && it.key === `${S}|pd|2026-12-28` && it.path === '/?tsugo=keikaku_yotei' && !it.skip, '月曜: 人数だけの文(名前は出ない)・押すと 作成予定', it);
 it = planDueItem({ storeId: S, notice: { over: 2, m1: 3, unsigned: 1, fresh: 0 } }, tue);
 R(it.skip === true && it.key === `${S}|pd|2026-12-29`, '火曜で 新しく入った方がいない → 送らない(控えだけ)');
 it = planDueItem({ storeId: S, notice: { over: 0, m1: 1, unsigned: 0, fresh: 1 } }, tue);
 R(!it.skip && it.title === '計画書の見直し 1か月以内 1名' && it.body === '押すと計画書の作成予定を開きます', '火曜でも 新しく入った方がいれば 送る', it);
 it = planDueItem({ storeId: S, notice: { over: 0, m1: 0, unsigned: 2, fresh: 0 } }, mon);
-R(!it.skip && it.title === '計画書の署名がまだ 2名', '署名がまだ だけのとき', it);
+R(!it.skip && it.title === '計画書の未署名 2名', '署名がまだ だけのとき', it);
 R(planDueItem({ storeId: S, notice: { over: 0, m1: 0, unsigned: 0, fresh: 0 } }, mon).skip === true, '0 名なら 送らない');
 R(planDueItem({ storeId: S, notice: null }, mon).skip === true, '読めなかった日は 送らない(控えだけ = 何度も読まない)');
 // 前からの通知は 変わらない(planStore は planDue を見ない)

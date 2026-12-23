@@ -34,6 +34,18 @@ export const parseJpMonth = (s) => {
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, 1);
   return parseJpDate(t);
 };
+// ★ 2026-12-24 trial813(本部「次の月に振り分けるのは 作成日から 6 か月ではなく、短期目標の終了時の月に」):
+//   目標の終わり(達成予定日)を読む。日まで書いてあれば その日(前は 月の 1 日に丸めていた)・月までなら その月の 1 日(前と同じ)。
+//   「令和8年10月〜令和9年3月」のように 期間で書いてあるときは 終わりの方(いちばん後ろの 年月)を取る
+export const parseGoalEnd = (s) => {
+  const t = String(s ?? '').trim(); if (!t) return null;
+  const re = /(令和|平成|昭和)\s*(\d+)\s*年\s*(\d+)\s*月(?:\s*(\d+)\s*日)?|(\d{4})\s*[-/年.]\s*(\d{1,2})(?:\s*[-/月.]\s*(\d{1,2}))?/g;
+  let m, last = null; while ((m = re.exec(t))) last = m;
+  if (!last) return parseJpMonth(t);
+  if (last[1]) { const y = (last[1] === '令和' ? 2018 : last[1] === '平成' ? 1988 : 1925) + Number(last[2]); return new Date(y, Number(last[3]) - 1, last[4] ? Number(last[4]) : 1); }
+  const mo = Number(last[6]); if (!(mo >= 1 && mo <= 12)) return parseJpMonth(t);
+  return new Date(Number(last[5]), mo - 1, last[7] ? Number(last[7]) : 1);
+};
 export const kpCareGroup = (p) => { const cl = String(p?.careLevel || ''); if (cl.includes('要介護') && !cl.includes('経過的')) return 'kaigo'; if (cl.includes('要支援') || cl.includes('事業対象') || cl.includes('経過的')) return 'shien'; return 'none'; };
 export const tkLevelType = (lv) => { const v = String(lv || ''); if (!v) return null; return (v.includes('要介護') && !v.includes('経過的')) ? 'kaigo' : ((v.includes('要支援') || v.includes('事業対象') || v.includes('経過的')) ? 'shien' : null); };
 export const tkPlanTypeOf = (rec, patient) => (rec && (rec.planType === 'kaigo' || rec.planType === 'shien')) ? rec.planType : ((rec && rec.zantei && tkLevelType(rec.zanteiLevel)) || (kpCareGroup(patient) === 'shien' ? 'shien' : 'kaigo'));
@@ -47,7 +59,7 @@ export const isPatientResigned = (p, now) => { // now: 今日(省くと 端末�
 // 退所済み(利用終了日を過ぎた／status が退所・終了)は 一覧に出さない
 export const isPatientListable = (p, now) => !!p && !isPatientResigned(p, now) && !/退所|終了/.test(String(p.status || ''));
 export const tsuUkSeparate = (ss) => !!(ss && ss.undoukiSeparate); // ★ 2026-11-23 trial616(ユーザー「全店舗が必要なわけじゃない。各種設定の計画書で作るかどうか選べるように。作らないなら個別サービス計画書の中に運動の内容、作るなら個別サービス計画書には書かない(重複)」): 運動器機能向上計画書を別の書類で作る店舗か(各種設定→計画書)
-// 通所介護計画書 : 短期/長期目標の達成予定日(=見直し期限)。目標が未設定なら作成日から6ヶ月。
+// 通所介護計画書 : 短期目標の達成予定日(=見直し期限・無ければ 長期)。どちらも未入力なら作成日から6ヶ月(仮)。
 // 個別機能訓練 / 運動器機能向上 : 前回作成から3ヶ月ごと。科学的介護推進 : 直近のADL評価から3ヶ月ごと。ADL維持等加算 : 評価から6ヶ月後に再評価。
 // いずれも「未作成」は即対象。期限の1ヶ月前になったら一覧に出す(opts.includeFuture で 先の分も返す)
 export const PLAN_DUE_LEAD_DAYS = 30;
@@ -82,11 +94,11 @@ export const computePlanDues = (appData, baseDate, opts) => {
     else if (!tk) push(p, 'tsusho', '通所介護計画書', today, 'tsusho_keikaku', '未作成');
     else if (!tk.r.zantei && (kpCareGroup(p) === 'kaigo' || kpCareGroup(p) === 'shien') && tkPlanTypeOf(tk.r, p) !== kpCareGroup(p)) push(p, 'tsusho', '通所介護計画書', today, 'tsusho_keikaku', '介護度が変わりました(作り直し)'); // ★ trial776: 要介護 ⇄ 要支援
     else {
-      const short = parseJpMonth(tk.r.shortDueDate) || parseJpMonth(tk.r.shortPeriod);
-      const long  = parseJpMonth(tk.r.longDueDate)  || parseJpMonth(tk.r.longPeriod);
-      const goal = [short, long].filter(Boolean).sort((a,b)=>a-b)[0];
-      const due = goal || addMonths(tk.d, 6);
-      push(p, 'tsusho', '通所介護計画書', due, 'tsusho_keikaku', goal ? '目標の達成予定' : '前回作成から6ヶ月');
+      // ★ trial813: 短期目標の終わりの月に置く(前は 短期と長期の早い方)。短期が無ければ 長期・どちらも無ければ 作成から 6 か月(仮)
+      const short = parseGoalEnd(tk.r.shortDueDate) || parseGoalEnd(tk.r.shortPeriod);
+      const long  = parseGoalEnd(tk.r.longDueDate)  || parseGoalEnd(tk.r.longPeriod);
+      const due = short || long || addMonths(tk.d, 6);
+      push(p, 'tsusho', '通所介護計画書', due, 'tsusho_keikaku', short ? '短期目標の達成予定' : long ? '長期目標の達成予定' : '達成予定日が未入力（作成から6ヶ月）');
     }
     }
     // --- 個別機能訓練計画書 (3ヶ月ごと) ---
@@ -195,7 +207,7 @@ export const planEvalNeed = (kind, rec, baseDate) => {
   const has = (k) => !!String(rec[k] || '').trim();
   const need = [];
   if (kind === 'tsusho') {
-    const sd = parseJpMonth(rec.shortDueDate) || parseJpMonth(rec.shortPeriod); const ld = parseJpMonth(rec.longDueDate) || parseJpMonth(rec.longPeriod);
+    const sd = parseGoalEnd(rec.shortDueDate) || parseGoalEnd(rec.shortPeriod); const ld = parseGoalEnd(rec.longDueDate) || parseGoalEnd(rec.longPeriod);
     if (sd || ld) {
       if (sd && !has('shortAchieve') && left(sd) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'shortAchieve', label: '短期目標', due: sd });
       if (ld && !has('longAchieve') && left(ld) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'longAchieve', label: '長期目標', due: ld });

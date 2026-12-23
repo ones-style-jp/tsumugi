@@ -41,8 +41,8 @@ describe('computePlanDues(前と同じ決まり)', () => {
     const dues = computePlanDues(appData, base, { includeFuture: true });
     const by = Object.fromEntries(dues.map(d => [d.patient.id, d]));
     expect(by[1].note).toBe('未作成'); expect(by[1].daysLeft).toBe(0);
-    expect(by[2].note).toBe('目標の達成予定'); expect(by[2].ym).toBe('2027-01'); expect(by[2].daysLeft).toBe(10);
-    expect(by[3].note).toBe('前回作成から6ヶ月'); expect(by[3].overdue).toBe(true); expect(by[3].ym).toBe('2026-11');
+    expect(by[2].note).toBe('短期目標の達成予定'); expect(by[2].ym).toBe('2027-01'); expect(by[2].daysLeft).toBe(10);
+    expect(by[3].note).toBe('達成予定日が未入力（作成から6ヶ月）'); expect(by[3].overdue).toBe(true); expect(by[3].ym).toBe('2026-11');
     expect(by[4].note).toBe('一時保存中(続きから作成)');
     expect(by[5].note).toBe('介護度が変わりました(作り直し)');
     // 先の分は includeFuture のときだけ
@@ -162,5 +162,29 @@ describe('planEvalNeed(評価がまだ)', () => {
     app.tsushoKeikakuRecords[1].shortAchieve = '達成';
     expect(planEvalOf(app, 'tsusho', 1, base)).toBe(null);
     expect(planEvalIds(app, [{ patient: p, kind: 'tsusho' }, { patient: p, kind: 'adl' }], base).size).toBe(0);
+  });
+});
+
+// ★ trial813: 短期目標の終わりの月に置く・終わりの日の読み方
+import { parseGoalEnd } from './planDues.js';
+describe('parseGoalEnd / 通所介護計画書は 短期目標の終わりの月', () => {
+  const D2 = (y, m, d) => new Date(y, m - 1, d).getTime();
+  it('日まであれば その日・月までなら 1 日・期間は 終わりの方', () => {
+    expect(parseGoalEnd('令和9年3月31日').getTime()).toBe(D2(2027, 3, 31));
+    expect(parseGoalEnd('令和9年3月').getTime()).toBe(D2(2027, 3, 1));
+    expect(parseGoalEnd('令和8年10月〜令和9年3月').getTime()).toBe(D2(2027, 3, 1));
+    expect(parseGoalEnd('令和8年10月1日～令和9年3月31日').getTime()).toBe(D2(2027, 3, 31));
+    expect(parseGoalEnd('2027-03-31').getTime()).toBe(D2(2027, 3, 31));
+    expect(parseGoalEnd('2027年3月').getTime()).toBe(D2(2027, 3, 1));
+    expect(parseGoalEnd('')).toBe(null); expect(parseGoalEnd('3か月')).toBe(null);
+  });
+  it('短期が先でも後でも 短期の月・短期が無ければ 長期・どちらも無ければ 6 か月', () => {
+    const base = new Date(2026, 11, 23); const P1 = (id) => ({ id, name: 'p' + id, kana: 'p' + id, status: '利用中', careLevel: '要介護2' });
+    const mk = (o) => computePlanDues({ patients: [P1(1)], systemSettings: {}, tsushoKeikakuRecords: [{ id: 'a', patientId: 1, createdDate: '令和8年10月1日', ...o }] }, base, { includeFuture: true })[0];
+    expect(mk({ shortDueDate: '令和9年3月31日', longDueDate: '令和9年1月' }).ym).toBe('2027-03'); // 前は 長期の 1 月
+    expect(mk({ shortDueDate: '令和9年3月31日', longDueDate: '令和9年1月' }).note).toBe('短期目標の達成予定');
+    expect(mk({ shortDueDate: '令和9年3月31日' }).daysLeft).toBe(98); // 3/31 まで(前は 3/1)
+    expect(mk({ longDueDate: '令和9年6月' }).note).toBe('長期目標の達成予定');
+    expect(mk({}).ym).toBe('2027-04');
   });
 });

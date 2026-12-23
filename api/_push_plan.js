@@ -248,7 +248,7 @@ export function planDueItem({ storeId, notice }, nowMs) {
   const n = notice || {}; const over = Number(n.over) || 0, m1 = Number(n.m1) || 0, un = Number(n.unsigned) || 0, fresh = Number(n.fresh) || 0;
   if (!notice || over + m1 + un === 0 || !(j.getUTCDay() === 1 || fresh > 0)) return { key, kind: 'none', skip: true };
   const head = [over ? `期限切れ ${over}名` : '', m1 ? `1か月以内 ${m1}名` : ''].filter(Boolean).join('・');
-  const title = head ? `計画書の見直し ${head}` : `計画書の署名がまだ ${un}名`;
-  const body = [head && un ? `署名がまだ ${un}名` : '', '押すと計画書の作成予定を開きます'].filter(Boolean).join('・');
+  const title = head ? `計画書の見直し ${head}` : `計画書の未署名 ${un}名`;
+  const body = [head && un ? `未署名 ${un}名` : '', '押すと計画書の作成予定を開きます'].filter(Boolean).join('・');
   return { key, kind: 'planDue', title, body, tag: `tsumugi-pd-${today}`, path: '/?tsugo=keikaku_yotei' };
 }

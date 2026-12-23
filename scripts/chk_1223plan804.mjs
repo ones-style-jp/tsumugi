@@ -65,7 +65,7 @@ const g1 = await page.evaluate(() => ({ on: document.querySelector('[data-testid
 R(g1.on === '1' && g1.over <= 1 && !g1.rowOver, 'A iPad 横(1180px)でも 並ぶ・はみ出さない', g1);
 await page.setViewportSize({ width: 1500, height: 900 }); await page.waitForTimeout(500);
 // ---- B 評価がまだ ----
-R((await page.getByTestId('tk-row-eval').count()) === 1 && (await rows().nth(0).getByTestId('tk-row-eval').count()) === 1 && /評価 未入力（短期目標）/.test(await page.getByTestId('tk-row-eval').innerText()), 'B いちばん新しい計画書の行に「評価 未入力（短期目標）」', await page.getByTestId('tk-row-eval').innerText().catch(() => ''));
+R((await page.getByTestId('tk-row-eval').count()) === 1 && (await rows().nth(0).getByTestId('tk-row-eval').count()) === 1 && /未評価（短期目標）/.test(await page.getByTestId('tk-row-eval').innerText()), 'B いちばん新しい計画書の行に「評価 未入力（短期目標）」', await page.getByTestId('tk-row-eval').innerText().catch(() => ''));
 await nav('keikaku_yotei', null);
 const n0 = Number(await page.getByTestId('kk-stage-eval').getAttribute('data-n'));
 R(n0 >= 1, 'B 作成予定に「評価がまだ」の札(人数)', n0);

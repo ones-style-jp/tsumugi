@@ -51,6 +51,7 @@ import { autoDeleteSoon } from './lib/autoDeleteNotice.js';
 import { TSU_ESIGN, TSU_CM_TABS } from './lib/releaseFlags.js'; // ★ 2026-12-23: 版ごとの切り替え(画面での署名 / ケアマネの画面のタブ)。安定版は 切
 import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, planSignHashFull, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle, signPalmDown, signPalmRest } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSnap, FS_PLAN_LABEL } from './lib/fsPlanLink.js'; // ★ trial803: 通所介護計画書 ⇄ フェイスシート
+import { asmtReasonCands } from './lib/asmtReason.js'; // ★ trial813
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
@@ -52332,7 +52333,7 @@ function TsuPushStoreCard({ appData, saveSS }) {
           <select data-testid="push-cfg-taskmorning-at" value={cfg.taskMorningAt || '09:00'} onChange={e => set({ taskMorningAt: e.target.value })} className={sel}>{['07:30','08:00','08:30','09:00','09:30','10:00'].map(t => <option key={t} value={t}>{t}</option>)}</select><span className="text-xs text-slate-500">今日のタスクと期限切れの数を1回</span></div>
         {/* ★ 2026-12-23 trial803(本部「計画書の期限を 朝に端末で知らせる通知」): 入れた店舗だけ・人数だけ・月曜と 新しく入った方がいる日 */}
         <div className="flex items-center gap-2 flex-wrap text-sm"><label className="flex items-center gap-2"><input type="checkbox" data-testid="push-cfg-plandue" checked={cfg.planDue === true} onChange={e => set({ planDue: e.target.checked })} className="w-5 h-5"/>計画書の見直しの時期を朝にお知らせ</label>
-          <TsuHint>タスクの朝のお知らせと同じ時刻に、{TSU_ESIGN ? '「期限切れ」「1か月以内」「署名がまだ」' : '「期限切れ」「1か月以内」'}の人数を知らせます（お名前は出しません）。毎週月曜と、新しく期限が近づいた方がいる日だけ届きます。押すと計画書の作成予定が開きます。</TsuHint></div>
+          <TsuHint>タスクの朝のお知らせと同じ時刻に、{TSU_ESIGN ? '「期限切れ」「1か月以内」「未署名」' : '「期限切れ」「1か月以内」'}の人数を知らせます（お名前は出しません）。毎週月曜と、新しく期限が近づいた方がいる日だけ届きます。押すと計画書の作成予定が開きます。</TsuHint></div>
         <div>
           <div className="text-xs font-bold text-slate-600 mb-1">お知らせする予定（ラベル）</div>
           <div className="flex flex-wrap gap-2">{labels.filter(l => l && l.color).map(l => { const on = !off.has(String(l.color).toLowerCase()); return (
@@ -58788,7 +58789,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const _latestPlan = (kind, pid) => { const key = _signKinds[kind]; if (!key) return null; return (appData[key] || []).filter(r => r && r.patientId === pid && !r.draft).map(r => ({ r, d: parseJpDate(r.createdDate) })).filter(x => x.d).sort((a, b) => (b.d - a.d) || ((Number(b.r.createdAt) || 0) - (Number(a.r.createdAt) || 0)))[0]?.r || null; };
   const _signStOf = (d) => { if (!_signKinds[d.kind]) return ''; const r = _latestPlan(d.kind, d.patient.id); return r ? tsuPlanSignState(appData, d.kind, r).st : ''; };
   const _unsigned = React.useMemo(() => _famDues.filter(d => { const st = _signStOf(d); return st === 'none' || st === 'stale'; }), [_famDues, appData.planSigns]); // eslint-disable-line react-hooks/exhaustive-deps
-  const _hasSignKind = TSU_ESIGN && _famKinds.some(k => _signKinds[k]);
+  const _hasSignKind = _famKinds.some(k => _signKinds[k]); // ★ trial813(本部「期限切れ・1 か月以内 の並びに 署名がまだ も。言い方は 未署名 / 未評価」): 画面での署名を出さない版でも 出す(その版は 説明・同意日が入っているかで数える)
   // ★ 2026-12-23 trial804(本部「評価がまだの人も。目標の期間が切れる 1 か月前ぐらいに『評価 未入力』と」): いちばん新しい計画書の 目標の達成度が 入っていない方(通所介護計画書 / 個別機能訓練計画書)
   const _hasEvalKind = _famKinds.some(k => k === 'tsusho' || k === 'kinou');
   const _evalOf = (d) => planEvalOf(appData, d.kind, d.patient.id);
@@ -58814,8 +58815,8 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const doneList = _selYm == null ? (stage ? [] : _doneAll) : _doneAll.filter(d => d.ym === _selYm);
   // ★ trial802(本部「フェイスシート・アセスメントや 計画書が まだ終わっていなかったら、作成予定で分かるように」): 行に ① ② と 署名の 済み具合
   const _chip = (ok, text, tid, st) => <span key={tid} data-testid={tid} data-st={st} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: ok ? '#1f5c2b' : '#9a3412', background: ok ? '#eaf5ec' : '#fff7ed', border: `1px solid ${ok ? '#86c08f' : '#fdba74'}` }}>{text}</span>;
-  const _signChip = (d) => { if (!TSU_ESIGN) return null; const st = _signStOf(d); if (!st) return null; return st === 'signed' ? _chip(true, '署名 済み', 'kk-yotei-sign', st) : st === 'paper' ? _chip(true, '紙で同意', 'kk-yotei-sign', st) : st === 'stale' ? _chip(false, '署名 もう一度', 'kk-yotei-sign', st) : _chip(false, '署名 まだ', 'kk-yotei-sign', st); };
-  const _evalChip = (d) => { const e = _evalOf(d); if (!e) return null; const x = new Date(e.due); return <span key="kk-yotei-eval" data-testid="kk-yotei-eval" title={`${e.need.map(n => n.label).join('・')}の達成度が まだ入っていません（達成予定 ${x.getFullYear()}年${x.getMonth() + 1}月）`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74' }}>評価 未入力</span>; };
+  const _signChip = (d) => { const st = _signStOf(d); if (!st || st === 'draft') return null; return st === 'signed' ? _chip(true, '署名 済み', 'kk-yotei-sign', st) : st === 'paper' ? _chip(true, TSU_ESIGN ? '紙で同意' : '同意 済み', 'kk-yotei-sign', st) : st === 'stale' ? _chip(false, '署名 もう一度', 'kk-yotei-sign', st) : _chip(false, '未署名', 'kk-yotei-sign', st); };
+  const _evalChip = (d) => { const e = _evalOf(d); if (!e) return null; const x = new Date(e.due); return <span key="kk-yotei-eval" data-testid="kk-yotei-eval" title={`${e.need.map(n => n.label).join('・')}の達成度が まだ入っていません（達成予定 ${x.getFullYear()}年${x.getMonth() + 1}月）`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74' }}>未評価</span>; };
   const _stepChips = (d) => { const p = d.patient; const a = kkStepDone(appData, p, 'tsusho_assess'); const stg = planDueStage(d);
     const plan = stg === 'new' ? [false, '② 計画書 未作成', 'new'] : stg === 'draft' ? [false, '② 計画書 一時保存中', 'draft'] : stg === 'redo' ? [false, '② 計画書 作り直し', 'redo'] : [true, '② 計画書 済み', 'done'];
     return (<span className="inline-flex items-center gap-1 flex-wrap">{_chip(!!a, a ? '① アセスメント 済み' : '① アセスメント まだ', 'kk-yotei-asmt', a ? 'done' : 'none')}{_chip(plan[0], plan[1], 'kk-yotei-plan', plan[2])}{_signChip(d)}{_evalChip(d)}</span>); };
@@ -58840,7 +58841,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
           {/* ★ trial802: 段階の札。押すと その段階の方だけ(もう 1 回押すと 今までの「直近」へ)。数は 名 */}
           <div data-testid="kk-stage-bar" data-stage={stage || ''} className="bg-white border border-slate-200 rounded-xl px-4 py-3">
             <div className="mb-2" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
-              <div className="text-xs font-bold text-slate-700">見直しの時期が近い方{_hasSignKind ? '・署名がまだの方' : ''}{_hasEvalKind ? '・評価がまだの方' : ''}<span className="font-normal text-slate-400 ml-2">押すと その方だけを出します</span></div>
+              <div className="text-xs font-bold text-slate-700">見直しの時期が近い方{_hasSignKind ? '・未署名の方' : ''}{_hasEvalKind ? '・未評価の方' : ''}<span className="font-normal text-slate-400 ml-2">押すと その方だけを出します</span></div>
               <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 {(stage || duesMonth != null) ? <button type="button" data-testid="kk-yotei-near" onClick={() => { setDuesMonth(null); setStage(null); }} className="tsu-tap-s text-xs font-bold text-emerald-800 underline" style={{ minHeight: 36, padding: '0 6px', background: 'none', border: 'none', cursor: 'pointer' }}>選ぶのをやめる</button> : null}
                 <label className="text-xs font-bold text-slate-600" htmlFor="kk-yotei-month-pick">時期を選ぶ</label>
@@ -58851,8 +58852,8 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
                 </select>
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 8 }}>
-              {[...PLAN_STAGES, ...(_hasSignKind ? [['unsigned', '署名がまだ']] : []), ...(_hasEvalKind ? [['eval', '評価がまだ']] : [])].map(([k, lb]) => { const n = k === 'unsigned' ? new Set(_unsigned.map(d => d.patient.id)).size : k === 'eval' ? new Set(_evalDues.map(d => d.patient.id)).size : (_stageN[k] || 0); const on = stage === k && duesMonth == null; const warn = (k === 'over' || k === 'unsigned' || k === 'eval') && n > 0;
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 132px), 1fr))', gap: 8 }}>
+              {[...PLAN_STAGES, ...(_hasSignKind ? [['unsigned', '未署名']] : []), ...(_hasEvalKind ? [['eval', '未評価']] : [])].map(([k, lb]) => { const n = k === 'unsigned' ? new Set(_unsigned.map(d => d.patient.id)).size : k === 'eval' ? new Set(_evalDues.map(d => d.patient.id)).size : (_stageN[k] || 0); const on = stage === k && duesMonth == null; const warn = (k === 'over' || k === 'unsigned' || k === 'eval') && n > 0;
                 return (<button key={k} type="button" data-testid={`kk-stage-${k}`} data-n={n} data-on={on ? '1' : '0'} aria-pressed={on} onClick={() => { setDuesMonth(null); setStage(on ? null : k); }}
                   className="tsu-tap" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, minHeight: 44, padding: '8px 12px', borderRadius: 10, cursor: 'pointer', textAlign: 'left',
                     background: on ? '#2f7a3d' : (warn ? '#fff7ed' : '#f8fafc'), color: on ? '#fff' : (warn ? '#c2410c' : '#334155'), border: `1px solid ${on ? '#2f7a3d' : (warn ? '#fdba74' : '#e2e8f0')}` }}>
@@ -58866,7 +58867,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
               ? <>期限の1ヶ月前からお知らせします。個別機能訓練計画書＝3か月ごと。今月作ったものには<b className="text-emerald-700">チェック</b>が付きます。名前や「計画書を作る」を押すと、その方の ③ 計画書の画面（作成の流れ）が開きます。</>
               : family === 'adl' ? <>期限の1ヶ月前からお知らせします。ADL維持等加算＝評価から6か月後に再評価。行を押すと、その方の ADL 評価が開きます。</>
               : family === 'kagaku' ? <>期限の1ヶ月前からお知らせします。科学的介護推進体制加算＝3か月ごとに評価。行を押すと、その方の評価が開きます。</>
-              : <>期限の1ヶ月前からお知らせします。通所介護計画書=目標の達成予定日（未設定なら作成から6ヶ月）。同じ時期から、目標の達成度が まだ入っていない方に「評価 未入力」の印が付きます。</>}
+              : <>通所介護計画書は、<b>短期目標の達成予定日の月</b>に並びます（短期が未入力なら長期、どちらも未入力なら作成から6ヶ月）。その1ヶ月前からお知らせし、目標の達成度が まだ入っていない方に「未評価」の印が付きます。{TSU_ESIGN ? '「未署名」は、いちばん新しい計画書に 署名も 説明・同意日も 無い方です。' : '「未署名」は、いちばん新しい計画書に 説明・同意日が 入っていない方です。'}</>}
           </div>
           {yms.length === 0 ? (
             <div className="text-center text-slate-400 py-16 font-bold">
@@ -58925,7 +58926,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
                 </div>
                 {/* ★ 様式別にグループ表示(2026-08-16): 通所/個別機能訓練(3ヶ月)/科学的介護推進(3ヶ月)/ADL(6ヶ月)。
                     行タップで対象者を選択済みの状態で該当画面を開き、計画書はそのまま作成(複製して更新)が始まる。 */}
-                {[['tsusho','通所介護計画書','目標の達成予定日（未設定時は前回から6ヶ月）'],['kinou','個別機能訓練計画書','3ヶ月ごと'],['undouki','運動器機能向上計画書','3ヶ月ごと'],['kagaku','科学的介護推進体制加算','3ヶ月ごと'],['adl','ADL維持等加算','6ヶ月ごと']].map(([kind,kLabel,cycle]) => {
+                {[['tsusho','通所介護計画書','短期目標の達成予定日（未入力なら作成から6ヶ月）'],['kinou','個別機能訓練計画書','3ヶ月ごと'],['undouki','運動器機能向上計画書','3ヶ月ごと'],['kagaku','科学的介護推進体制加算','3ヶ月ごと'],['adl','ADL維持等加算','6ヶ月ごと']].map(([kind,kLabel,cycle]) => {
                   const rows = byYm[ym].filter(d => d.kind === kind);
                   if (!rows.length) return null;
                   return (
@@ -59294,8 +59295,11 @@ const PLAN_SIGN_CONSENT = '紙の代わりに、この画面での署名を 同�
 const tsuPlanPaperIso = planPaperIso; // ★ trial803: 決まりは lib/planDues.js(朝の通知のサーバーも 同じものを使う)
 const tsuPlanSignState = planSignStateOf;
 function TsuPlanSignRow({ appData, kind, rec, onAsk }) {
-  if (!TSU_ESIGN) return null; // ★ 署名を出さない版では 行の印も出さない
   const s = tsuPlanSignState(appData, kind, rec); if (s.st === 'draft') return null;
+  if (!TSU_ESIGN) { // ★ trial813: 署名を出さない版は いちばん新しい計画書にだけ 印(説明・同意日が入っているか)。ボタンは出さない
+    const lt = planLatestOf(appData, kind, rec.patientId); if (!lt || lt.id !== rec.id || (s.st !== 'none' && s.st !== 'paper')) return null;
+    const m0 = String(s.paper || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
+    return <span data-testid="plan-row-sign" data-st={s.st} data-plan-id={rec.id} title={s.st === 'none' ? '説明・同意日が まだ入っていません。署名をもらったら「編集」で 説明者と 説明・同意日を入れてください' : '説明・同意日が入っています'} style={{ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 'bold', whiteSpace: 'nowrap', borderRadius: 999, padding: '4px 10px', color: s.st === 'paper' ? '#1f5c2b' : '#9a3412', background: s.st === 'paper' ? '#eaf5ec' : '#fff7ed', border: `1px solid ${s.st === 'paper' ? '#86c08f' : '#fdba74'}` }}>{s.st === 'paper' ? `同意 ${m0 ? `${+m0[1]}月${+m0[2]}日` : '済み'}` : '未署名'}</span>; }
   const _md = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}月${+m[2]}日` : ''; };
   const pill = (ok) => ({ display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 'bold', whiteSpace: 'nowrap', borderRadius: 999, padding: '4px 10px', color: ok ? '#1f5c2b' : '#9a3412', background: ok ? '#eaf5ec' : '#fff7ed', border: `1px solid ${ok ? '#86c08f' : '#fdba74'}` });
   const btn = (fill) => ({ fontSize: 12, fontWeight: 'bold', whiteSpace: 'nowrap', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', background: fill ? '#3c8d47' : 'white', color: fill ? 'white' : '#2f7a3d', border: fill ? '1px solid #3c8d47' : '1px solid #86c08f' });
@@ -61911,7 +61915,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>短期目標: {r.shortGoal||'（未入力）'}</div>
                     </div>
                     <div className="flex gap-2 shrink-0 flex-wrap items-center justify-end" style={{ marginLeft: 'auto' }}>
-                      {_evalNeed && _evalRec && _evalRec.id === r.id ? <button type="button" data-testid="tk-row-eval" onClick={()=>openEval(r)} title="押すと、編集の画面で 達成度の所を開きます" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>評価 未入力（{_evalNeed.need.map(n => n.label).join('・')}）</button> : null}
+                      {_evalNeed && _evalRec && _evalRec.id === r.id ? <button type="button" data-testid="tk-row-eval" onClick={()=>openEval(r)} title="押すと、編集の画面で 達成度の所を開きます" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>未評価（{_evalNeed.need.map(n => n.label).join('・')}）</button> : null}
                       <TsuPlanSignRow appData={appData} kind="tsusho" rec={r} onAsk={askSign}/>
                       <button onClick={()=>setEditing(_migrate(r))} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                       {!r.draft && <button type="button" data-testid="tk-row-dl" onClick={()=>askDl(r)} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>}
@@ -68291,6 +68295,15 @@ function OfficeAssessmentCard({ patientId, patient, appData, pf, onSavePf, onOpe
     <button key={o} type="button" data-testid={`asmt-${it.k}-opt`} data-opt={o} aria-pressed={on} onClick={() => setIt(it.k, { v: on ? '' : o })}
       className={`tsu-tap-s px-2.5 rounded-lg border text-[13px] ${on ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-bold' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`} style={{ minHeight: 36 }}>{on ? '✓ ' : ''}{o}</button>); };
   const _reasonOf = (r) => { const v = ((tsuAsmtItemsOf(r).reason) || {}).v; return v || ''; };
+  // ★ 2026-12-24 trial813(本部「担当者会議の最新の内容を見て、アセスメントの理由の候補が出ると嬉しい。なんで開いたのかが書いてあるので」): 担当者会議の 記録 / 予定 の開催理由を候補に(押すと入る・自動では入れない)
+  const _reasonCands = React.useMemo(() => { try {
+    const recsM = ((pf && pf.meetings) || []).map(m => { const rp = tsuMeetReasonParse(m); return { kind: 'record', date: dateIsoAny(m && m.date) || '', reasonType: rp.reasonType || '', text: String((m && m.reason) || '').trim() || tsuMeetReasonCompose(rp) }; });
+    const evs = (((appData && appData.scheduleEvents) || [])).filter(e => tsuIsMeetEvent(e) && String(e.patientId) === String(patientId)).map(e => { const mt = e.meet || {}; return { kind: 'event', date: dateIsoAny(e.date) || '', reasonType: String(mt.reasonType || ''), text: tsuMeetReasonCompose(mt) || (mt.reasonType ? String(mt.reasonType) : String(e.note || '').trim()) }; });
+    return asmtReasonCands([...recsM, ...evs], d.date);
+  } catch { return []; } }, [pf, appData, patientId, d.date]);
+  const _useCand = (c) => { const cur = d.items.reason || {}; const curNote = String(cur.note || '').trim(); let note = c.note;
+    if (curNote && curNote !== c.note && !window.confirm(`備考に「${curNote}」が入っています。\n担当者会議の内容に置きかえますか？\n\n（キャンセルを押すと、理由だけを入れて 備考は そのままにします）`)) note = cur.note;
+    setIt('reason', { v: c.v, note }); };
   return (
     <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 mb-4" data-testid="asmt-card">
       {recs.length > 0 && (
@@ -68375,6 +68388,14 @@ function OfficeAssessmentCard({ patientId, patient, appData, pf, onSavePf, onOpe
           {TSU_ASMT_ITEMS.map(it => (
             <div key={it.k} className="px-3 py-2" data-testid={`asmt-row-${it.k}`}>
               <div className="text-[13px] font-bold text-slate-700 mb-1"><span className="text-slate-400 font-normal mr-1">{it.no}</span>{it.label}</div>
+              {it.k === 'reason' && _reasonCands.length > 0 && <div data-testid="asmt-reason-cands" className="mb-1.5 px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                <div className="text-[12px] font-bold text-emerald-900 mb-1">担当者会議の開催理由から（候補）<span className="font-normal text-emerald-800 ml-1">押すと、理由と備考に入ります</span></div>
+                <div className="flex flex-col gap-1.5">{_reasonCands.map((c, i) => { const cur = d.items.reason || {}; const on = cur.v === c.v && String(cur.note || '') === c.note; const mm = String(c.date).match(/^\d{4}-(\d{1,2})-(\d{1,2})/); return (
+                  <div key={c.kind + c.date} data-testid={`asmt-reason-cand-${i}`} data-kind={c.kind} data-v={c.v} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+                    <span className="text-[13px] text-slate-800" style={{ flex: '1 1 220px', minWidth: 0, overflowWrap: 'anywhere' }}><b>{mm ? `${+mm[1]}月${+mm[2]}日` : ''}{c.kind === 'event' ? '（予定）' : ''}</b>　{c.text}</span>
+                    <button type="button" data-testid={`asmt-reason-use-${i}`} aria-pressed={on} onClick={() => _useCand(c)} className={`tsu-tap-s whitespace-nowrap px-3 rounded-lg text-xs font-bold border ${on ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-emerald-800 hover:bg-emerald-50'}`} style={{ minHeight: 36 }}>{on ? '✓ 入れました' : `「${c.v}」で入れる`}</button>
+                  </div>); })}</div>
+              </div>}
               {it.opts.length > 0 && <div className="flex flex-wrap gap-1.5 mb-1">{it.opts.map(o => chip(it, o))}</div>}
               <input {...TSU_NOFILL} data-testid={`asmt-${it.k}-note`} value={(d.items[it.k] || {}).note || ''} onChange={e => setIt(it.k, { note: e.target.value })} maxLength={100}
                 placeholder={it.k === 'sonota' ? '留意すること（備考）' : '備考（例: 気づいたこと・様子）'} className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm outline-none focus:border-emerald-500 bg-white" />

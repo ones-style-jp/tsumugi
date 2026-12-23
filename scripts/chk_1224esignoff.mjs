@@ -15,7 +15,7 @@ await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); awai
 const nav = async (view, pid) => { await page.evaluate(([v, pid]) => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: v, pid: pid || null, date: null, ampm: 'AM', t: Date.now() })), [view, pid]); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(900); };
 const data = () => page.evaluate(() => JSON.parse(localStorage.getItem('daycareAppData_v3')));
 const cnt = (id) => page.getByTestId(id).count();
-const signUi = () => page.evaluate(() => document.querySelectorAll('[data-testid="plan-sign-open"], [data-testid="plan-sign-done"], [data-testid="plan-sign-needsave"], [data-testid="plan-row-sign"], [data-testid="plan-sign-later"], [data-testid="plan-sign-none"]').length);
+const signUi = () => page.evaluate(() => document.querySelectorAll('[data-testid="plan-sign-open"], [data-testid="plan-sign-done"], [data-testid="plan-sign-needsave"], [data-testid="plan-sign-later"], [data-testid="plan-sign-none"]').length);
 const P = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = d.patients.filter(x => x.status === '利用中' && !x.endDate && /要介護/.test(String(x.careLevel || '')))[0];
   d.tsushoKeikakuRecords = (d.tsushoKeikakuRecords || []).filter(r => r.patientId !== p.id); d.kinouKeikakuRecords = (d.kinouKeikakuRecords || []).filter(r => r.patientId !== p.id); d.planSigns = [];
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return p.id; });
@@ -37,6 +37,7 @@ R((d.planSigns || []).length === 0, 'A 署名の並びは 増えない');
 await nav('tsusho_keikaku', P);
 R((await page.locator('[data-testid="tk-row"]').count()) === 1 && (await signUi()) === 0, 'A 一覧の行に 署名の印・ボタンは 出ない', [await page.locator('[data-testid="tk-row"]').count(), await signUi()]);
 R((await cnt('tk-row-dl')) === 1, 'A 行の「ダウンロード」は 出る');
+R((await cnt('plan-row-sign')) === 1 && /未署名|同意/.test(await page.getByTestId('plan-row-sign').innerText()) && (await page.getByTestId('plan-row-sign').locator('button').count()) === 0, 'A いちばん新しい行に「未署名」か「同意 〇月〇日」の印だけ(ボタンなし・trial813)', await page.getByTestId('plan-row-sign').innerText().catch(() => ''));
 const paper = await page.evaluate(() => { const e = document.getElementById('tk-print-area'); return e ? e.innerText : ''; });
 R(paper.includes(staffName), 'A 紙の説明者の欄に 保存した職員の名前', paper.length);
 await page.locator('[data-testid="tk-row"]').first().locator('button', { hasText: /^編集$/ }).click(); await page.waitForTimeout(900);
@@ -46,10 +47,10 @@ await page.getByTestId('tk-save-close').click(); await page.waitForTimeout(1200)
 // B 作成予定
 await nav('keikaku_yotei', null);
 R((await cnt('kk-stage-bar')) === 1, 'B 期限の段階の札は 出る');
-R((await cnt('kk-stage-unsigned')) === 0, 'B 「署名がまだ」の札は 出ない');
-R((await page.locator('[data-testid="kk-yotei-sign"]').count()) === 0, 'B 行の 署名の印は 出ない');
-R((await cnt('kk-stage-eval')) === 1, 'B 「評価がまだ」の札は 出る');
-R(!(await page.locator('body').innerText()).includes('署名がまだ'), 'B 画面に「署名がまだ」の言葉が無い');
+R((await cnt('kk-stage-unsigned')) === 1 && /未署名/.test(await page.getByTestId('kk-stage-unsigned').innerText()), 'B 「未署名」の札は 出る(説明・同意日が空の方・trial813)');
+R(!/署名 済み|署名 もう一度|紙で同意/.test(await page.locator('body').innerText()), 'B 行の印に 画面の署名の言葉(署名 済み / もう一度 / 紙で同意)は 出ない');
+R((await cnt('kk-stage-eval')) === 1 && /未評価/.test(await page.getByTestId('kk-stage-eval').innerText()), 'B 「未評価」の札は 出る');
+R(!/署名がまだ|署名をもらう|署名を見る/.test(await page.locator('body').innerText()), 'B 画面に「署名をもらう」「署名を見る」が無い');
 
 // C 個別機能訓練計画書
 await nav('kinou_keikaku', P);
