@@ -101,7 +101,7 @@ const staffRow = (page) => page.evaluate((id) => { const d = JSON.parse(localSto
 const _askRole = async (page, iso) => { const a = page.getByTestId('staff-role-ask'); if (!(await a.count())) return false; await page.getByTestId('staff-role-ask-date').fill(iso); await page.getByTestId('staff-role-ask-ok').click(); await page.waitForTimeout(600); return true; }; // ★ 1202d: いつからは画面の中の小窓
 // ===== R スタッフの役職 =====
 { const { page, ctx, errs, dlg } = await boot({ v: 'settings' }, 'staff');
-  await page.getByTestId('settings-vtab-diary').click(); await page.waitForTimeout(800);
+  await page.getByTestId('settings-vtab-staff').click(); await page.waitForTimeout(800); // ★ trial780: 担当職員の表は「従業員名簿」へ
   const inGroup = (role) => page.locator(`[data-testid="staff-group-${role}"] [data-testid="staff-row-${ST.id}"]`).count();
   const pend = () => page.getByTestId(`staff-role-pending-${ST.id}`).allInnerTexts();
   ok('R1 各種設定: 今日の役職(介護職員)の枠に出る・先の役職(生活相談員)の枠には出ない', await inGroup('介護職員') === 1 && await inGroup('生活相談員') === 0, { kaigo: await inGroup('介護職員'), soudan: await inGroup('生活相談員') });

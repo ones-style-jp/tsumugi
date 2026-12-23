@@ -17,7 +17,7 @@ await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAp
   d.storeMembers = [{ id: 'm1', name: '検 兼務', roleLabel: '管理者', isAdmin: true, _savedAt: 1 }];
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'settings', pid: null, t: Date.now() })); });
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2000);
-await page.getByTestId('settings-vtab-diary').click(); await page.waitForTimeout(800);
+await page.getByTestId('settings-vtab-staff').click(); await page.waitForTimeout(800); // ★ trial780: 担当職員の表は「従業員名簿」へ
 // ①
 const sel = page.locator('[data-testid="staff-retire-stB"]').locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]').locator('select[title^="副の役職"]');
 const d0 = dialogs; await sel.selectOption({ label: '副: 生活相談員' }); await page.waitForTimeout(300);

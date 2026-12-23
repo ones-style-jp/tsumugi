@@ -66,7 +66,7 @@ const run = async (vw) => {
   // ⑤ 副の役職
   if (vw.width >= 640) {
     await page.evaluate(() => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'settings', pid: null, t: Date.now() }))); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2000);
-    const tab = page.locator('button:visible', { hasText: /^日誌$/ }); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(800); }
+    const tab = page.locator('button:visible', { hasText: /^従業員名簿$/ }); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(800); } // ★ trial780
     const before = dialogs; const sel = page.locator('select[title^="副の役職"]').nth(1);
     await sel.selectOption({ label: '副: 生活相談員' }); await page.waitForTimeout(400);
     r.role2_ask_inapp = (await page.getByTestId('staff-role-ask').count()) === 1 && dialogs === before;

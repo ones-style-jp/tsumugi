@@ -50,9 +50,11 @@ if (!dr3) console.log('dr3 null'); r.driver_past_has_S1 = !!dr3 && dr3.some(x =>
 // 各種設定: × → 日付 → いつまで → 過去の職員
 const dlg = { iso: isoOf(d2), msgs: [] }; page.on('dialog', d => { dlg.msgs.push(d.message()); return d.type() === 'prompt' ? d.accept(dlg.iso) : d.accept(); });
 await page.evaluate(() => sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'settings', pid: null, t: Date.now() }))); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2000);
-const tab = page.locator('button:visible', { hasText: /^日誌$/ }); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(800); } // PC は左の縦の項目(見えているボタン)
+const tab = page.locator('button:visible', { hasText: /^従業員名簿$/ }); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(800); } // PC は左の縦の項目(見えているボタン)。★ trial780: 担当職員の表は「従業員名簿」へ
 r.settings_has_S3 = (await page.getByTestId('staff-retire-stS3').count()) === 1 && (await page.getByTestId('staff-past').count()) === 1 && (await page.getByTestId('staff-past-stS1').count()) === 1;
-await page.getByTestId('staff-retire-stS3').click(); await page.waitForTimeout(800);
+await page.getByTestId('staff-retire-stS3').click(); await page.waitForTimeout(500);
+// ★ trial780: いつまで は画面の中の小窓で聞く(前は window.prompt)
+r.retire_inapp = (await page.getByTestId('staff-retire-ask').count()) === 1; await page.getByTestId('staff-retire-ask-date').fill(dlg.iso); await page.getByTestId('staff-retire-ask-ok').click(); await page.waitForTimeout(800);
 r.retire_moves_to_past = (await page.getByTestId('staff-past-stS3').count()) === 1 && (await page.getByTestId('staff-retire-stS3').count()) === 0;
 // ★ 2026-11-29 trial663: 役職の変更は「その日をふくむ区切りを割る」形に変わった。
 //   ① すでに その役職だった日(d2 は介護職員)を選ぶと、変えずに「すでに…いつから…に変わっています」と伝える  ② 今日から別の役職にすると、前の役職の控えが残る
