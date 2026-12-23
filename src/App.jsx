@@ -12044,15 +12044,28 @@ let _lpLastFireAt = 0;
 //   pointercancel が来る(click も来ない)。取り消しでも指が動いていなければ「押した」とみなす。念のため touchend でも確定(二重は時刻ガード)
 // ★ 2026-10-27(ユーザー「一瞬タップ・長押し・連打のどれでも必ず反応するように」): 二重の防止は「同じボタンで400ms以内」だけ(別のボタンの連続押しは止めない)。
 //   指が少しずれても(30px まで・または離した場所がボタンの上なら)押したとみなす。長押しの取り消し(pointercancel)・touchend でも確定
-const _lpFireEl = (t, fn) => { const now = Date.now(); if (t && t._lpAt && now - t._lpAt < 400) return; if (t) t._lpAt = now; _lpLastFireAt = now; fn(); };
+// ★ 2026-12-23(本部「タブレットで体調を入力すると、入力したあと また体調の画面になっている。後ろの表も反応しているのでは」):
+//   指を離した瞬間(pointerup / touchend)に確定して 画面(体調の画面など)を閉じると、そのあとにブラウザーが出すタップ(click)が、閉じたあとに見えている 後ろの画面に届く
+//   (ボタンは もう無いので、ボタン側の二重の防止では止まらない)。確定した場所の近くに すぐあとに来る click を 1 つ、画面のいちばん外で止める。
+//   指で もう一度押したとき(新しい pointerdown / touchstart)は 止めるのをやめる = ふつうのタップは止めない
+let _lpGhost = null; // { x, y, until }
+const _lpGhostArm = (x, y) => { if (typeof x !== 'number' || typeof y !== 'number') return; _lpGhost = { x, y, until: Date.now() + 700 }; };
+try { if (typeof document !== 'undefined' && !window.__tsuLpGhostOn) { window.__tsuLpGhostOn = true;
+  document.addEventListener('click', (e) => { const g = _lpGhost; if (!g) return; if (Date.now() > g.until) { _lpGhost = null; return; }
+    if (e.detail === 0 && !e.clientX && !e.clientY) return; /* キーボードの Enter・プログラムからの click は止めない */
+    if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 60) return;
+    _lpGhost = null; e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); }, true);
+  const _off = () => { _lpGhost = null; }; /* 新しいタップが始まったら やめる */
+  document.addEventListener('pointerdown', _off, true); document.addEventListener('touchstart', _off, true); } } catch {}
+const _lpFireEl = (t, fn, x, y) => { const now = Date.now(); if (t && t._lpAt && now - t._lpAt < 400) return; if (t) t._lpAt = now; _lpLastFireAt = now; _lpGhostArm(x, y); fn(); };
 const _lpOver = (t, x, y) => { try { const el = document.elementFromPoint(x, y); return !!(el && (el === t || t.contains(el))); } catch { return false; } };
 const longPressTapProps = (fn) => ({
   onPointerDown: (e) => { const t = e.currentTarget; t._lpSx = e.clientX; t._lpSy = e.clientY; t._lpMoved = false; t._lpDown = true; },
   onPointerMove: (e) => { const t = e.currentTarget; if (!t._lpDown) return; if (Math.hypot(e.clientX - t._lpSx, e.clientY - t._lpSy) >= 30) t._lpMoved = true; },
-  onPointerUp: (e) => { const t = e.currentTarget; if (!t._lpDown) return; t._lpDown = false; if (!t._lpMoved || _lpOver(t, e.clientX, e.clientY)) _lpFireEl(t, fn); },
-  onPointerCancel: (e) => { const t = e.currentTarget; if (!t._lpDown) return; t._lpDown = false; if (!t._lpMoved) _lpFireEl(t, fn); },
+  onPointerUp: (e) => { const t = e.currentTarget; if (!t._lpDown) return; t._lpDown = false; if (!t._lpMoved || _lpOver(t, e.clientX, e.clientY)) _lpFireEl(t, fn, e.clientX, e.clientY); },
+  onPointerCancel: (e) => { const t = e.currentTarget; if (!t._lpDown) return; t._lpDown = false; if (!t._lpMoved) _lpFireEl(t, fn, e.clientX, e.clientY); },
   onTouchStart: (e) => { try { const t = e.currentTarget; const p = e.touches[0]; t._lpTx = p.clientX; t._lpTy = p.clientY; t._lpTouch = true; } catch {} },
-  onTouchEnd: (e) => { try { const t = e.currentTarget; if (!t._lpTouch) return; t._lpTouch = false; const p = e.changedTouches[0]; const moved = Math.hypot(p.clientX - t._lpTx, p.clientY - t._lpTy); if (moved < 30 || _lpOver(t, p.clientX, p.clientY)) { _lpFireEl(t, fn); e.preventDefault(); } } catch {} },
+  onTouchEnd: (e) => { try { const t = e.currentTarget; if (!t._lpTouch) return; t._lpTouch = false; const p = e.changedTouches[0]; const moved = Math.hypot(p.clientX - t._lpTx, p.clientY - t._lpTy); if (moved < 30 || _lpOver(t, p.clientX, p.clientY)) { _lpFireEl(t, fn, p.clientX, p.clientY); e.preventDefault(); } } catch {} },
   onClick: (e) => { const t = e.currentTarget; if (t._lpAt && Date.now() - t._lpAt < 400) { e.preventDefault(); return; } _lpFireEl(t, fn); },
   onContextMenu: (e) => e.preventDefault(),
   style: { WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none', touchAction: 'manipulation' },
@@ -32979,10 +32992,10 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
         const currentRec = localPatients.find(p => p.id === recId) || localTicketRecords.find(p => p.id === recId);
         return ReactDOM.createPortal(
           // ★ zIndex は全画面オーバーレイ(9999)より上に。 全画面時に気分モーダルが裏に隠れて反応しないのを防ぐ
-          <div className="fixed inset-0 flex flex-col bg-white" style={{zIndex:10000}}>
+          <div data-testid="kibun-modal" className="fixed inset-0 flex flex-col bg-white" style={{zIndex:10000}}>
             <div className="flex items-center justify-between px-6 py-4 bg-slate-100 border-b border-slate-200">
               <div className="text-slate-800 font-bold text-2xl">{currentRec?.name && <span className="text-blue-700">{currentRec.name} さん｜</span>}{timing==='arrival'?'通所時の体調':'帰宅時の体調'}{kibunStep==='reason'&&` — ${KIBUN_MOODS.find(m=>m.key===kibunTempMood)?.emoji} ${KIBUN_MOODS.find(m=>m.key===kibunTempMood)?.label}`}</div>
-              <button onClick={closeKibunModal} className="text-slate-400 hover:text-slate-700 text-4xl font-bold px-4 py-1">✕</button>
+              <button data-testid="kibun-close" onClick={closeKibunModal} className="text-slate-400 hover:text-slate-700 text-4xl font-bold px-4 py-1">✕</button>
             </div>
             {kibunStep === 'mood' ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-6 p-6">
@@ -33024,7 +33037,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   {_base ? <div className="mt-3 text-base text-slate-500"><span className="font-bold">今の特記：</span>{_base}</div> : null}
                 </div>); })()}
                 <div className="flex gap-5 mt-6 pb-6">
-                  <button {...longPressTapProps(() => setKibunStep('mood'))} className="px-10 py-5 bg-slate-200 text-slate-700 rounded-full text-2xl font-bold hover:bg-slate-300 active:scale-95">戻る</button>
+                  <button data-testid="kibun-back" {...longPressTapProps(() => setKibunStep('mood'))} className="px-10 py-5 bg-slate-200 text-slate-700 rounded-full text-2xl font-bold hover:bg-slate-300 active:scale-95">戻る</button>
                   <button {...longPressTapProps(() => {
                     updateRecord(recId, moodKey, kibunTempMood);
                     // ★ 2026-10-14: 内容は気分の欄(…Reason)にも残し(モニタリングAI・分析で使う)、特記欄へ反映する
@@ -33033,7 +33046,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     else if (_nv && !String(currentRec?.tokki || '').includes(_nv)) updateRecord(recId, 'tokki', _kibunTokkiApply(currentRec?.tokki, '', _nv));
                     closeKibunModal();
                   })}
-                    className="px-16 py-5 bg-emerald-500 text-white rounded-full text-2xl font-bold hover:bg-emerald-600 shadow-lg active:scale-95">決定</button>
+                    data-testid="kibun-ok" className="px-16 py-5 bg-emerald-500 text-white rounded-full text-2xl font-bold hover:bg-emerald-600 shadow-lg active:scale-95">決定</button>
                 </div>
               </div>
             )}
@@ -56525,7 +56538,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   // ★ サービス提供時間: 各種設定の事業所情報を反映、未設定なら空白
   const serviceTime = ampm==='AM' ? (fi.serviceTimeAM||'') : ampm==='PM' ? (fi.serviceTimePM||'') : (fi.serviceTimeFullDay||fi.serviceTimeAM||'');
   const schedule    = ampm==='AM' ? (ds.scheduleAM||[]) : ampm==='PM' ? (ds.schedulePM||[]) : [...(ds.scheduleAM||[]), ...(ds.schedulePM||[])];
-  const managerName = (tsuStaffAsOf(ds.staff, _diaryIsoDate).find(s=>s.role==='管理者')?.name || fi.manager || '管理者'); // ★ trial519: その日の管理者
+  const managerName = (tsuStaffAsOf(ds.staff, _diaryIsoDate).find(s=>s.role==='管理者' && String(s.name||'').trim())?.name || fi.manager || '管理者'); // ★ trial519: その日の管理者 ／ ★ 2026-12-23: 名前が空の管理者の行(本部の閲覧用の行が残っている店舗)は飛ばす
 
   // Staff grouped - manager first
   // 担当職員フィルタ: ampm フィールドが当日の AM/PM に合致 or 'both' or 未定義 のものを表示

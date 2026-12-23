@@ -16,11 +16,12 @@ if (await page.getByText('担当者を選択', { exact: false }).count()) { awai
 const S = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const t = new Date(); const dow = t.getDay(); const iso = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
   d.systemSettings.facilityInfo = { ...(d.systemSettings.facilityInfo || {}), closedDays: [] }; d.holidays = []; d.ticketRecords = (d.ticketRecords || []).filter(x => !(x && x.year === t.getFullYear()));
   const act = d.patients.filter(p => p.status === '利用中' && !p.endDate); const ids = {};
+  const _rel = (n) => { const x = new Date(t); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; }; // ★ 2026-12-23: 「先の日」は 今日から数える(11/5・12/1 と書いてあり、その日を過ぎて 検査が合わなくなっていた)
   const set = (k, i, st, hist) => { const p = act[i]; p.status = st; p.pauseHistory = hist; p.scheduleAmPm = ['', '', '', '', '', '', '']; p.scheduleAmPm[dow] = 'AM'; p.scheduleChangeHistory = []; p.startDate = '2025-01-01'; ids[k] = p.id; };
   set('A', 0, '休止', [{ reason: '入院', fromDate: '2026-06-01' }, { reason: '体調', fromDate: '2026-09-01', toDate: '2026-10-26' }]);
-  set('B', 1, '休止', [{ reason: '入院', fromDate: '2026-06-01' }, { reason: '体調', fromDate: '2026-09-01', toDate: '2026-11-05' }]);
+  set('B', 1, '休止', [{ reason: '入院', fromDate: '2026-06-01' }, { reason: '体調', fromDate: '2026-09-01', toDate: _rel(7) }]);
   set('C', 2, '休止', [{ reason: '入院', fromDate: '2026-06-01' }]);
-  set('D', 3, '休止', [{ reason: '体調', fromDate: '2026-09-01', toDate: '2026-10-26' }, { reason: '予定', fromDate: '2026-12-01' }]);
+  set('D', 3, '休止', [{ reason: '体調', fromDate: '2026-09-01', toDate: '2026-10-26' }, { reason: '予定', fromDate: _rel(30) }]);
   set('E', 4, '利用中', [{ reason: '入院', fromDate: '2026-06-01' }]);
   set('F', 5, '休止', [{ reason: '入院', fromDate: '2026-09-01', toDate: '2026-10-26' }]);
   const n7 = new Date(t); n7.setDate(n7.getDate() + 7); if (n7.getDay() === 0) n7.setDate(n7.getDate() + 1); /* ★ 2026-11-01: 日曜は送迎表が翌日に飛ぶので月曜にずらす(台本の都合) */ const iso7 = `${n7.getFullYear()}-${String(n7.getMonth() + 1).padStart(2, '0')}-${String(n7.getDate()).padStart(2, '0')}`;
