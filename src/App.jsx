@@ -44,7 +44,7 @@ import { msDropLocalDeletions } from './lib/msMerge.js'; // ★ 2026-12-02 1202b
 import { cbNextYear, cbNextIso } from './lib/cbNextYear.js';
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { diaryStaffAddOnSelect } from './lib/staffSync.js'; // ★ 2026-12-19 1219a: 選んだ職員を日誌の担当職員へ
-import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
+import { rosterSlotNow, rosterHelpOn, rosterMemberShown, rosterIsOuen, rosterOrphans, rosterAdopt, rosterSyncMembers, rosterMergeDraft, rosterNameKey, rosterPinIndex, rosterPinIdOf, rosterSetSameName, rosterSameNameRoles, rosterPeople, rosterRoleEntry } from './lib/roster.js'; // ★ trial780: 従業員名簿の決まり // ★ 2026-12-19 trial778: 選んだ職員を日誌の担当職員へ
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
   isSupabaseEnabled,
@@ -21145,7 +21145,7 @@ const STAFF_QUALS_BY_ROLE = {
 const staffQualOptions = (role, role2, customQuals) => { const out = []; const add = (q) => { if (q && !out.includes(q)) out.push(q); }; [role, role2].forEach(r => { (STAFF_QUALS_BY_ROLE[r] || []).forEach(add); (customQuals||[]).filter(c => c && c.role === r).forEach(c => add(c.name)); }); STAFF_QUALS_COMMON.forEach(add); (customQuals||[]).filter(c => c && !c.role).forEach(c => add(c.name)); return out; };
 const STAFF_BASE_ROLES = ['管理者','生活相談員','機能訓練指導員','看護師','介護職員'];
 const staffRoleChoices = (appData) => [...STAFF_BASE_ROLES, ...((appData?.diarySettings?.customRoles)||[]).filter(r => r && !STAFF_BASE_ROLES.includes(r))];
-const staffRoleText = (m) => { const r1 = m?.roleLabel || m?.role || ''; const r2 = m?.role2 || ''; return r2 && r2 !== r1 ? `${r1}／${r2}` : r1; };
+const staffRoleText = (m) => { const r1 = m?.roleLabel || m?.role || ''; if (m?.subOf) return r1; if (Array.isArray(m?.roles) && m.roles.length > 1) return m.roles.join('／'); const r2 = m?.role2 || ''; return r2 && r2 !== r1 ? `${r1}／${r2}` : r1; }; // ★ trial782: 役職が 3 つ以上でも並べる
 const staffRoleGroupLabel = (r) => r === '看護師' ? '看護職員' : (r || 'その他');
 // ★ この端末で「担当者を選んだら自動で全画面」(2026-09-28・PC向け・localStorage)。ブラウザの制約でクリック等の操作の中でしか全画面にできないため、担当者選択のクリック時に実行する。
 // ★ 2026-12-08 trial709: 窓がせまい → 広い(1024px 以上)になったとき、サイドバーを開いてよいか。PC だけ・「閉じる」を覚えていない・提供記録の全画面でない
@@ -26395,7 +26395,7 @@ export default function App() {
     (appData.storeMembers||[]).forEach(m => { if(!m||!m.name||!m.name.trim()||_isHq(m)) return; if (!rosterMemberShown(m, _stf, _tdM)) return; const _rl = tsuMemberRoleNow(m, _stf, _tdM); const k=mk(m.name,_rl); if(seen.has(k))return; seen.add(k); const _st2 = _stf.find(x => x && !x._tempHelp && tsuStaffActiveOn(x, _tdM) && normalizeName(x.name||'').trim() === normalizeName(m.name||'').trim() && (tsuStaffRoleOn(x, _tdM).role||'') === (_rl||'')); const _r2 = _st2 ? (tsuStaffRoleOn(_st2, _tdM).role2 || '') : (m.role2 || ''); /* ★ trial781: 副の役職も(名簿の今日の値) */ out.push({ id:m.id, name:m.name, lastName:m.lastName, firstName:m.firstName, roleLabel:_rl||'', ...(_r2 && _r2 !== (_rl||'') ? { role2: _r2 } : {}), isAdmin: m.isAdmin||_rl==='管理者', ...(rosterIsOuen(_stf, m.name, _tdM) ? { ouen: true } : {}) }); });
     // ★ 1日ヘルプ(日誌で追加)はスタッフ切替に出さない(2026-09-03)
     (appData.diarySettings?.staff||[]).forEach(s => { if(!s||!s.name||!s.name.trim()||_isHq(s)||s._tempHelp||!tsuStaffActiveOn(s)) return; const _rr = tsuStaffRoleOn(s, _tdM); const _rn = _rr.role || ''; const k=mk(s.name,_rn); /* ★ trial519: 在籍中だけ */ if(seen.has(k))return; seen.add(k); out.push({ id:s.id, name:s.name, roleLabel:_rn, ...(_rr.role2 && _rr.role2 !== _rn ? { role2: _rr.role2 } : {}), isAdmin: _rn==='管理者', ...(rosterIsOuen(_stf, s.name, _tdM) ? { ouen: true } : {}) }); });
-    return out;
+    return rosterPeople(out); // ★ trial782(本部「PIN で入るなら 2 か所に出る意味がない」): 同じ名前の行は 1 つに(主の役職で入る・ほかの役職は スタッフ切替の「役職を切り替える」)
   }, [appData.storeMembers, appData.diarySettings?.staff]);
   // ★ trial780(本部「日誌で『この日だけ』の方を足したら、その日だけ 最初の画面に。次の日・午前だけの方は午後には出さない」):
   //   今日の「この日だけ」の方(午前だけの方は午後の開始まで)。名簿の方と同じ名前の方・役職が管理者の方は入れない(管理者の権限は名簿の方だけ)。1 分ごとに見直す
@@ -28516,7 +28516,9 @@ export default function App() {
                 </button>
                 {staffDropdownOpen && (() => {
                   const members = [...mergedStaffMembers, ...helpMembersToday]; // ★ trial780: 今日の「この日だけ」の方も
-                  const _swGroups = [...groupStaffByRole(mergedStaffMembers.filter(m => !m.ouen)),
+                  const _meP = activeRecorder && activeRecorder.id !== 'hq_viewer' ? mergedStaffMembers.find(x => rosterNameKey(x.name) === rosterNameKey(activeRecorder.name)) : null;
+                  const _myRoles = _meP && Array.isArray(_meP.roles) ? _meP.roles.filter(r => r && r !== (activeRecorder.roleLabel || '') && r !== (_meP.roleLabel || '')) : []; // ★ trial782: 主の役職は下の一覧に出ている
+                  const _swGroups = [...(_myRoles.length ? [{ label: '役職を切り替える（ご自身）', members: _myRoles.map(r => rosterRoleEntry(_meP, r)) }] : []), ...groupStaffByRole(mergedStaffMembers.filter(m => !m.ouen)),
                     ...(mergedStaffMembers.some(m => m.ouen) ? [{ label: '応援', members: mergedStaffMembers.filter(m => m.ouen) }] : []),
                     ...(helpMembersToday.length ? [{ label: 'この日だけ', members: helpMembersToday }] : [])];
                   const _nn = (n)=>normalizeName(n||'').trim();
@@ -28530,12 +28532,14 @@ export default function App() {
                           ...g.members.map(m => {
                           const isCurrent = _nn(m.name)===_nn(activeRecorder.name) && (m.roleLabel||'')===(activeRecorder.roleLabel||'');
                           return (
-                            <div key={m.id} className={`flex items-stretch border-b border-emerald-700/20 ${isCurrent ? 'bg-emerald-700/60' : 'hover:bg-emerald-800/60'}`}>
+                            <div key={`${m.id}_${m.subOf ? m.roleLabel : ''}`} data-testid={m.subOf ? `side-myrole-${m.roleLabel}` : undefined} className={`flex items-stretch border-b border-emerald-700/20 ${isCurrent ? 'bg-emerald-700/60' : 'hover:bg-emerald-800/60'}`}>
                               <button
                                 onClick={() => {
                                   setStaffDropdownOpen(false);
                                   if (isCurrent) return;
                                   // ★ trial715(本部「交代で PIN はあり」): PIN のある方へ切り替えるときは、その方の PIN を聞く(本部で入っているときは聞かない)
+                                  // ★ trial782: ご自身の ほかの役職(管理者でないもの)へは PIN を聞かずに切り替える。管理者の役職へ戻るときは 今までどおり確かめる
+                                  if (activeRecorder && _nn(m.name) === _nn(activeRecorder.name) && !(m.isAdmin || m.roleLabel === '管理者')) { commitRecorder(m); return; }
                                   if (staffSession?.role !== 'super_admin') {
                                     const pinRow = _pinMembers.has(String(m.id)) ? m : members.find(x => _pinMembers.has(String(x.id)) && _nn(x.name) === _nn(m.name));
                                     if (pinRow) { setSwitchPin({ pinRow, target: m }); return; }
@@ -55479,6 +55483,22 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
     if (!nx) { const sg = _tsuStaffSegs(st); const k0 = sg.findIndex(g => !g.until || g.until >= iso); const k1 = sg.findIndex((g, j) => j > k0 && (g[field] || '') !== (newVal || '')); const fromN = k1 > 0 ? tsuDayShift(sg[k1 - 1].until, 1) : '';
       alert(`${iso} の時点で、すでに「${newVal || 'なし'}」です。` + (fromN ? `\n${fromN} から「${sg[k1][field] || 'なし'}」に変わっています。` + (fromN > _todayIsoS ? 'その変更をやめるときは、名前の下の「取り消す」を押してください。' : `「${newVal || 'なし'}」に戻すときは、日付を ${fromN} か、それより後にしてください。`) : '')); setRenderKey(k=>k+1); return; }
     _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = nx; dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
+  // ★ 2026-12-19 trial782(本部「PIN で入るなら 2 か所ある意味がない。1 か所にするなら…」): 同じ名前の行を 主の役職 + 副の役職 の 1 行にまとめる。
+  //   主 = 管理者の行(無ければ上の行)。ほかの行は きのうまでの在籍にして「過去の職員」へ(消さない = 過去の日誌・送迎表はそのまま)。副の役職は今日から(前の日の日誌に二重に出さない)。在籍の始まりは いちばん早い日
+  const _mergeSame = (i) => { const all = dsRef.current.staff || []; const cur = all[i]; if (!cur) return; const k = rosterNameKey(cur.name); if (!k) return;
+    const grp = all.map((x, j) => ({ x, j })).filter(({ x }) => x && !x._tempHelp && !(x._to && x._to < _todayIsoS) && rosterNameKey(x.name) === k); if (grp.length < 2) return;
+    const rnow = (x) => tsuStaffRoleOn(x, _todayIsoS); const main = grp.find(({ x }) => rnow(x).role === '管理者') || grp[0]; const mr = rnow(main.x); const others = grp.filter(g => g !== main);
+    const subs = Array.from(new Set(others.flatMap(({ x }) => [rnow(x).role, rnow(x).role2]).filter(r => r && r !== (mr.role || ''))));
+    const want = (mr.role2 && mr.role2 !== mr.role) ? mr.role2 : (subs[0] || ''); const left = subs.filter(r => r !== want);
+    if (left.length) { alert(`副の役職は 1 つまでです。\n「${cur.name}」さんには ${[mr.role, want, ...left].filter(Boolean).join('・')} の行があるので、1 行にまとめられません。\n使わない役職の行を先に外してから、もう一度押してください。`); return; }
+    if (!window.confirm(`「${cur.name}」さんの行を 1 行にまとめます。\n\n主の役職: ${mr.role || '（なし）'}${want ? `\n副の役職: ${want}` : ''}\n\nほかの行は きのうまでの在籍にして「過去の職員」へ移します（過去の日誌・送迎表はそのまま残ります）。\n最初の画面には主の役職で出て、スタッフ切替で副の役職に切り替えられます。\n\n「保存」を押すと確定します。よろしいですか？`)) return;
+    let nx = main.x; if (want && mr.role2 !== want) nx = tsuStaffRoleChange(nx, 'role2', want, _todayIsoS) || nx;
+    const froms = grp.map(({ x }) => x._from || ''); const from = froms.some(f => !f) ? '' : froms.slice().sort()[0];
+    const quals = Array.from(new Set([main, ...others].flatMap(({ x }) => x.quals || []).filter(Boolean))).slice(0, 2);
+    nx = { ...nx, _from: from, ...(quals.length ? { quals } : {}) }; if (!from) delete nx._from;
+    const y = tsuDayShift(_todayIsoS, -1);
+    const a = all.map((x, j) => { if (j === main.j) return nx; if (!others.some(g => g.j === j)) return x; return (x._from && x._from > y) ? null : { ...x, _to: y, _mergedInto: main.x.id }; }).filter(Boolean);
+    mutate({ ...dsRef.current, staff: a }); };
   const _cancelStaffRole = (i, from) => { const st = dsRef.current.staff[i] || {}; if (!window.confirm(`「${st.name || '（名前なし）'}」の ${from} からの役職の変更を取り消します。よろしいですか？`)) return; _markEd('staff'); const a=[...dsRef.current.staff]; a[i] = tsuStaffRoleCancel(st, from); dsRef.current={...dsRef.current,staff:a}; _md(); setRenderKey(k=>k+1); };
   const _staffRoleList = () => [...STAFF_BASE_ROLES, ...((dsRef.current.customRoles||[]).filter(r=>r&&!STAFF_BASE_ROLES.includes(r)))];
   const onBlurCar = (i, field, val) => { const _cur = (dsRef.current.cars||[])[i] || {}; if (field === 'name' ? (val === tsuCarName(_cur) && !String(_cur.type||'').trim()) : String(_cur[field] ?? '') === String(val ?? '')) return; _markEd('cars'); const a=[...dsRef.current.cars]; a[i]={...a[i],[field]:val, ...(field === 'name' ? { type: '' } : {})}; dsRef.current={...dsRef.current,cars:a}; _md(); }; // ★ 2026-10-15: 名前を直したら古い車種は消す
@@ -55528,7 +55548,7 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
       </SC>)}
       {part === 'staff' && (
       <SC title="従業員名簿">
-        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。同じ名前の行は同じ方として扱い、在籍・区分・PIN は共通です。</TsuHint></div>
+        <div className="tsu-hint-row mb-3"><TsuHint>この店舗の従業員は、ここで追加・変更・削除します。ここに入れた方が、最初の画面・スタッフ切替・日誌の担当職員・送迎表の運転者・勤務表・計画書に出ます。「○○を追加」で役職が決まり、副の役職と資格（2つまで）を選べます。ほかの店舗や本部から来る方は、区分を「応援」にします。「在籍」は この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）で、資格を取った日ではありません。従業員は 1 人 1 行です。兼務の方は「副の役職」を選びます（最初の画面には主の役職で出て、スタッフ切替で副の役職に切り替えられます）。同じ名前の行が 2 つあるときは「1 行にまとめる」でまとめられます。</TsuHint></div>
         {(() => { const orph = rosterOrphans(ds.staff, appData.storeMembers || []); if (!orph.length) return null; return (
           <div data-testid="roster-orphans" className="mb-3 rounded-xl border border-orange-300 bg-orange-50 p-3">
             <div className="text-sm font-bold text-orange-900">最初の画面にだけ登録されている方が {orph.length} 名います</div>
@@ -55603,22 +55623,22 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                   </div>
                   <button type="button" data-testid={`staff-retire-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, 'スタッフの削除')) return; _retireStaff(i); }} className="text-red-400 hover:text-red-600 shrink-0 ml-auto p-1" aria-label="いつまでを決めて外す" title="いつまで在籍かを入れて名簿から外します（過去の日誌・送迎表には残ります）"><X size={16}/></button>
                   </div>
-                  <div className="tsu-sr-sub flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-slate-500" style={{justifyContent:'flex-start'}}>
+                  <div className="tsu-sr-sub flex items-center gap-x-4 gap-y-2 flex-wrap text-[13px] font-bold text-slate-600 mt-1.5 pt-1.5 border-t border-slate-100" style={{justifyContent:'flex-start'}}>
                     {/* ★ trial519: いつから・いつまで(空なら制限なし)・役職の変更は日付つき */}
-                    <span className="flex items-center gap-1 whitespace-nowrap" title="この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）。空なら制限なし。同じ名前の行にも同じ日付が入ります">在籍
-                      <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつから（この日から担当の一覧に出ます）"/>〜
-                      <input type="date" key={`to_${s.id}_${s._to||''}`} defaultValue={s._to||''} onChange={()=>_md()} onBlur={e=>{ const v = e.target.value; if (v !== (s._to||'')) { onBlurStaff(i,'_to',v); setRenderKey(k=>k+1); } }} data-testid={`staff-to-${s.id}`} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] w-[118px]" title="いつまで（この日までは出て、翌日から出ません）"/>
+                    <span className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap sm:whitespace-nowrap" title="この店舗に在籍している期間（入社・着任の日 〜 最後の勤務日）。空なら制限なし。同じ名前の行にも同じ日付が入ります">在籍
+                      <input type="date" value={s._from||''} onChange={e=>{ onBlurStaff(i,'_from',e.target.value); setRenderKey(k=>k+1); }} data-testid={`staff-from-${s.id}`} className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 w-[176px] sm:w-[150px]" style={{minHeight:36}} title="いつから（この日から担当の一覧に出ます）"/>〜
+                      <input type="date" key={`to_${s.id}_${s._to||''}`} defaultValue={s._to||''} onChange={()=>_md()} onBlur={e=>{ const v = e.target.value; if (v !== (s._to||'')) { onBlurStaff(i,'_to',v); setRenderKey(k=>k+1); } }} data-testid={`staff-to-${s.id}`} className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 w-[176px] sm:w-[150px]" style={{minHeight:36}} title="いつまで（この日までは出て、翌日から出ません）"/>
                     </span>
                     {/* ★ trial780: 区分(所属 / 応援)。応援 = ほかの店舗・本部から来る方。最初の画面・スタッフ切替では「応援」の枠に出る */}
-                    <label className="flex items-center gap-1 whitespace-nowrap" title="所属 = この店舗の従業員／応援 = ほかの店舗・本部などから来る方">区分
-                      <select value={s._ouen ? 'ouen' : ''} data-testid={`staff-kind-${s.id}`} onChange={e=>{ onBlurStaff(i, '_ouen', e.target.value === 'ouen'); setRenderKey(k=>k+1); }} className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-slate-600 outline-none"><option value="">所属</option><option value="ouen">応援</option></select>
+                    <label className="flex items-center gap-1.5 whitespace-nowrap" title="所属 = この店舗の従業員／応援 = ほかの店舗・本部などから来る方">区分
+                      <select value={s._ouen ? 'ouen' : ''} data-testid={`staff-kind-${s.id}`} onChange={e=>{ onBlurStaff(i, '_ouen', e.target.value === 'ouen'); setRenderKey(k=>k+1); }} className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 outline-none" style={{minHeight:36}}><option value="">所属</option><option value="ouen">応援</option></select>
                     </label>
                     {s._ouen && <span data-testid={`staff-ouen-${s.id}`} className="inline-flex items-center px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold">応援</span>}
                     {/* ★ trial780: 本人のログイン(招待・PIN の作り直し)もここから。保存の前の行は 保存のあと */}
                     {(() => { const mem = _memOf(s, rn); return mem
-                      ? <button type="button" data-testid={`staff-acct-${s.id}`} onClick={()=>onStaffAccount && onStaffAccount(mem)} className="px-2 py-0.5 rounded border border-emerald-400 bg-white text-emerald-800 font-bold whitespace-nowrap">ログイン・PIN{_noPin(s) ? '（未登録）' : ''}</button>
+                      ? <button type="button" data-testid={`staff-acct-${s.id}`} onClick={()=>onStaffAccount && onStaffAccount(mem)} className="px-3 py-1.5 rounded-lg border border-emerald-500 bg-white text-emerald-800 text-sm font-bold whitespace-nowrap" style={{minHeight:36}}>ログイン・PIN{_noPin(s) ? '（未登録）' : ''}</button>
                       : <span className="text-slate-400 whitespace-nowrap">ログイン・PIN は保存のあと</span>; })()}
-                    <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-slate-600 outline-none">
+                    <select value="" data-testid={`staff-role-change-${s.id}`} onChange={e=>{ if (e.target.value) _changeStaffRole(i, 'role', e.target.value); }} title="役職を変える（いつからかを入れます）" className="px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-800 outline-none" style={{minHeight:36}}>
                       <option value="">役職を変える…</option>
                       {_staffRoleList().filter(r=>r!==rn.role).map(r=><option key={r} value={r}>→ {r}</option>)}
                     </select>
@@ -55626,8 +55646,11 @@ function DiarySettingsPanel({ appData, dsRef, markDirty, onSave, part, staffMemb
                       <span key={pc.from} data-testid={`staff-role-pending-${s.id}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-800 font-bold whitespace-nowrap">予定: {pc.from.replace(/-/g, '/')} から {pc.role || '（役職なし）'}{pc.role2 ? `（副: ${pc.role2}）` : ''}
                         <button type="button" data-testid={`staff-role-pending-cancel-${s.id}`} onClick={()=>_cancelStaffRole(i, pc.from)} className="ml-1 underline font-normal text-orange-800">取り消す</button></span>))}
                     {/* ★ trial781(本部「同姓同名がいたらどうするか」): 同じ名前の行 = 同じ方として扱う。別の方のときは 名前に印を付けて見分ける */}
-                    {(() => { const o = rosterSameNameRoles(ds.staff, i, _todayIsoS); if (!o.length) return null; const rl = Array.from(new Set(o.filter(Boolean))).filter(r => r !== rn.role); return (
-                      <span data-testid={`staff-same-${s.id}`} className="basis-full text-[11px] font-bold text-orange-800 leading-5">同じ名前の行がほかにあります{rl.length ? `（${rl.join('・')}）` : ''}。同じ方として扱い、在籍・区分・PIN は共通です。別の方のときは、名前のあとに印を付けて見分けてください（例: 見本 花子（2））。</span>); })()}
+                    {(() => { const oth = (ds.staff || []).filter((x, j) => j !== i && x && !x._tempHelp && !(x._to && x._to < _todayIsoS) && rosterNameKey(x.name) && rosterNameKey(x.name) === rosterNameKey(s.name));
+                      const rl = Array.from(new Set(oth.map(x => tsuStaffRoleOn(x, _todayIsoS).role || '').filter(r => r && r !== (rn.role || '')))); if (!rl.length) return null; /* ★ trial782: 同じ役職の重なり(前に役職を変えた方の、画面に出ていない行)は知らせない */ return (
+                      <span data-testid={`staff-same-${s.id}`} className="basis-full text-[13px] font-bold text-orange-800 leading-6">同じ名前の行がほかにあります（{rl.join('・')}）。同じ方として扱い、在籍・区分・PIN は共通です。
+                        <button type="button" data-testid={`staff-merge-${s.id}`} onClick={(e)=>{ if (!tsuAdminClick(e, '行をまとめる')) return; _mergeSame(i); }} className="mx-1 px-3 py-1 rounded-lg border border-orange-400 bg-white text-orange-800 text-sm font-bold" style={{minHeight:32}}>1 行にまとめる</button>
+                        <span className="font-normal">（主の役職 + 副の役職の 1 行に）。別の方のときは、名前のあとに印を付けて見分けてください（例: 見本 花子（2））。</span></span>); })()}
                   </div>
                 </div>
                 </div>

@@ -147,7 +147,8 @@ export function rosterSetSameName(staff, i, field, val, today) {
   const k = rosterNameKey(cur.name); if (!k) return a;
   a.forEach((s, j) => {
     if (j === i || !s || s._tempHelp || rosterNameKey(s.name) !== k) return;
-    if (s._to && today && s._to < today) return;
+    // 在籍の終わった行は触らない。ただし「いつまで」を直すとき、同じ日に一緒に外した行は一緒に直す(復帰で片方だけ戻らないように・trial782)
+    if (s._to && today && s._to < today && !(field === '_to' && cur._to && s._to === cur._to)) return;
     a[j] = { ...s, [field]: val };
   });
   return a;
@@ -159,5 +160,33 @@ export function rosterSameNameRoles(staff, i, today) {
   const k = rosterNameKey(cur.name); if (!k) return [];
   const out = [];
   staff.forEach((s, j) => { if (j === i || !s || s._tempHelp || rosterNameKey(s.name) !== k) return; if (s._to && today && s._to < today) return; out.push(s.role || ''); });
+  return out;
+}
+
+// ★ 2026-12-19 trial782(本部「PIN で入るなら 同じ方が 2 か所に出る意味がない。主の役職で入って、スタッフ切替で副の役職を選べるように」):
+//   最初の画面・スタッフ切替は 1 人 1 つ。cands = 一覧の候補(名簿 storeMembers → 従業員名簿の行 の順・役職は今日のもの)。
+//   主の役職 = 管理者の行があれば管理者・無ければ先頭の候補。ほかの行の役職と副の役職は roles の 2 番目から(role2 = その先頭)
+export function rosterPeople(cands) {
+  const map = new Map(); const order = [];
+  (Array.isArray(cands) ? cands : []).forEach(c => { if (!c || !String(c.name || '').trim()) return; const k = rosterNameKey(c.name); if (!map.has(k)) { map.set(k, []); order.push(k); } map.get(k).push(c); });
+  return order.map(k => {
+    const rows = map.get(k);
+    const main = rows.find(c => c.isAdmin || c.roleLabel === '管理者') || rows[0];
+    const mainRole = main.roleLabel || '';
+    const roles = []; const add = (r) => { if (r && !roles.includes(r)) roles.push(r); };
+    add(mainRole); rows.forEach(c => add(c.roleLabel)); rows.forEach(c => add(c.role2));
+    const subs = roles.filter(r => r !== mainRole);
+    const out = { ...main, roleLabel: mainRole, isAdmin: !!(main.isAdmin || mainRole === '管理者') };
+    delete out.role2; delete out.roles;
+    if (subs.length) { out.role2 = subs[0]; out.roles = [mainRole, ...subs]; }
+    if (rows.some(c => c.ouen)) out.ouen = true;
+    return out;
+  });
+}
+// その方の 主でない役職で入るときの 1 件(番号は同じ・管理者の権限は その役職が管理者のときだけ)
+export function rosterRoleEntry(p, role) {
+  if (!p || !role || role === (p.roleLabel || '')) return p;
+  const out = { ...p, roleLabel: role, isAdmin: role === '管理者', subOf: p.roleLabel || '' };
+  delete out.role2;
   return out;
 }
