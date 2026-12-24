@@ -54,6 +54,7 @@ import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSna
 import { asmtReasonCands } from './lib/asmtReason.js'; // ★ trial813
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
+import { asmtPlanApply } from './lib/asmtToPlan.js'; // ★ 2026-12-24 trial814: アセスメントの答えを 通所介護計画書の欄へ
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys, portalPlanSigns } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -58385,7 +58386,7 @@ const tsuFitCapsHtml = (html, caps, up) => { try {
   return n ? root.innerHTML : html; } catch { return html; } };
 function TsuBoxCount({ value, box }) {
   const over = !tsuBoxOk(value, box); const left = tsuBoxLeft(value, box);
-  return <span data-testid="box-count" data-over={over ? '1' : '0'} title={`印刷の枠: 1行${box.c}字・${box.l}行まで（改行するとその行を使います）`} className={`text-[11px] font-bold whitespace-nowrap ${over ? 'text-red-600' : left <= 5 ? 'text-amber-700' : 'text-slate-400'}`}>{over ? '印刷に入りきりません' : `あと${Math.max(0, left)}字`}</span>;
+  return <span data-testid="box-count" data-over={over ? '1' : '0'} title={`印刷の枠: 1行${box.c}字・${box.l}行まで（改行するとその行を使います）`} className={`text-[11px] font-bold whitespace-nowrap ${over ? 'text-orange-700' : left <= 5 ? 'text-amber-700' : 'text-slate-400'}`}>{over ? '印刷に入りきりません' : `あと${Math.max(0, left)}字`}</span>;
 }
 // 1行の入力(要支援の計画書の運動など)。日本語の変換中は切らず、確定したら入る分だけにする
 function TsuBoxInput({ value, onChange, box, className, placeholder, testid }) {
@@ -58711,7 +58712,7 @@ function KinouPatientView({ appData, navigateTo, targetPatientId, onShowPrintPre
               <div className="divide-y divide-slate-100">
                 {dues.map((d, i) => (
                   <button key={i} type="button" onClick={() => navigateTo(d.view, pid, (d.view === 'kinou_keikaku' || d.view === 'undouki_keikaku') ? 'start_edit|ret:kinou_patient' : (d.view === 'life_hub' ? 'batch|ret:kinou_patient' : null))} className="w-full text-left flex items-center gap-3 py-2 hover:bg-slate-50 rounded-lg px-1">
-                    <span className={`shrink-0 text-[11px] font-bold rounded-full px-2 py-0.5 ${d.overdue ? 'bg-red-600 text-white' : d.daysLeft <= 30 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{d.overdue ? '期限切れ' : d.daysLeft === 0 ? '今日' : `あと${d.daysLeft}日`}</span>
+                    <span className={`shrink-0 text-[11px] font-bold rounded-full px-2 py-0.5 ${d.overdue ? 'bg-orange-600 text-white' : d.daysLeft <= 30 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{d.overdue ? '期限切れ' : d.daysLeft === 0 ? '今日' : `あと${d.daysLeft}日`}</span>
                     <span className="flex-1 min-w-0"><span className="font-bold text-slate-800 text-sm">{d.label}</span><span className="text-xs text-slate-500 ml-2">{d.note}</span></span>
                     <span className="shrink-0 text-xs text-slate-500 tabular-nums">{_ymd(d.due)}まで</span>
                     <span className="shrink-0 text-xs font-bold text-white bg-blue-600 rounded-lg px-2.5 py-1">{_act(d)}</span>
@@ -58721,12 +58722,12 @@ function KinouPatientView({ appData, navigateTo, targetPatientId, onShowPrintPre
           {/* 作るときはこれ1つ */}
           {_shienP && <div data-testid="kk-shien-note" className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">要支援・事業対象者の方は、個別機能訓練計画書（要介護の方だけ）の代わりに「運動器機能向上計画書」を作ります。体力測定・既往歴は自動で入ります。</div>}
           {hasLife ? (
-            <button type="button" data-testid="kk-start" onClick={() => navigateTo('life_hub', pid, 'batch|ret:kinou_patient')} className="w-full text-left bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl px-5 py-4 shadow active:scale-[0.99]">
+            <button type="button" data-testid="kk-start" onClick={() => navigateTo('life_hub', pid, 'batch|ret:kinou_patient')} className="w-full text-left bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl px-5 py-4 shadow active:scale-[0.99]">
               <div className="text-lg font-bold">評価・計画を始める</div>
               <div className="text-xs opacity-90 mt-0.5">ADL・科学的介護・生活機能チェック（3-2）・興味関心（3-1）・計画書の見直し（3-3）を、上から順に1つの流れで入力します。3か月ごとの評価はここから。</div>
             </button>
           ) : (
-            <button type="button" data-testid="kk-start" onClick={() => navigateTo(_shienP ? (_ukOn ? 'undouki_keikaku' : 'tsusho_keikaku') : 'kinou_keikaku', pid, 'start_edit|ret:kinou_patient')} className="w-full text-left bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl px-5 py-4 shadow active:scale-[0.99]">
+            <button type="button" data-testid="kk-start" onClick={() => navigateTo(_shienP ? (_ukOn ? 'undouki_keikaku' : 'tsusho_keikaku') : 'kinou_keikaku', pid, 'start_edit|ret:kinou_patient')} className="w-full text-left bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl px-5 py-4 shadow active:scale-[0.99]">
               <div className="text-lg font-bold">計画書を作る</div>
               <div className="text-xs opacity-90 mt-0.5">{_shienP ? (_ukOn ? '運動器機能向上計画書を新しく作ります（前回があれば写して更新）。' : '個別サービス計画書（運動の内容を含む）を新しく作ります。') : '個別機能訓練計画書（様式3-3）を新しく作ります。'}</div>
             </button>
@@ -58749,7 +58750,7 @@ function KinouPatientView({ appData, navigateTo, targetPatientId, onShowPrintPre
                       {shown.map(({ r, d }, k) => (
                         <div key={r.id || k} className="flex items-center gap-2 py-2">
                           <span className="flex-1 min-w-0 text-sm text-slate-700 tabular-nums">{_ymd(d)}{k === 0 && !more[doc.view] ? <span className="ml-1.5 text-[11px] text-slate-400">最新</span> : null}{r.draft ? <span className="ml-1.5 text-[11px] font-bold text-amber-700 bg-amber-100 rounded px-1">一時保存中</span> : null}</span>
-                          <button type="button" data-testid="kk-doc-dl" disabled={!!dl || !onShowPrintPreview} onClick={() => setDl({ view: doc.view, id: r.id })} className="shrink-0 px-3 py-2 bg-slate-700 hover:bg-slate-800 disabled:opacity-50 text-white rounded-lg text-xs font-bold">{dl && dl.id === r.id ? '作成中…' : 'ダウンロード'}</button>
+                          <button type="button" data-testid="kk-doc-dl" disabled={!!dl || !onShowPrintPreview} onClick={() => setDl({ view: doc.view, id: r.id })} className="shrink-0 px-3 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 rounded-lg text-xs font-bold">{dl && dl.id === r.id ? '作成中…' : 'ダウンロード'}</button>
                           <button type="button" data-testid="kk-doc-edit" onClick={() => doc.edit(r)} className="whitespace-nowrap shrink-0 px-3 py-2 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold">編集</button>
                         </div>))}
                     </div>)}
@@ -58908,7 +58909,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
                           </div>
                           {items.filter(x => !x.done && (x.kind === 'kinou' || x.kind === 'undouki')).slice(0, 1).map(x => <React.Fragment key="sg">{_signChip(x)}{_evalChip(x)}</React.Fragment>)}
                           <span className="flex-1"/>
-                          {first && <button type="button" data-testid="kk-yotei-go" onClick={() => navigateTo(first.view, p.id)} className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shrink-0">計画書を作る</button>}
+                          {first && <button type="button" data-testid="kk-yotei-go" onClick={() => navigateTo(first.view, p.id)} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shrink-0">計画書を作る</button>}
                           <span className={`text-xs font-bold whitespace-nowrap ${!first ? 'text-emerald-600' : first.overdue ? 'text-orange-700' : first.daysLeft <= 7 ? 'text-amber-600' : 'text-slate-500'}`}>
                             {!first ? '完了' : first.overdue ? `${Math.abs(first.daysLeft)}日超過` : first.daysLeft === 0 ? '本日' : `あと${first.daysLeft}日`}
                             {first && _dueMd(first) ? <span data-testid="kk-yotei-due" className="font-normal text-slate-400 ml-1">（{_dueMd(first)}）</span> : null}
@@ -59051,12 +59052,12 @@ function LifeDiseaseSearch({ onPick, prefer }) { // ★ trial775: prefer=フェ�
         placeholder="病名を漢字で検索（例: 脳・腰・骨粗）" className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs outline-none"/>
       {open && (
         <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-300 rounded-lg shadow-xl max-h-56 overflow-auto">
-          {commonMode && !loading && hits.length > 0 && <div className="px-3 py-1.5 text-[10px] font-bold text-purple-600 bg-purple-50 sticky top-0">{prefer && prefer.length ? 'フェイスシートの病名・よく使う病名' : 'よく使う病名'}（「脳」「腰」など一文字でも検索できます）</div>}
+          {commonMode && !loading && hits.length > 0 && <div className="px-3 py-1.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 sticky top-0">{prefer && prefer.length ? 'フェイスシートの病名・よく使う病名' : 'よく使う病名'}（「脳」「腰」など一文字でも検索できます）</div>}
           {loading ? <div className="px-3 py-2 text-[11px] text-slate-400"><BusySpin/>傷病名マスタを読み込み中…（初回のみ）</div>
             : hits.length === 0 ? <div className="px-3 py-2 text-[11px] text-slate-400">該当なし（病名の一覧は漢字の名前だけです。漢字の一部「骨粗」「脳梗」などでお試しください）</div>
             : hits.map(([c, n]) => (
               <button key={`${c}_${n}`} type="button" onMouseDown={(e)=>{ e.preventDefault(); onPick(c, n); setQ(''); setOpen(false); }}
-                className="block w-full text-left px-3 py-1.5 text-xs hover:bg-purple-50 border-b border-slate-100 last:border-b-0">
+                className="block w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 border-b border-slate-100 last:border-b-0">
                 <span className="font-bold text-slate-700">{n}</span><span className="text-[10px] text-slate-400 ml-2">{c}</span>
               </button>
             ))}
@@ -59595,7 +59596,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
         </>}
         {printRec && <MaskToggle storeKey="undouki"/>}
         {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="undouki" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.undoukiRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={(printRec && printRec.title) || UK_TITLE_DEFAULT} editing={!!editing} areaId="uk-print-area"/>}
-        {printRec && <button data-testid="uk-print" onClick={()=>onShowPrintPreview(tsuDocName((printRec && printRec.title) || UK_TITLE_DEFAULT, patient),'A4','uk-print-area')} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
+        {printRec && <button data-testid="uk-print" onClick={()=>onShowPrintPreview(tsuDocName((printRec && printRec.title) || UK_TITLE_DEFAULT, patient),'A4','uk-print-area')} className="px-4 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {/* ★ 2026-12-18 trial774(本部「新規作成とその後の更新を 1 か所で」「①② を取ってから計画書」): 作る・続きを書く・見直すは この 1 つのボタン */}
@@ -59708,7 +59709,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                     <TsuPlanSignRow appData={appData} kind="undouki" rec={r} onAsk={askSign}/>
                     <button onClick={()=>setEditing({ ...r })} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                     <button type="button" data-testid="uk-row-dl" onClick={()=>setPrintPickId(r.id)} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>
-                    <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold">削除</button>
+                    <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-lg text-xs font-bold">削除</button>
                   </div>
                 </div>))}
           </div>
@@ -59942,7 +59943,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
         </>}
         {printRec && <MaskToggle storeKey="kinou"/>}
         {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="kinou" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.kinouKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle="個別機能訓練計画書" editing={!!editing} areaId="kk-print-area"/>}
-        {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('個別機能訓練計画書', patient),'A4','kk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
+        {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('個別機能訓練計画書', patient),'A4','kk-print-area'); }} className="px-4 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
         {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('ケアマネ送付セット（個別機能訓練計画書）', patient),'A4','kk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
       </div>
 
@@ -59962,20 +59963,20 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 <button type="button" data-testid="kk-ai-confirm" onClick={()=>upd({ aiDraft: { ...editing.aiDraft, checked: { at: Date.now() } } })} className="shrink-0 px-4 rounded-lg bg-emerald-600 text-white text-sm font-bold active:scale-95" style={{minHeight:44}}>確かめました</button>
               </div>))}
             {/* 計画書連携: 他様式から取り込む */}
-            <div className="bg-indigo-50 rounded-xl border border-indigo-200 p-4">
-              <div className="text-sm font-bold text-indigo-700 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
-              <div className="text-[11px] text-indigo-900 opacity-70 mb-3">最新の各様式から、この計画書へ取り込みます（入力済みの内容は消えません）。</div>
+            <div className="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
+              <div className="text-sm font-bold text-emerald-800 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
+              <div className="text-[11px] text-emerald-900 opacity-70 mb-3">最新の各様式から、この計画書へ取り込みます（入力済みの内容は消えません）。</div>
               <div className="flex flex-wrap gap-2">
                 <button onClick={kkImportFromFaceSheet} title="フェイスシートから空欄にだけ入れます（入力済みはそのまま）"
-                  className="px-3 py-2 bg-white border border-indigo-300 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100">
+                  className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
                   フェイスシートから空欄を補完
                 </button>
                 <button onClick={importFromSeikatsu} title="介助が必要な項目を『機能訓練実施上の留意事項』へ取り込みます"
-                  className="px-3 py-2 bg-white border border-indigo-300 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100">
+                  className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
                   生活機能チェックから取り込む <span className="font-normal opacity-70">{latestSeikatsu?`（${latestSeikatsu.recordDate||'日付なし'}）`:'（未作成）'}</span>
                 </button>
                 <button onClick={importFromKyomi} title="『してみたい/している』を『本人の希望/社会参加の状況』へ取り込みます"
-                  className="px-3 py-2 bg-white border border-indigo-300 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100">
+                  className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
                   興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||'日付なし'}）`:'（未作成）'}</span>
                 </button>
                 {/* ★ 2026-10-14(ユーザー指示): 「運動メニューから訓練項目を取り込む」は廃止(定型文のプルダウンで入力) */}
@@ -60127,7 +60128,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                     <input list="kk-prog-point" value={pr.point} onChange={e=>updProg(i,{point:e.target.value})} placeholder="留意点（▼で定型文）" className="col-span-3 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
                     <input value={pr.freqWeek} onChange={e=>updProg(i,{freqWeek:e.target.value})} placeholder="週○回" className="col-span-2 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
                     <input value={pr.time} onChange={e=>updProg(i,{time:e.target.value})} placeholder="○分" className="col-span-2 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <button onClick={()=>delProg(i)} className="whitespace-nowrap col-span-1 text-red-500 hover:text-red-700 text-xs font-bold py-1.5">削除</button>
+                    <button onClick={()=>delProg(i)} className="whitespace-nowrap col-span-1 text-orange-700 hover:text-orange-800 text-xs font-bold py-1.5">削除</button>
                     <input list="kk-staff" value={pr.person} onChange={e=>updProg(i,{person:e.target.value})} placeholder="主な実施者（▼で職員・職種）" className="col-span-11 px-2 py-1 bg-white border border-slate-200 rounded text-[11px] outline-none"/>
                   </div>
                 ))}
@@ -60169,9 +60170,9 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               const icfOpt = kkIcfOptions; // ★ trial775: 目標の欄の下でも同じ候補を使う
               const goalSlots = [['短期 機能','shortKinou','shortKinou'],['短期 活動','shortKatsudo','shortKatsudo'],['短期 参加','shortSanka','shortSanka'],['長期 機能','longKinou','longKinou'],['長期 活動','longKatsudo','longKatsudo'],['長期 参加','longSanka','longSanka']];
               return (
-                <div className="bg-purple-50 rounded-xl border border-purple-200 p-4 space-y-4">
-                  <div className="text-sm font-bold text-purple-700">LIFE提出用コード（個別機能訓練 IDUA2024）</div>
-                  <div className="text-[11px] text-purple-900 opacity-70 -mt-2">※ LIFE提出用のコードです。上の目標・訓練内容に合うコードを選びます。</div>
+                <div className="bg-emerald-50 rounded-xl border border-emerald-300 p-4 space-y-4">
+                  <div className="text-sm font-bold text-emerald-800">LIFE提出用コード（個別機能訓練 IDUA2024）</div>
+                  <div className="text-[11px] text-emerald-900 opacity-70 -mt-2">※ LIFE提出用のコードです。上の目標・訓練内容に合うコードを選びます。</div>
                   {/* ★ trial775: 傷病名コードは「健康状態・経過」の病名のすぐ下へ移した */}
                   <div data-testid="kk-life-dz-moved" className="text-xs text-slate-700">傷病名：{L.diseaseCode ? <b>{L.diseaseName || '（コード直接入力）'}（{L.diseaseCode}）</b> : <b className="text-orange-600">未選択</b>}<button type="button" onClick={() => kkGoSec('dz')} className="ml-2 text-emerald-700 underline font-bold">病名の欄で選ぶ</button></div>
                   {/* 合併症23分類 */}
@@ -60261,7 +60262,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                       <TsuPlanSignRow appData={appData} kind="kinou" rec={r} onAsk={askSign}/>
                       <button onClick={()=>setEditing(r)} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                       {!r.draft && <button type="button" data-testid="kk-row-dl" onClick={()=>{ if (_kkAiGate(r)) return; setPrintPickId(r.id); }} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>}
-                      <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold">削除</button>
+                      <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-lg text-xs font-bold">削除</button>
                     </div>
                   </div>
                 ))}
@@ -60511,7 +60512,7 @@ function SeikatsuKinouView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
           <button onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
-        {printRec && <button onClick={()=>onShowPrintPreview(tsuDocName('生活機能チェックシート', patient),'A4','sk-print-area')} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
+        {printRec && <button onClick={()=>onShowPrintPreview(tsuDocName('生活機能チェックシート', patient),'A4','sk-print-area')} className="px-4 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
@@ -60551,7 +60552,7 @@ function SeikatsuKinouView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div className="flex gap-2 shrink-0">
                     <button onClick={()=>setEditing(r)} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                     <button onClick={()=>dupRecord(r)} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">複製</button>
-                    <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold">削除</button>
+                    <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-lg text-xs font-bold">削除</button>
                   </div>
                 </div>
               ))}</div>
@@ -60657,7 +60658,7 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
           <button onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
-        {printRec && <button onClick={()=>onShowPrintPreview(tsuDocName('興味・関心チェックシート', patient),'A4','ki-print-area')} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
+        {printRec && <button onClick={()=>onShowPrintPreview(tsuDocName('興味・関心チェックシート', patient),'A4','ki-print-area')} className="px-4 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
       </div>
       <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
@@ -60672,7 +60673,7 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               {(editing.custom||[]).map((c,i)=>(
                 <div key={i} className="flex items-center gap-1">
                   <div className="flex-1">{row3(c.name, c, (k)=>toggleCustom(i,k))}</div>
-                  <button onClick={()=>delCustom(i)} className="text-red-400 hover:text-red-600 text-xs px-1">✕</button>
+                  <button onClick={()=>delCustom(i)} className="text-orange-600 hover:text-orange-700 text-xs px-1">✕</button>
                 </div>
               ))}
               <div className="flex gap-2 mt-3">
@@ -60693,7 +60694,7 @@ function KyomiKanshinView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   <div className="flex gap-2 shrink-0">
                     <button onClick={()=>setEditing(r)} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                     <button onClick={()=>dupRecord(r)} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">複製</button>
-                    <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold">削除</button>
+                    <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-lg text-xs font-bold">削除</button>
                   </div>
                 </div>
               ))}</div>
@@ -61540,12 +61541,26 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     if(kibou) _appendField('honninKibou', kibou);
     return true;
   };
+  // ★ 2026-12-24 trial814(作成の流れは ① アセスメント → ② 計画書 なのに、① の答えが ② に入らなかった): いちばん新しい回の 健康状態・社会との関わり・居住環境・家族等の状況・口腔・留意事項を 1 行ずつ。
+  //   同じ見出しの行は置きかえ、入っている文の下に足すのは 欄に入りきるときだけ(lib/asmtToPlan.js)
+  const latestAsmt = asmtRecords(patient?.personalFile).find(a => tsuAsmtHasItems(a)) || null;
+  const _asmtDay = latestAsmt ? (tsuJpEraDate(dateIsoAny(latestAsmt.date || '') || '') || '') : '';
+  const importFromAsmt = (quiet) => {
+    if (!latestAsmt) { if (!quiet && navigateTo && window.confirm('この利用者のアセスメントシート（9〜23 の項目）がまだありません。入力の画面を開きますか？')) navigateTo('tsusho_assess'); return false; }
+    const r = asmtPlanApply(editing, tsuAsmtItemsOf(latestAsmt), _cap, tsuBoxOk);
+    if (!r.put.length) { if (!quiet) alert(r.full.length ? `欄に入りきらないため、入れませんでした：${r.full.join('・')}\n（その欄の文を短くしてから、もう一度押してください）` : 'アセスメントシートから入れられる行はありませんでした（もう入っています）。'); return false; }
+    if (!quiet && !window.confirm(`アセスメントシート${_asmtDay ? `（${_asmtDay}）` : ''}から、次の欄に 1 行ずつ取り込みます。\n${r.put.join('・')}\n\n入っている文は残します（前に取り込んだ行は 新しい内容に置きかわります）。よろしいですか？`)) return false;
+    setEditing(e => ({ ...e, ...asmtPlanApply(e, tsuAsmtItemsOf(latestAsmt), _cap, tsuBoxOk).patch })); markDirty();
+    if (!quiet && r.full.length) alert(`欄に入りきらないため、入れなかった欄があります：${r.full.join('・')}`);
+    return true;
+  };
   // ★ 一括自動生成(2026-09-08 店舗要望): フェイスシート補完+利用予定+個別機能訓練+興味関心を一度に取り込む(空欄のみ・上書きなし)
   const importAll=()=>{
     if(!window.confirm('各様式から、この計画書の空欄へまとめて取り込みます（入力済みの欄はそのまま）。\nよろしいですか？')) return;
     const done=[];
     if(importFromFaceSheet(true)) done.push('フェイスシート');
     if(importFromKinou(true)) done.push('個別機能訓練');
+    if(importFromAsmt(true)) done.push('アセスメントシート'); // ★ trial814
     // ★ 2026-10-27(店舗要望「一括自動生成で本人の希望に興味・関心が入ってしまう」): 一括では興味・関心を入れない(必要なら右の「興味・関心」ボタンで)
     alert(done.length?`取り込みました: ${done.join('・')}\n（空欄だけ。内容を確認してください。興味・関心は「興味・関心」ボタンで）`:'取り込める項目がありませんでした（入力済みの欄は上書きしません）。');
   };
@@ -61595,7 +61610,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         </>}
         {printRec && <MaskToggle storeKey="tsusho"/>}
         {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="tsusho" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.tsushoKeikakuRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={_docTitle(printRec)} editing={!!editing} areaId="tk-print-area"/>}
-        {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(_docTitle(printRec), patient),'A4','tk-print-area'); }} className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
+        {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(_docTitle(printRec), patient),'A4','tk-print-area'); }} className="px-4 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
         {printRec && <button onClick={()=>{ if (_aiGate(printRec)) return; onShowPrintPreview(tsuDocName(`ケアマネ送付セット（${_docTitle(printRec)}）`, patient),'A4','tk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95"><span className="hidden sm:inline">ケアマネ</span>送付セット</button>}
       </div>
       <div ref={_scrRef} className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
@@ -61625,7 +61640,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 {!_typeFree && <span className="text-[11px] text-slate-500">利用者マスタの介護度（{patient?.careLevel || ''}）で決まります</span>}
               </div>
               {editing.typeChangedFrom && !editing._savedAt && !_typeMismatch ? <div data-testid="tk-type-switched" className="text-xs font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">介護度が「{patient?.careLevel}」に変わったので、{_tkType === 'shien' ? `要支援の計画書（${_shienTitle}）` : '要介護の通所介護計画書'}で作ります。希望・目標・健康状態などは前回の計画書から写しました。ケアマネ（地域包括支援センター）と認定の期間は利用者マスタの今の内容です。様式が変わるので、説明・同意はもう一度もらってください。</div> : null}
-              {_typeMismatch && <div data-testid="tk-type-mismatch" className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">利用者マスタの介護度（{patient?.careLevel}）と、この計画書の種類が合っていません。介護度が変わったときは、一覧の上の「見直して次の計画書を作る」で作ると、今の介護度の計画書になります。</div>}
+              {_typeMismatch && <div data-testid="tk-type-mismatch" className="text-xs font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-lg px-3 py-2">利用者マスタの介護度（{patient?.careLevel}）と、この計画書の種類が合っていません。介護度が変わったときは、一覧の上の「見直して次の計画書を作る」で作ると、今の介護度の計画書になります。</div>}
               <label className="flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer"><input type="checkbox" data-testid="tk-zantei" checked={!!editing.zantei} onChange={e => upd({ zantei: e.target.checked })} className="w-5 h-5"/>暫定（介護認定の結果待ち）</label>
               {editing.zantei && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -61637,15 +61652,16 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div className="md:col-span-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">印刷に「暫定」と出ます。認定の結果が出たら、一覧の「本計画にする」で本計画を作り、もう一度説明・同意をもらってください。</div>
                 </div>)}
             </div>
-            <div className="bg-indigo-50 rounded-xl border border-indigo-200 p-4">
-              <div className="text-sm font-bold text-indigo-700 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
-              <div className="text-[11px] text-indigo-900 opacity-70 mb-3">最新の各様式から空欄へ取り込みます（入力済みの欄はそのまま）。</div>
+            <div className="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
+              <div className="text-sm font-bold text-emerald-800 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
+              <div className="text-[11px] text-emerald-900 opacity-70 mb-3">最新の各様式から空欄へ取り込みます（入力済みの欄はそのまま）。アセスメントシートは、入っている文の下に 1 行ずつ足します。</div>
               <div className="flex flex-wrap gap-2 items-stretch">
                 {/* ★ 一括自動生成(2026-09-08 店舗要望): 下の個別ボタンを一度に実行 */}
-                <button onClick={importAll} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-700 shadow">一括自動生成（全部まとめて取り込む）</button>
-                <button onClick={()=>importFromFaceSheet()} className="px-3 py-1.5 bg-white border border-indigo-300 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100 text-left">フェイスシートから空欄を補完<br/><span className="font-normal opacity-70 text-[10px]">→ 経緯・生活状況・健康状態・自立度など</span></button>
-                <button onClick={()=>importFromKinou()} className="px-3 py-1.5 bg-white border border-indigo-300 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100 text-left">個別機能訓練計画書から取り込む <span className="font-normal opacity-70">{latestKinou?`（${latestKinou.createdDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ 本人・家族の希望／長期・短期目標／サービス提供内容(機能訓練)</span></button>
-                <button onClick={()=>importFromKyomi()} className="px-3 py-1.5 bg-white border border-indigo-300 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100 text-left">興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ ご本人の希望・意向（してみたい／している）</span></button>
+                <button data-testid="tk-import-all" onClick={importAll} className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 shadow">一括自動生成（全部まとめて取り込む）</button>
+                <button onClick={()=>importFromFaceSheet()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">フェイスシートから空欄を補完<br/><span className="font-normal opacity-70 text-[10px]">→ 経緯・生活状況・健康状態・自立度など</span></button>
+                <button data-testid="tk-import-asmt" onClick={()=>importFromAsmt()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">アセスメントシートから取り込む <span className="font-normal opacity-70">{latestAsmt ? `（${_asmtDay}）` : '（未入力）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ 健康状態／社会参加の状況／居宅の環境／医学的リスク・留意事項</span></button>
+                <button onClick={()=>importFromKinou()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">個別機能訓練計画書から取り込む <span className="font-normal opacity-70">{latestKinou?`（${latestKinou.createdDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ 本人・家族の希望／長期・短期目標／サービス提供内容(機能訓練)</span></button>
+                <button onClick={()=>importFromKyomi()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ ご本人の希望・意向（してみたい／している）</span></button>
               </div>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-4">
@@ -61742,7 +61758,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                           className="tsu-tap-h px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-bold text-slate-500 hover:bg-slate-100">{l}</button>
                       ))}
                       {/* ★ 2026-10-27(店舗要望): 達成予定日をその月の末日に(未入力なら設定日/今日の月の末日) */}
-                      <button type="button" data-testid={`tk-${k}-due-eom`} title="達成予定日をその月の末日にします（未入力なら設定日か今日の月）" onClick={()=>{const cur=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate'])||parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(cur.getFullYear(),cur.getMonth()+1,0);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}} className="px-1.5 py-0.5 rounded border border-indigo-300 bg-indigo-50 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100">月末</button></div>
+                      <button type="button" data-testid={`tk-${k}-due-eom`} title="達成予定日をその月の末日にします（未入力なら設定日か今日の月）" onClick={()=>{const cur=parseJpDate(editing[k+'DueDate'])||parseJpMonth(editing[k+'DueDate'])||parseJpDate(editing[k+'SetDate'])||parseJpMonth(editing[k+'SetDate'])||new Date();const d=new Date(cur.getFullYear(),cur.getMonth()+1,0);upd({[k+'DueDate']:`令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`});}} className="px-1.5 py-0.5 rounded border border-emerald-400 bg-emerald-50 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100">月末</button></div>
                     {k==='long' && <button onClick={copyLongPeriodToServices} className="px-2 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px] font-bold whitespace-nowrap">期間を①〜⑤へコピー</button>}
                     <span data-testid={`tk-${k}-achieve`} className="inline-flex items-center gap-2 whitespace-nowrap">{/* ★ trial738: 見出しと札を 1 つの組に(見出しだけ上の行に残っていた) */}
                     <span className="text-[11px] text-slate-400 ml-1">達成度</span>
@@ -61823,7 +61839,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div key={i} data-testid="tk-flow-row" className="grid gap-2 items-center" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>
                     <input value={f.time||''} onChange={e=>updFlow(i,{time:e.target.value})} placeholder="9:00" className="min-w-0 px-1 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
                     <input value={f.content||''} onChange={e=>updFlow(i,{content:e.target.value})} placeholder="内容" className="min-w-0 px-2 py-1.5 bg-white border border-slate-300 rounded text-xs outline-none"/>
-                    <button data-testid="tk-flow-del" onClick={()=>delFlow(i)} className="tsu-tap-min whitespace-nowrap text-red-500 hover:text-red-700 text-xs font-bold">削除</button>
+                    <button data-testid="tk-flow-del" onClick={()=>delFlow(i)} className="tsu-tap-min whitespace-nowrap text-orange-700 hover:text-orange-800 text-xs font-bold">削除</button>
                   </div>
                 ))}
               </div>
@@ -61920,7 +61936,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <button onClick={()=>setEditing(_migrate(r))} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                       {!r.draft && <button type="button" data-testid="tk-row-dl" onClick={()=>askDl(r)} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>}
                       {r.zantei && <button type="button" data-testid="tk-finalize" onClick={()=>finalizeZantei(r)} className="whitespace-nowrap px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold">本計画にする</button>}
-                      <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold">削除</button>
+                      <button onClick={()=>delRecord(r.id)} className="whitespace-nowrap px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-lg text-xs font-bold">削除</button>
                     </div>
                   </div>
                 ))}
@@ -62794,7 +62810,7 @@ function AdlGainEstimate({ appData, navigateTo }) {
         <span className="px-2 py-1 rounded bg-white border border-slate-200 text-slate-600">ADL利得の平均 <b className="tabular-nums text-base">{avg == null ? '—' : avg.toFixed(2)}</b></span>
         <span className="px-2 py-1 rounded bg-white border border-slate-200 text-slate-600">評価対象 {elig.length}名</span>
         <span className="px-2 py-1 rounded bg-white border border-slate-200 text-slate-600">計算 {calc.length}名{cut ? `（上位・下位 各${cut}名を除いて${kept.length}名で平均）` : ''}</span>
-        {missing > 0 && <span className="px-2 py-1 rounded bg-red-50 border border-red-200 text-red-700">評価がそろっていない方 {missing}名</span>}
+        {missing > 0 && <span className="px-2 py-1 rounded bg-orange-50 border border-orange-300 text-orange-800">評価がそろっていない方 {missing}名</span>}
       </div>
       {rows.length === 0 ? <div className="text-xs text-slate-400 py-3">この期間に利用があった要介護の方がいません（提供記録の出席から数えます）。</div> : (
         <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-80 overflow-y-auto">
@@ -62809,7 +62825,7 @@ function AdlGainEstimate({ appData, navigateTo }) {
                   <td className="px-2 py-1.5 text-center tabular-nums">{r.gain != null ? (r.six.bi - r.first.bi > 0 ? '+' : '') + (r.six.bi - r.first.bi) : ''}</td>
                   <td className="px-2 py-1.5 text-center tabular-nums">{r.first && r.over6 ? `+${adlGainAdj(r.first.bi)}` : ''}</td>
                   <td className="px-2 py-1.5 text-center tabular-nums font-bold">{r.gain != null ? r.gain : ''}</td>
-                  <td className="px-2 py-1.5 text-[11px]">{r.gain != null ? (ex ? <span className="text-slate-400">{ex}</span> : <span className="text-emerald-700">計算に使用</span>) : <span className={r.over6 ? 'text-red-600 font-bold' : ''}>{r.status}</span>}</td>
+                  <td className="px-2 py-1.5 text-[11px]">{r.gain != null ? (ex ? <span className="text-slate-400">{ex}</span> : <span className="text-emerald-700">計算に使用</span>) : <span className={r.over6 ? 'text-orange-700 font-bold' : ''}>{r.status}</span>}</td>
                 </tr>); })}
             </tbody>
           </table>
