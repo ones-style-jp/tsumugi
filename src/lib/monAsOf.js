@@ -29,7 +29,7 @@ export function monFitSplit(recs, y, m, untilIso) {
 export function monMidRule({ m, today, dim, mid, planned, plannedSoFar }) {
   if (!mid) return '';
   const rest = Math.max(0, (Number(planned) || 0) - (Number(plannedSoFar) || 0));
-  return `・【対象月はまだ途中】きょうは${m}月${today}日。材料は${m}月${today}日までの分だけ。${m}月${today + 1}日${today + 1 < dim ? `〜${dim}日` : ''}のことは、まだ起きていないので書かない（予定・見込みとしても書かない）。
+  return `・【対象月はまだ途中】きょうは${m}月${today}日。材料は${m}月${today}日までの分だけ。${m}月${today + 1}日${today + 1 < dim ? `〜${dim}日` : ''}は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない。
 ・回数は「${m}月${today}日までの予定${plannedSoFar}回のうち、ご利用は何回」という数え方で書く。${rest ? `月の残りの予定（${rest}回）はまだ来ていないので、月全体の回数（${planned}回）と比べて「${planned}回のうち」と書かない。来ていない回を休みのように書かない。` : ''}`;
 }
 

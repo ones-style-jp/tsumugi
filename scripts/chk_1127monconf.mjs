@@ -27,8 +27,8 @@ const todoN = async (page) => { const t = await page.getByTestId('mon-todo-n').i
   const c0 = await confN(page), t0 = await todoN(page); r.start_zero = c0 === 0 && t0 === 5;
   const btn = () => page.locator('.tsu-mon-table tbody tr button', { hasText: /^✓ 確定$/ });
   const name1 = await page.locator('.tsu-mon-table tbody tr .tsu-mon-name').first().evaluate(el => el.querySelector('div').firstChild.textContent.trim());
-  await btn().first().click(); await page.waitForTimeout(900); r.one = (await confN(page)) === 1 && (await todoN(page)) === t0 - 1;
-  await btn().first().click(); await page.waitForTimeout(900); r.two = (await confN(page)) === 2 && (await todoN(page)) === t0 - 2;
+  await btn().first().click(); await page.waitForTimeout(500); await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(900); r.one = (await confN(page)) === 1 && (await todoN(page)) === t0 - 1;
+  await btn().first().click(); await page.waitForTimeout(500); await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(900); r.two = (await confN(page)) === 2 && (await todoN(page)) === t0 - 2;
   await goMon(); r.reload_two = (await confN(page)) === 2;
   // 確定を解除すると戻る
   await page.locator('.tsu-mon-table tbody tr button', { hasText: /^✓ 確定済$/ }).first().click(); await page.waitForTimeout(900); r.unconfirm_one = (await confN(page)) === 1;

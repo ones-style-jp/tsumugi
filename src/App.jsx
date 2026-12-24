@@ -26,6 +26,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture } from './lib/monAsOf';
+import { monHqRules, monCheckList } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -1910,6 +1911,7 @@ const monConfirmInto = (acc, rec, { auto = false, tsNow = Date.now(), sync = tsN
     date: _d, postedAt: _now.toISOString(), audience: ['caremanager'], jumpTo: 'sec-monitoring', jumpLabel: 'モニタリング表を見る', photos: [], _savedAt: sync };
   const i = acc.existing.findIndex(r => r && r.id === rec.id);
   const next = { ...rec, confirmed: true, monNoAuto: false, sheet: { ...(rec.sheet || {}), implDate: _d }, monAnnId: annId, monNotifiedAt: rec.monNotifiedAt || _now.toISOString(), monConfirmedAt: _now.toISOString(), ...(auto ? { monAutoConfirmed: true } : {}), _savedAt: sync };
+  delete next.monAiCheck; // ★ trial817: AI の「要確認」は職員の下書きのあいだだけ(確定した記録には残さない)
   if (i >= 0) acc.existing[i] = next; else acc.existing.push(next);
   if (!acc.anns.some(a => a && a.id === annId)) acc.anns = [ann, ...acc.anns];
   return true;
@@ -2559,7 +2561,7 @@ const TSU_MON_TIME_RULE = `・「日ごとの記録（日付順）」が当月�
 ・特記に「術後」「退院後」等とあっても、手術・入院が当月より前のことなら、前と後に分けなくてよい（記録の文と日付から判断する）。
 ・日付を並べるときは、かならず小さい日から順に書く。休んだ日だけを先にまとめてから、前の日付の通所に戻らない（悪い例:「3日と10日はお休みで、再開後の8日は」→ 良い例:「3日はお休みで、8日は通所され、10日はお休みでした」）。
 ・「再開」は、休止や続けてのお休みの【後の】通所にだけ使う。その日より後に休みがあっても、前の通所を「再開後」と書かない。
-・「記録が残っている」「数値の記録はない」「記録なし」など、記録があるか無いかそのものは書かない（数値が無い日は、数値に触れないだけでよい）。`;
+・日ごとの数値について「記録が残っている」「数値の記録はない」とは書かない（数値が無い日は、数値に触れないだけでよい）。`;
 const tsuMonthAttendance = (appData, patient, y, m) => {
   const out = { planned: 0, attended: 0, shukseki: 0, furikae: 0, rinji: 0, absent: 0, kyushi: 0, rate: null, absRecs: [], plannedSoFar: 0, rateSoFar: null, attDays: [] }; // ★ trial817: plannedSoFar = きょうまでの予定(今月だけ月全体と違う)・attDays = 利用に数えた日
   try {
@@ -64777,7 +64779,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
         MON_ITEMS.forEach(it => { const b=_monCell(base[it.key]); const o=out[it.key]||{}; sheet[it.key] = { sel: b.sel || o.sel || '', text: b.text || o.text || '' }; });
         existing = existing.filter(r => !(r.patientId===p.id && r.period===monthLabelStr));
         const sm = _monSummary(sheet);
-        existing.push({ id:(prevRec&&prevRec.id)||`${p.id}_${tY}-${String(tM).padStart(2,'0')}`, patientId:p.id, period:monthLabelStr, createdDate:(prevRec&&prevRec.createdDate)||new Date().toLocaleDateString('ja-JP'), createdAt:(prevRec&&prevRec.createdAt)||Date.now(), summary:sm, sheet, confirmed:false });
+        existing.push({ id:(prevRec&&prevRec.id)||`${p.id}_${tY}-${String(tM).padStart(2,'0')}`, patientId:p.id, period:monthLabelStr, createdDate:(prevRec&&prevRec.createdDate)||new Date().toLocaleDateString('ja-JP'), createdAt:(prevRec&&prevRec.createdAt)||Date.now(), summary:sm, sheet, confirmed:false,
+          ...((out._check && out._check.length) ? { monAiCheck: out._check } : {}) }); // ★ trial817: AI の「要確認」(確定すると外れる)
         newResults[p.id] = { text:sm, loading:false, error:null };
         ok++;
     }
@@ -64853,6 +64856,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       } else if (prev) {
         existing[_i] = { ..._rec, monAnnId: prev.monAnnId || null, monNotifiedAt: prev.monNotifiedAt || null, monConfirmedAt: prev.monConfirmedAt || null };
       }
+      if (!conf && prev && Array.isArray(prev.monAiCheck) && prev.monAiCheck.length && !(opts && opts.dropAiCheck)) existing[_i] = { ...existing[_i], monAiCheck: prev.monAiCheck }; // ★ trial817: AI の「要確認」は 未確定のあいだ残す(確定で外れる)
       if (!conf && (_prevConf || (prev && prev.monNoAuto))) existing[_i] = { ...existing[_i], monNoAuto: true }; // ★ trial736: 人が確定を取り消した → 締切を過ぎていても自動では確定しない
     }
     (baseData ? (_tsuBg.save || onSave) : onSave)({..._b, monitoringRecords: existing, ...(extra||{}), ..._annPatch}, opts);
@@ -64894,9 +64898,13 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     upsertSheet(patient, sheet); // 確定状態は維持(=未確定のまま)
   };
   // ★ 確定/解除トグル (レコードの confirmed を反転)。 未作成なら既定シートを作って確定。
-  const toggleConfirm = (patient) => {
+  // ★ 2026-12-24 trial817(本部「AI を使っていないのに ① と ④ に文が入っている感じがする」): 何も入れていない方の「確定」は、
+  //   ① と ④ に決まった文を入れて確定する(10/3 から)。前は 押したあとに知らせるだけだった → 入れる前に確かめる(まとめての確定は 前から確かめている)
+  const toggleConfirm = async (patient) => {
     const rec = getSheetRecord(patient.id);
-    if (!rec || !rec.sheet) { const sheet = buildDefaultSheetFor(patient); upsertSheet(patient, sheet, {manual:true, message:'✓ 確定しました（未入力のため既定の文章）。担当ケアマネにお知らせしました'}, true); return; }
+    if (!rec || !rec.sheet) {
+      if (!await monConfirm(`${patient.name} 様の${monthLabelStr}のモニタリングは、まだ何も入っていません。\n① サービスの実施状況と ④ 心身の状況の変化に、記録から作った決まった文（通所の回数・血圧の平均など）を入れて確定します。\n確定すると担当ケアマネにお知らせします。よろしいですか？\n（ご自分の文で書くときは「キャンセル」を押して、先に入力してください）`)) return;
+      const sheet = buildDefaultSheetFor(patient); upsertSheet(patient, sheet, {manual:true, message:'✓ 確定しました（未入力のため既定の文章）。担当ケアマネにお知らせしました'}, true); return; }
     upsertSheet(patient, rec.sheet, {manual:true, message: rec.confirmed ? '確定を解除しました（担当ケアマネの画面からも取り下げました）' : '✓ 確定しました。担当ケアマネにお知らせしました'}, !rec.confirmed);
   };
   // ★ 2026-10-03(ユーザー要望): 選んだ方(全員選択なら全員)をまとめて確定。未作成の方は既定の文章で作成して確定(1件ずつの「確定」と同じ)。
@@ -65200,6 +65208,15 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
   const escSheet = (s) => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
   const fmtJpDate = (ymd) => { if(!ymd) return ''; try { return new Date(ymd).toLocaleDateString('ja-JP',{year:'numeric',month:'long',day:'numeric'}); } catch { return ymd; } };
   // ★ AIでモニタリング表(プルダウン選択+本文)を一括下書き。 APIキー(各種設定→モニタリング)が必要。
+  // ★ trial817(本部のルール 2・6・7): AI に「実施日」と「利用状況(利用中 / 休止 / 利用終了)」を渡す
+  const _monImplLine = () => { const t = tsuTodayIso().split('-').map(Number); return `${t[0]}年${t[1]}月${t[2]}日`; };
+  const _monUseLine = (patient) => { try {
+    const jp = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : ''; };
+    if (isPatientResigned(patient) || (patient.endDate && String(patient.endDate).slice(0, 10) <= tsuTodayIso())) return `利用終了${jp(patient.endDate) ? `（終了日 ${jp(patient.endDate)}）` : ''}`;
+    if (patient.endDate) return `利用中（${jp(patient.endDate)}で利用終了の予定）`;
+    if (_monPaused(patient)) return '休止中';
+    return '利用中';
+  } catch { return '利用中'; } };
   const aiDraftSheet = async (patient) => {
     const apiKey = ''; // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使う
     // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使うため、ここでキーの有無は問わない
@@ -65242,23 +65259,27 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 ■ 文体・観点（重要）
 ・当事業所は医療機関ではありません。診断・医学的判断・治療的表現（病名・治療効果の評価 等）は使わないでください。
 ・機能訓練（運動）と生活機能・生活の様子の観点で、利用者本位にやさしく記述してください。
-・文末は【です・ます調】で、やわらかい語り口にしてください（例:「〜の様子がみられました」「今後も見守っていきます」「継続して支援していきます」）。硬い言い切り(「〜であった」「〜できた。」)は使わない。
-・評価は【厳しすぎず、やわらかく前向き】に。できていない点を断定・否定しすぎず、良い面や意欲にも触れてください。
-・【分量・優先順位（重要）】変化・気づき・特筆すべき点（血圧が高めの日・体調の変化・特記の出来事・運動や体力の変化 等）を優先して記載し、変化のない項目は「大きな変化なし」程度に簡潔にまとめてよい。全項目を細かく埋めようとせず、ケアマネが2分程度でサッと読める分量に。各項目のtextは原則1〜3文以内。
+・文末は【です・ます調】で、やわらかい語り口にしてください（例:「〜の様子がみられました」）。硬い言い切り(「〜であった」「〜できた。」)は使わない。
+・言い方は【やわらかく】。できていない点を強く否定する言い方はしない。ただし評価そのもの（達成・満足・変化）は記録の事実に合わせ、良く見せるために上げない。
+・【分量・優先順位（重要）】変化・気づき・特筆すべき点（血圧が高めの日・体調の変化・特記の出来事・運動や体力の変化 等）を優先して記載し、変化のない項目は「大きな変化なし」程度に簡潔にまとめてよい。ケアマネが2分程度でサッと読める分量に。各項目のtextは80〜120字。
 ・ただし機能訓練・生活支援の【専門用語を適度に】交え、専門職らしい所見にしてください（例: 下肢筋力の維持、立位・歩行バランス、関節可動域、活動意欲、生活リハビリ、離床機会、転倒予防 等を文脈に応じて自然に）。専門用語の多用や堅すぎる表現は避け、読みやすさを保つこと。
-・【最重要】下に書かれているデータだけを材料にする。書かれていないもの（体力測定・計画書・目標・評価表など）には一切触れない。「〜は行っていない」「〜が未作成」「〜が確認できない」「〜がないため」といった断り書きは絶対に書かない（ケアマネが「計画ができていないのか」と誤解するため）。
+・【最重要】下に書かれているデータだけを材料にする。書かれていないもの（体力測定・計画書・目標・評価表など）には一切触れない。「〜は行っていない」「〜が未作成」「〜が確認できない」「〜がないため」といった断り書きは絶対に書かない（ケアマネが「計画ができていないのか」と誤解するため）。例外は、下の「必ず守るルール」にある3つだけ（②の「評価困難」・③の「意向の記録なし」・運動の変更の「理由の記録なし」）。
 ・【運動の変化を最優先で反映】「運動メニューの変化」に時間・回数・負荷の伸び(例: バイク3分→5分)や新しい種目があれば、②や④で必ず具体的に言及する。血圧など数値の羅列に偏らず、運動・生活機能の変化を主役にする。
 ・運動メニューの変更（マシンの増減等）があれば、その点に触れてください。運動機能・筋力・体調の観点を重視してください。
-・通所が無い/少ない場合: ①②は「記録がなく評価が難しい」旨を無理なく記載し、断定しない。④⑤は【休みの量と理由】で柔軟に判断すること。
-　- 入院・長期の体調不良で休んだ場合 → 筋力・運動機能の低下が想定されるため、再開時に運動プログラムの見直し(負荷・内容の調整)を検討する方向。
-　- 私用・通院など一時的な休み → 日程調整や、通所機会を増やす働きかけの方向。
-　（いずれも医学的判断はせず、機能訓練・生活支援・見守りの観点で記載）
+・通所が少ない月: 休みの回数と、記録にある理由を事実として書く（理由から体の状態を推測しない）。⑤は休みの理由に合わせて今後の対応を書く。
+　- 入院・長期の体調不良で休んだ場合 → 通所の再開時に、運動プログラムの負荷・内容を確かめ直す。
+　- 私用・通院など一時的な休み → 日程の調整。
+　（いずれも医学的判断はせず、機能訓練・生活支援の観点で記載）
+
+${monHqRules({ hasGoal: !!_goalText })}
 
 ■ 時系列（重要）
 ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}
 
 利用者: ${d.name}（${d.careLevel||''}）
+利用状況: ${_monUseLine(patient)}
 対象月: ${d.month}
+実施日（この表を作る日）: ${_monImplLine()}
 通所実績: ${d.mid ? `${tM}月${d.asOfDay}日までの` : ''}予定${d.mid ? d.plannedSoFar : d.planned}回（基本利用日の数・休業日を除く）のうち${d.attended}回ご利用（出席${d.shukseki||0}回・振替${d.furikae||0}回・臨時${d.rinji||0}回）${d.attended===0?(d.mid?`　※${tM}月${d.asOfDay}日まで一度も通所なし`:'　※当月は一度も通所なし'):''}（文中で回数に触れるときはこの数字をそのまま使う。出席率は書かない）
 欠席・休みの状況: 当月 欠席/休み ${_absCount}回。 理由: ${_absReasons}
 取り組んだ運動メニュー: ${exerciseNowText}
@@ -65266,7 +65287,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期140/拡張期90以上)の日 ${d.highBpDays}回`:''}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
-体調の理由（本人の様子・日付つき。同日の通所時→帰宅時の変化にも注目し、③満足度・④心身の変化・⑤今後の方向性に反映すること）:
+体調の理由（本人の様子・日付つき。同日の通所時→帰宅時の変化にも注目し、④心身の変化・⑤今後の方向性に反映すること。③は、本人・ご家族の発言や表情が書かれているときだけ根拠にする）:
 ${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : 'なし'}
 ${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}特記（当月の記録・日付つき全件。体調・出来事・ご家族/職員の気づき等。③満足度・④心身の変化・⑤今後の方向性に反映すること）:
 ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : 'なし'}
@@ -65274,11 +65295,11 @@ ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : '�
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
 ${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。特記に入りきらない出来事やご家族・ケアマネジャーからの連絡が書かれている。③満足度・④心身の変化・⑤今後の方向性に反映すること）:\n・${d.spLines.join('\n・')}\n${TSU_MON_SP_RULE}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n（②目標の達成・進捗は、これらの目標に対する取り組み状況・達成度を書いてください）` : '（②目標の達成・進捗は、通所実績・運動・体調・特記だけを材料に、生活機能の維持・向上の観点で自然な所見として書く。「計画」「目標」という言葉は使わない）'}
 
-各項目で、必ず下記の選択肢から最も適切なものを1つ"sel"に選び、"text"に2〜3文の所見を上記の文体・観点で書いてください。当月に通所が無い場合は①を必ず「実施できなかった」にしてください。
+各項目で、必ず下記の選択肢から最も適切なものを1つ"sel"に選び、"text"に80〜120字の所見を上記の文体・観点とルールで書いてください。当月に通所が無い場合は①を必ず「実施できなかった」にしてください。
 ${optionsDesc}
 
 出力は次のJSONのみ（前後に説明文やコードブロックを付けない）:
-{"s1":{"sel":"","text":""},"goal":{"sel":"","text":""},"s2":{"sel":"","text":""},"s3":{"sel":"","text":""},"s4":{"sel":"","text":""}}`;
+{"s1":{"sel":"","text":""},"goal":{"sel":"","text":""},"s2":{"sel":"","text":""},"s3":{"sel":"","text":""},"s4":{"sel":"","text":""},"check":[]}`;
     const data = await tsumugiCallAi(apiKey, { model:'claude-haiku-4-5-20251001', max_tokens:1500, messages:[{role:'user', content:prompt}] }, staffSession?.storeId);
     // ★ 2026-09-17: 応答が複数ブロックに分かれる場合があるため全テキストを連結して読む(先頭ブロックだけ見ると取りこぼす)
     let txt = (data.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('').trim(); // ★ trial759: 文の部分だけ
@@ -65295,6 +65316,7 @@ ${optionsDesc}
       const sel = it.options.includes(v.sel) ? v.sel : '';
       out[it.key] = { sel, text: monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
+    out._check = monCheckList(obj.check).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
   };
   const _monCell = (v) => (v && typeof v==='object') ? v : { sel:'', text:(v!=null?String(v):'') };
@@ -65663,6 +65685,18 @@ ${optionsDesc}
                             ))}
                           </div>
                         );})}
+                        {/* ★ trial817(本部のルール 18): AI が判断できなかった点。職員の画面にだけ出す(紙・ケアマネの画面には出ない)。確定すると外れる */}
+                        {!confirmed && sheetRec && Array.isArray(sheetRec.monAiCheck) && sheetRec.monAiCheck.length > 0 && (
+                          <div className="no-print" data-testid={`mon-aicheck-${patient.id}`} style={{margin:'4px 0 6px',padding:'6px 10px',background:'#fff7ed',border:'1px solid #fdba74',borderRadius:8,fontSize:12,color:'#9a3412'}}>
+                            <div style={{display:'flex',alignItems:'center',gap:8,justifyContent:'flex-start',flexWrap:'wrap'}}>
+                              <span style={{fontWeight:'bold'}}>要確認（AI が判断できなかった点です。確かめてから確定してください）</span>
+                              <button type="button" className="tsu-tap-s" data-testid={`mon-aicheck-done-${patient.id}`} onClick={()=>upsertSheet(patient, sheetRec.sheet, { manual:true, message:'要確認の表示を消しました', dropAiCheck:true })}
+                                style={{background:'white',border:'1px solid #fdba74',color:'#9a3412',borderRadius:6,padding:'2px 8px',fontSize:11,fontWeight:'bold',cursor:'pointer'}}>確かめました（消す）</button>
+                            </div>
+                            <ul style={{margin:'2px 0 0',paddingLeft:18,listStyle:'disc'}}>{sheetRec.monAiCheck.map((t, ci) => <li key={ci}>{t}</li>)}</ul>
+                            <div style={{fontSize:10,color:'#b45309'}}>この欄は職員の画面だけに出ます。紙・担当ケアマネの画面には出ません。</div>
+                          </div>
+                        )}
                         <div style={{fontSize:10,color:'#64748b'}}>実施日 {sh.implDate||'—'} / 実施者 {sh.recorder||'—'}</div>
                       </div>
                     );
