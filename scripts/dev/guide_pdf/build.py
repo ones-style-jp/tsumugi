@@ -18,7 +18,7 @@ while i < len(B):
     if k == 'h1':
         out.append(f'<header class="cover"><h1>{b[1]}</h1>'); i += 1
         if i < len(B) and B[i][0] == 'p' and '@' in B[i][1]:
-            out.append('<p class="byline">2026年12月16日　ワンズスタイル本部</p>'); i += 1
+            out.append('<p class="byline">2026年12月16日（12月24日 改訂）　ワンズスタイル本部</p>'); i += 1  # ★ 12/24: 1216r(改訂版)の表紙
         elif i < len(B) and B[i][0] == 'p' and B[i][1].startswith('20') and '本部' in B[i][1]:  # ★ 12/17: 日付と本部の行をそのまま
             out.append(f'<p class="byline">{B[i][1]}</p>'); i += 1
         out.append('</header>'); continue
@@ -43,7 +43,7 @@ while i < len(B):
         out.append(f'<li>{b[4]}</li>'); i += 1; continue
     if k == 'p' and i + 1 < len(B) and B[i + 1][0] == 'img':
         cap = b[1]; cls = 'cap' if cap.startswith('写真：') else 'lead'
-        big = ' class="big"' if '1 週間の送迎表' in cap else (' class="tallimg"' if '読み取った内容' in cap else '')
+        big = ' class="big"' if '1 週間の送迎表' in cap else (' class="tallimg"' if '読み取った内容' in cap else (' class="phone"' if '/n_ph_free' in B[i+1][1] or '/n_ph_record' in B[i+1][1] else ''))  # ★ 12/24: スマホの 2 枚並び(縦長)は少し大きく
         out.append(f'<figure><p class="{cls}">{cap}</p><img{big} src="{B[i+1][1]}"></figure>'); i += 2; continue
     if k == 'img':
         out.append(f'<figure><img src="{b[1]}"></figure>'); i += 1; continue
@@ -84,6 +84,7 @@ figure p.lead { text-align: left; }
 figure img { max-width: 150mm; max-height: 68mm; width: auto; height: auto; border: .4pt solid #c9d3cc; border-radius: 1.2mm; display: inline-block; }
 figure img.big { max-width: 174mm; max-height: 140mm; }
 figure img.tallimg { max-width: 130mm; max-height: 150mm; }
+figure img.phone { max-width: 150mm; max-height: 96mm; }
 table.toc { width: 100%; border-collapse: collapse; font-size: 9.5pt; line-height: 1.6; }
 table.toc th { background: var(--gl); color: var(--g); text-align: left; padding: 2mm 3mm; border-bottom: 1pt solid var(--gb); }
 table.toc td { padding: 2mm 3mm; border-bottom: .4pt solid #dfe7e1; vertical-align: top; }
