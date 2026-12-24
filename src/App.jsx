@@ -54,6 +54,7 @@ import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSna
 import { asmtReasonCands } from './lib/asmtReason.js'; // ★ trial813
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
+import { tkFlowFit, TK_FLOW_AVAIL } from './lib/tkFlowFit.js'; // ★ 2026-12-24 trial815: 紙の「1日の流れ」を 枠に入れる(行が多いと下の欄が紙からはみ出した)
 import { asmtPlanApply } from './lib/asmtToPlan.js'; // ★ 2026-12-24 trial814: アセスメントの答えを 通所介護計画書の欄へ
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys, portalPlanSigns } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
@@ -61834,6 +61835,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               <div className="grid gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>{/* ★ 2026-12-11 trial730(スマホの点検): 予定時間の欄が 84px で「8:25〜8:5」までしか見えなかった → 122px は取る */}
                 <div>予定時間</div><div>サービス内容</div><div></div>
               </div>
+              {/* ★ trial815: 紙の枠に入る行の数を知らせる(字を小さくしても入らないとき / 字が小さくなるとき) */}
+              {(() => { const _f = (editing.flow||[]).filter(f=>f&&(String(f.time||'')+String(f.content||'')).trim()); const ff = tkFlowFit(_f, _shien ? TK_FLOW_AVAIL.shien : TK_FLOW_AVAIL.kaigo);
+                return ff.cut > 0 ? <div data-testid="tk-flow-over" className="mb-2 text-xs font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-lg px-3 py-2">行が多く、紙には {ff.n} 行目までしか入りません（残り {ff.cut} 行は「ほか {ff.cut} 行」と出ます）。行を減らすか、文を短くしてください。</div>
+                  : ff.fs < 6 ? <div data-testid="tk-flow-small" className="mb-2 text-[11px] text-slate-500">行が多いので、紙では字が小さくなります。</div> : null; })()}
               <div className="space-y-1.5">
                 {(editing.flow||[]).map((f,i)=>(
                   <div key={i} data-testid="tk-flow-row" className="grid gap-2 items-center" style={{gridTemplateColumns:'minmax(122px,25%) minmax(0,1fr) 2.6em'}}>
@@ -61978,7 +61983,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         const cap='display:block;font-size:7.5px;font-weight:bold;margin-bottom:1px;line-height:1.25;';
         const cg=(...w)=>`<colgroup>${w.map(x=>`<col style="width:${x}%"/>`).join('')}</colgroup>`;
         const circ=(v,sel)=> String(sel||'').trim()===String(v)
-          ? `<span style="display:inline-block;border:1.2px solid #000;border-radius:50%;padding:0 2px;min-width:10px;text-align:center;font-weight:bold;">${esc(v)}</span>`
+          ? `<span style="display:inline-block;border:1.2px solid #000;border-radius:50%;padding:0 2px;margin:-1.2px 0;min-width:10px;text-align:center;font-weight:bold;">${esc(v)}</span>` /* ★ trial815: 丸の線の分だけ 行が高くなり、要支援の紙で 評価を入れると 下の段に 19px かぶった → 上下を線の分だけ詰める */
           : `<span style="display:inline-block;padding:0 2px;min-width:10px;text-align:center;">${esc(v)}</span>`;
         // --- ヘッダ ---
         const hdr1=`<table style="width:100%;border-collapse:collapse;table-layout:fixed;">${cg(34,33,33)}<tr>`
@@ -62027,11 +62032,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
         const _svcs=[...(rec.services||[])].slice(0,_nSvc);
         while(_svcs.length<_nSvc) _svcs.push({from:'',to:'',content:'',jisshi:'',tassei:'',effect:''});
         const _flow=(rec.flow||[]).filter(f=>f&&(String(f.time||'')+String(f.content||'')).trim());
-        const flowTbl=`<table style="width:100%;height:100%;border-collapse:collapse;table-layout:fixed;">${cg(40,60)}`
+        const _ff=tkFlowFit(_flow,_yoshien?TK_FLOW_AVAIL.shien:TK_FLOW_AVAIL.kaigo); // ★ trial815: 行が多いときは 字を小さくして枠に入れる(入らない行は「ほか N 行」)
+        const flowTbl=`<table data-tk-flow="${_ff.fs}" style="width:100%;height:100%;border-collapse:collapse;table-layout:fixed;">${cg(40,60)}`
           +`<tr><td colspan="2" style="${lab}font-size:8.5px;border-top:none;">プログラム（1日の流れ）</td></tr>`
           +`<tr><td style="${lab}font-size:7.5px;">(予定時間)</td><td style="${lab}font-size:7.5px;">(ｻｰﾋﾞｽ内容)</td></tr>`
-          +_flow.map(f=>`<tr><td style="${csm}font-size:7px;text-align:center;line-height:1.3;">${esc(f.time)}</td><td style="${csm}font-size:7px;line-height:1.3;">${esc(f.content)}</td></tr>`).join('')
-          +`<tr style="height:100%"><td style="${csm}"></td><td style="${csm}"></td></tr>`
+          +_flow.slice(0,_ff.n).map(f=>`<tr><td style="${csm}font-size:${_ff.fs}px;padding:${_ff.pad}px 4px;text-align:center;line-height:1.3;">${esc(f.time)}</td><td style="${csm}font-size:${_ff.fs}px;padding:${_ff.pad}px 4px;line-height:1.3;">${esc(f.content)}</td></tr>`).join('')
+          +(_ff.cut?`<tr><td data-tk-flow-cut="${_ff.cut}" colspan="2" style="${csm}font-size:${_ff.fs}px;padding:${_ff.pad}px 4px;text-align:center;line-height:1.3;">ほか ${_ff.cut} 行（入りきりません）</td></tr>`:'')
+          +`<tr style="height:100%"><td style="${csm}padding:0;"></td><td style="${csm}padding:0;"></td></tr>` /* ★ trial815: 空き行の余白 0(要支援の枠は低いので 4px を行に回す) */
           +`</table>`;
         let svcRows=`<tr>`
           +`<td style="${lab}" colspan="2" rowspan="2">目的とケアの提供方針・内容</td>`
@@ -62049,8 +62056,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               tr+=`<td style="${lab}background:#fff;font-weight:normal;font-size:11px;" rowspan="3">${TK_MARU[i]}</td>`;
               tr+=`<td data-cap="svcContent" style="${cs}" rowspan="3"><div style="font-size:8px;border-bottom:1px dotted #bbb;padding-bottom:1px;margin-bottom:2px;">${esc(s.from)||'　　月　　日'}　～　${esc(s.to)||'　　月　　日'}</div>${esc(s.content)}</td>`;
             }
-            tr+=`<td style="${csm}text-align:center;vertical-align:middle;font-size:7.5px;padding:1px;">${circ(TK_JISSHI[k],s.jisshi)}</td>`;
-            tr+=`<td style="${csm}text-align:center;vertical-align:middle;font-size:7.5px;padding:1px;">${circ(TK_TASSEI[k],s.tassei)}</td>`;
+            tr+=`<td style="${csm}text-align:center;vertical-align:middle;font-size:7.5px;padding:1px;line-height:1.2;">${circ(TK_JISSHI[k],s.jisshi)}</td>`; // ★ trial815: line-height 1.4 → 1.2
+            tr+=`<td style="${csm}text-align:center;vertical-align:middle;font-size:7.5px;padding:1px;line-height:1.2;">${circ(TK_TASSEI[k],s.tassei)}</td>`;
             if(k===0) tr+=`<td data-cap="svcEffect" style="${cs}" rowspan="3">${esc(s.effect)}</td>`;
             if(i===0&&k===0) tr+=`<td style="border:${B};padding:0;vertical-align:top;" rowspan="${3*_nSvc-2}">${flowTbl}</td>`;
             if(i===_nSvc-1&&k===1) tr+=`<td style="${lab}font-size:8.5px;" rowspan="2">送り（${circ('有',rec.okuri)}・${circ('無',rec.okuri)}）</td>`;
