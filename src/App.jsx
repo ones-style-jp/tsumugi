@@ -21916,7 +21916,7 @@ function GlobalAiBonusPanel({ stores }) {
   return (
     <div data-testid="hq-ai-bonus" style={{background:'white',border:'1px solid #94c456',borderRadius:14,padding:'14px 16px',marginTop:14}}>
       <div style={{fontSize:15,fontWeight:'bold',color:'#3d5021',marginBottom:6}}>AI下書きの追加回数（店舗・月ごと）</div>
-      <div className="tsu-hint-row" style={{marginBottom:10}}><TsuHint>モニタリングの AI下書きは、店舗ごとに「利用中の人数×2回」までです。ここで入れた回数が、その店舗・その月の上限に足されます。店舗の端末は、モニタリングの画面を開き直すと反映されます。</TsuHint></div>
+      <div className="tsu-hint-row" style={{marginBottom:10}}><TsuHint>モニタリングの AI下書きは、店舗ごとに「退所した方を除く人数（休止中の方と、その月の途中で退所した方は入れます）×2回」までです。ここで入れた回数が、その店舗・その月の上限に足されます。店舗の端末は、モニタリングの画面を開き直すと反映されます。</TsuHint></div>
       <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
         <select data-testid="hq-ai-bonus-store" value={sid} onChange={e => setSid(e.target.value)} style={{padding:'8px 10px',border:'1px solid #cbd5e1',borderRadius:8,fontSize:14,minWidth:160}}>
           <option value="">店舗を選ぶ</option>{(stores || []).map(st => <option key={st.id} value={st.id}>{st.name || st.short_name || st.id}</option>)}
@@ -64424,21 +64424,17 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   //   (ゲート箇所は残してfalse固定=将来ポリシーを戻したくなった時のため)
   const _mNow = new Date();
   const _monthLocked = false;
-  // ★ AI利用回数の上限: 1事業所あたり「利用中の利用者数 × 2回」まで。
+  // ★ AI利用回数の上限: 1事業所あたり「その月の対象の方の人数 × 2回」まで(trial818: 退所した方を除く・その月の途中で退所した方は入れる。数は allActive のあとで)。
   //   ★ 2026-09-07 店舗要望: 集計キーを「現在の月」→「表示中の対象月」に変更。従来は月が変わると
   //   カウンタがリセットされ、過去月(8月・7月)のモニタリングを開くとまたAIが使えてしまっていた。
   //   対象月ごとに使用回数を記録するので、月を越しても「その月の上限の残り」は変わらない
   //   (上限に達していない月は、いつ開いてもAIを使える)。
   const _aiMonthKey = `${tY}-${String(tM).padStart(2,'0')}`;
-  const _aiActiveCount = (appData.patients||[]).filter(p => p.status === '利用中' && (isPatientListable(p) && !tsuNotStarted(p, appData))).length;
   // ★ 2026-11-27 trial650: 本部が足した回数(店舗・月ごと)を上限に足す。画面を開いたときに読み直す(本部が足したあと、開き直せば反映)
   const _aiStoreId = staffSession?.storeId || appData._sbStoreId || '';
   const [, _setAiGpTick] = React.useState(0);
   React.useEffect(() => { let alive = true; (async () => { try { const gp = _tsuGpMock() || await supabaseLoadGlobalPolicies(); if (alive && gp) { setGlobalPolicyCache(gp); _setAiGpTick(t => t + 1); } } catch {} })(); return () => { alive = false; }; }, []);
   const _aiBonus = tsuAiBonusOf(_aiStoreId, _aiMonthKey);
-  const _aiLimit = _aiActiveCount * 2 + _aiBonus;
-  const _aiUsed = (appData.systemSettings?.aiUsage?.[_aiMonthKey]) || 0;
-  const _aiRemaining = Math.max(0, _aiLimit - _aiUsed);
   // systemSettings に AI使用回数を n 加算した新しい systemSettings を返す
   const _bumpAiUsage = (ss, n) => ({ ...(ss||{}), aiUsage: { ...((ss||{}).aiUsage||{}), [_aiMonthKey]: ((ss||{}).aiUsage?.[_aiMonthKey]||0) + n } });
 
@@ -64452,6 +64448,12 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
   const _monPaused = (p) => getPatientDisplayStatus(p) === '休止'; // ★ 2026-10-14: 休止予定(開始日が未来)は含めない
   // ★ 2026-10-28(ユーザー「月の途中で退所してもモニタリングは送る」): 選んだ月の途中で退所した方も、その月に通所していれば対象に残す
   const allActive = (appData.patients||[]).filter(p => tsuMonListable(p, tY, tM) && isPatientStartedByToday(p) && ((isPatientListable(p) && !tsuNotStarted(p, appData)) ? (p.status === '利用中' || _monPaused(p) || hasAttendance(p)) : (hasAttendance(p) || (tsuMonEndsIn(p, tY, tM) && !tsuNotStarted(p, appData))))); // ★ 2026-11-27 trial650: その月の中で利用終了の方は通所が無くても残す(休止のまま退所した方など)
+  // ★ 2026-12-24 trial818(本部「退所した人以外が 要約の人数 × 2 に入る。月の途中で退所した人も入れる」): 上限の人数 = その月のモニタリングの対象の方
+  //   (利用中・休止中・その月に通所のあった方・その月の途中で利用終了の方)。前は いま「利用中」の方だけ(休止の方と 月の途中で退所した方が入っていなかった)
+  const _aiActiveCount = allActive.length;
+  const _aiLimit = _aiActiveCount * 2 + _aiBonus;
+  const _aiUsed = (appData.systemSettings?.aiUsage?.[_aiMonthKey]) || 0;
+  const _aiRemaining = Math.max(0, _aiLimit - _aiUsed);
   // ★ 2026-11-27 1127e(ユーザー報告「確定しているのに上の 確定 がずっと0名」): 確定・入力済みは、保存された記録(その月のモニタリング)で数える。
   //   画面の一時の状態(results)は、1人ずつ「確定」を押すと確定の印が落ちて 0名 になっていた(行の「確定済」は記録を見ていたので食い違い)
   const _monRecMap = new Map((appData.monitoringRecords||[]).filter(r => r && r.period === `${tY}年${tM}月`).map(r => [r.patientId, r]));
@@ -64709,10 +64711,11 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const targets = [...attendedPats, ...absentPats].filter(p => checkedIds.has(p.id));
     if (!targets.length) { monAlert('利用者を選択してください（チェックを付けた方のみ下書きします）'); return; }
     const attCount = targets.filter(p => hasAttendance(p)).length;
+    const aiCount = targets.filter(p => hasAttendance(p) || _monAbsMaterial(p)).length; // ★ trial818: AI を使う人数(通所が無くても 材料のある方は AI)
     if (noKey && attCount > 0) {
       if (!await monConfirm(`AIが未設定のため、通所がある ${attCount}名 は飛ばし、通所が無い方だけ「実施できなかった」で作成します。\n続行しますか？`)) return;
     } else {
-      const _aiNote = attCount > _aiRemaining ? `\n※ ${tM}月分のAI下書きは残り${_aiRemaining}回です。先着${_aiRemaining}名だけAIで下書きし、残りは既定の文章で作成します。` : `\n（${tM}月分のAI下書き残り${_aiRemaining}回）`;
+      const _aiNote = aiCount > _aiRemaining ? `\n※ ${tM}月分のAI下書きは残り${_aiRemaining}回です。先着${_aiRemaining}名だけAIで下書きし、残りは既定の文章で作成します。` : `\n（${tM}月分のAI下書き残り${_aiRemaining}回）`;
       if (!await monConfirm(`${targets.length}名のモニタリング表を作成し、個人ファイルに保存します。\n（作成済みの月は上書きします）${_aiNote}\nほかの画面へ行っても、作成は続きます（終わると知らせが出ます）。\nよろしいですか？`)) return;
     }
     cancelRef.current = false;
@@ -64731,8 +64734,11 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       if (bgJobCanceled(_jid)) break;
       try {
         const noAtt = !hasAttendance(p);
+        // ★ 2026-12-24 trial818(本部「休止・1 回も利用の無い方も AI の要約に入れてよいか」→ 入れる): 通所が無くても、書く材料(休みの理由・休止の理由・
+        //   その月の支援経過表・その月の利用終了)がある方は AI で下書き。材料が何も無い方は 今までどおり決まった文(AI の回数を使わない)
+        const absAi = noAtt && !noKey && aiBudget > 0 && _monAbsMaterial(p);
         let out;
-        if (noAtt) {
+        if (noAtt && !absAi) {
           const sel = buildAutoSel(p);
           out = {
             s1:   { sel: sel.s1 || '実施できなかった', text: buildAutoStatus(p) },
@@ -64745,6 +64751,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
           done++; bgJobProgress(_jid, done); continue; // 通所ありはAPIキー必須 → スキップ
         } else if (aiBudget > 0) {
           out = await aiDraftSheet(p); aiBudget--; aiUsedThisRun++;
+          if (noAtt) out.s1 = { ...(out.s1 || {}), sel: '実施できなかった' }; // 通所が無い月の ① は かならず「実施できなかった」
         } else {
           // ★ 今月のAI利用上限に達した → AIを使わず既定値で作成(手直しで仕上げてください)
           const sel = buildAutoSel(p);
@@ -65214,9 +65221,27 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const jp = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); return m ? `${+m[1]}年${+m[2]}月${+m[3]}日` : ''; };
     if (isPatientResigned(patient) || (patient.endDate && String(patient.endDate).slice(0, 10) <= tsuTodayIso())) return `利用終了${jp(patient.endDate) ? `（終了日 ${jp(patient.endDate)}）` : ''}`;
     if (patient.endDate) return `利用中（${jp(patient.endDate)}で利用終了の予定）`;
-    if (_monPaused(patient)) return '休止中';
-    return '利用中';
+    const pi = _monPauseInfo(patient);
+    const pTxt = pi ? `${jp(pi.from)}から${pi.to ? `${jp(pi.to)}まで` : ''}${pi.reason ? `・理由: ${pi.reason}` : ''}` : '';
+    if (_monPaused(patient)) return `休止中${pTxt ? `（${pTxt}）` : ''}`;
+    return `利用中${pTxt ? `（当月に休止の期間あり: ${pTxt}）` : ''}`;
   } catch { return '利用中'; } };
+  // ★ trial818: 対象月にかかる休止(いちばん新しいもの)。終了日の無い休止は いま休止中のときだけ(古い残りを拾わない)
+  const _monPauseInfo = (patient) => { try {
+    const mm = String(tM).padStart(2, '0'); const ms = `${tY}-${mm}-01`, me = `${tY}-${mm}-${String(new Date(tY, tM, 0).getDate()).padStart(2, '0')}`;
+    const hs = (patient.pauseHistory || []).filter(h => h && /^\d{4}-\d{2}-\d{2}/.test(String(h.fromDate || '')) && String(h.fromDate).slice(0, 10) <= me && (h.toDate ? String(h.toDate).slice(0, 10) >= ms : _monPaused(patient)))
+      .sort((x, y) => String(y.fromDate).localeCompare(String(x.fromDate)));
+    const h = hs[0]; if (!h) return null;
+    return { from: String(h.fromDate).slice(0, 10), to: h.toDate ? String(h.toDate).slice(0, 10) : '', reason: String(h.reason || '').trim() };
+  } catch { return null; } };
+  // ★ trial818: 通所が無い方に、AI が書ける材料があるか(休みの理由・休止の理由・その月の支援経過表・その月の利用終了)
+  const _monAbsMaterial = (patient) => { try {
+    const a = tsuMonthAttendance(appData, patient, tY, tM);
+    if ((a.absRecs || []).some(r => String((r && r.tokki) || '').trim())) return true;
+    const pi = _monPauseInfo(patient); if (pi && pi.reason) return true;
+    if (tsuMonEndsIn(patient, tY, tM)) return true;
+    return tsuSpMonthLines(appData, patient, tY, tM, monAsOf(tY, tM).untilIso).length > 0;
+  } catch { return false; } };
   const aiDraftSheet = async (patient) => {
     const apiKey = ''; // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使う
     // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使うため、ここでキーの有無は問わない
@@ -65295,7 +65320,8 @@ ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : '�
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
 ${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。特記に入りきらない出来事やご家族・ケアマネジャーからの連絡が書かれている。③満足度・④心身の変化・⑤今後の方向性に反映すること）:\n・${d.spLines.join('\n・')}\n${TSU_MON_SP_RULE}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n（②目標の達成・進捗は、これらの目標に対する取り組み状況・達成度を書いてください）` : '（②目標の達成・進捗は、通所実績・運動・体調・特記だけを材料に、生活機能の維持・向上の観点で自然な所見として書く。「計画」「目標」という言葉は使わない）'}
 
-各項目で、必ず下記の選択肢から最も適切なものを1つ"sel"に選び、"text"に80〜120字の所見を上記の文体・観点とルールで書いてください。当月に通所が無い場合は①を必ず「実施できなかった」にしてください。
+各項目で、必ず下記の選択肢から最も適切なものを1つ"sel"に選び、"text"に80〜120字の所見を上記の文体・観点とルールで書いてください。当月に通所が無い場合は①を必ず「実施できなかった」にしてください。${d.attended === 0 ? `
+【この方は当月の通所がありません】ルール7のとおり、利用が無かった事実と、記録にある理由だけを書く（運動・心身の変化は評価しない。各項目は80字より短くてよい）。②は「評価困難」、③は選択を空にして「意向の記録なし」、④は休みの理由や支援経過表にある出来事だけ、⑤は記録にある今後の予定（再開の見込み・連絡の予定）だけを書く。記録に無いことは書かず、分からない点は "check" に入れる。` : ''}
 ${optionsDesc}
 
 出力は次のJSONのみ（前後に説明文やコードブロックを付けない）:
@@ -65601,10 +65627,9 @@ ${optionsDesc}
               <tr key={patient.id} style={{borderBottom:'2px solid #cbd5e1',background:confirmed?'#f0fdf4':isAbsent?'#fafafa':i%2===0?'white':'#f8fafc'}}>
                 {/* チェック列 */}
                 <td className="tsu-mon-ck" style={{padding:'10px 8px',textAlign:'center',verticalAlign:'middle',width:36}}>
-                  {!isAbsent && (
-                    <input type="checkbox" checked={checked} onChange={()=>toggleCheck(patient.id)}
-                      style={{width:16,height:16,cursor:'pointer',accentColor:'#0284c7'}}/>
-                  )}
+                  {/* ★ trial818: 通所なしの方も 1 人ずつ選べる(休みの理由などの記録がある方は AI で下書きできる) */}
+                  <input type="checkbox" checked={checked} onChange={()=>toggleCheck(patient.id)}
+                    style={{width:16,height:16,cursor:'pointer',accentColor:'#0284c7'}}/>
                 </td>
                 {/* 名前列 */}
                 {/* ★ 名前列は幅を縮小し、確定ボタンも名前の下に配置(2026-08-30 店舗要望) */}
@@ -65734,7 +65759,7 @@ ${optionsDesc}
               {absentPats.length > 0 && (
                 <div style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.05)',overflow:'hidden',border:'1px solid #f1f5f9'}}>
                   <div style={{background:'#f8fafc',padding:'8px 16px',fontSize:12,fontWeight:'bold',color:'#64748b',borderBottom:'1px solid #f1f5f9'}}>
-                    今月の通所なし（{absentPats.length}名）— 必要な場合のみ手入力・生成
+                    今月の通所なし（{absentPats.length}名）— 必要な場合のみ手入力・生成（休みの理由などの記録がある方は AI で下書きできます）
                   </div>
                   <table className="tsu-mon-table" style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed'}}>
                     <colgroup><col style={{width:36}}/><col style={{width:104}}/><col/></colgroup>

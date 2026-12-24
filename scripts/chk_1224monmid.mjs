@@ -5,6 +5,7 @@
 //   3 月の途中の決まり・日付の順の決まりがある 4 前の月の体力測定を 当月の測定として渡さない
 //   5 返ってきた文のうち 先の日付の文は落とす 6 通所が無い方の定型の文に 体力測定が無い 7 年が明けてから 12月分(済んだ月)を作ると 今までどおり
 //   8 (--trial) 何も入れずに確定の前に確かめ 9 (--trial) 本部の 18 項目のルール・実施日・利用状況が渡る 10 (--trial) AI の「要確認」は職員の画面にだけ出て、先の日付の点は外し、「確かめました」・確定で外れる
+//   11 (--trial・trial818) 上限の人数 = その月の対象の方(休止中・月の途中で退所の方も) 12 通所が無くても 休止の理由がある方は AI(① は 実施できなかった)・材料の無い方は 決まった文
 //   --dump で渡す文を表示(名前は見本の架空の方)
 import { chromium } from 'playwright';
 const PORT = process.argv.find(a => /^\d{4}$/.test(a)) || '4175'; const DUMP = process.argv.includes('--dump'); const ASK = process.argv.includes('--trial'); // --trial = 試験版だけの分(何も入れずに確定 の前の確かめ・本部の 18 項目のルール・要確認の箱)
@@ -29,12 +30,14 @@ const info = await page.evaluate(() => {
   const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const Y = 2026, M = 12;
   d.monitoringRecords = (d.monitoringRecords || []).filter(x => x.period !== '2026年12月');
   d.holidays = (d.holidays || []).filter(h => !/^2026-1[12]/.test(String((h && (h.date || h)) || '')));
-  const act = (d.patients || []).filter(x => x.status === '利用中' && !x.endDate).slice(0, 3); if (act.length < 3) return null;
+  const act = (d.patients || []).filter(x => x.status === '利用中' && !x.endDate).slice(0, 5); if (act.length < 5) return null;
   act.forEach(p => { p.scheduleAmPm = ['', '', 'AM', '', '', 'AM', '']; p.scheduleHistory = []; p.scheduleChangeHistory = []; p.pauseHistory = []; p.startDate = '2025-01-01'; delete p.endDate; });
   const ids = new Set(act.map(p => p.id));
   d.ticketRecords = (d.ticketRecords || []).filter(t => !ids.has(t.patientId)); d.fitnessRecords = (d.fitnessRecords || []).filter(t => !ids.has(t.patientId));
   d.monthlyShifts = d.monthlyShifts || {}; ['2026-11', '2026-12'].forEach(k => { if (d.monthlyShifts[k]) act.forEach(p => { delete d.monthlyShifts[k][p.id]; }); });
-  const [A, B, C] = act; let n = 0; const mk = (p, m, day, o) => ({ id: 'chk_monmid_' + (n++), patientId: p.id, date: `${m}月${day}日`, year: Y, ...o });
+  const [A, B, C, D2, E2] = act; let n = 0;
+  // D2 = 休止中(理由あり・通所なし) / E2 = 月の途中(12/10)で利用終了・通所なし
+  D2.status = '休止'; D2.pauseHistory = [{ fromDate: '2026-12-01', reason: '入院のため' }]; E2.status = '利用終了'; E2.endDate = '2026-12-10'; const mk = (p, m, day, o) => ({ id: 'chk_monmid_' + (n++), patientId: p.id, date: `${m}月${day}日`, year: Y, ...o });
   const vit = { bpUpSt: '118', bpDnSt: '72', plSt: '76', temp: '36.4', kibunArrival: 'good' };
   d.ticketRecords.push(
     mk(A, 12, 1, { status: '出席', ...vit }), mk(A, 12, 4, { status: '出席', ...vit }), mk(A, 12, 8, { status: '出席', ...vit }), mk(A, 12, 11, { status: '出席', ...vit }), mk(A, 12, 15, { status: '出席', ...vit }),
@@ -46,7 +49,7 @@ const info = await page.evaluate(() => {
   const fitItem = ((d.systemSettings || {}).fitnessItems || [])[0]; const fv = fitItem ? { [fitItem.id]: '12' } : { x: '12' };
   d.fitnessRecords.push({ id: 'chk_monmid_f1', patientId: A.id, date: '2026-09-10', values: fv }, { id: 'chk_monmid_f2', patientId: B.id, date: '2026-10-06', values: fv }, { id: 'chk_monmid_f3', patientId: C.id, date: '2026-10-06', values: fv });
   A.personalFile = { ...(A.personalFile || {}), supportProgress: [{ id: 'chk_sp1', date: '2026-12-10', staff: '職員A', content: '検査の経過の行（10日）' }, { id: 'chk_sp2', date: '2026-12-26', staff: '職員A', content: '検査の先の日の行（26日）' }] };
-  localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return { A: A.name, B: B.name, C: C.name, ids: [A.id, B.id, C.id] };
+  localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return { A: A.name, B: B.name, C: C.name, D: D2.name, E: E2.name, ids: [A.id, B.id, C.id, D2.id, E2.id] };
 });
 if (!info) { console.log('NO PATIENT'); await b.close(); process.exit(1); }
 return info; };
@@ -98,6 +101,14 @@ if (ASK) { r.ask_before_default = asked === 2;
   await page.getByTestId(`mon-aicheck-done-${info.ids[0]}`).click(); await page.waitForTimeout(900);
   const recA2 = await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); return (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月') || null; }, [info.ids[0]]);
   r.check_cleared = !!recA2 && !recA2.monAiCheck && recA2.sheet.s1.text === '検査の文1。' && await box.count() === 0; }
+if (ASK) { // trial818: 上限の人数と、通所が無い方の AI
+  const q = await page.getByTestId('mon-ai-quota').innerText(); const lim = Number((q.match(/上限(\d+)回/) || [])[1]); const nRows = await page.locator('.tsu-mon-table tbody tr').count();
+  const names = await page.locator('.tsu-mon-table tbody tr .tsu-mon-name').allInnerTexts();
+  r.quota_heads = lim === nRows * 2 && names.some(x => x.includes(info.D)) && names.some(x => x.includes(info.E));
+  sent.length = 0; r.rows_abs = await ai([info.D]); const pD = (sent.map(x => x.messages[0].content).find(x => x.includes(info.D))) || ''; if (DUMP) console.log(pD.slice(pD.indexOf('利用者:'), pD.indexOf('利用者:') + 260));
+  r.abs_ai = pD.includes('利用状況: 休止中（2026年12月1日から・理由: 入院のため）') && pD.includes('【この方は当月の通所がありません】') && pD.includes('12月24日まで一度も通所なし');
+  const sD = await sheetOf(info.ids[3], '2026年12月'); r.abs_saved = !!sD && sD.sheet.s1.sel === '実施できなかった' && sD.sheet.s1.text === '検査の文1。' && !sD.confirmed;
+  r.abs_nomaterial_default = !!sB && sB.sheet.s3.text.includes('うかがうことができませんでした'); }
 if (DUMP) console.log(JSON.stringify({ sA, sB, sC }, null, 1));
 // ---- 年が明けてから 12 月分(済んだ月)を作る = 月全体の数え方・月の途中の決まりなし
 sent.length = 0; info = await boot('2027-01-05T10:00:00+09:00'); await open('2026-12'); r.rows_past = await ai([info.A]);
