@@ -64686,12 +64686,20 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     // ★ 利用者を選択していない場合は全員生成せず、選択を促す
     const targets = [...attendedPats, ...absentPats].filter(p => checkedIds.has(p.id));
     if (!targets.length) { monAlert('利用者を選択してください（チェックを付けた方のみ下書きします）'); return; }
-    const attCount = targets.filter(p => hasAttendance(p)).length;
+    // ★ 2026-12-24(本部「AI をもう一度かけても文が変わらず、回数だけ使うのでは意味がない。かけたら要約し直す形に」):
+    //   前は すでに文の入っている欄を残して 空いている欄だけ埋めていた(確かめの文は「上書きします」だった)。
+    //   → AI で作った文は 今の文に置きかえる(書き直し)。確定済みの方は作り直さない(AI も呼ばない)。AI を使わない決まった文は 今までどおり空いている欄だけ
+    const _isConf = (p) => !!getSheetRecord(p.id)?.confirmed;
+    const _confCount = targets.filter(_isConf).length;
+    if (_confCount === targets.length) { monAlert('選んだ方は、すべて確定済みです。\n作り直すときは、先に確定を解除してください。'); return; }
+    const _redoCount = targets.filter(p => { const r0 = getSheetRecord(p.id); return !_isConf(p) && hasAttendance(p) && !!(r0 && r0.sheet && monSheetHasContent(r0.sheet)); }).length;
+    const _redoNote = `${_redoCount ? `\n※ すでに文が入っている ${_redoCount}名 は、AI の文で書き直します（今の文は消えます。手で直した文も書き直されます）。` : ''}${_confCount ? `\n※ 確定済みの ${_confCount}名 は作り直しません（作り直すときは、先に確定を解除してください）。` : ''}`;
+    const attCount = targets.filter(p => !_isConf(p) && hasAttendance(p)).length;
     if (noKey && attCount > 0) {
       if (!await monConfirm(`AIが未設定のため、通所がある ${attCount}名 は飛ばし、通所が無い方だけ「実施できなかった」で作成します。\n続行しますか？`)) return;
     } else {
       const _aiNote = attCount > _aiRemaining ? `\n※ ${tM}月分のAI下書きは残り${_aiRemaining}回です。先着${_aiRemaining}名だけAIで下書きし、残りは既定の文章で作成します。` : `\n（${tM}月分のAI下書き残り${_aiRemaining}回）`;
-      if (!await monConfirm(`${targets.length}名のモニタリング表を作成し、個人ファイルに保存します。\n（作成済みの月は上書きします）${_aiNote}\nほかの画面へ行っても、作成は続きます（終わると知らせが出ます）。\nよろしいですか？`)) return;
+      if (!await monConfirm(`${targets.length}名のモニタリング表を作成し、個人ファイルに保存します。${_redoNote}${_aiNote}\nほかの画面へ行っても、作成は続きます（終わると知らせが出ます）。\nよろしいですか？`)) return;
     }
     cancelRef.current = false;
     // ★ trial816: 作成は 画面の外の作業として進める。別の画面へ行っても続き、終わったら「いまの最新の店舗データ」に重ねて保存する
@@ -64705,8 +64713,10 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     let aiBudget = _aiRemaining, aiUsedThisRun = 0; // ★ 今月のAI残り回数まで
     const rec = getActiveRecorderName() || '';
     const today = tsuTodayIso();
+    let skipConf = 0;
     for (const p of targets) {
       if (bgJobCanceled(_jid)) break;
+      if (_startConf.has(p.id)) { skipConf++; done++; bgJobProgress(_jid, done); continue; } // 確定済みの方は作り直さない(AI も呼ばない)
       try {
         const noAtt = !hasAttendance(p);
         let out;
@@ -64722,7 +64732,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
         } else if (noKey) {
           done++; bgJobProgress(_jid, done); continue; // 通所ありはAPIキー必須 → スキップ
         } else if (aiBudget > 0) {
-          out = await aiDraftSheet(p); aiBudget--; aiUsedThisRun++;
+          out = await aiDraftSheet(p); aiBudget--; aiUsedThisRun++; out._ai = true;
         } else {
           // ★ 今月のAI利用上限に達した → AIを使わず既定値で作成(手直しで仕上げてください)
           const sel = buildAutoSel(p);
@@ -64750,14 +64760,16 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     for (const { p, out } of _outs) {
       const _pr0 = existing.find(r => r.patientId===p.id && r.period===monthLabelStr);
       if (_pr0 && _pr0.confirmed && !_startConf.has(p.id)) { kept++; continue; } // 作っているあいだに確定された方は そのまま
-        // ★ 既存(手入力含む)を残し、AIは空欄のみ補完。 確定はしない。
+        // ★ AI で作った文は 今の文に置きかえる(AI が空で返した欄だけ 今の文を残す)。AI を使わない決まった文は 空いている欄だけ。 確定はしない。
         const prevRec = existing.find(r => r.patientId===p.id && r.period===monthLabelStr);
         const base = (prevRec && prevRec.sheet) ? prevRec.sheet : { implDate: today, recorder: rec };
         const sheet = { implDate: base.implDate||today, recorder: base.recorder||rec };
-        MON_ITEMS.forEach(it => { const b=_monCell(base[it.key]); const o=out[it.key]||{}; sheet[it.key] = { sel: b.sel || o.sel || '', text: b.text || o.text || '' }; });
+        MON_ITEMS.forEach(it => { const b=_monCell(base[it.key]); const o=out[it.key]||{};
+          sheet[it.key] = (out._ai && o.text) ? { sel: o.sel || '', text: o.text } : { sel: b.sel || o.sel || '', text: b.text || o.text || '' }; });
         existing = existing.filter(r => !(r.patientId===p.id && r.period===monthLabelStr));
         const sm = _monSummary(sheet);
-        existing.push({ id:(prevRec&&prevRec.id)||`${p.id}_${tY}-${String(tM).padStart(2,'0')}`, patientId:p.id, period:monthLabelStr, createdDate:(prevRec&&prevRec.createdDate)||new Date().toLocaleDateString('ja-JP'), createdAt:(prevRec&&prevRec.createdAt)||Date.now(), summary:sm, sheet, confirmed:false });
+        existing.push({ id:(prevRec&&prevRec.id)||`${p.id}_${tY}-${String(tM).padStart(2,'0')}`, patientId:p.id, period:monthLabelStr, createdDate:(prevRec&&prevRec.createdDate)||new Date().toLocaleDateString('ja-JP'), createdAt:(prevRec&&prevRec.createdAt)||Date.now(), summary:sm, sheet, confirmed:false,
+          ...(prevRec && prevRec.monNotifiedAt ? { monNotifiedAt: prevRec.monNotifiedAt } : {}), ...(prevRec && prevRec.monNoAuto ? { monNoAuto: true } : {}) }); // 前に確定してお知らせした印・確定を取り消した印は 作り直しても残す
         newResults[p.id] = { text:sm, loading:false, error:null };
         ok++;
     }
@@ -64767,7 +64779,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       setResults(prev => ({ ...prev, ...newResults }));
     }
     cancelRef.current = false;
-    const _keptNote = kept ? `${kept}名は、作っているあいだに確定されたので、そのままにしました。` : '';
+    const _keptNote = [kept ? `${kept}名は、作っているあいだに確定されたので、そのままにしました。` : '', skipConf ? `${skipConf}名は確定済みのため、作り直していません。` : ''].filter(Boolean).join('\n');
     bgJobFinish(_jid, { status: _stopped ? 'stop' : ((ok > 0 || !_errs.length) ? 'done' : 'error'), msg: ok > 0 ? `${ok} 名分を作成して保存しました${_stopped ? '（中止したところまで）' : ''}。` : '', errs: _keptNote ? [..._errs, _keptNote] : _errs });
     if (_monAliveRef.current) { // この画面を開いたまま終わった → 今までどおり(保存の知らせ + できなかった分は小窓)
       bgJobDismiss(_jid);
