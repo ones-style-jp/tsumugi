@@ -261,6 +261,45 @@ export function cpProposalsKk(result, cur, o = {}) {
   return out;
 }
 
+// ★ trial824(12/25 本部「計画書の残っているところを すべて試験版に」): 運動器機能向上計画書・個別サービス計画書(運動器)の欄への案。読み取った結果は同じものを使う
+//   長期目標・短期目標(1 か月目)= 案の文から選ぶ(空の欄はチェック)・意向と留意事項は 個別サービス計画書の形(kobetsu)のときだけ(運動器機能向上計画書の紙には無い欄)
+//   短期目標は 欄の名前 m0shortGoal で返す(当てはめるときに 1 か月目の短期目標へ)
+export function cpProposalsUk(result, cur, o = {}) {
+  const r = cpNormalize(result); const e = cur || {}; const caps = o.caps || {};
+  const lenOf = o.lenOf || ((t) => String(t || '').length);
+  const out = [];
+  const add = (key, label, src, ref, next, c0, extra = {}) => {
+    const c = str(c0); const n = str(next);
+    const opts = (extra.options || []).filter((x, i, a) => x.t && a.findIndex((y) => y.t === x.t) === i);
+    if (!n && !opts.length) return;
+    const cap = capOf(caps, key, 0);
+    out.push({ key, label, src, ref: str(ref), cur: c, next: n, options: opts.length ? opts : null, cap, over: cap > 0 && lenOf(n) > cap, same: c === n, pick: extra.pick !== undefined ? extra.pick : (!c && !!n) });
+  };
+  const rows = r.dayRows;
+  const lgRef = [...new Set(rows.map((x) => x.longGoal).filter(Boolean))]; const sgRef = [...new Set(rows.map((x) => x.shortGoal).filter(Boolean))];
+  if (r.draft.longGoalOptions.length || lgRef.length) add('longGoal', '長期目標', '第2表 長期目標（参考）', lgRef.join(' ／ '), r.draft.longGoalOptions[0] || lgRef[0] || '', e.longGoal, { options: [...r.draft.longGoalOptions.map((t) => ({ t, kind: 'ai' })), ...lgRef.map((t) => ({ t, kind: 'cp' }))] });
+  const m0 = (Array.isArray(e.months) && e.months[0]) || {};
+  if (r.draft.shortGoalOptions.length || sgRef.length) add('m0shortGoal', `短期目標（${str(m0.month) || '1 か月目'}）`, '第2表 短期目標（参考）', sgRef.join(' ／ '), r.draft.shortGoalOptions[0] || sgRef[0] || '', m0.shortGoal, { options: [...r.draft.shortGoalOptions.map((t) => ({ t, kind: 'ai' })), ...sgRef.map((t) => ({ t, kind: 'cp' }))] });
+  if (o.kobetsu) {
+    const j = (a, b) => [a && `本人：${a}`, b && `家族：${b}`].filter(Boolean).join('　');
+    const ai = j(r.draft.honninKibou, r.draft.kazokuKibou); const cp = j(r.honninIkou, r.kazokuIkou);
+    add('ikou', '本人・家族の意向', '第1表 本人・家族の意向', cp, ai || cp, e.ikou, { options: [{ t: ai, kind: 'ai' }, { t: cp, kind: 'cp' }] });
+    const ry = r.draft.ryuiten; const ryCur = str(e.ryui);
+    if (ry && !ryCur.includes(ry)) add('ryui', '留意事項', '第1表 総合的な援助の方針・認定審査会の意見', [r.hoshin, r.shinsakaiIken].filter(Boolean).join(' ／ '), ryCur ? `${ryCur.replace(/[。、\s]+$/, '')}。${ry}` : ry, ryCur, { pick: true });
+  }
+  return out;
+}
+// 運動器の案の当てはめ: m0shortGoal は 1 か月目の短期目標へ(ほかは欄の名前のまま)
+export function cpApplyUk(cur, picks) {
+  const e = cur || {}; const patch = {};
+  (picks || []).forEach((p) => {
+    if (!p || !p.key) return;
+    if (p.key === 'm0shortGoal') { const ms = (Array.isArray(e.months) ? e.months : []).map((x) => ({ ...x })); if (!ms.length) return; ms[0] = { ...ms[0], shortGoal: str(p.next) }; patch.months = ms; }
+    else patch[p.key] = str(p.next);
+  });
+  return patch;
+}
+
 // ★ trial761(12/15 本部「ケアプランが変わって、同じ日付・同じ名前で書類を置き換えたら、もう一度読み取れるように」):
 //   読み取りは中身の指紋で見分けるので、置き換えた書類は自動でもう一度読む。そのうえで一覧が紛らわしくならないよう
 //   ・元の書類(個人ファイル)が外されている控え = 置き換え前かもしれない印(stale)

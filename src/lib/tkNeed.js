@@ -25,3 +25,27 @@ export function tkNeedList(rec, shien, withSetsumei = false) {
   const val = (k) => (k === 'services.0' ? (Array.isArray(e.services) && e.services[0] ? e.services[0].content : '') : e[k]);
   return tkNeedFields(!!shien, !!withSetsumei).filter(([k]) => blank(val(k))).map(([key, label]) => ({ key, label }));
 }
+
+// ★ 2026-12-25(本部「全ての残っていることを試験版に」): 個別機能訓練計画書(様式 3-3)の「入力が必要な欄」。通所介護計画書と同じく 空のあいだ薄いオレンジ。
+//   目標は 機能・活動・参加 のどれか 1 つ入っていればよい(短期・長期それぞれ)。治療経過・合併疾患(無い方もいる)・特記事項・実施後の変化と課題(評価のとき)・前回作成日は入れない
+export function kkNeedFields(withSetsumei = false) {
+  return [
+    ['createdDate', '作成日'], ['author', '計画作成者'],
+    ['jiritsuBody', '障害高齢者の日常生活自立度'], ['jiritsuDementia', '認知症高齢者の日常生活自立度'],
+    ['honninKibou', '本人の希望'], ['kazokuKibou', '家族の希望'], ['shakaiSanka', '社会参加の状況'], ['kyotakuKankyo', '居宅の環境'],
+    ['byomei', '病名'], ['ryuiPoint', '機能訓練実施上の留意事項'],
+    ['shortGoal', '短期目標（機能・活動・参加のどれか）'], ['longGoal', '長期目標（機能・活動・参加のどれか）'],
+    ['programs.0', '個別機能訓練項目 ①'],
+    ...(withSetsumei ? [['setsumeisha', '説明者'], ['setsumeiDate', '説明日']] : []),
+  ];
+}
+export function kkNeedList(rec, withSetsumei = false) {
+  const e = rec || {};
+  const val = (k) => {
+    if (k === 'programs.0') return Array.isArray(e.programs) && e.programs[0] ? e.programs[0].content : '';
+    if (k === 'shortGoal') return [e.shortKinou, e.shortKatsudo, e.shortSanka].filter(x => !blank(x)).join('');
+    if (k === 'longGoal') return [e.longKinou, e.longKatsudo, e.longSanka].filter(x => !blank(x)).join('');
+    return e[k];
+  };
+  return kkNeedFields(!!withSetsumei).filter(([k]) => blank(val(k))).map(([key, label]) => ({ key, label }));
+}

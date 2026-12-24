@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { planSignHash, planSignNew } from '../src/lib/planSign.js';
+import { kkNeedList } from '../src/lib/tkNeed.js';
 const ESIGN = !process.argv.includes('--noesign'); // 画面での署名を出さない版(安定版)では 署名の印・札の確かめを飛ばす
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
 let ok = 0, ng = 0; const R = (c, m, d) => { console.log((c ? 'PASS ' : 'FAIL ') + m + (d !== undefined ? ' ' + JSON.stringify(d) : '')); c ? ok++ : ng++; };
@@ -63,6 +64,25 @@ R((await _ach.count()) === 1 && await _ach.isVisible(), 'C 押すと 編集の�
 await _ach.selectOption('一部'); await page.waitForTimeout(200);
 await page.locator('button:visible', { hasText: /^保存して閉じる$|^保存$/ }).first().click(); await page.waitForTimeout(1200);
 R((await page.getByTestId('kk-row-eval').count()) === 0, 'C 達成度を入れて保存すると 印が消える');
+// ---- D 未入力の印: 編集を開くと 上に「未入力 N か所」(lib と同じ数)・空の欄が薄いオレンジ・押すと空欄へ・入れると減る
+await nav('kinou_keikaku', P);
+const recB = (await data()).kinouKeikakuRecords.find(x => x.id === 'k1225b'); const needN = kkNeedList(recB, !ESIGN).length;
+await rows().nth(0).locator('button', { hasText: /^編集$/ }).click(); await page.waitForTimeout(900);
+const chip = page.getByTestId('kk-need-chip');
+R(needN > 3 && (await chip.count()) === 1 && new RegExp(`未入力 ${needN}`).test(await chip.innerText()), 'D 上に「未入力 N か所」(数が決まりと同じ)', [needN, await chip.innerText().catch(() => '')]);
+const byo = page.locator('label', { hasText: /^病名$/ }).first().locator('xpath=../..');
+R((await byo.getAttribute('data-tsu-need')) === '1' && (await page.locator('[data-kk-edit] [data-tsu-need="1"]').count()) >= needN, 'D 空の欄に 印(病名ほか)');
+const bg = await byo.locator('textarea').first().evaluate(el => getComputedStyle(el).backgroundColor);
+R(bg === 'rgb(255, 247, 237)', 'D 空の欄は 薄いオレンジ', bg);
+await chip.click(); await page.waitForTimeout(700);
+R(await page.locator('[data-kk-edit] [data-tsu-need="1"]').first().evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), 'D 押すと いちばん上の空欄が見える所へ');
+await byo.locator('textarea').first().fill('変形性膝関節症'); await page.waitForTimeout(300);
+R(new RegExp(`未入力 ${needN - 1}`).test(await chip.innerText()) && (await byo.getAttribute('data-tsu-need')) !== '1', 'D 入れると 1 つ減り 印が消える', await chip.innerText());
+const sk = page.locator('label', { hasText: /^（活動）$/ }).nth(1).locator('xpath=../..');
+R((await sk.getAttribute('data-tsu-need')) === '1', 'D 長期目標が 3 つとも空なら 印');
+await sk.locator('textarea').first().fill('屋外を歩ける'); await page.waitForTimeout(300);
+R((await page.locator('label', { hasText: /^（機能）$/ }).nth(1).locator('xpath=../..').getAttribute('data-tsu-need')) !== '1', 'D 長期目標を 1 つ入れると 3 つとも印が消える');
+await page.locator('button:visible', { hasText: /^キャンセル$|^閉じる$|^戻る$/ }).first().click().catch(() => {}); await page.waitForTimeout(500);
 // ---- B 運動器機能向上計画書(要支援・店舗の設定で「別に作る」)も 同じ見本 ----
 const PU = await page.evaluate(() => { const k = 'daycareAppData_v3'; const d = JSON.parse(localStorage.getItem(k));
   const p = d.patients.find(x => x.status === '利用中' && !x.endDate && /要支援|事業対象/.test(String(x.careLevel || ''))); if (!p) return null;

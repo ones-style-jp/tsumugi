@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CP_SCHEMA, CP_MODEL, cpBuildRequest, cpParseResponse, cpNormalize, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk, cpReadStatus } from './carePlanAi.js';
+import { CP_SCHEMA, CP_MODEL, cpBuildRequest, cpParseResponse, cpNormalize, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk, cpProposalsUk, cpApplyUk, cpReadStatus } from './carePlanAi.js';
 
 const SAMPLE = {
   tables: ['第1表', '第2表', '第3表'], readable: 'good', planDate: '2026-12-01', careLevel: '要介護2', ninteiFrom: '2026-06-01', ninteiTo: '2027-05-31',
@@ -178,4 +178,23 @@ describe('carePlanAi 置き換えた書類(trial761)', () => {
     expect(cpReadStatus([], [{ id: 'x', uploadedAt: '2026-12-15T03:00:00.000Z' }]).newer).toEqual([]);
   });
   it('一覧の説明に読み取った時刻', () => { expect(cpReadLabel({ ...r1, at: new Date(2026, 11, 15, 10, 5).getTime() })).toMatch(/2026\/12\/15 10:05 に読み取り/); });
+});
+
+describe('carePlanAi 運動器機能向上計画書への案(trial824)', () => {
+  const cur = { longGoal: '', ikou: '', ryui: '転倒に注意', months: [{ month: '1月', shortGoal: '' }, { month: '2月', shortGoal: 'x' }] };
+  it('長期目標・短期目標(1 か月目): 案の文から選ぶ・空の欄はチェック・意向と留意事項は個別サービス計画書の形だけ', () => {
+    const ps = cpProposalsUk(SAMPLE, cur, {});
+    expect(ps.map((x) => x.key)).toEqual(['longGoal', 'm0shortGoal']);
+    expect(ps[0].next).toBe('デイで歩く練習を続け、屋外を杖で安定して歩ける'); expect(ps[0].pick).toBe(true); expect(ps[0].options.map((o) => o.kind)).toEqual(['ai', 'ai', 'cp']);
+    expect(ps[1].label).toBe('短期目標（1月）');
+    const pk = cpProposalsUk(SAMPLE, cur, { kobetsu: true });
+    expect(pk.map((x) => x.key)).toEqual(['longGoal', 'm0shortGoal', 'ikou', 'ryui']);
+    expect(pk[2].next).toBe('本人：自分の足で買い物に行きたい。　家族：転ばずに過ごしてほしい。');
+    expect(pk[3].next).toBe('転倒に注意。持病があり体調が不安定。転倒に注意。'); expect(pk[3].cur).toBe('転倒に注意');
+  });
+  it('当てはめ: 短期目標は 1 か月目へ・ほかの月はそのまま', () => {
+    const p = cpApplyUk(cur, [{ key: 'm0shortGoal', next: '片足立ちが10秒できる' }, { key: 'longGoal', next: '買い物に行ける' }]);
+    expect(p.longGoal).toBe('買い物に行ける'); expect(p.months[0]).toEqual({ month: '1月', shortGoal: '片足立ちが10秒できる' }); expect(p.months[1].shortGoal).toBe('x');
+    expect(cpProposalsUk({}, cur, { kobetsu: true })).toEqual([]);
+  });
 });
