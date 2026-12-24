@@ -82,8 +82,11 @@ await nav.click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(80
 await page.getByTestId('kk-tab-kinou_keikaku').click({ timeout: 1500 }).catch(() => {}); await page.waitForTimeout(600); // 12/23: サイドバーから開くと 作成予定が最初 → ③ の計画書へ
 await (await _kkNew(page)).click().catch(() => {}); await page.waitForTimeout(700);
 R((await page.getByTestId('kk-ai-open').count()) === 1, '個別機能訓練計画書に「ケアプランから入れる（AI）」');
-await page.getByTestId('kk-ai-open').click(); await page.getByTestId('tk-ai-past').waitFor({ timeout: 4000 }).catch(() => {});
-R((await page.getByTestId('tk-ai-past-use').count()) === 2 && /個別機能訓練計画書/.test(await page.getByTestId('tk-ai').innerText()), '通所介護計画書で読み取った結果が出る');
+await page.getByTestId('kk-ai-open').click(); await page.getByTestId('tk-ai-result').waitFor({ timeout: 4000 }).catch(() => {});
+// ★ trial825: 個別機能訓練計画書では 開いたときに 前に読み取った結果(いちばん新しいもの)が そのまま出る
+R((await page.getByTestId('tk-ai-result').count()) === 1 && (await page.getByTestId('tk-ai-reused').count()) === 1 && posts.length === 3, '開いたときに 通所介護計画書で読み取った結果がそのまま出る(AI に送らない)', posts.length);
+await page.locator('button', { hasText: '別のファイルを選ぶ' }).click(); await page.getByTestId('tk-ai-past').waitFor({ timeout: 4000 }).catch(() => {});
+R((await page.getByTestId('tk-ai-past-use').count()) === 2 && (await page.getByTestId('tk-ai-result').count()) === 0, '「別のファイルを選ぶ」で 選ぶ画面(前の結果 2 件)に戻れる・勝手に戻らない');
 await page.getByTestId('tk-ai-past-use').last().click(); await page.getByTestId('tk-ai-result').waitFor({ timeout: 4000 });
 R(posts.length === 3 && (await page.getByTestId('tk-ai-reused').count()) === 1, '個別機能訓練計画書では AI に送らない', posts.length);
 const keys = await page.locator('[data-testid^="tk-ai-row-"]').evaluateAll(es => es.map(e => e.getAttribute('data-testid').replace('tk-ai-row-', '')));

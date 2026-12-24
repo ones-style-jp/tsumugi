@@ -61076,6 +61076,17 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
   const buildRows = (result) => (isUk ? cpProposalsUk(result, editing, { caps, kobetsu }) : isKk ? cpProposalsKk(result, editing, { caps }) : cpProposals(result, editing, { caps, toJp: tkIsoToReiwa }))
     .map(x => ({ ...x, on: x.pick && fits(x.key, x.svc ? x.svc.content : x.next) && !!String(x.svc ? x.svc.content : x.next).trim(), text: x.svc ? x.svc.content : x.next }));
   const useRead = (r) => { if (!r || !r.result) return; setErr(''); setSaveMsg(''); setRes({ ok: true, result: r.result, usage: r.usage || { input: 0, output: 0 }, model: r.model || '' }); setReused(r); setRows(buildRows(r.result)); setStep('result'); };
+  // ★ trial825(12/25 本部「通所介護計画書でケアプランを読み込んだら、個別機能もその結果を使う・無駄に AI を使わない」):
+  //   個別機能訓練計画書・運動器機能向上計画書では、前に読み取った結果があれば 開いたときに それをそのまま出す(AI は使わない)。
+  //   読み取ったあとに新しいケアプランが個人ファイルに入ったとき・元の書類が外されたとき・書類を指定して開いたときは、選ぶ画面のまま
+  const _autoUsed = React.useRef(false);
+  React.useEffect(() => {
+    if (!isKk || _autoUsed.current || initialPfId || reads === null || step !== 'pick' || files.length) return;
+    _autoUsed.current = true;
+    if (_rs.newer.length) return;
+    const r = (reads || []).find(x => x && x.result && !_rs.stale.has(x.key));
+    if (r) useRead(r);
+  }, [reads, step]); // 読み取りの控えが届いたときだけ見る
   const run = async (force = false) => {
     if (!files.length) { setErr('ケアプランの PDF か写真を選んでください。'); return; }
     setErr(''); setSaveMsg('');
@@ -61152,7 +61163,7 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
             {/* ★ trial760: 前に読み取ったケアプラン(AI を使わずに、その結果から入れる) */}
             {reads === null ? <div className="text-[13px] text-slate-500" data-testid="tk-ai-past-loading">前に読み取ったケアプランを確かめています…</div>
               : !!reads.length && <div data-testid="tk-ai-past" className={`rounded-xl border border-emerald-400 bg-emerald-50 px-3 py-2.5 space-y-1.5 ${step === 'reading' ? 'opacity-50 pointer-events-none' : ''}`}>
-              <div className="flex items-center gap-2"><div className="text-sm font-bold text-emerald-900">前に読み取ったケアプラン</div><TsuHint>通所介護計画書・個別機能訓練計画書のどちらで読み取ったものでも使えます。AI はもう一度使わないので、費用はかかりません。新しいケアプランが届いたときは、下からファイルを選んでください。</TsuHint></div>
+              <div className="flex items-center gap-2"><div className="text-sm font-bold text-emerald-900">前に読み取ったケアプラン</div><TsuHint>通所介護計画書・個別機能訓練計画書・運動器機能向上計画書のどれで読み取ったものでも使えます。AI はもう一度使わないので、費用はかかりません。新しいケアプランが届いたときは、下からファイルを選んでください。</TsuHint></div>
               {!!_rs.newer.length && <div data-testid="tk-ai-past-newer" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] text-orange-900 leading-relaxed">
                 <b>読み取ったあとに個人ファイルへ入れたケアプランがあります</b>（{_rs.newer.slice(0, 2).map(f => `${f.title || f.name || '書類'}・${String(f.fileDate || f.uploadedAt || '').slice(0, 10)}`).join('、')}）。ケアプランが変わったときは、新しい方を選んで読み取ってください。
                 <div className="mt-1.5"><button type="button" data-testid="tk-ai-past-newer-pick" disabled={!!pfBusy || pfPicked(_rs.newer[0])} onClick={() => addPf(_rs.newer[0])} className="px-3 rounded-lg border border-orange-500 bg-white text-orange-800 text-[13px] font-bold disabled:opacity-50" style={{ minHeight: 44 }}>{pfPicked(_rs.newer[0]) ? '選びました（下の「読み取る」へ）' : pfBusy === _rs.newer[0].id ? '読み込み中…' : '新しいケアプランを選ぶ'}</button></div></div>}

@@ -79,10 +79,11 @@ const CP = {
     services: [], ryuiten: '膝の痛みに注意。' },
   unsure: [],
 };
+let ukPosts = 0; // ★ trial825: AI に送った回数
 const ukCase = async (title, label) => {
   const { ctx, page } = await newPage();
   await page.route('**/api/ai-draft', async (route) => { if (route.request().method() !== 'POST') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ configured: true, source: 'env' }) });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 150 }, content: [{ type: 'text', text: JSON.stringify(CP) }] }) }); });
+    ukPosts++; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 150 }, content: [{ type: 'text', text: JSON.stringify(CP) }] }) }); });
   const pid = await page.evaluate((title) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = d.patients.find(x => x.status === '利用中' && /要支援|事業対象/.test(x.careLevel || ''));
     d.systemSettings.undoukiSeparate = true; if (title) d.systemSettings.undoukiTitle = title; else delete d.systemSettings.undoukiTitle;
     d.undoukiRecords = (d.undoukiRecords || []).filter(r => r.patientId !== p.id); localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return p.id; }, title);
@@ -109,6 +110,11 @@ const ukCase = async (title, label) => {
   await page.getByTestId('uk-ai-confirm').click(); await page.waitForTimeout(300); await page.getByTestId('uk-save').click(); await page.waitForTimeout(1200);
   d = await ld(page); const r = (d.undoukiRecords || []).find(r => r.patientId === pid);
   R(r && r.aiDraft && r.aiDraft.checked && r.longGoal === 'デイで歩く練習を続け、屋外を杖で安定して歩ける' && r.months[0].shortGoal === '歩行練習で杖を使い 100m を休まず歩ける' && !r.months[1].shortGoal, 'B 確かめて保存: 目標が入る・2 か月目はそのまま');
+  // ★ trial825: もう一度開くと 前に読み取った結果が そのまま出る(AI に送らない)
+  { const n0 = ukPosts; const blank2 = (await page.getByTestId('kk-flow-blank').count()) ? page.getByTestId('kk-flow-blank') : page.getByTestId('kk-flow-start');
+    await blank2.first().click(); await page.waitForTimeout(1200);
+    await page.getByTestId('uk-ai-open').click(); await page.getByTestId('tk-ai-result').waitFor({ timeout: 4000 }).catch(() => {});
+    R((await page.getByTestId('tk-ai-reused').count()) === 1 && ukPosts === n0 && n0 === 1, 'B 2 回目に開くと 前の読み取り結果がそのまま出る(AI に送らない)', [n0, ukPosts]); }
   await ctx.close();
 }
 {
