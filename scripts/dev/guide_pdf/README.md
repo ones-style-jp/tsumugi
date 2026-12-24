@@ -14,3 +14,8 @@ Claude Docs の PDF 書き出しには改ページが無いため、Word で書�
 ## 12/24 版(12月のまとめ・PIN の登録のお願い入り・15 ページ)
 - 本文は `1224/make_blocks.py`。写真は 安定版の候補(:4173)で撮ったもの(manual_shots_1218kk.mjs / manual_shots_1223st.mjs --only roster)と public/manual/img の写し。
 - 目で確かめる: `swift pdf2jpg.swift <pdf> <出力フォルダ>` で 各ページを jpg に(pdftoppm が無いので)。すき間の多いページは 写真を減らす・表の行をまとめる。
+
+## 12/16 版の改訂(12/24・26 ページ)
+- 本部「今回の PDF は直近のもの。その前の分(カレンダーの写真・端末のカレンダー・全員 / 管理者だけ など)も送ってほしい」→ 12/16 の冊子を いまの画面に合わせて直した。
+- Docs(KJSqZcoPSgezuYDjVpCTzG)を docx で書き出し → conv.py → blocks.json を直した(`1216r/blocks.json` = 直したあとの本文。写真 img/ は docx から出し直す)→ build.py(表紙の日付の行を「2026年12月16日（12月24日 改訂）」に)→ guide_pdf.mjs。
+- 直した所: 招待と PIN を決める 2 項目 → 「12月のご案内（まとめ）」への案内に・予定に写真の 1 行・計画書の章の頭に 新しい入口の案内・目次の 2 行。
