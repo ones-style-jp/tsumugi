@@ -112,19 +112,23 @@ if (ASK) { // trial818: 上限の人数と、通所が無い方の AI
   const sD = await sheetOf(info.ids[3], '2026年12月'); r.abs_saved = !!sD && sD.sheet.s1.sel === '実施できなかった' && sD.sheet.s1.text === '検査の文1。' && !sD.confirmed;
   r.abs_nomaterial_default = !!sB && sB.sheet.s3.text.includes('うかがうことができませんでした'); }
 // ---- 作り直し: A(文あり・未確定)の ② を手で直したことにして、A と C(確定済み)を選んで AI をもう一度
-{ await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rec = (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月'); rec.sheet.goal = { sel: '達成', text: '手で直した文。' }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); }, [info.ids[0]]);
+{ await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rec = (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月'); rec.sheet.goal = { sel: '達成', text: '手で直した文。' }; rec.sheet.implDate = '2026-12-15'; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); }, [info.ids[0]]);
   await open('2026-12'); const q0 = Number(((await page.getByTestId('mon-ai-quota').innerText()).match(/(\d+)回使用済み/) || [])[1]);
   phase = '作り直し'; sent.length = 0;
   for (const nm of [info.A, info.C]) await page.locator('.tsu-mon-table tbody tr', { hasText: nm }).first().locator('input[type="checkbox"]').first().check();
   await page.locator('button[title^="選んだ方（無ければ全員）をAIで下書き"]').first().click(); await page.waitForTimeout(500);
+  r.redo_conf_ask = (await page.locator('body').innerText()).includes('1名 は確定済みです'); // 12/24 夜: 確定済みの方も作り直すか聞く → ここは「キャンセル」(そのまま)
+  await page.locator('button:visible', { hasText: /^キャンセル$/ }).last().click(); await page.waitForTimeout(500);
   const dlg = await page.locator('body').innerText(); r.redo_notice = dlg.includes('すでに文が入っている 1名 は、AI の文で書き直します') && dlg.includes('確定済みの 1名 は作り直しません');
   await page.locator('button', { hasText: /^OK$/ }).last().click(); await page.waitForTimeout(3000); await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(600);
   const a2 = await sheetOf(info.ids[0], '2026年12月'); const c2 = await sheetOf(info.ids[2], '2026年12月');
+  r.redo_impl = !!a2 && a2.sheet.implDate === '2026-12-24'; // 15 日に作った表を 24 日に作り直す → 実施日も 24 日
   r.redo_text = !!a2 && a2.sheet.s1.text === '作り直しの文1。' && a2.sheet.goal.text === '作り直しの文2。' && a2.sheet.goal.sel === '' && !a2.confirmed;
   r.redo_conf_kept = !!c2 && c2.confirmed === true && JSON.stringify(c2.sheet) === JSON.stringify(sC.sheet) && sent.length === 1 && !sent.some(x => x.messages[0].content.includes(info.C));
   const q1 = Number(((await page.getByTestId('mon-ai-quota').innerText()).match(/(\d+)回使用済み/) || [])[1]); r.redo_quota = q1 === q0 + 1;
   // ---- 12/24: 長さの上限で途中で切れた返事。要確認の途中 → 5 つの欄は入る / 欄の途中 → その方は作成できない知らせ・前の文は残る
   r.max_tokens = sent.length > 0 && sent.every(x => x.max_tokens === 3000);
+  await open('2026-12'); // 前のチェック(A と C)を外す
   phase = '切れた'; cut = 'check'; await ai([info.A]); await page.waitForTimeout(500);
   const a3 = await sheetOf(info.ids[0], '2026年12月'); r.cut_check_ok = !!a3 && a3.sheet.s1.text === '切れたの文1。' && a3.sheet.s4.text === '検査の文5。';
   phase = '欄で切れた'; cut = 'cell'; await page.locator('.tsu-mon-table tbody tr', { hasText: info.A }).first().locator('input[type="checkbox"]').first().check(); await page.waitForTimeout(200);
@@ -133,7 +137,23 @@ if (ASK) { // trial818: 上限の人数と、通所が無い方の AI
   let msg = ''; for (let k = 0; k < 3; k++) { msg += await page.locator('body').innerText(); if (!(await page.locator('button:visible', { hasText: /^OK$/ }).count())) break; await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(500); } // 先に「確定済みの方は作り直していません」の知らせが出る
   r.cut_cell_msg = msg.includes('長さの上限で途中で切れました') && msg.includes('作成できませんでした');
   const a4 = await sheetOf(info.ids[0], '2026年12月'); r.cut_cell_keep = !!a4 && a4.sheet.s1.text === '切れたの文1。';
-  cut = ''; phase = '検査'; }
+  cut = '';
+  // ---- 12/24 夜: 確定済み(15 日に確定・15 日時点の文)の方を 24 日に作り直す →「作り直しますか」で OK → 文と実施日が 24 日に・確定が外れ・ケアマネのお知らせを取り下げ
+  const annC = await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rec = (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月');
+    rec.sheet.implDate = '2026-12-15'; rec.sheet.s1 = { sel: '実施できた', text: '12月15日時点では、2回ご利用されました。' }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return rec.monAnnId || ''; }, [info.ids[2]]);
+  await open('2026-12'); phase = '確定も作り直し'; sent.length = 0;
+  if (DUMP) console.log('CREC', JSON.stringify(await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rec = (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月'); return rec && { c: rec.confirmed, ann: rec.monAnnId, impl: rec.sheet.implDate, s1: rec.sheet.s1 }; }, [info.ids[2]])), 'annC', annC, 'C', info.C);
+  await page.locator('.tsu-mon-table tbody tr', { hasText: info.C }).first().locator('input[type="checkbox"]').first().check(); await page.waitForTimeout(200);
+  await page.locator('button[title^="選んだ方（無ければ全員）をAIで下書き"]').first().click(); await page.waitForTimeout(500);
+  { const _t = await page.locator('body').innerText(); if (DUMP) console.log('ASKDLG', _t.slice(-500).replace(/\n/g, ' / ')); r.conf_redo_ask = _t.includes('1名 は確定済みです'); }
+  await page.locator('button:visible', { hasText: /^OK$/ }).last().click(); await page.waitForTimeout(500);
+  { const _t = await page.locator('body').innerText(); if (DUMP) console.log('CONFDLG', _t.slice(-700).replace(/\n/g, ' / ')); r.conf_redo_notice = _t.includes('うち確定済みの 1名 は 確定が外れます'); }
+  await page.locator('button:visible', { hasText: /^OK$/ }).last().click(); await page.waitForTimeout(3000); await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(600);
+  const c3 = await page.evaluate(([id, ann]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rec = (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月');
+    return { rec, annLeft: (d.familyPersonalAnnouncements || []).some(a => a.id === ann), tomb: !!(((d.deletedIds || {}).familyPersonalAnnouncements || {})[ann]) }; }, [info.ids[2], annC]);
+  r.conf_redo_done = !!c3.rec && !c3.rec.confirmed && c3.rec.sheet.s1.text === '確定も作り直しの文1。' && c3.rec.sheet.implDate === '2026-12-24' && !c3.rec.monAnnId && !!c3.rec.monNotifiedAt && sent.length === 1;
+  r.conf_redo_ann = !!annC && !c3.annLeft && c3.tomb;
+  phase = '検査'; }
 if (DUMP) console.log(JSON.stringify({ sA, sB, sC }, null, 1));
 // ---- 年が明けてから 12 月分(済んだ月)を作る = 月全体の数え方・月の途中の決まりなし
 sent.length = 0; info = await boot('2027-01-05T10:00:00+09:00'); await open('2026-12'); r.rows_past = await ai([info.A]);
