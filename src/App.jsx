@@ -26,7 +26,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture } from './lib/monAsOf';
-import { monHqRules, monCheckList, monAiParse } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monHqRules, monCheckList, monAiParse, MON_BP_STD } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -64536,7 +64536,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const bpDnVals = attended.map(r=>_num(r.bpDnSt)).filter(n=>n!=null);
     const avgBpDn = bpDnVals.length ? Math.round(bpDnVals.reduce((a,b)=>a+b,0)/bpDnVals.length) : null;
     const minBp = bpVals.length ? Math.min(...bpVals) : null;
-    const highBpDays = attended.filter(r=>{const s=_num(r.bpUpSt),dn=_num(r.bpDnSt); return (s!=null&&s>=140)||(dn!=null&&dn>=90);}).length;
+    const highBpDays = attended.filter(r=>{const s=_num(r.bpUpSt),dn=_num(r.bpDnSt); return (s!=null&&s>=MON_BP_STD.hiSys)||(dn!=null&&dn>=MON_BP_STD.hiDia);}).length; // ★ 12/24 夜: 本部の基準(上 155 / 下 90)にそろえる
     const pulseVals = attended.map(r=>_num(r.plSt)).filter(n=>n!=null);
     const avgPulse = pulseVals.length ? Math.round(pulseVals.reduce((a,b)=>a+b,0)/pulseVals.length) : null;
     const maxTemp = tempVals.length ? Math.max(...tempVals).toFixed(1) : null;
@@ -65315,7 +65315,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 欠席・休みの状況: 当月 欠席/休み ${_absCount}回。 理由: ${_absReasons}
 取り組んだ運動メニュー: ${exerciseNowText}
 運動メニューの変化: ${exerciseChangeText}
-バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期140/拡張期90以上)の日 ${d.highBpDays}回`:''}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
+バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:''}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
 体調の理由（本人の様子・日付つき。同日の通所時→帰宅時の変化にも注目し、④心身の変化・⑤今後の方向性に反映すること。③は、本人・ご家族の発言や表情が書かれているときだけ根拠にする）:
