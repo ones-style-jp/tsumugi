@@ -11,7 +11,7 @@
 import { chromium } from 'playwright';
 const PORT = process.argv.find(a => /^\d{4}$/.test(a)) || '4175'; const DUMP = process.argv.includes('--dump'); const ASK = process.argv.includes('--trial'); // --trial = 試験版だけの分(何も入れずに確定 の前の確かめ・本部の 18 項目のルール・要確認の箱)
 const b = await chromium.launch(); const r = {};
-let page; const sent = []; let phase = '検査';
+let page; const sent = []; let phase = '検査'; let cut = ''; // cut: 'check' = 要確認の途中で切れた返事 / 'cell' = 欄の途中で切れた返事(12/24 長さの上限)
 const boot = async (iso) => {
 const ctx = await b.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
 await ctx.clock.install({ time: new Date(iso) });
@@ -19,10 +19,11 @@ page = await ctx.newPage(); page.on('dialog', d => d.accept()); page.on('pageerr
 await page.route('**/api/ai-draft', async (route) => {
   if (route.request().method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ configured: true }) });
   sent.push(JSON.parse(route.request().postData() || '{}'));
-  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({
+  const _cutOf = (t) => cut === 'check' ? t.slice(0, t.indexOf('12月26日の受診') + 4) : cut === 'cell' ? t.slice(0, t.indexOf('"s4"') + 22) : t;
+  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...(cut ? { stop_reason: 'max_tokens' } : {}), content: [{ type: 'text', text: _cutOf(JSON.stringify({
     s1: { sel: '実施できた', text: `${phase}の文1。` }, goal: { sel: '', text: `${phase}の文2。` }, s2: { sel: '', text: `${phase}の文3。` },
     s3: { sel: '変化なし', text: '12月22日は通所されました。12月25日の振替では運動に取り組まれました。28日は活動意欲も感じられました。' }, s4: { sel: '', text: '検査の文5。' },
-    check: ['要確認：12月8日の血圧が高めだった理由', '12月26日の受診の結果'] }) }] }) });
+    check: ['要確認：12月8日の血圧が高めだった理由', '12月26日の受診の結果'] })) }] }) });
 });
 await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(700);
 if (await page.getByText('担当者を選択', { exact: false }).count()) { await page.locator('button', { hasText: /見本|例示|架空/ }).first().click().catch(() => {}); await page.waitForTimeout(700); }
@@ -122,7 +123,17 @@ if (ASK) { // trial818: 上限の人数と、通所が無い方の AI
   r.redo_text = !!a2 && a2.sheet.s1.text === '作り直しの文1。' && a2.sheet.goal.text === '作り直しの文2。' && a2.sheet.goal.sel === '' && !a2.confirmed;
   r.redo_conf_kept = !!c2 && c2.confirmed === true && JSON.stringify(c2.sheet) === JSON.stringify(sC.sheet) && sent.length === 1 && !sent.some(x => x.messages[0].content.includes(info.C));
   const q1 = Number(((await page.getByTestId('mon-ai-quota').innerText()).match(/(\d+)回使用済み/) || [])[1]); r.redo_quota = q1 === q0 + 1;
-  phase = '検査'; }
+  // ---- 12/24: 長さの上限で途中で切れた返事。要確認の途中 → 5 つの欄は入る / 欄の途中 → その方は作成できない知らせ・前の文は残る
+  r.max_tokens = sent.length > 0 && sent.every(x => x.max_tokens === 3000);
+  phase = '切れた'; cut = 'check'; await ai([info.A]); await page.waitForTimeout(500);
+  const a3 = await sheetOf(info.ids[0], '2026年12月'); r.cut_check_ok = !!a3 && a3.sheet.s1.text === '切れたの文1。' && a3.sheet.s4.text === '検査の文5。';
+  phase = '欄で切れた'; cut = 'cell'; await page.locator('.tsu-mon-table tbody tr', { hasText: info.A }).first().locator('input[type="checkbox"]').first().check(); await page.waitForTimeout(200);
+  await page.locator('button[title^="選んだ方（無ければ全員）をAIで下書き"]').first().click(); await page.waitForTimeout(400);
+  await page.locator('button', { hasText: /^OK$/ }).last().click(); await page.waitForTimeout(3000);
+  let msg = ''; for (let k = 0; k < 3; k++) { msg += await page.locator('body').innerText(); if (!(await page.locator('button:visible', { hasText: /^OK$/ }).count())) break; await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(500); } // 先に「確定済みの方は作り直していません」の知らせが出る
+  r.cut_cell_msg = msg.includes('長さの上限で途中で切れました') && msg.includes('作成できませんでした');
+  const a4 = await sheetOf(info.ids[0], '2026年12月'); r.cut_cell_keep = !!a4 && a4.sheet.s1.text === '切れたの文1。';
+  cut = ''; phase = '検査'; }
 if (DUMP) console.log(JSON.stringify({ sA, sB, sC }, null, 1));
 // ---- 年が明けてから 12 月分(済んだ月)を作る = 月全体の数え方・月の途中の決まりなし
 sent.length = 0; info = await boot('2027-01-05T10:00:00+09:00'); await open('2026-12'); r.rows_past = await ai([info.A]);

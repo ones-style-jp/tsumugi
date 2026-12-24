@@ -34,7 +34,7 @@ export function monHqRules(opt) {
 16. 「見守っていきます」「活動意欲を大切に」などの決まり文句を繰り返さず、その方だけの事実を優先する。
 【最後の確認】
 17. 未来の日付、回数の不一致、評価と本文の矛盾がないか点検する。
-18. 判断できない点は本文（text）に書かず、JSON の "check" に「要確認」の点として短い文で列挙する。（無ければ空の配列 [] にする）`;
+18. 判断できない点は本文（text）に書かず、JSON の "check" に「要確認」の点として短い文で列挙する。（無ければ空の配列 [] にする。5件まで・1件60字以内）`;
 }
 
 // AI が返した「要確認」を、画面に出せる形に(文字だけ・頭の「要確認：」は外す・同じ文は 1 つ・5 件まで・1 件 120 字まで)
@@ -47,4 +47,19 @@ export function monCheckList(v) {
     if (t && !/^(なし|無し|特になし|ありません)[。.]?$/.test(t) && !out.includes(t)) out.push(t);
   });
   return out.slice(0, 5);
+}
+
+// ★ 2026-12-24(本部「AIの出力を解釈できませんでした」): AI の返事(JSON)を読む。
+//   長さの上限で途中で切れたときは、書き終わっている欄を拾う(5 つの欄がそろっていれば使う・要確認は 書き終わった分だけ)。欄が欠けていれば null
+export function monAiParse(txt, keys) {
+  const ks = keys || ['s1', 'goal', 's2', 's3', 's4'];
+  const t = String(txt || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const s = t.indexOf('{'), e = t.lastIndexOf('}');
+  if (s >= 0 && e > s) { try { const o = JSON.parse(t.slice(s, e + 1)); if (o && typeof o === 'object' && !Array.isArray(o)) return { obj: o, cut: false }; } catch { /* 下で拾う */ } }
+  const obj = {}; let n = 0;
+  ks.forEach(k => { const m = new RegExp('"' + k + '"\\s*:\\s*(\\{[^{}]*\\})').exec(t); if (m) { try { obj[k] = JSON.parse(m[1]); n++; } catch { /* 読めない欄 */ } } });
+  if (n < ks.length) return null;
+  const check = []; const ci = t.search(/"check"\s*:\s*\[/);
+  if (ci >= 0) { const rest = t.slice(t.indexOf('[', ci) + 1); const re = /"((?:[^"\\]|\\.)*)"\s*(?=,|\])/g; let m; while ((m = re.exec(rest))) { try { check.push(JSON.parse('"' + m[1] + '"')); } catch { /* 読めない行 */ } } }
+  obj.check = check; return { obj, cut: true };
 }

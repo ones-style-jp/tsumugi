@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monHqRules, monCheckList, MON_BP_STD } from './monRules';
+import { monHqRules, monCheckList, monAiParse, MON_BP_STD } from './monRules';
 
 describe('monHqRules(本部の 18 項目のルール)', () => {
   const t = monHqRules({ hasGoal: true });
@@ -24,4 +24,22 @@ describe('monCheckList(AI の「要確認」を画面に出せる形に)', () =>
     expect(monCheckList(['a', 'b', 'c', 'd', 'e', 'f'])).toHaveLength(5); expect(monCheckList(['あ'.repeat(300)])[0]).toHaveLength(120);
   });
   it('文字で返ってきても・無くても落ちない', () => { expect(monCheckList('要確認：1つめ\n2つめ')).toEqual(['1つめ', '2つめ']); expect(monCheckList(undefined)).toEqual([]); expect(monCheckList({})).toEqual([]); });
+});
+
+describe('monAiParse(AI の返事を読む・途中で切れたとき)', () => {
+  const cell = (t) => `{"sel":"概ね実施できた","text":"${t}"}`;
+  const full = `{"s1":${cell('a')},"goal":${cell('b')},"s2":${cell('c')},"s3":${cell('d')},"s4":${cell('e')},"check":["x","y"]}`;
+  it('ふつうの返事・```json の囲みつき', () => {
+    expect(monAiParse(full)).toEqual({ obj: JSON.parse(full), cut: false });
+    expect(monAiParse('```json\n' + full + '\n```').obj.s4.text).toBe('e');
+  });
+  it('要確認の途中で切れた → 5 つの欄は使う・書き終わった要確認だけ', () => {
+    const r = monAiParse(full.slice(0, full.indexOf('"y"') + 2)); expect(r.cut).toBe(true);
+    expect(r.obj.s1.text).toBe('a'); expect(r.obj.s4.text).toBe('e'); expect(r.obj.check).toEqual(['x']);
+  });
+  it('5 つめの欄を書き終わったところで切れた → 使う(要確認は空)', () => { const r = monAiParse(full.slice(0, full.indexOf(',"check"'))); expect(r.cut).toBe(true); expect(r.obj.check).toEqual([]); });
+  it('欄の途中で切れた・空・JSON でない → null', () => {
+    expect(monAiParse(full.slice(0, full.indexOf('"s3"') + 20))).toBe(null); expect(monAiParse('')).toBe(null); expect(monAiParse('申し訳ありません')).toBe(null);
+  });
+  it('要確認の長さの決まりを指示に入れている', () => { expect(monHqRules({ hasGoal: true })).toContain('5件まで・1件60字以内'); });
 });

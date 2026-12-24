@@ -102,7 +102,8 @@ export default async function handler(req, res) {
   const { aiThinks, aiEffortLow } = await import('./_aiModel.js');
   // 安全上限: 1回のリクエストの出力トークンを制限(コスト暴走防止)。考える段のあるモデルは、考える分を足す(短い文の依頼で返事が空にならないように)
   const _maxTok0 = _careplan ? Math.min(Number(max_tokens) || CAREPLAN_MAX_TOKENS, CAREPLAN_MAX_TOKENS) : Math.min(Number(max_tokens) || 1000, 4000);
-  const _maxTok = (!_careplan && aiThinks(_info)) ? Math.min(_maxTok0 + 3000, 7000) : _maxTok0;
+  // ★ 2026-12-24(本部「AIの出力を解釈できませんでした / 空の応答 stop_reason: max_tokens」): モニタリングの指示が長くなり(本部の 18 項目・要確認)、考える分 + 本文 が 4,500 を超えて途中で切れていた(実測 通所 1 回の方で 2,644)→ 考える分を +6000 まで
+  const _maxTok = (!_careplan && aiThinks(_info)) ? Math.min(_maxTok0 + 6000, 10000) : _maxTok0;
   const _oc = _careplan ? (body.output_config && typeof body.output_config === 'object' ? { output_config: body.output_config } : {}) : (aiEffortLow(_info) ? { output_config: { effort: 'low' } } : {});
   const _call = (m, oc, mt) => fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
