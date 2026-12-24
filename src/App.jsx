@@ -54,6 +54,7 @@ import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSna
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { tkFlowFit, TK_FLOW_AVAIL } from './lib/tkFlowFit.js'; // ★ 2026-12-24 紙の「1日の流れ」を 枠に入れる(行が多いと下の欄が紙からはみ出した)
+import { bgJobStart, bgJobList, bgJobSubscribe, bgJobProgress, bgJobCancel, bgJobCanceled, bgJobFinish, bgJobTake, bgJobDismiss, bgJobAnyRunning, bgJobLine } from './lib/bgJobs.js'; // ★ 2026-12-24 AI の下書き・読み取りを 画面の外で続ける(別の画面へ行っても止まらない)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
 import { PATIENT_TEXT_FL, PATIENT_PICKUP_FL, mergeEmergencyContacts, histDedup, appendValueHist, histKeyOf, patientTakeNewerCloud, pickChangedKeys, portalPlanSigns } from './lib/portalLogic.js'; // ★ 2026-10-29: 利用者の基本情報の文字の項目(項目ごとに新しい方を残す・_PT_FL) ★ 2026-11-16 1116d: 緊急連絡先の付き合わせ
 import {
@@ -23713,6 +23714,50 @@ const _pendIdb = {
 const TSU_PEND_INFLIGHT_MAX_MS = 8 * 24 * 3600000;
 // 送信中の印(右上の小さな「保存中…」→「保存済み」)。画面全体を描き直さないよう、印だけが自分で合図を聞く
 const tsuPushPillEmit = (st) => { try { window.dispatchEvent(new CustomEvent('tsumugi-push-pill', { detail: { st } })); } catch {} };
+// ★ 2026-12-24 trial816(本部「AI は時間がかかるので、ほかの画面へ行っても続けてほしい。終わったら知らせてほしい」):
+//   画面の外で続ける作業(lib/bgJobs.js)の橋と 知らせ。
+//   ・_tsuBg = 作業が「いまの最新の店舗データ」に保存するための橋(App が毎回 入れ直す)。始めたときと店舗が違えば cur は null(保存しない)
+//   ・TsuBgDock = どの画面にいても出る 進み具合と「終わりました」(右下・スマホは下のバーの上)。「開く」で その画面へ
+const _tsuBg = { storeKey: null, cur: null, save: null, nav: null, view: '' };
+let _tsuBgIntent = null; // 知らせの「開く」から来たときの覚え({kind,pid,t})。画面の側が 1 回だけ受け取る
+const tsuBgIntentTake = (kind, pid) => { const it = _tsuBgIntent; if (!it || it.kind !== kind || Date.now() - it.t > 20000 || String(it.pid) !== String(pid)) return false; _tsuBgIntent = null; return true; };
+function TsuBgDock() {
+  const jobs = React.useSyncExternalStore(bgJobSubscribe, bgJobList, bgJobList);
+  const _toldRef = React.useRef(new Set());
+  React.useEffect(() => { jobs.forEach(j => { if (j.status === 'run' || _toldRef.current.has(j.id)) return; _toldRef.current.add(j.id);
+    // 画面が裏にあるときだけ 端末の通知も出す(通知を許している端末だけ・名前は入れない)
+    try { if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted' && navigator.serviceWorker && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(reg => reg.showNotification('つむぎ', { body: bgJobLine(j), tag: 'tsu-bg-' + j.id })).catch(() => {}); } catch { /* 通知が出せなくても 画面の知らせは出る */ }
+    // その画面を開いたまま終わった(受け取る中身も できなかった分も無い)→ 少しして消す
+    if (j.status === 'done' && !j.errs.length && j.result == null && j.view && _tsuBg.view === j.view) setTimeout(() => bgJobDismiss(j.id), 8000);
+  }); }, [jobs]);
+  // 作業の途中で 再読み込み・閉じようとしたら ブラウザに確かめてもらう(再読み込みすると 作業は止まる)
+  React.useEffect(() => { const on = (e) => { if (bgJobAnyRunning()) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', on); return () => window.removeEventListener('beforeunload', on); }, []);
+  if (!jobs.length) return null;
+  const open = (j) => { try { if (j.ss) sessionStorage.setItem(j.ss[0], j.ss[1]); } catch { /* 月の覚えが置けなくても 画面へは移る */ } _tsuBgIntent = { kind: j.kind, pid: j.pid, t: Date.now() };
+    try { _tsuBg.nav && _tsuBg.nav(j.view, j.pid, j.focus); } catch { /* 移れなくても 知らせは残る */ } if (j.result == null) bgJobDismiss(j.id);
+    setTimeout(() => { try { window.dispatchEvent(new Event('tsumugi-bg-open')); } catch { /* 画面の側は 開いたときにも確かめる */ } }, 80); };
+  const phone = typeof window !== 'undefined' && window.innerWidth < 768;
+  const bt = { minHeight: phone ? 44 : 36, padding: '0 14px', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' };
+  return ReactDOM.createPortal(
+    <div data-testid="bg-dock" className="no-print" style={{position:'fixed', right: phone ? 8 : 16, left: phone ? 8 : 'auto', bottom: phone ? 'calc(env(safe-area-inset-bottom, 0px) + 76px)' : 16, zIndex: 99980, display:'flex', flexDirection:'column', gap:8, alignItems: phone ? 'stretch' : 'flex-end', pointerEvents:'none'}}>
+      {jobs.map(j => { const run = j.status === 'run'; const warn = j.status === 'error' || (j.errs && j.errs.length > 0); const col = warn ? '#c2410c' : '#047857';
+        return (
+          <div key={j.id} data-testid="bg-job" data-kind={j.kind} data-st={j.status} role="status" style={{pointerEvents:'auto', boxSizing:'border-box', width: phone ? 'auto' : (run ? 'auto' : 360), maxWidth: phone ? 'none' : 400, background:'#fff', border:`2px solid ${warn ? '#ea580c' : '#059669'}`, borderRadius:12, boxShadow:'0 4px 16px rgba(0,0,0,.18)', padding: run ? '6px 8px 6px 12px' : '10px 12px', color:'#1e293b'}}>
+            <div style={{display:'flex', alignItems:'center', gap:8}}>
+              {run ? <BusySpin style={{color:'#059669'}}/> : warn ? <AlertTriangle size={18} style={{color:col, flexShrink:0}} aria-hidden="true"/> : <CheckCircle2 size={18} style={{color:col, flexShrink:0}} aria-hidden="true"/>}
+              <div data-testid="bg-job-line" style={{flex:1, minWidth:0, fontSize:14, fontWeight:700, lineHeight:1.4, whiteSpace: run && !phone ? 'nowrap' : 'normal'}}>{bgJobLine(j)}</div>
+              {run && !j.cancel && j.total > 1 && <button type="button" data-testid="bg-job-stop" onClick={() => bgJobCancel(j.id)} style={{...bt, border:'1px solid #ea580c', background:'#fff7ed', color:'#c2410c'}}>中止</button>}
+            </div>
+            {!run && !!j.msg && <div data-testid="bg-job-msg" style={{fontSize:13, lineHeight:1.5, marginTop:4, color:'#334155'}}>{j.msg}</div>}
+            {!run && j.status === 'done' && !!j.hint && <div style={{fontSize:12, lineHeight:1.5, marginTop:2, color:'#475569'}}>{j.hint}</div>}
+            {!run && j.errs.length > 0 && <div data-testid="bg-job-errs" style={{fontSize:12.5, lineHeight:1.5, marginTop:6, padding:'6px 8px', borderRadius:8, background:'#fff7ed', border:'1px solid #fdba74', color:'#7c2d12', maxHeight:140, overflowY:'auto', whiteSpace:'pre-wrap', wordBreak:'break-all'}}>{j.errs.slice(0, 6).join('\n')}{j.errs.length > 6 ? `\n…ほか ${j.errs.length - 6} 件` : ''}</div>}
+            {!run && <div style={{display:'flex', gap:8, justifyContent:'flex-end', marginTop:8}}>
+              <button type="button" data-testid="bg-job-close" onClick={() => bgJobDismiss(j.id)} style={{...bt, border:'1px solid #cbd5e1', background:'#fff', color:'#334155'}}>閉じる</button>
+              {!!j.view && j.status !== 'stop' && <button type="button" data-testid="bg-job-open" onClick={() => open(j)} style={{...bt, border:'1px solid #047857', background:'#059669', color:'#fff'}}>開く</button>}
+            </div>}
+          </div>); })}
+    </div>, document.body);
+}
 function TsuPushPill({ hidden }) {
   const [st, setSt] = React.useState('idle');
   React.useEffect(() => { let t = null;
@@ -26751,7 +26796,7 @@ export default function App() {
     handleSaveToCloud({ ...appData, ticketRecords: next }, { manual: true, message: `✓ 再測定の記録を${n}件そろえました（測り直さなかった方に前の回の値）` });
   } catch (e) { try { console.warn('[提供記録の修復] 失敗', e); } catch {} } }, [appData && appData.ticketRecords, staffSession, appData && appData._bootCache]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSaveToCloud = (newData, options = {}) => {
-    try { tsuGuardReset('view'); } catch {} // ★ trial727: 保存したら「さわる前の値」の覚えを捨てる(次の確かめには、そのあと変えた所だけを出す)
+    try { if (!options.bg) tsuGuardReset('view'); } catch {} // ★ trial816: 画面の外の作業(AI)からの保存では 捨てない(いま開いている画面の覚えなので) ／ ★ trial727: 保存したら「さわる前の値」の覚えを捨てる(次の確かめには、そのあと変えた所だけを出す)
     // ★ 古い端末のpushで新しいデータが巻き戻る問題への対策:
     //   「変更された利用者マスタ」「編集された月間シフト」にだけ更新時刻を刻む。
     //   マージ側(mergePatientBackfill / monthlyShifts)は _savedAt/_msSavedAt の新しい方を採用するため、
@@ -27300,6 +27345,12 @@ export default function App() {
   };
   // ★ 既読push(markNoticeRead)から最新の保存関数を参照するための橋渡し(毎レンダー更新)
   _noticeSaveRef.current = handleSaveToCloud;
+  // ★ trial816: 画面の外で続ける作業(AI)が、いまの最新の店舗データに保存するための橋。始めたときと 店舗が違う・読み込みの途中 → cur は null(保存しない)
+  _tsuBg.storeKey = () => ((isSupabaseEnabled && staffSession && staffSession.storeId) ? String(staffSession.storeId) : 'local');
+  _tsuBg.cur = (storeKey) => { const a = appDataRef.current; if (!a) return null; const k = _tsuBg.storeKey(); if (k !== String(storeKey)) return null;
+    if (k !== 'local' && (String(a._sbStoreId || '') !== k || a._bootCache || String(dataLoadedForStoreRef.current || '') !== k)) return null; return a; };
+  _tsuBg.save = (d, o) => (_noticeSaveRef.current ? _noticeSaveRef.current(d, { ...(o || {}), bg: true }) : undefined);
+  _tsuBg.view = currentView;
 
   // ★ 旧データ(base64)を Supabase Storage へ自動移行して localStorage 容量を空ける。
   //   Storage化以前に保存した画像/PDF が base64 のまま残り「容量超過」になるのを解消。
@@ -27631,6 +27682,7 @@ export default function App() {
     setNavFocus(focus || null);
     setCurrentView(view);
   };
+  _tsuBg.nav = navigateTo; // ★ trial816: 知らせの「開く」
   // ★ 1つ前の画面(2026-09-29 ユーザー指示): 提供記録などの「戻る」は固定の画面ではなく直前の画面へ
   const prevViewRef = useRef(null); const lastViewRef = useRef(currentView);
   const _backStackRef = useRef([]); const _viewSnapRef = useRef(null); // ★ trial743: 戻る順の覚え(画面ごとの 日付・午前 / 午後・利用者 つき)
@@ -28290,7 +28342,7 @@ export default function App() {
             <div style={{fontSize:10.5,opacity:.8,marginTop:2}}>出典: 気象庁（地震情報・津波警報・気象警報）。テレビ・スマホの緊急地震速報より遅れて表示されます。</div>
           </div>
         </div>, document.body)}
-      <TsuPushPill hidden={showToast}/>{/* ★ trial651: 保存の送信中の印 */}
+      <TsuPushPill hidden={showToast}/><TsuBgDock/>{/* ★ trial651: 保存の送信中の印 */}
       {showToast && ReactDOM.createPortal(
         <div data-testid="save-toast" style={{position:'fixed',top:24,right:32,zIndex:99999}} className={`bg-slate-900 text-white px-6 py-3 rounded-xl shadow-2xl flex items-center max-w-[min(92vw,560px)]`}>{/* ★ 2026-11-23 1122f(ユーザー「秒数が出ているときポップアップが上下に揺れてチラチラする。基本ポップアップは揺れないように」): 揺れ(animate-bounce)をやめた。保存の経過秒は「…（8秒）」で末尾が…でなくなり、揺れが始まっていた */}
           {/* ★ 2026-10-02: 保存中は回る輪・失敗(⚠)は赤、成功だけ緑のチェック */}
@@ -60874,9 +60926,9 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
   const [res, setRes] = useState(null);
   const [rows, setRows] = useState([]);
   const [sec, setSec] = useState(0);
-  const abortRef = React.useRef(null);
+  const abortRef = React.useRef(null); const _bgKey = `cpread:${_pidKey}`;
   React.useEffect(() => { if (step !== 'reading') return undefined; const t0 = Date.now(); setSec(0); const iv = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(iv); }, [step]);
-  React.useEffect(() => () => { try { abortRef.current && abortRef.current.abort(); } catch { /* 閉じるときに止める */ } }, []);
+  const _aliveRef = React.useRef(true); React.useEffect(() => { _aliveRef.current = true; return () => { _aliveRef.current = false; }; }, []); const _bgMine = React.useRef(null); // ★ trial816: 閉じても 読み取りは続ける(前は 閉じると止めていた)。終わったときに この小窓が開いているかで 出し方を分ける
   const boxOf = (key) => { if (!caps) return null; if (key.startsWith('services.')) return caps.svcContent || null; return caps[key] || null; };
   const fits = (key, text) => tsuBoxOk(text, boxOf(key));
   // ★ trial757(12/15 本部「個人ファイルにある計画書も PDF などを選べるように」): 個人ファイルの PDF・写真から選ぶ(ケアプラン・担当者会議 → 計画書 → ほか の順・新しい順)
@@ -60928,6 +60980,8 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
     setKeyNow(key);
     if (!force) { const hit = cpFindRead(reads || [], key); if (hit) { useRead(hit); return; } }
     setStep('reading');
+    const _sk = _tsuBg.storeKey ? _tsuBg.storeKey() : 'local';
+    const _jid = bgJobStart({ kind: 'cpread', key: _bgKey, label: 'ケアプランの読み取り', total: 0, view: isKk ? 'kinou_keikaku' : 'tsusho_keikaku', pid: _pidKey, storeKey: _sk, hint: '計画書の入力の画面で「ケアプランから…（AI）」を押すと、読み取った結果が出ます。' }); _bgMine.current = _jid; // ★ trial816
     try {
       const fs = [];
       for (const f of files) { if (tsuCpIsPdf(f)) fs.push({ kind: 'pdf', data: await tsuCpFileToB64(f) }); else fs.push({ kind: 'image', mediaType: 'image/jpeg', data: await tsuCpImageToJpeg(f) }); }
@@ -60944,14 +60998,27 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
       setRows(buildRows(p.result));
       setStep('result');
       // ★ trial760: 読み取った結果を残す(通所介護計画書・個別機能訓練計画書のどちらからでも、次は AI を使わずに使える)
+      let _rec = null;
       if (key && _pidKey != null) {
         const by = (() => { try { return localStorage.getItem('tsumugiDeviceName') || ''; } catch { return ''; } })();
-        const rec = cpReadRecord({ pid: _pidKey, key, files: files.map((f, i) => ({ name: f.name, size: f.size, hash: hashes[i] || '', pfId: f._pfId || '' })), result: p.result, usage: p.usage, model: p.model, planType: editing?.planType, at: Date.now(), by });
+        const rec = _rec = cpReadRecord({ pid: _pidKey, key, files: files.map((f, i) => ({ name: f.name, size: f.size, hash: hashes[i] || '', pfId: f._pfId || '' })), result: p.result, usage: p.usage, model: p.model, planType: editing?.planType, at: Date.now(), by });
         setReads(rs => [rec, ...(rs || []).filter(r => r.key !== rec.key)]);
         tsuCpReadSave(_sid, rec).then(ok => { if (!ok) setSaveMsg('読み取った結果を残せませんでした（電波を確かめてください）。この画面を閉じたあとに同じケアプランを選ぶと、もう一度読み取ります。'); }).catch(() => {});
       }
-    } catch (e) { setErr(e && e.name === 'AbortError' ? '3 分たっても読み取りが終わらなかったので止めました。ページを減らして、もう一度お試しください。' : String((e && e.message) || e)); setStep('pick'); }
+      if (_aliveRef.current) bgJobDismiss(_jid); else bgJobFinish(_jid, { status: 'done', msg: `${patient?.name || ''} 様のケアプランを読み取りました。`, result: { p, rec: _rec } }); // ★ trial816: 閉じたあとに終わった → 知らせ(結果は 次に開いたときに出す)
+    } catch (e) { const _m = e && e.name === 'AbortError' ? '3 分たっても読み取りが終わらなかったので止めました。ページを減らして、もう一度お試しください。' : String((e && e.message) || e); setErr(_m); setStep('pick');
+      if (_aliveRef.current) bgJobDismiss(_jid); else bgJobFinish(_jid, { status: 'error', errs: [`${patient?.name || ''} 様: ${_m}`] }); }
   };
+  // ★ trial816: 前に この小窓で始めて、閉じたあとも続いていた読み取り → まだ続いていれば「読み取っています」、終わっていれば その結果を出す
+  const _bgJobs = React.useSyncExternalStore(bgJobSubscribe, bgJobList, bgJobList); const _showRead = useRead;
+  React.useEffect(() => {
+    const _run = _bgJobs.find(j => j.key === _bgKey && j.status === 'run');
+    if (_run) { if (_run.id !== _bgMine.current && step !== 'reading') setStep('reading'); return; }
+    const fin = [..._bgJobs].reverse().find(j => j.key === _bgKey && j.id !== _bgMine.current); if (!fin) return;
+    const r = bgJobTake(fin.id);
+    if (fin.status === 'done' && r && r.p) { if (r.rec) { setReads(rs => [r.rec, ...(rs || []).filter(x => x.key !== r.rec.key)]); _showRead(r.rec); } else { setErr(''); setSaveMsg(''); setRes(r.p); setReused(null); setRows(buildRows(r.p.result)); setStep('result'); } }
+    else { setErr((fin.errs && fin.errs[0]) || ''); setStep('pick'); }
+  }, [_bgJobs]); // _bgJobs が変わったときだけ見る(step などは わざと入れない)
   const setRow = (i, patch) => setRows(rs => rs.map((x, k) => (k === i ? { ...x, ...patch } : x)));
   // ★ trial762(12/15 本部「目標は 2 つ・3 つのこともあるので複数選べるように」): 目標の候補は押すごとに 1 行ずつ足す / 外す
   const _multiKey = (key) => /Goal$|Katsudo$/.test(key);
@@ -60972,7 +61039,7 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
           <div className="text-base font-bold text-slate-800">{isKk ? 'ケアプランから入れる（AI）' : 'ケアプランから下書きを作る（AI）'}</div>
           <span className="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 text-orange-700 text-[11px] font-bold">{tsuCpAiTestOnly(appData) ? '試験中・テスト店舗だけ' : '試験中'}</span>
           <div className="flex-1" />
-          <button type="button" data-testid="tk-ai-close" onClick={onClose} disabled={step === 'reading'} className="px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-bold disabled:opacity-40" style={h44}>閉じる</button>
+          <button type="button" data-testid="tk-ai-close" onClick={onClose} className="px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-bold disabled:opacity-40" style={h44}>閉じる</button>
         </div>
         {step !== 'result' && (
           <div className="p-5 space-y-3">
@@ -61013,7 +61080,7 @@ function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onCl
                 <button type="button" disabled={step === 'reading'} onClick={() => setFiles(fs => fs.filter((_, k) => k !== i))} className="shrink-0 px-2 py-1 rounded border border-slate-300 bg-white text-[12px] font-bold text-slate-600 disabled:opacity-40">外す</button></div>))}</div>}
             {err && <div data-testid="tk-ai-err" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] font-bold text-orange-800">{err}</div>}
             {step === 'reading' ? (
-              <div data-testid="tk-ai-reading" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-3 text-sm text-emerald-900"><b>読み取っています…（{sec} 秒）</b><div className="text-[12px] text-slate-600 mt-1">1〜2 分かかることがあります。この画面のまま待ってください。</div></div>
+              <div data-testid="tk-ai-reading" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-3 text-sm text-emerald-900"><b>読み取っています…（{sec} 秒）</b><div className="text-[12px] text-slate-600 mt-1">1〜2 分かかることがあります。「閉じる」を押して ほかの作業をしても、読み取りは続きます（終わると 画面の下に知らせが出ます）。</div></div>
             ) : (
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button type="button" onClick={onClose} className={`${btn} border border-slate-300 bg-white text-slate-700`} style={h44}>やめる</button>
@@ -61091,9 +61158,9 @@ function TkPlanImport({ appData, patient, records, makeBase, onDone, onClose }) 
   const [step, setStep] = useState('pick'); // pick / reading / result
   const [files, setFiles] = useState([]); const [err, setErr] = useState(''); const [res, setRes] = useState(null); const [sec, setSec] = useState(0);
   const [pfBusy, setPfBusy] = useState('');
-  const abortRef = React.useRef(null);
+  const abortRef = React.useRef(null); const _bgKey = `planimport:${patient?.id}`;
   React.useEffect(() => { if (step !== 'reading') return undefined; const t0 = Date.now(); setSec(0); const iv = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(iv); }, [step]);
-  React.useEffect(() => () => { try { abortRef.current && abortRef.current.abort(); } catch { /* 閉じるときに止める */ } }, []);
+  const _aliveRef = React.useRef(true); React.useEffect(() => { _aliveRef.current = true; return () => { _aliveRef.current = false; }; }, []); const _bgMine = React.useRef(null); // ★ trial816: 閉じても 読み取りは続ける(前は 閉じると止めていた)。終わったときに この小窓が開いているかで 出し方を分ける
   const isX = (f) => isXlsxName(f && f.name);
   const pfDocs = ((patient?.personalFile?.files) || []).filter(f => f && f.categoryId === 'cat_5' && (f.storagePath || f.data || f.url) && (f.type === 'pdf' || f.type === 'image'))
     .sort((a, b) => String(b.fileDate || b.uploadedAt || '').localeCompare(String(a.fileDate || a.uploadedAt || '')));
@@ -61121,7 +61188,10 @@ function TkPlanImport({ appData, patient, records, makeBase, onDone, onClose }) 
   };
   const run = async () => {
     if (!files.length) { setErr('前の計画書の Excel・PDF・写真を選んでください。'); return; }
+    if (files.some(f => !f || typeof f.arrayBuffer !== 'function')) { setFiles([]); setErr('もう一度、ファイルを選んでください。'); return; } // ★ trial816: 知らせから開いた結果のあとで「選び直す」を押したとき(ファイルの中身は もう持っていない)
     setErr(''); setStep('reading');
+    const _sk = _tsuBg.storeKey ? _tsuBg.storeKey() : 'local';
+    const _jid = bgJobStart({ kind: 'planimport', key: _bgKey, label: '前の計画書の読み取り', total: 0, view: 'tsusho_keikaku', pid: patient?.id, storeKey: _sk, hint: '「開く」を押すと、読み取った内容を確かめて登録できます（再読み込みすると 読み取った内容は消えます）。' }); _bgMine.current = _jid; // ★ trial816
     try {
       const fs = [];
       for (const f of files) {
@@ -61139,8 +61209,20 @@ function TkPlanImport({ appData, patient, records, makeBase, onDone, onClose }) 
       if (!r.ok) throw new Error((data && ((data.error && data.error.message) || (typeof data.error === 'string' ? data.error : ''))) || `読み取りに失敗しました（${r.status}）。少し待ってからもう一度お試しください。`);
       const p = piParseResponse(data); if (!p.ok) throw new Error(p.error);
       setRes(p); setStep('result');
-    } catch (e) { setErr(e && e.name === 'AbortError' ? '3 分たっても読み取りが終わらなかったので止めました。ページを減らして、もう一度お試しください。' : String((e && e.message) || e)); setStep('pick'); }
+      if (_aliveRef.current) bgJobDismiss(_jid); else bgJobFinish(_jid, { status: 'done', msg: `${patient?.name || ''} 様の前の計画書を読み取りました。まだ登録していません。`, result: { p, files: files.map(f => ({ name: f.name })) } }); // ★ trial816
+    } catch (e) { const _m = e && e.name === 'AbortError' ? '3 分たっても読み取りが終わらなかったので止めました。ページを減らして、もう一度お試しください。' : String((e && e.message) || e); setErr(_m); setStep('pick');
+      if (_aliveRef.current) bgJobDismiss(_jid); else bgJobFinish(_jid, { status: 'error', errs: [`${patient?.name || ''} 様: ${_m}`] }); }
   };
+  // ★ trial816: 閉じたあとも続いていた読み取り → まだ続いていれば「読み取っています」、終わっていれば その結果(登録の前の確かめ)を出す
+  const _bgJobs = React.useSyncExternalStore(bgJobSubscribe, bgJobList, bgJobList);
+  React.useEffect(() => {
+    const _run = _bgJobs.find(j => j.key === _bgKey && j.status === 'run');
+    if (_run) { if (_run.id !== _bgMine.current && step !== 'reading') setStep('reading'); return; }
+    const fin = [..._bgJobs].reverse().find(j => j.key === _bgKey && j.id !== _bgMine.current); if (!fin) return;
+    const r = bgJobTake(fin.id);
+    if (fin.status === 'done' && r && r.p) { setErr(''); setFiles(r.files || []); setRes(r.p); setStep('result'); }
+    else { setErr((fin.errs && fin.errs[0]) || ''); setStep('pick'); }
+  }, [_bgJobs]); // _bgJobs が変わったときだけ見る(step などは わざと入れない)
   const built = res ? piToRecord(res.result, makeBase(), { toJp: tkIsoToReiwa, now: Date.now(), files: files.map(f => f.name), model: res.model }) : null;
   const warns = res ? piWarnings(res.result, { careLevel: patient?.careLevel, today: tsuTodayIso(), existingDates: (records || []).map(r => dateIsoAny(r.createdDate)).filter(Boolean) }) : [];
   const btn = 'px-4 rounded-lg text-sm font-bold active:scale-95'; const h44 = { minHeight: 44 };
@@ -61181,7 +61263,7 @@ function TkPlanImport({ appData, patient, records, makeBase, onDone, onClose }) 
         </div>}
         {step === 'reading' && <div className="px-5 py-10 text-center space-y-2" data-testid="tk-import-reading">
           <div className="text-base font-bold text-slate-700">読み取っています… {sec} 秒</div>
-          <div className="text-sm text-slate-500">1 分ほどかかります。この画面のままお待ちください。</div>
+          <div className="text-sm text-slate-500">1 分ほどかかります。右上の × で閉じて ほかの作業をしても、読み取りは続きます（終わると 画面の下に知らせが出ます）。</div>
         </div>}
         {step === 'result' && built && <div className="px-5 py-4 space-y-3">
           {warns.length > 0 && <div className="space-y-1" data-testid="tk-import-warns">{warns.map(w => <div key={w.k} className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-lg px-3 py-2">{w.text}</div>)}</div>}
@@ -61384,6 +61466,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)。入れた下書きは「確かめました」を押すまで完成・印刷に進めない
   const [piOpen, setPiOpen] = useState(false); // ★ 2026-12-17: 前の計画書を AI で取り込む小窓
   const [cpAiOpen, setCpAiOpen] = useState(false); const [cpAiPf, setCpAiPf] = useState(null); // ★ trial761: 個人ファイルから来たときに選んでおく書類
+  // ★ trial816: 知らせの「開く」から来たとき、読み取りの小窓を開く(前の計画書の取り込み = 一覧のとき / ケアプラン = 入力の画面のとき)
+  const _bgHasEdit = !!editing;
+  React.useEffect(() => { const on = () => { if (!_bgHasEdit && tsuBgIntentTake('planimport', pid)) setPiOpen(true); else if (_bgHasEdit && tsuBgIntentTake('cpread', pid)) setCpAiOpen(true); };
+    on(); window.addEventListener('tsumugi-bg-open', on); return () => window.removeEventListener('tsumugi-bg-open', on); }, [pid, _bgHasEdit]);
   // ★ trial762(12/15 本部「作るときは評価をしないので、①〜⑤ の評価の欄はふだん隠して、見たいときだけ出す」): 計画書ごとに覚える(評価が入っている計画書ははじめから出す)
   const [tkEvalShow, setTkEvalShow] = useState({});
   const _cpAiOn = tsuCpAiAllowed(appData);
@@ -64140,12 +64226,13 @@ function MonitoringSheetModal({ patient, cmFax: cmFaxProp, facility, period, rec
   const setText = (k,v) => setVals(p=>({...p,[k]:{...p[k],text:v}}));
   const [aiLoading, setAiLoading] = React.useState(false);
   const [aiErr, setAiErr] = React.useState('');
+  const _aliveRef = React.useRef(true); React.useEffect(() => { _aliveRef.current = true; return () => { _aliveRef.current = false; }; }, []); // ★ trial816: 閉じたあとに届いた下書きは 親の側が保存する
   const runAi = async () => {
     if (!onAiDraft) return;
     setAiErr(''); setAiLoading(true);
     try {
-      const out = await onAiDraft();
-      setVals(prev => { const n={...prev}; MON_ITEMS.forEach(it=>{ if(out[it.key]) n[it.key] = { sel: out[it.key].sel || prev[it.key].sel, text: out[it.key].text || prev[it.key].text }; }); return n; });
+      const out = await onAiDraft(() => _aliveRef.current);
+      if (out) setVals(prev => { const n={...prev}; MON_ITEMS.forEach(it=>{ if(out[it.key]) n[it.key] = { sel: out[it.key].sel || prev[it.key].sel, text: out[it.key].text || prev[it.key].text }; }); return n; });
     } catch(e){ setAiErr(String(e.message||e)); }
     setAiLoading(false);
   };
@@ -64181,6 +64268,7 @@ function MonitoringSheetModal({ patient, cmFax: cmFaxProp, facility, period, rec
               {aiLoading ? <><BusySpin/>生成中…</> : 'AI'}
             </button>
           </div>
+          {aiLoading && <div data-testid="mon-ai-bg-hint" className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg px-3 py-2 leading-relaxed">作成に 10〜30 秒ほどかかります。この小窓を閉じて ほかの作業をしても、作成は続きます（終わると 下書きとして保存し、知らせが出ます）。</div>}
           {aiErr && <div className="text-xs text-red-600 font-bold bg-red-50 border border-red-200 rounded-lg px-3 py-2">{aiErr}</div>}
           {MON_ITEMS.map(it => (
             <div key={it.key} className="border border-slate-200 rounded-lg overflow-hidden">
@@ -64559,11 +64647,15 @@ ${TSU_MON_TIME_RULE}
   const cancelGenerate = () => {
     cancelRef.current = true;
     setIsGeneratingAll(false);
-    setSheetBatchProg(null);
+    if (_monJob) bgJobCancel(_monJob.id); // ★ trial816: 画面の外で進んでいる作業に 中止の印
   };
 
   // ★ モニタリング表(正式シート)をAIで一括下書き → まとめて個人ファイルに保存
-  const [sheetBatchProg, setSheetBatchProg] = React.useState(null); // {done,total} | null
+  // ★ trial816: 進み具合は 画面の外の置き場(bgJobs)から読む。別の画面へ行って戻っても 続きが見える
+  const _bgJobs = React.useSyncExternalStore(bgJobSubscribe, bgJobList, bgJobList);
+  const _monJob = _bgJobs.find(j => j.kind === 'mon' && j.status === 'run') || null;
+  const sheetBatchProg = _monJob ? { done: _monJob.done, total: _monJob.total } : null; // {done,total} | null
+  const _monAliveRef = React.useRef(true); React.useEffect(() => { _monAliveRef.current = true; return () => { _monAliveRef.current = false; }; }, []);
   // ★ アプリ内ダイアログ(2026-09-07): window.confirm/alert はブラウザ環境によってダイアログ本体が
   //   ウィンドウの裏に隠れ、「画面が薄暗くなったまま操作不能」に見える事象が報告されたため(Surface/Edge)、
   //   モニタリング内の確認・通知は全てアプリ内モーダルに置換した。
@@ -64572,6 +64664,7 @@ ${TSU_MON_TIME_RULE}
   const monConfirm = (msg) => new Promise(res => setMonDialog({ msg: String(msg), confirm: true, ok: () => { setMonDialog(null); res(true); }, ng: () => { setMonDialog(null); res(false); } }));
   const generateAllSheets = async () => {
     if (_monthLocked) { monAlert('当月分のAI下書きは毎月15日以降に使えます（過去月はいつでも可）。'); return; }
+    if (bgJobList().some(j => j.kind === 'mon' && j.status === 'run')) { monAlert('いま AI の下書きを進めています。終わってから、もう一度押してください。'); return; } // ★ trial816
     // ★ 通所がある人はAI下書き、 通所が無い人(一度も来ていない人)はAI不要で「実施できなかった」既定で作成。
     const noKey = window.__tsumugiSrvAi === false; // ★ 本部(管理局)のAIキーが未登録のときだけ不可
     // ★ 利用者を選択していない場合は全員生成せず、選択を促す
@@ -64582,19 +64675,22 @@ ${TSU_MON_TIME_RULE}
       if (!await monConfirm(`AIが未設定のため、通所がある ${attCount}名 は飛ばし、通所が無い方だけ「実施できなかった」で作成します。\n続行しますか？`)) return;
     } else {
       const _aiNote = attCount > _aiRemaining ? `\n※ ${tM}月分のAI下書きは残り${_aiRemaining}回です。先着${_aiRemaining}名だけAIで下書きし、残りは既定の文章で作成します。` : `\n（${tM}月分のAI下書き残り${_aiRemaining}回）`;
-      if (!await monConfirm(`${targets.length}名のモニタリング表を作成し、個人ファイルに保存します。\n（作成済みの月は上書きします）${_aiNote}\nよろしいですか？`)) return;
+      if (!await monConfirm(`${targets.length}名のモニタリング表を作成し、個人ファイルに保存します。\n（作成済みの月は上書きします）${_aiNote}\nほかの画面へ行っても、作成は続きます（終わると知らせが出ます）。\nよろしいですか？`)) return;
     }
     cancelRef.current = false;
-    setSheetBatchProg({ done:0, total:targets.length });
-    let existing = [...(appData.monitoringRecords||[])];
-    const newResults = {};
+    // ★ trial816: 作成は 画面の外の作業として進める。別の画面へ行っても続き、終わったら「いまの最新の店舗データ」に重ねて保存する
+    //   (前は 始めたときのデータに重ねて保存していたので、作成のあいだに ほかの画面で入れた変更を 古い内容で上書きするおそれがあった)
+    const _sk = _tsuBg.storeKey ? _tsuBg.storeKey() : 'local';
+    const _jid = bgJobStart({ kind: 'mon', key: `mon:${tY}-${tM}`, label: `モニタリング（${tM}月分）の AI 下書き`, unit: '名', total: targets.length, view: 'monitoring', ss: ['tsumugiMonJump', JSON.stringify({ ym: targetMonth })], storeKey: _sk });
+    const _startConf = new Set((appData.monitoringRecords||[]).filter(r => r.period===monthLabelStr && r.confirmed).map(r => r.patientId)); // 始めたときに確定済みだった方
+    const _outs = [];
     let done = 0, ok = 0;
     const _errs = []; // ★ 2026-09-17: 失敗した利用者と理由(最後にまとめて表示する)
     let aiBudget = _aiRemaining, aiUsedThisRun = 0; // ★ 今月のAI残り回数まで
     const rec = getActiveRecorderName() || '';
     const today = tsuTodayIso();
     for (const p of targets) {
-      if (cancelRef.current) break;
+      if (bgJobCanceled(_jid)) break;
       try {
         const noAtt = !hasAttendance(p);
         let out;
@@ -64608,7 +64704,7 @@ ${TSU_MON_TIME_RULE}
             s4:   { sel: 'このまま継続',                text: '' },
           };
         } else if (noKey) {
-          done++; setSheetBatchProg({ done, total:targets.length }); continue; // 通所ありはAPIキー必須 → スキップ
+          done++; bgJobProgress(_jid, done); continue; // 通所ありはAPIキー必須 → スキップ
         } else if (aiBudget > 0) {
           out = await aiDraftSheet(p); aiBudget--; aiUsedThisRun++;
         } else {
@@ -64622,6 +64718,22 @@ ${TSU_MON_TIME_RULE}
             s4:   { sel: 'このまま継続',            text: '' },
           };
         }
+        _outs.push({ p, out });
+      } catch(e) {
+        // ★ 2026-09-17(店舗指摘): 従来はここで例外を黙って捨てており、失敗しても「0名作成しました」としか
+        //   出ず原因が分からなかった。失敗した人と理由を集めて、最後に画面へ出す。
+        _errs.push(`${p.name}: ${String((e && e.message) || e)}`);
+      }
+      done++; bgJobProgress(_jid, done);
+    }
+    const _stopped = bgJobCanceled(_jid);
+    const cur = _tsuBg.cur ? _tsuBg.cur(_sk) : null;
+    if (!cur) { cancelRef.current = false; bgJobFinish(_jid, { status: 'error', errs: ['店舗が切り替わった（またはログアウトした）ため、保存しませんでした。'] }); return; }
+    let existing = [...(cur.monitoringRecords||[])];
+    const newResults = {}; let kept = 0;
+    for (const { p, out } of _outs) {
+      const _pr0 = existing.find(r => r.patientId===p.id && r.period===monthLabelStr);
+      if (_pr0 && _pr0.confirmed && !_startConf.has(p.id)) { kept++; continue; } // 作っているあいだに確定された方は そのまま
         // ★ 既存(手入力含む)を残し、AIは空欄のみ補完。 確定はしない。
         const prevRec = existing.find(r => r.patientId===p.id && r.period===monthLabelStr);
         const base = (prevRec && prevRec.sheet) ? prevRec.sheet : { implDate: today, recorder: rec };
@@ -64632,22 +64744,21 @@ ${TSU_MON_TIME_RULE}
         existing.push({ id:(prevRec&&prevRec.id)||`${p.id}_${tY}-${String(tM).padStart(2,'0')}`, patientId:p.id, period:monthLabelStr, createdDate:(prevRec&&prevRec.createdDate)||new Date().toLocaleDateString('ja-JP'), createdAt:(prevRec&&prevRec.createdAt)||Date.now(), summary:sm, sheet, confirmed:false });
         newResults[p.id] = { text:sm, loading:false, error:null };
         ok++;
-      } catch(e) {
-        // ★ 2026-09-17(店舗指摘): 従来はここで例外を黙って捨てており、失敗しても「0名作成しました」としか
-        //   出ず原因が分からなかった。失敗した人と理由を集めて、最後に画面へ出す。
-        _errs.push(`${p.name}: ${String((e && e.message) || e)}`);
-      }
-      done++; setSheetBatchProg({ done, total:targets.length });
     }
     const _overflowNote = (aiUsedThisRun < _aiRemaining) ? '' : (aiBudget<=0 && !noKey ? '（今月のAI上限に達した分は既定値で作成→手直ししてください）' : '');
     if (ok > 0) {
-      onSave({ ...appData, monitoringRecords: existing, systemSettings: aiUsedThisRun ? _bumpAiUsage(appData.systemSettings, aiUsedThisRun) : appData.systemSettings }, { manual:true, message:`✓ ${ok}名のモニタリング表を作成・保存しました${_overflowNote}` });
+      (_tsuBg.save || onSave)({ ...cur, monitoringRecords: existing, systemSettings: aiUsedThisRun ? _bumpAiUsage(cur.systemSettings, aiUsedThisRun) : cur.systemSettings }, { manual:true, message:`✓ ${ok}名のモニタリング表を作成・保存しました${_overflowNote}` });
       setResults(prev => ({ ...prev, ...newResults }));
     }
-    setSheetBatchProg(null);
     cancelRef.current = false;
-    if (_errs.length) {
+    const _keptNote = kept ? `${kept}名は、作っているあいだに確定されたので、そのままにしました。` : '';
+    bgJobFinish(_jid, { status: _stopped ? 'stop' : ((ok > 0 || !_errs.length) ? 'done' : 'error'), msg: ok > 0 ? `${ok} 名分を作成して保存しました${_stopped ? '（中止したところまで）' : ''}。` : '', errs: _keptNote ? [..._errs, _keptNote] : _errs });
+    if (_monAliveRef.current) { // この画面を開いたまま終わった → 今までどおり(保存の知らせ + できなかった分は小窓)
+      bgJobDismiss(_jid);
+      if (_keptNote) await monAlert(_keptNote);
+      if (_errs.length) {
       await monAlert(`${_errs.length}名分を作成できませんでした。\n\n${_errs.slice(0, 5).join('\n')}${_errs.length > 5 ? `\n…ほか${_errs.length - 5}名` : ''}\n\n同じ表示が続く場合は、この文言をそのまま本部へお知らせください。`);
+      }
     }
   };
 
@@ -64671,8 +64782,9 @@ ${TSU_MON_TIME_RULE}
       s2:{sel:'',text:''}, s3:{sel:'変化なし',text: buildAutoChange(patient)}, s4:{sel:'このまま継続',text:''} };
   };
   // ★ シートを保存。 confirmedFlag=省略時は既存の確定状態を維持(=自動で確定済みにしない)。
-  const upsertSheet = (patient, sheet, opts, confirmedFlag, extra) => {
-    let existing = [...(appData.monitoringRecords||[])];
+  const upsertSheet = (patient, sheet, opts, confirmedFlag, extra, baseData) => {
+    const _b = baseData || appData; // ★ trial816: 画面の外の作業(AI)からは「いまの最新の店舗データ」を渡す
+    let existing = [...(_b.monitoringRecords||[])];
     const prev = existing.find(r => r.patientId===patient.id && r.period===monthLabelStr);
     existing = existing.filter(r => !(r.patientId===patient.id && r.period===monthLabelStr));
     const sm = _monSummary(sheet);
@@ -64684,7 +64796,7 @@ ${TSU_MON_TIME_RULE}
     {
       const _i = existing.length - 1, _rec = existing[_i];
       const _prevConf = !!(prev && prev.confirmed);
-      const _anns = (extra && extra.familyPersonalAnnouncements) || appData.familyPersonalAnnouncements || [];
+      const _anns = (extra && extra.familyPersonalAnnouncements) || _b.familyPersonalAnnouncements || [];
       if (conf && !_prevConf) {
         const _now = new Date(), _ts = syncNow();
         const _again = !!(prev && prev.monNotifiedAt);
@@ -64699,7 +64811,7 @@ ${TSU_MON_TIME_RULE}
         _annPatch = { familyPersonalAnnouncements: [ann, ..._anns] };
       } else if (!conf && _prevConf && prev && prev.monAnnId) {
         existing[_i] = { ..._rec, monAnnId: null, monNotifiedAt: prev.monNotifiedAt || null, monConfirmedAt: null };
-        const _dI = (extra && extra.deletedIds) || appData.deletedIds || {};
+        const _dI = (extra && extra.deletedIds) || _b.deletedIds || {};
         _annPatch = { familyPersonalAnnouncements: _anns.filter(a => a.id !== prev.monAnnId),
           deletedIds: { ..._dI, familyPersonalAnnouncements: { ...(_dI.familyPersonalAnnouncements || {}), [String(prev.monAnnId)]: Date.now() } } };
       } else if (prev) {
@@ -64707,9 +64819,35 @@ ${TSU_MON_TIME_RULE}
       }
       if (!conf && (_prevConf || (prev && prev.monNoAuto))) existing[_i] = { ...existing[_i], monNoAuto: true }; // ★ trial736: 人が確定を取り消した → 締切を過ぎていても自動では確定しない
     }
-    onSave({...appData, monitoringRecords: existing, ...(extra||{}), ..._annPatch}, opts);
+    (baseData ? (_tsuBg.save || onSave) : onSave)({..._b, monitoringRecords: existing, ...(extra||{}), ..._annPatch}, opts);
     setResults(prev2=>({...prev2,[patient.id]:{text:sm, loading:false, error:null}}));
     if (dirtyRef) dirtyRef.current = false;
+  };
+  // ★ trial816: 小窓の「AI」を押したあと、小窓を閉じて ほかの作業をしていても 作成は続く。
+  //   小窓が開いたまま → 今までどおり 小窓の欄に入る(保存は「個人ファイルへ保存」)。閉じたあとに届いた → 下書き(未確定)として保存し、知らせを出す。
+  //   保存は いまの最新の店舗データに重ねる。確定済みには入れない・入っている文は残す(AI は空いている欄だけ)。
+  const _monBgApplyOne = (patient, out, storeKey) => {
+    const cur = _tsuBg.cur ? _tsuBg.cur(storeKey) : null; if (!cur) return { ok: false, why: '店舗が切り替わった（またはログアウトした）ため、保存しませんでした。' };
+    const latest = (cur.monitoringRecords||[]).find(r => r.patientId===patient.id && r.period===monthLabelStr);
+    if (latest && latest.confirmed) return { ok: false, why: '確定済みのため、入れませんでした。' };
+    const base = (latest && latest.sheet) ? latest.sheet : { implDate: tsuTodayIso(), recorder: getActiveRecorderName() || '' };
+    const merged = { ...base }; MON_ITEMS.forEach(it => { const b=_monCell(base[it.key]); const o=out[it.key]||{}; merged[it.key] = { sel: b.sel || o.sel || '', text: b.text || o.text || '' }; });
+    upsertSheet(patient, merged, { manual:true, message:'✓ AI の下書きを保存しました（未確定）' }, false, null, cur);
+    return { ok: true };
+  };
+  const aiDraftForModal = async (patient, isAlive) => {
+    const _sk = _tsuBg.storeKey ? _tsuBg.storeKey() : 'local';
+    const _jid = bgJobStart({ kind: 'monrow', key: `monrow:${patient.id}:${tY}-${tM}`, label: `モニタリング（${tM}月分）の AI 下書き`, unit: '名', total: 0, view: 'monitoring', ss: ['tsumugiMonJump', JSON.stringify({ ym: targetMonth })], storeKey: _sk });
+    try {
+      const out = await aiDraftSheet(patient);
+      if (isAlive && isAlive()) { bgJobDismiss(_jid); return out; }
+      const r = _monBgApplyOne(patient, out, _sk);
+      bgJobFinish(_jid, r.ok ? { status: 'done', msg: `${patient.name} 様の下書きを保存しました（未確定）。` } : { status: 'error', errs: [`${patient.name} 様: ${r.why}`] });
+      return null;
+    } catch (e) {
+      if (isAlive && isAlive()) { bgJobDismiss(_jid); throw e; }
+      bgJobFinish(_jid, { status: 'error', errs: [`${patient.name} 様: ${String((e && e.message) || e)}`] }); return null;
+    }
   };
   const updateSheetInline = (patient, key, field, value) => {
     if (_monthLocked) { monAlert('当月分のモニタリングは毎月15日以降に記入できます。'); return; }
@@ -65576,7 +65714,7 @@ ${optionsDesc}
             onClose={()=>setSheetModal(null)}
             onSave={(sheet)=>saveSheet(patient, sheet)}
             onPrint={(sheet, forFax)=>printSheet(patient, sheet, forFax)}
-            onAiDraft={()=>aiDraftSheet(patient)}
+            onAiDraft={(isAlive)=>aiDraftForModal(patient, isAlive)}
             hasApiKey={window.__tsumugiSrvAi !== false}
           />
         );
