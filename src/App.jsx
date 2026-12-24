@@ -26,7 +26,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture } from './lib/monAsOf';
-import { monHqRules, monCheckList } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monHqRules, monCheckList, monAiParse } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -65318,15 +65318,14 @@ ${optionsDesc}
 
 出力は次のJSONのみ（前後に説明文やコードブロックを付けない）:
 {"s1":{"sel":"","text":""},"goal":{"sel":"","text":""},"s2":{"sel":"","text":""},"s3":{"sel":"","text":""},"s4":{"sel":"","text":""},"check":[]}`;
-    const data = await tsumugiCallAi(apiKey, { model:'claude-haiku-4-5-20251001', max_tokens:1500, messages:[{role:'user', content:prompt}] }, staffSession?.storeId);
+    const data = await tsumugiCallAi(apiKey, { model:'claude-haiku-4-5-20251001', max_tokens:3000 /* ★ 12/24: 1500 では 本部のルール入りの返事(5 つの欄 + 要確認)が途中で切れた */, messages:[{role:'user', content:prompt}] }, staffSession?.storeId);
     // ★ 2026-09-17: 応答が複数ブロックに分かれる場合があるため全テキストを連結して読む(先頭ブロックだけ見ると取りこぼす)
     let txt = (data.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('').trim(); // ★ trial759: 文の部分だけ
     if (!txt) throw new Error('AIから空の応答が返りました' + (data?.stop_reason ? `（stop_reason: ${data.stop_reason}）` : ''));
-    // ```json …``` で囲まれて返ることがあるので外す
-    txt = txt.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    const _s = txt.indexOf('{'), _e = txt.lastIndexOf('}');
-    const m = (_s >= 0 && _e > _s) ? [txt.slice(_s, _e + 1)] : null;
-    let obj; try { obj = JSON.parse(m ? m[0] : txt); } catch { throw new Error(`AIの出力を解釈できませんでした（応答の先頭: ${txt.slice(0, 60)}）`); }
+    // ```json …``` の囲みを外して読む。★ 12/24: 長さの上限で途中で切れたときも、5 つの欄を書き終わっていれば使う(monAiParse)
+    const _pr = monAiParse(txt);
+    if (!_pr) throw new Error(data?.stop_reason === 'max_tokens' ? 'AIの文が長さの上限で途中で切れました。この方だけ もう一度お試しください' : `AIの出力を解釈できませんでした（応答の先頭: ${txt.slice(0, 60)}）`);
+    const obj = _pr.obj;
     // 選択肢の検証 (候補外なら空に)
     const out = {};
     MON_ITEMS.forEach(it => {
