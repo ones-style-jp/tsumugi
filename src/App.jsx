@@ -25,6 +25,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
+import { monAsOf, monFitSplit, monMidRule, monDropFuture } from './lib/monAsOf';
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -2555,9 +2556,12 @@ const TSU_MON_TIME_RULE = `・「日ごとの記録（日付順）」が当月�
 ・血圧・脈拍・体温の「平均」は月全体の平均で、出来事の後の状態を表す数字ではない。出来事の後の様子（痛み・不調など）と月の平均値を1文でつなげない（悪い例:「術後の痛みが残り体調は万全ではありませんでしたが、血圧は平均116/70と安定していました」）。平均に触れるときは「月を通しての平均は」と書くか、出来事の前の通所の数値であれば、そう分かるように書く（良い例:「手術前の通所では血圧は110台で落ち着いていました。○日の手術の後は痛みが残り、体調は万全ではない様子でした」）。
 ・出来事の後の数値に触れるときは、「日ごとの記録」のその日以降の値だけを使う。出来事の後の通所の記録が無いときは、出来事の後の数値には触れない。
 ・出来事の日付は、休んだ日の理由や特記に書かれた日をそのまま使う。出来事の後に通所した日を、出来事があった日のように書かない（「△日の手術後は」ではなく「○日の手術の後、△日の通所では」）。
-・特記に「術後」「退院後」等とあっても、手術・入院が当月より前のことなら、前と後に分けなくてよい（記録の文と日付から判断する）。`;
+・特記に「術後」「退院後」等とあっても、手術・入院が当月より前のことなら、前と後に分けなくてよい（記録の文と日付から判断する）。
+・日付を並べるときは、かならず小さい日から順に書く。休んだ日だけを先にまとめてから、前の日付の通所に戻らない（悪い例:「3日と10日はお休みで、再開後の8日は」→ 良い例:「3日はお休みで、8日は通所され、10日はお休みでした」）。
+・「再開」は、休止や続けてのお休みの【後の】通所にだけ使う。その日より後に休みがあっても、前の通所を「再開後」と書かない。
+・「記録が残っている」「数値の記録はない」「記録なし」など、記録があるか無いかそのものは書かない（数値が無い日は、数値に触れないだけでよい）。`;
 const tsuMonthAttendance = (appData, patient, y, m) => {
-  const out = { planned: 0, attended: 0, shukseki: 0, furikae: 0, rinji: 0, absent: 0, kyushi: 0, rate: null, absRecs: [] };
+  const out = { planned: 0, attended: 0, shukseki: 0, furikae: 0, rinji: 0, absent: 0, kyushi: 0, rate: null, absRecs: [], plannedSoFar: 0, rateSoFar: null, attDays: [] }; // ★ trial817: plannedSoFar = きょうまでの予定(今月だけ月全体と違う)・attDays = 利用に数えた日
   try {
     if (!patient || !y || !m) return out;
     const dim = new Date(y, m, 0).getDate(); const now = new Date(); const cur = (y === now.getFullYear() && m === now.getMonth() + 1); const today = now.getDate();
@@ -2570,7 +2574,7 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
       if (!isPatientActiveOnDate(patient, ds)) continue;
       if (closed.includes(dow)) continue;
       const ap = holidayAmpmOn(appData.holidays, ds); if (ap && holidayClosesSlots(ap, b === 'AM' || b === '1日', b === 'PM' || b === '1日')) continue;
-      out.planned++;
+      out.planned++; if (!cur || d <= today) out.plannedSoFar++;
     }
     // 利用: 提供記録の 出席・振替・臨時
     const rank = (x) => x.status==='出席'?0:x.status==='振替'?1:x.status==='臨時'?2:x.status==='欠席'?3:4;
@@ -2585,13 +2589,13 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
       const { ds, isBase } = baseOf(d); if (!isPatientActiveOnDate(patient, ds)) return;
       const future = cur && d > today; const hasData = ticketHasClinicalData(r);
       const ovA = String(sh[`${d}_AM`] || ''), ovP = String(sh[`${d}_PM`] || '');
-      if (r.status === '振替') { if (!future || hasData) { out.furikae++; out.attended++; } return; }
-      if (r.status === '臨時') { if (!future || hasData) { out.rinji++; out.attended++; } return; }
+      if (r.status === '振替') { if (!future || hasData) { out.furikae++; out.attended++; out.attDays.push(d); } return; }
+      if (r.status === '臨時') { if (!future || hasData) { out.rinji++; out.attended++; out.attDays.push(d); } return; }
       if (r.status === '出席') {
         if (future && !hasData) return;
-        if (isBase || hasData) { out.shukseki++; out.attended++; return; }
-        if (ovA.startsWith('振') || ovP.startsWith('振')) { out.furikae++; out.attended++; return; }
-        if (ovA === '臨時' || ovP === '臨時') { out.rinji++; out.attended++; return; }
+        if (isBase || hasData) { out.shukseki++; out.attended++; out.attDays.push(d); return; }
+        if (ovA.startsWith('振') || ovP.startsWith('振')) { out.furikae++; out.attended++; out.attDays.push(d); return; }
+        if (ovA === '臨時' || ovP === '臨時') { out.rinji++; out.attended++; out.attDays.push(d); return; }
         return;
       }
       if (future) return;
@@ -2599,6 +2603,7 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
       if (r.status === '休止') { if (isBase) { out.kyushi++; out.absRecs.push(r); } return; }
     });
     out.rate = out.planned ? Math.round(out.attended / out.planned * 100) : null;
+    out.rateSoFar = out.plannedSoFar ? Math.round(out.attended / out.plannedSoFar * 100) : null;
   } catch {}
   return out;
 };
@@ -64495,9 +64500,14 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     // ★ 2026-11-27 trial653(ユーザー「術後の痛みの話と手術前の血圧の平均が1文につながり、時系列が逆。要約に時系列を反映して」):
     //   記録は入力した順に並んでいて日付順ではなかった → 日付順に。日ごとの数値と休んだ日を1本の時系列(dayLines)で AI に渡す
     const _dayNo = (r) => { const m = String((r && r.date) || '').match(/(\d+)月\s*(\d+)日/); return m ? Number(m[2]) : 99; };
-    const attended = recs.filter(r => r.status==='出席'||r.status==='振替'||r.status==='臨時').sort((a, b) => _dayNo(a) - _dayNo(b)); // バイタル・特記などの材料(通所した日の記録)
     const _att = tsuMonthAttendance(appData, patient, tY, tM); // ★ 1126b: 回数は利用者実績と同じ数え方
-    const rate = _att.rate;
+    // ★ 2026-12-24 trial817(本部「24日に作った文に 25日・28日のことが書いてある」): 材料にする記録は「利用に数えた日」のものだけ。
+    //   前は その月の 出席・振替・臨時 の記録を全部渡していたので、先の日の空の記録(自動でできた出席・これからの振替)も
+    //   「12月25日 出席: 数値の記録なし」と AI に渡っていた
+    const _attDays = new Set(_att.attDays || []);
+    const attended = recs.filter(r => (r.status==='出席'||r.status==='振替'||r.status==='臨時') && _attDays.has(_dayNo(r))).sort((a, b) => _dayNo(a) - _dayNo(b)); // バイタル・特記などの材料(通所した日の記録)
+    const _asOf = monAsOf(tY, tM); // 月の途中か(今月で月末より前)
+    const rate = _asOf.mid ? _att.rateSoFar : _att.rate; // 月の途中は きょうまでの予定に対して
 
     const bpVals = attended.filter(r=>r.bpUpSt).map(r=>parseInt(r.bpUpSt));
     const avgBp  = bpVals.length ? Math.round(bpVals.reduce((a,b)=>a+b,0)/bpVals.length) : null;
@@ -64519,6 +64529,9 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       .filter(r=>r.patientId===patient.id)
       .sort((a,b)=>b.date.localeCompare(a.date))
       .slice(0,2);
+    // ★ trial817(本部「当月は通所が無いのに『体力測定を行い』と書かれる」): 前は いつの測定でも 直近 2 回があれば「行った」としていた。
+    //   対象月に測った分(fitMonth)と、その前のいちばん新しい 1 件(fitPrev・比べるための参考)に分ける
+    const _fitSp = monFitSplit((appData.fitnessRecords||[]).filter(r => r && r.patientId===patient.id), tY, tM, _asOf.untilIso);
 
     // 前月データ
     const prevM = tM===1 ? 12 : tM-1;
@@ -64562,7 +64575,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const dayLines = [
       ...attended.map(r => { const v = [r.bpUpSt ? `血圧${r.bpUpSt}${r.bpDnSt ? '/' + r.bpDnSt : ''}` : '', r.plSt ? `脈拍${r.plSt}` : '', r.temp ? `体温${r.temp}℃` : '',
         (_ml(r.kibunArrival) || _ml(r.kibunDeparture)) ? `体調 ${[_ml(r.kibunArrival) && `通所時 ${_ml(r.kibunArrival)}`, _ml(r.kibunDeparture) && `帰宅時 ${_ml(r.kibunDeparture)}`].filter(Boolean).join('→')}` : ''].filter(Boolean).join('、');
-        return { n: _dayNo(r), t: `${r.date} ${r.status}: ${v || '数値の記録なし'}` }; }),
+        return { n: _dayNo(r), t: `${r.date} ${r.status}${v ? `: ${v}` : '（通所）'}` }; }), // ★ trial817: 「数値の記録なし」と渡すと AI がそのまま文にする
       ...((_att.absRecs || []).map(r => ({ n: _dayNo(r), t: `${r.date} ${r.status === '休止' ? '休止' : '欠席'}${String(r.tokki || '').trim() ? `（${String(r.tokki).trim()}）` : ''}` }))),
     ].filter(Boolean).sort((a, b) => a.n - b.n).map(x => x.t);
     return {
@@ -64581,9 +64594,17 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       avgTemp, maxTemp,
       avgMoodKey, avgMoodLabel: avgMoodKey ? MOOD_LABEL[avgMoodKey] : null, moodDistText, kibunDetail,
       tokki: tokkiList, tokkiDetail,
-      fitnessRecs,
+      fitnessRecs, fitMonth: _fitSp.inMonth, fitPrev: _fitSp.prev,
       fitnessItems: appData.systemSettings?.fitnessItems || [],
+      mid: _asOf.mid, asOfDay: _asOf.today, asOf: { ..._asOf, m: tM }, plannedSoFar: _att.plannedSoFar, // ★ trial817: 月の途中(きょうまで)
     };
+  };
+  // ★ trial817: AI に渡す体力測定の行。対象月に測った分があるときだけ(前の月までの測定を 当月のことにしない)
+  const _monFitText = (d, withMemo) => {
+    const one = (r) => { const vals = (d.fitnessItems||[]).map(it => r.values?.[it.id] ? `${it.name}:${r.values[it.id]}${it.unit||''}${withMemo && r.notes?.[it.id] ? `（${r.notes[it.id]}）` : ''}` : null).filter(Boolean).join('、');
+      return `${r.date}（${vals||'データあり'}）${withMemo && r.memo ? `［測定時のメモ: ${String(r.memo).slice(0, FIT_MEMO_MAX)}］` : ''}`; };
+    if (!d.fitMonth || !d.fitMonth.length) return '';
+    return `${d.fitMonth.map(one).join(' / ')}${d.fitPrev ? `　※前回の測定（当月より前・比べるための参考）: ${one(d.fitPrev)}` : ''}`;
   };
 
   const generateOne = async (patient) => {
@@ -64595,15 +64616,10 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     setResults(prev => ({...prev, [patient.id]: {text:'', loading:true, error:null}}));
     try {
       let d;
-      try { d = buildPatientData(patient); d.spLines = tsuSpMonthLines(appData, patient, tY, tM); } // ★ trial711: その月の支援経過表の記録(AI に頼むときだけ作る)
+      try { d = buildPatientData(patient); d.spLines = tsuSpMonthLines(appData, patient, tY, tM, d.asOf.untilIso); } // ★ trial711: その月の支援経過表の記録(AI に頼むときだけ作る)
       catch(e2) { throw new Error('データ集計エラー: ' + e2.message); }
 
-      const fitnessText = d.fitnessRecs.length > 0
-        ? d.fitnessRecs.map(r => {
-            const vals = (d.fitnessItems||[]).map(it => r.values?.[it.id] ? `${it.name}:${r.values[it.id]}${it.unit||''}${r.notes?.[it.id] ? `（${r.notes[it.id]}）` : ''}` : null).filter(Boolean).join('、');
-            return `${r.date}（${vals||'データあり'}）${r.memo ? `［測定時のメモ: ${String(r.memo).slice(0, FIT_MEMO_MAX)}］` : ''}`; // ★ 2026-10-20: 項目の備考とその日のメモも参考にする
-          }).join(' / ')
-        : ''; // ★ trial570: 無いときは体力測定の行を出さない
+      const fitnessText = _monFitText(d, true); // ★ trial570: 無いときは体力測定の行を出さない ／ trial817: 対象月に測った分だけ
 
       const prompt = `以下のデイサービス利用者データをもとに、ケアマネジャー向けモニタリング報告文を2文で作成してください。
 
@@ -64613,7 +64629,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
 脈拍平均：${d.avgPulse||'不明'}回/分　体温平均：${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 体調：平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳${d.moodDistText}）`:''}
 体調の理由（本人の様子・日付つき）：${d.kibunDetail&&d.kibunDetail.length?d.kibunDetail.join(' / '):'記録なし'}
-${fitnessText ? `体力測定（直近）：${fitnessText}\n` : ''}特記事項（日付つき全件）：${d.tokkiDetail&&d.tokkiDetail.length?d.tokkiDetail.join(' / '):'特になし'}
+${fitnessText ? `体力測定（当月に実施）：${fitnessText}\n` : ''}特記事項（日付つき全件）：${d.tokkiDetail&&d.tokkiDetail.length?d.tokkiDetail.join(' / '):'特になし'}
 日ごとの記録（日付順・通所した日の数値と、休んだ日）：${d.dayLines&&d.dayLines.length?d.dayLines.join(' / '):'記録なし'}
 ${d.spLines&&d.spLines.length?`支援経過表（当月に職員が残した経過の記録・日付つき）：${d.spLines.join(' / ')}\n`:''}
 出力ルール：
@@ -64621,7 +64637,7 @@ ${d.spLines&&d.spLines.length?`支援経過表（当月に職員が残した経�
 ・1文目：「今月は〜でした。」で始める（バイタル・体調・特記を中心に）${d.spLines&&d.spLines.length?`\n${TSU_MON_SP_RULE}`:''}
 ・2文目：「前回と比べて〜」または「引き続き〜」で変化や継続状態を記述
 ・専門的かつ丁寧な文体、具体的な数値を使用
-${TSU_MON_TIME_RULE}
+${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}
 ・上に書かれているデータだけを材料にする。書かれていないもの（体力測定・計画書・目標など）には一切触れず、「〜は行っていない」「〜が未作成」などの断り書きは書かない`;
 
       const data = await tsumugiCallAi(apiKey, {
@@ -64631,7 +64647,7 @@ ${TSU_MON_TIME_RULE}
       }, staffSession?.storeId);
 
       const _raw = (data.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('').trim(); // ★ trial759: 新しいモデルは考える段(thinking)が先に来るので、文の部分だけ読む
-      const text = (_raw && tsuMonScrub(_raw, { hasPlan: true, hasFitness: !!fitnessText })) || (_raw ? _raw : 'エラー：テキストが取得できませんでした'); // ★ trial570: 体力測定が無いのに触れた文は落とす(全部落ちたら元のまま)
+      const text = (_raw && monDropFuture(tsuMonScrub(_raw, { hasPlan: true, hasFitness: !!fitnessText }), d.asOf)) || (_raw ? _raw : 'エラー：テキストが取得できませんでした'); // ★ trial570: 体力測定が無いのに触れた文は落とす(全部落ちたら元のまま)
       setResults(prev => ({...prev, [patient.id]: {text, loading:false, error:null}}));
     } catch(e) {
       setResults(prev => ({...prev, [patient.id]: {text:'', loading:false, error: String(e.message||e)}}));
@@ -64799,7 +64815,7 @@ ${TSU_MON_TIME_RULE}
     return { implDate: tsuTodayIso(), recorder: getActiveRecorderName()||'',
       s1:{sel: sel.s1||(noAtt?'実施できなかった':'実施できた'), text: buildAutoStatus(patient)},
       goal:{sel: sel.goal||'', text: noAtt?'当月はご利用がなかったため、評価が難しい状況です。':''},
-      s2:{sel:'',text:''}, s3:{sel:'変化なし',text: buildAutoChange(patient)}, s4:{sel:'このまま継続',text:''} };
+      s2:{sel:'',text:''}, s3:{sel: noAtt ? '経過観察を要する' : '変化なし',text: buildAutoChange(patient)}, s4:{sel:'このまま継続',text:''} }; // ★ trial817: 通所が無い月は まとめて作るときと同じ「経過観察を要する」
   };
   // ★ シートを保存。 confirmedFlag=省略時は既存の確定状態を維持(=自動で確定済みにしない)。
   const upsertSheet = (patient, sheet, opts, confirmedFlag, extra, baseData) => {
@@ -65142,12 +65158,13 @@ ${TSU_MON_TIME_RULE}
       const d = buildPatientData(patient); const hp = _monHasPlan(patient.id);
       // ★ 2026-11-26 1126b(ユーザー「文が硬すぎるので、もう少しやわらかく」): です・ます調で、ケアマネに読みやすく
       if (!d.attended) {
-        return `${d.month}はご利用がなかったため、${hp ? '通所介護計画に沿った' : ''}サービスの提供はありませんでした。`;
+        return `${d.month}は${d.mid ? `${d.asOfDay}日まで` : ''}ご利用がなかったため、${hp ? '通所介護計画に沿った' : ''}サービスの提供はありませんでした。`; // ★ trial817: 月の途中は「○日まで」
       }
       const parts = [`${hp ? '通所介護計画に沿って、' : ''}個別機能訓練（運動プログラム）・健康チェック（バイタル測定）・送迎を行いました。`];
       // ★ 1126c: 予定=基本利用日の数(休業を除く)・利用=出席+振替+臨時(内訳つき)。臨時があると予定より多くなるので出席率は書かない
       if (d.planned!=null) { const _bd = [d.shukseki?`出席${d.shukseki}回`:'', d.furikae?`振替${d.furikae}回`:'', d.rinji?`臨時${d.rinji}回`:''].filter(Boolean).join('・');
-        parts.push(`${d.month}は予定${d.planned}回のうち${d.attended}回ご利用いただきました${_bd ? `（${_bd}）` : ''}。`); }
+        // ★ trial817(本部「3回来ているのに『4回のうち3回』。4回めは これから」): 月の途中は きょうまでの予定に対して書く
+        parts.push(`${d.month}は${d.mid ? `${d.asOfDay}日までの` : ''}予定${d.mid ? d.plannedSoFar : d.planned}回のうち${d.attended}回ご利用いただきました${_bd ? `（${_bd}）` : ''}。`); }
       parts.push(hp ? 'おおむね計画どおりにサービスを行うことができました。' : 'おおむね予定どおりにサービスを行うことができました。');
       return parts.join('');
     } catch { return ''; }
@@ -65166,13 +65183,15 @@ ${TSU_MON_TIME_RULE}
     // ③利用者の生活状況及び心身の状況の変化: バイタル/気分/体力測定の経過
     try {
       const d = buildPatientData(patient);
+      // ★ trial817(本部「当月は通所が無いのに『体力測定を行い』と書かれる」): 通所が無い月は、見ていない様子を「変化なし」と書かない
+      if (!d.attended) return `${d.month}は${d.mid ? `${d.asOfDay}日まで` : ''}ご利用がなかったため、通所時のご様子をうかがうことができませんでした。`;
       const parts = [];
       const vit = [];
       if (d.avgBp!=null) vit.push(`血圧平均${d.avgBp}mmHg${d.prevAvgBp!=null?`（前月${d.prevAvgBp}）`:''}`);
       if (d.avgTemp!=null) vit.push(`体温平均${d.avgTemp}℃`);
       if (vit.length) parts.push(`バイタルは${vit.join('、')}でした。`);
       if (d.avgMoodLabel) parts.push(`通所時の体調はおおむね「${d.avgMoodLabel}」でした。`);
-      if (d.fitnessRecs && d.fitnessRecs.length) parts.push('体力測定を行い、経過を確認しました。');
+      if (d.fitMonth && d.fitMonth.length) parts.push('体力測定を行い、経過を確認しました。'); // ★ trial817: 対象月に測ったときだけ
       if (d.tokki) parts.push(`特記事項: ${d.tokki}。`);
       parts.push('心身の状況に大きな変化は見られませんでした。');
       return parts.join('');
@@ -65186,11 +65205,8 @@ ${TSU_MON_TIME_RULE}
     // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使うため、ここでキーの有無は問わない
     //   (従来は本部キーが使える場合でもここで落ちていた)
     if (window.__tsumugiSrvAi === false) throw new Error('AIが未設定です。つむぎ管理局の「外部サービス設定」でAPIキーを登録してください。');
-    const d = buildPatientData(patient); d.spLines = tsuSpMonthLines(appData, patient, tY, tM); // ★ trial711
-    const _hasFit = !!(d.fitnessRecs && d.fitnessRecs.length);
-    const fitnessText = _hasFit
-      ? d.fitnessRecs.map(r => { const vals=(d.fitnessItems||[]).map(it=> r.values?.[it.id]?`${it.name}:${r.values[it.id]}${it.unit||''}`:null).filter(Boolean).join('、'); return `${r.date}（${vals||'データあり'}）`; }).join(' / ')
-      : ''; // ★ trial570: 無いときは体力測定の行そのものを出さない(「行っていませんが」と書かれないように)
+    const d = buildPatientData(patient); d.spLines = tsuSpMonthLines(appData, patient, tY, tM, d.asOf.untilIso); // ★ trial711
+    const fitnessText = _monFitText(d, false); const _hasFit = !!fitnessText; // ★ trial570: 無いときは体力測定の行そのものを出さない ／ trial817: 対象月に測った分だけ
     // ★ 運動の記録(運動メニュー)と前月からの変化を集計 (体力測定に依存せず評価できるように)
     const _exItems = effExerciseItems(appData.systemSettings);
     const _allInd = appData.systemSettings?.individualExerciseItems || [];
@@ -65239,11 +65255,11 @@ ${TSU_MON_TIME_RULE}
 　（いずれも医学的判断はせず、機能訓練・生活支援・見守りの観点で記載）
 
 ■ 時系列（重要）
-${TSU_MON_TIME_RULE}
+${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}
 
 利用者: ${d.name}（${d.careLevel||''}）
 対象月: ${d.month}
-通所実績: 予定${d.planned}回（基本利用日の数・休業日を除く）のうち${d.attended}回ご利用（出席${d.shukseki||0}回・振替${d.furikae||0}回・臨時${d.rinji||0}回）${d.attended===0?'　※当月は一度も通所なし':''}（文中で回数に触れるときはこの数字をそのまま使う。出席率は書かない）
+通所実績: ${d.mid ? `${tM}月${d.asOfDay}日までの` : ''}予定${d.mid ? d.plannedSoFar : d.planned}回（基本利用日の数・休業日を除く）のうち${d.attended}回ご利用（出席${d.shukseki||0}回・振替${d.furikae||0}回・臨時${d.rinji||0}回）${d.attended===0?(d.mid?`　※${tM}月${d.asOfDay}日まで一度も通所なし`:'　※当月は一度も通所なし'):''}（文中で回数に触れるときはこの数字をそのまま使う。出席率は書かない）
 欠席・休みの状況: 当月 欠席/休み ${_absCount}回。 理由: ${_absReasons}
 取り組んだ運動メニュー: ${exerciseNowText}
 運動メニューの変化: ${exerciseChangeText}
@@ -65252,7 +65268,7 @@ ${TSU_MON_TIME_RULE}
 通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
 体調の理由（本人の様子・日付つき。同日の通所時→帰宅時の変化にも注目し、③満足度・④心身の変化・⑤今後の方向性に反映すること）:
 ${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : 'なし'}
-${_hasFit ? `体力測定: ${fitnessText}\n` : ''}特記（当月の記録・日付つき全件。体調・出来事・ご家族/職員の気づき等。③満足度・④心身の変化・⑤今後の方向性に反映すること）:
+${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}特記（当月の記録・日付つき全件。体調・出来事・ご家族/職員の気づき等。③満足度・④心身の変化・⑤今後の方向性に反映すること）:
 ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : 'なし'}
 日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
@@ -65277,7 +65293,7 @@ ${optionsDesc}
     MON_ITEMS.forEach(it => {
       const v = obj[it.key] || {};
       const sel = it.options.includes(v.sel) ? v.sel : '';
-      out[it.key] = { sel, text: tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
+      out[it.key] = { sel, text: monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
     return out;
   };
@@ -68754,7 +68770,7 @@ function TsuPdSupport({ appData, patient, onEdit }) {
 //   ・手で足した行・申し送りから残した行・自動の行を書き足したものは入れる
 //   ・自動の行のうち、提供記録から同じ内容を渡してあるもの(特記・欠席・休み連絡)と、作った・測った・発行しただけの行(モニタリング・体力測定・アカウント・書類の更新・初回報告)は入れない
 //   ・連絡元は「ご家族」「ケアマネジャー」までにして、かっこの中の名前は AI に渡さない
-const tsuSpMonthLines = (appData, patient, y, m) => {
+const tsuSpMonthLines = (appData, patient, y, m, untilIso) => { // ★ trial817: untilIso = この日まで(月の途中で作るとき、先の日の行を渡さない)
   try {
     const pf = (patient && patient.personalFile) || {}; const ym = `${y}-${String(m).padStart(2, '0')}`;
     const stored = Array.isArray(pf.supportProgress) ? pf.supportProgress : []; const hidden = new Set(pf.supportProgressHidden || []);
@@ -68766,7 +68782,7 @@ const tsuSpMonthLines = (appData, patient, y, m) => {
       if (/^(st_|fax_abs_)/.test(a.srcKey) && !edited) return;
       rows.push(o ? { ...a, ...o } : a); });
     stored.forEach(e => { if (e && !e.srcKey) rows.push(e); });
-    return rows.filter(e => String(e.date || '').slice(0, 7) === ym && String(e.content || '').trim())
+    return rows.filter(e => String(e.date || '').slice(0, 7) === ym && (!untilIso || String(e.date || '').slice(0, 10) <= untilIso) && String(e.content || '').trim())
       .sort((x, z) => String(x.date).localeCompare(String(z.date)))
       .map(e => { const d = String(e.date).slice(5, 10).split('-').map(Number); const fr = String(e.from || '').replace(/[（(][^（()）]*[）)]/g, '').trim(); return `${d[0]}月${d[1]}日${fr ? `（${fr}より）` : ''}: ${String(e.content).replace(/\s+/g, ' ').trim().slice(0, 300)}`; })
       .slice(-40);
