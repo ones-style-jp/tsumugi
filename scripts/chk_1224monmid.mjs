@@ -6,11 +6,12 @@
 //   5 返ってきた文のうち 先の日付の文は落とす 6 通所が無い方の定型の文に 体力測定が無い 7 年が明けてから 12月分(済んだ月)を作ると 今までどおり
 //   8 (--trial) 何も入れずに確定の前に確かめ 9 (--trial) 本部の 18 項目のルール・実施日・利用状況が渡る 10 (--trial) AI の「要確認」は職員の画面にだけ出て、先の日付の点は外し、「確かめました」・確定で外れる
 //   11 (--trial・trial818) 上限の人数 = その月の対象の方(休止中・月の途中で退所の方も) 12 通所が無くても 休止の理由がある方は AI(① は 実施できなかった)・材料の無い方は 決まった文
+//   13 (1224d) 文の入っている方に AI をもう一度かけると 文を作り直す(手で直した文も)・確定済みの方は そのまま(AI も呼ばない・確定も外れない)
 //   --dump で渡す文を表示(名前は見本の架空の方)
 import { chromium } from 'playwright';
 const PORT = process.argv.find(a => /^\d{4}$/.test(a)) || '4175'; const DUMP = process.argv.includes('--dump'); const ASK = process.argv.includes('--trial'); // --trial = 試験版だけの分(何も入れずに確定 の前の確かめ・本部の 18 項目のルール・要確認の箱)
 const b = await chromium.launch(); const r = {};
-let page; const sent = [];
+let page; const sent = []; let phase = '検査';
 const boot = async (iso) => {
 const ctx = await b.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
 await ctx.clock.install({ time: new Date(iso) });
@@ -19,7 +20,7 @@ await page.route('**/api/ai-draft', async (route) => {
   if (route.request().method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ configured: true }) });
   sent.push(JSON.parse(route.request().postData() || '{}'));
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({
-    s1: { sel: '実施できた', text: '検査の文1。' }, goal: { sel: '', text: '検査の文2。' }, s2: { sel: '', text: '検査の文3。' },
+    s1: { sel: '実施できた', text: `${phase}の文1。` }, goal: { sel: '', text: `${phase}の文2。` }, s2: { sel: '', text: `${phase}の文3。` },
     s3: { sel: '変化なし', text: '12月22日は通所されました。12月25日の振替では運動に取り組まれました。28日は活動意欲も感じられました。' }, s4: { sel: '', text: '検査の文5。' },
     check: ['要確認：12月8日の血圧が高めだった理由', '12月26日の受診の結果'] }) }] }) });
 });
@@ -80,8 +81,8 @@ r.no_future_day = !/12月2[5-9]日/.test(day) && !day.includes('検査の先の�
 r.sp_past = day.includes('検査の経過の行（10日）');
 r.no_nashi = !pA.includes('数値の記録なし');
 r.count_sofar = pA.includes('通所実績: 12月24日までの予定7回（基本利用日の数・休業日を除く）のうち6回ご利用（出席6回・振替0回・臨時0回）');
-r.mid_rule = pA.includes('【対象月はまだ途中】きょうは12月24日') && pA.includes('12月25日〜31日は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない') && pA.includes('12月24日までの予定7回のうち') && /月全体の回数（\d+回）と比べて/.test(pA);
-r.order_rule = pA.includes('かならず小さい日から順に書く') && pA.includes('前の通所を「再開後」と書かない') && pA.includes('「数値の記録はない」とは書かない');
+r.mid_rule = pA.includes('【対象月はまだ途中】きょうは12月24日') && (pA.includes('12月25日〜31日は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない') || pA.includes('12月25日〜31日のことは、まだ起きていないので書かない')) && pA.includes('12月24日までの予定7回のうち') && /月全体の回数（\d+回）と比べて/.test(pA);
+r.order_rule = pA.includes('かならず小さい日から順に書く') && pA.includes('前の通所を「再開後」と書かない') && (pA.includes('「数値の記録はない」とは書かない') || pA.includes('記録があるか無いかそのものは書かない'));
 r.no_old_fitness = !pA.includes('体力測定（当月に実施）') && !pA.includes('2026-09-10');
 const sA = await sheetOf(info.ids[0], '2026年12月'); const sB = await sheetOf(info.ids[1], '2026年12月');
 r.future_dropped = !!sA && sA.sheet.s3.text === '12月22日は通所されました。' && sA.sheet.s1.text === '検査の文1。';
@@ -109,6 +110,19 @@ if (ASK) { // trial818: 上限の人数と、通所が無い方の AI
   r.abs_ai = pD.includes('利用状況: 休止中（2026年12月1日から・理由: 入院のため）') && pD.includes('【この方は当月の通所がありません】') && pD.includes('12月24日まで一度も通所なし');
   const sD = await sheetOf(info.ids[3], '2026年12月'); r.abs_saved = !!sD && sD.sheet.s1.sel === '実施できなかった' && sD.sheet.s1.text === '検査の文1。' && !sD.confirmed;
   r.abs_nomaterial_default = !!sB && sB.sheet.s3.text.includes('うかがうことができませんでした'); }
+// ---- 作り直し: A(文あり・未確定)の ② を手で直したことにして、A と C(確定済み)を選んで AI をもう一度
+{ await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const rec = (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月'); rec.sheet.goal = { sel: '達成', text: '手で直した文。' }; localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); }, [info.ids[0]]);
+  await open('2026-12'); const q0 = Number(((await page.getByTestId('mon-ai-quota').innerText()).match(/(\d+)回使用済み/) || [])[1]);
+  phase = '作り直し'; sent.length = 0;
+  for (const nm of [info.A, info.C]) await page.locator('.tsu-mon-table tbody tr', { hasText: nm }).first().locator('input[type="checkbox"]').first().check();
+  await page.locator('button[title^="選んだ方（無ければ全員）をAIで下書き"]').first().click(); await page.waitForTimeout(500);
+  const dlg = await page.locator('body').innerText(); r.redo_notice = dlg.includes('すでに文が入っている 1名 は、AI の文で書き直します') && dlg.includes('確定済みの 1名 は作り直しません');
+  await page.locator('button', { hasText: /^OK$/ }).last().click(); await page.waitForTimeout(3000); await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(600);
+  const a2 = await sheetOf(info.ids[0], '2026年12月'); const c2 = await sheetOf(info.ids[2], '2026年12月');
+  r.redo_text = !!a2 && a2.sheet.s1.text === '作り直しの文1。' && a2.sheet.goal.text === '作り直しの文2。' && a2.sheet.goal.sel === '' && !a2.confirmed;
+  r.redo_conf_kept = !!c2 && c2.confirmed === true && JSON.stringify(c2.sheet) === JSON.stringify(sC.sheet) && sent.length === 1 && !sent.some(x => x.messages[0].content.includes(info.C));
+  const q1 = Number(((await page.getByTestId('mon-ai-quota').innerText()).match(/(\d+)回使用済み/) || [])[1]); r.redo_quota = q1 === q0 + 1;
+  phase = '検査'; }
 if (DUMP) console.log(JSON.stringify({ sA, sB, sC }, null, 1));
 // ---- 年が明けてから 12 月分(済んだ月)を作る = 月全体の数え方・月の途中の決まりなし
 sent.length = 0; info = await boot('2027-01-05T10:00:00+09:00'); await open('2026-12'); r.rows_past = await ai([info.A]);
