@@ -33,7 +33,8 @@ const seed = await page.evaluate(() => {
 console.log('seed', JSON.stringify(seed)); if (seed.err) { console.log('FAIL seed'); await b.close(); process.exit(1); }
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
 // 一覧は「未作成」のうちは文を出さない。「確定」を押すと既定の文(自動の文)で保存される
-await page.locator('button:visible', { hasText: /^✓ 確定$/ }).first().click(); await page.waitForTimeout(2000);
+await page.locator('button:visible', { hasText: /^✓ 確定$/ }).first().click(); await page.waitForTimeout(600);
+await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(1500); // trial817: 何も入れていない方の確定は 先に確かめが出る
 const texts = await page.locator('.tsu-mon-text').allInnerTexts(); const s1 = texts[0] || '', s3 = texts[3] || '';
 ok('1 確定すると①に自動の文(予定○回のうち○回)が入る', /予定\d+回のうち/.test(s1), s1.slice(0, 120));
 // ★ 2026-12-24 trial817 / 1224c: 月の途中(きょうが月末より前)は「○日までの予定(きょうまでの基本利用日の数)」に対して書く。月末・済んだ月は 月全体の予定
