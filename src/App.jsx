@@ -58444,6 +58444,18 @@ const tsuFitCapsHtml = (html, caps, up) => { try {
   cells.forEach(({ td, s }) => { if (s === 1) return;
     const fs = parseFloat(td.style.fontSize) || 9; td.style.fontSize = `${Math.round(fs * s * 10) / 10}px`; td.setAttribute(s < 1 ? 'data-fit' : 'data-up', String(s)); n++; });
   return n ? root.innerHTML : html; } catch { return html; } };
+// ★ 2026-12-25(本部「他の計画書の箇所に取り掛かろう」): 個別機能訓練計画書(3-3)の紙にも 通所介護計画書と同じ字の大きさ合わせ
+//   (短い文は 入るだけ大きく・入りきらない文は 枠に入るまで小さく・枠の高さは変えない・同じ行に並ぶ欄は 小さい方にそろえる)。
+//   3-3 の紙は HTML の文字ではなく 画面の部品で組むので、欄ごとの倍率を先に出す(tsuCapScales → tsuCapCell)
+const TSU_KK_UP = { max: 1.33, keys: ['honninKibou', 'kazokuKibou', 'shakaiSanka', 'kyotakuKankyo', 'byomei', 'chiryoKeika', 'gappei', 'ryuiPoint', 'shortKinou', 'longKinou', 'shortKatsudo', 'longKatsudo', 'shortSanka', 'longSanka', 'jikangaiJisshi', 'tokki', 'henka', 'kadai'],
+  groups: [['honninKibou', 'kazokuKibou'], ['shakaiSanka', 'kyotakuKankyo'], ['chiryoKeika', 'gappei', 'ryuiPoint'], ['shortKinou', 'longKinou', 'shortKatsudo', 'longKatsudo', 'shortSanka', 'longSanka'], ['jikangaiJisshi', 'tokki'], ['henka', 'kadai']] };
+const tsuCapScales = (vals, caps, up) => { const out = {}; if (!caps || !vals) return out;
+  // 1 行の欄(l = 1)は tsuBoxScale では大きくならない(行数 l / s が 0 になる)→ 3-3 の 1 行の欄は 行の高さに余裕がある(30px に 1 行 13px)ので、1 行に収まるかぎり大きく
+  const _one = (t, b, mx) => { for (let s = mx; s > 1 + 1e-9; s = Math.round((s - 0.04) * 100) / 100) { const c = Math.max(1, Math.floor((b.c + 1) / s) - 1); if (tsuBoxLines(t, { c, p: b.p || 0, l: 1 }) <= 1) return s; } return tsuBoxScale(t, b, 0.5, 1); };
+  Object.keys(caps).forEach(k => { const t = String(vals[k] ?? '').replace(/\s+$/, ''); const canUp = !!(up && up.keys.includes(k) && t.trim()); out[k] = { s: (canUp && caps[k].l === 1) ? _one(t, caps[k], up.max) : tsuBoxScale(t, caps[k], 0.5, canUp ? up.max : 1), canUp }; });
+  if (up) (up.groups || []).forEach(g => { const m = g.map(k => out[k]).filter(c => c && c.canUp); if (m.length < 2) return; const lo = Math.max(1, Math.min(...m.map(c => c.s))); m.forEach(c => { if (c.s > lo) c.s = lo; }); });
+  const r = {}; Object.keys(out).forEach(k => { r[k] = out[k].s; }); return r; };
+const tsuCapCell = (sc, key, style, base = 10) => { const k = sc && sc[key]; if (!k || k === 1) return { style }; return { style: { ...style, fontSize: `${Math.round(base * k * 10) / 10}px` }, [k < 1 ? 'data-fit' : 'data-up']: String(k) }; };
 function TsuBoxCount({ value, box }) {
   const over = !tsuBoxOk(value, box); const left = tsuBoxLeft(value, box);
   return <span data-testid="box-count" data-over={over ? '1' : '0'} title={`印刷の枠: 1行${box.c}字・${box.l}行まで（改行するとその行を使います）`} className={`text-[11px] font-bold whitespace-nowrap ${over ? 'text-orange-700' : left <= 5 ? 'text-amber-700' : 'text-slate-400'}`}>{over ? '印刷に入りきりません' : `あと${Math.max(0, left)}字`}</span>;
@@ -59561,8 +59573,14 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navFocus]);
   const [printPickId, setPrintPickId] = React.useState(null);
+  // ★ 2026-12-25(本部「他の計画書の箇所に取り掛かろう」): 通所介護計画書と同じく、広い画面(一覧の幅が 1040px 以上)は 左に一覧・右に 選んだ計画書の紙
+  const [sidePickId, setSidePickId] = React.useState(null);
+  const _scrRef = React.useRef(null); const [_scrBox, _setScrBox] = React.useState({ w: 0, h: 0 });
+  React.useEffect(() => { const el = _scrRef.current; if (!el) return; const f = () => _setScrBox(b => (b.w === el.clientWidth && b.h === el.clientHeight) ? b : { w: el.clientWidth, h: el.clientHeight }); f();
+    let ro = null; try { ro = new ResizeObserver(f); ro.observe(el); } catch {} window.addEventListener('resize', f); return () => { try { ro && ro.disconnect(); } catch {} window.removeEventListener('resize', f); }; }, []);
   const [signReq, setSignReq] = React.useState(null); const askSign = (r, mode) => setSignReq({ id: r.id, mode, n: Date.now() }); // ★ trial802: 一覧の行から 署名
-  const printRec = editing || (printPickId != null && records.find(r => String(r.id) === String(printPickId))) || (signReq && records.find(r => String(r.id) === String(signReq.id))) || records[0] || null;
+  const printRec = editing || (printPickId != null && records.find(r => String(r.id) === String(printPickId))) || (signReq && records.find(r => String(r.id) === String(signReq.id))) || (sidePickId != null && records.find(r => String(r.id) === String(sidePickId))) || records[0] || null;
+  const _split = !editing && !!pid && !!patient && records.length > 0 && _scrBox.w >= 1040;
   React.useEffect(() => {
     const f = kkFocusBase(navFocus);
     if (f.startsWith('edit:')) { const r = records.find(x => String(x.id) === f.slice(5)); if (r) { _retRef.current = kkFocusRet(navFocus); setEditing({ ...r }); } if (onFocusHandled) onFocusHandled(); }
@@ -59658,7 +59676,9 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
         {TSU_ESIGN && printRec && <TsuPlanSign appData={appData} onSave={onSave} kind="undouki" req={signReq} hideBar={!editing} onPatch={(pt) => setEditing(e => (e && printRec && e.id === printRec.id) ? { ...e, ...pt } : e)} rec={printRec} saved={(appData.undoukiRecords||[]).find(r => r.id === printRec.id)} patient={patient} docTitle={(printRec && printRec.title) || UK_TITLE_DEFAULT} editing={!!editing} areaId="uk-print-area"/>}
         {printRec && <button data-testid="uk-print" onClick={()=>onShowPrintPreview(tsuDocName((printRec && printRec.title) || UK_TITLE_DEFAULT, patient),'A4','uk-print-area')} className="px-4 py-2 bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 rounded-lg text-sm font-bold shadow active:scale-95">ダウンロード</button>}
       </div>
-      <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
+      <div ref={_scrRef} className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
+        <div data-testid="uk-split" data-on={_split ? '1' : '0'} style={_split ? { display: 'flex', alignItems: 'flex-start', gap: 16, maxWidth: 1700, margin: '0 auto' } : undefined}>
+        <div data-testid="uk-split-main" style={_split ? { flex: '1 1 0', minWidth: 0 } : undefined}>
         {/* ★ 2026-12-18 trial774(本部「新規作成とその後の更新を 1 か所で」「①② を取ってから計画書」): 作る・続きを書く・見直すは この 1 つのボタン */}
         {!editing && pid && patient ? <KkFlowCard appData={appData} patient={patient} family="kinou" navigateTo={navigateTo} state={records[0] ? (records[0].draft ? 'draft' : 'done') : 'none'}
           onStart={() => { if (records[0] && records[0].draft) setEditing({ ...records[0] }); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
@@ -59760,7 +59780,8 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
           <div className="max-w-4xl mx-auto space-y-3" data-testid="uk-list">
             {records.length === 0 ? <div className="text-center text-slate-400 py-16 font-bold">まだ計画書がありません。上の「③ 計画書を作る」から作ります。</div> :
               records.map(r => (
-                <div key={r.id} data-testid="uk-row" className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3 flex-wrap">
+                <div key={r.id} data-testid="uk-row" data-picked={printRec && printRec.id === r.id ? '1' : '0'} onClick={_split ? (e) => { if (e.target.closest('button, a, input, select, textarea, summary')) return; setSignReq(null); setSidePickId(r.id); } : undefined}
+                  style={_split ? { cursor: 'pointer', ...(printRec && printRec.id === r.id ? { borderColor: '#3c8d47', boxShadow: '0 0 0 1px #3c8d47' } : {}) } : undefined} className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3 flex-wrap">
                   <div>
                     <div className="font-bold text-slate-800 flex items-center gap-1.5 flex-wrap"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-teal-100 text-teal-800">{r.level || '要支援'}</span>{r.draft ? <span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">一時保存</span> : null}<span>作成日: {_ymd(r.createdDate)}{r.author ? `／作成者: ${r.author}` : ''}</span></div>
                     <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>長期目標: {r.longGoal || '（未入力）'}</div>
@@ -59774,6 +59795,11 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                 </div>))}
           </div>
         )}
+        </div>
+        {_split && printRec ? <div data-testid="uk-split-side" style={{ flex: '1 1 0', minWidth: 0, maxWidth: 830, position: 'sticky', top: 0 }}>
+          <TsuPlanSidePaper areaId="uk-print-area" maxH={Math.max(320, _scrBox.h - 80)} head={<><span>プレビュー</span><span data-testid="plan-side-which" style={{ fontWeight: 'normal', color: '#334155' }}>作成日 {printRec.createdDate || '—'}{records[0] && printRec.id === records[0].id ? '（最新）' : ''}</span><span style={{ marginLeft: 'auto', fontWeight: 'normal', fontSize: 12, color: '#475569' }}>左の行を押すと、その計画書に切り替わります</span></>}/>
+        </div> : null}
+        </div>
       </div>
       {printRec && <div id="uk-print-area" style={{display:'none'}} dangerouslySetInnerHTML={{__html: buildSheetHtml(printRec)}}/>}
     </div>
@@ -59968,9 +59994,19 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   // 印刷対象 (編集中 or 最新)
   // ★ 2026-10-14: 「利用者ごと」の履歴から 編集(edit:<id>)・ダウンロード(print:<id>)
   const [printPickId, setPrintPickId] = React.useState(null);
+  // ★ 2026-12-25(本部「他の計画書の箇所に取り掛かろう」): 通所介護計画書と同じく、広い画面(一覧の幅が 1040px 以上)は 左に一覧・右に 選んだ計画書の紙
+  const [sidePickId, setSidePickId] = React.useState(null);
+  const _scrRef = React.useRef(null); const [_scrBox, _setScrBox] = React.useState({ w: 0, h: 0 });
+  React.useEffect(() => { const el = _scrRef.current; if (!el) return; const f = () => _setScrBox(b => (b.w === el.clientWidth && b.h === el.clientHeight) ? b : { w: el.clientWidth, h: el.clientHeight }); f();
+    let ro = null; try { ro = new ResizeObserver(f); ro.observe(el); } catch {} window.addEventListener('resize', f); return () => { try { ro && ro.disconnect(); } catch {} window.removeEventListener('resize', f); }; }, []);
   const _retRef = useKkReturn(!!editing, navigateTo, pid);
   const [signReq, setSignReq] = React.useState(null); const askSign = (r, mode) => setSignReq({ id: r.id, mode, n: Date.now() }); // ★ trial802: 一覧の行から 署名
-  const printRec = editing || (printPickId != null && records.find(r => String(r.id) === String(printPickId))) || (signReq && records.find(r => String(r.id) === String(signReq.id))) || records[0] || null;
+  const printRec = editing || (printPickId != null && records.find(r => String(r.id) === String(printPickId))) || (signReq && records.find(r => String(r.id) === String(signReq.id))) || (sidePickId != null && records.find(r => String(r.id) === String(sidePickId))) || records[0] || null;
+  const _split = !editing && !!pid && !!patient && records.length > 0 && _scrBox.w >= 1040;
+  // ★ 2026-12-25: 評価(短期目標の達成度)がまだ = 作成から 3 か月の 30 日前から(lib/planDues.js)。通所介護計画書と同じく 行に「未評価」→ 押すと編集の達成度の所へ
+  const _evalRec = planLatestOf(appData, 'kinou', pid); const _evalNeed = _evalRec ? planEvalNeed('kinou', _evalRec) : null;
+  const openEval = (r) => { setEditing(r);
+    setTimeout(() => { try { const el = document.querySelector('[data-testid="kk-short-achieve"]'); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid #f59e0b'; el.style.outlineOffset = '4px'; el.style.borderRadius = '8px'; setTimeout(() => { try { el.style.outline = ''; } catch {} }, 2600); } } catch {} }, 400); };
   React.useEffect(() => {
     const f = kkFocusBase(navFocus);
     if (f.startsWith('edit:')) { const r = records.find(x => String(x.id) === f.slice(5)); if (r) { _retRef.current = kkFocusRet(navFocus); setEditing({ ...r }); } if (onFocusHandled) onFocusHandled(); }
@@ -60007,7 +60043,9 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
         {printRec && <button onClick={()=>{ if (_kkAiGate(printRec)) return; onShowPrintPreview(tsuDocName('ケアマネ送付セット（個別機能訓練計画書）', patient),'A4','kk-fax-set'); }} title="送付状・今回と前回の計画書をまとめて印刷します" className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-bold shadow active:scale-95">ケアマネ送付セット</button>}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
+      <div ref={_scrRef} className="flex-1 overflow-y-auto p-4 bg-slate-50 tsu-ph-cards">
+        <div data-testid="kk-split" data-on={_split ? '1' : '0'} style={_split ? { display: 'flex', alignItems: 'flex-start', gap: 16, maxWidth: 1700, margin: '0 auto' } : undefined}>
+        <div data-testid="kk-split-main" style={_split ? { flex: '1 1 0', minWidth: 0 } : undefined}>
         {/* ★ 2026-12-18 trial774(本部「新規作成とその後の更新を 1 か所で」「①② を取ってから計画書」): 作る・続きを書く・見直すは この 1 つのボタン */}
         {!editing && pid && patient ? <KkFlowCard appData={appData} patient={patient} family="kinou" navigateTo={navigateTo} state={records[0] ? (records[0].draft ? 'draft' : 'done') : 'none'}
           onStart={() => { if (records[0] && records[0].draft) setEditing({ ...records[0] }); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
@@ -60156,7 +60194,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               <div className="grid md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">短期目標（今後3ヶ月）</span>
-                    <select value={editing.shortAchieve} onChange={e=>upd({shortAchieve:e.target.value})} className="px-2 py-1 border border-slate-300 rounded text-xs outline-none"><option value="">達成度</option><option>達成</option><option>一部</option><option>未達</option></select></div>
+                    <select data-testid="kk-short-achieve" value={editing.shortAchieve} onChange={e=>upd({shortAchieve:e.target.value})} className="px-2 py-1 border border-slate-300 rounded text-xs outline-none"><option value="">達成度</option><option>達成</option><option>一部</option><option>未達</option></select></div>
                   <KKField label="（機能）" box={TSU_BOXCAP.kk.shortKinou} value={editing.shortKinou} onChange={v=>upd({shortKinou:v})} rows={2} presets={_kkP.goalKinou}/>{kkIcfRow('shortKinou')}
                   <KKField label="（活動）" box={TSU_BOXCAP.kk.shortKatsudo} value={editing.shortKatsudo} onChange={v=>upd({shortKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>{kkIcfRow('shortKatsudo')}
                   <KKField label="（参加）" box={TSU_BOXCAP.kk.shortSanka} value={editing.shortSanka} onChange={v=>upd({shortSanka:v})} rows={2} presets={_kkP.goalSanka}/>{kkIcfRow('shortSanka')}
@@ -60313,12 +60351,14 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   </div>
                 )}
                 {records.map(r => (
-                  <div key={r.id} data-testid="kk-row" className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div key={r.id} data-testid="kk-row" data-picked={printRec && printRec.id === r.id ? '1' : '0'} onClick={_split ? (e) => { if (e.target.closest('button, a, input, select, textarea, summary')) return; setSignReq(null); setSidePickId(r.id); } : undefined}
+                    style={_split ? { cursor: 'pointer', ...(printRec && printRec.id === r.id ? { borderColor: '#3c8d47', boxShadow: '0 0 0 1px #3c8d47' } : {}) } : undefined} className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3 flex-wrap">
                     <div>
                       <div className="font-bold text-slate-800">作成日: {r.createdDate}{r.author?`／作成者: ${r.author}`:''}</div>
                       <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>短期目標(機能): {r.shortKinou||'（未入力）'}</div>
                     </div>
                     <div className="flex gap-2 shrink-0 flex-wrap items-center justify-end" style={{ marginLeft: 'auto' }}>
+                      {_evalNeed && _evalRec && _evalRec.id === r.id ? <button type="button" data-testid="kk-row-eval" onClick={()=>openEval(r)} title="押すと、編集の画面で 達成度の所を開きます" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>未評価（{_evalNeed.need.map(n => n.label).join('・')}）</button> : null}
                       <TsuPlanSignRow appData={appData} kind="kinou" rec={r} onAsk={askSign}/>
                       <button onClick={()=>setEditing(r)} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                       {!r.draft && <button type="button" data-testid="kk-row-dl" onClick={()=>{ if (_kkAiGate(r)) return; setPrintPickId(r.id); }} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>}
@@ -60330,6 +60370,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
             )}
           </div>
         )}
+        </div>
+        {_split && printRec ? <div data-testid="kk-split-side" style={{ flex: '1 1 0', minWidth: 0, maxWidth: 830, position: 'sticky', top: 0 }}>
+          <TsuPlanSidePaper areaId="kk-print-area" maxH={Math.max(320, _scrBox.h - 80)} head={<><span>プレビュー</span><span data-testid="plan-side-which" style={{ fontWeight: 'normal', color: '#334155' }}>作成日 {printRec.createdDate || '—'}{records[0] && printRec.id === records[0].id ? '（最新）' : ''}</span><span style={{ marginLeft: 'auto', fontWeight: 'normal', fontSize: 12, color: '#475569' }}>左の行を押すと、その計画書に切り替わります</span></>}/>
+        </div> : null}
+        </div>
       </div>
 
       {/* 印刷用 (非表示) — 別紙様式3-3 に準拠 (A4) */}
@@ -60347,7 +60392,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
             .kk-sheet *{max-width:100%}
             .kk-sheet{page-break-after:always;break-after:page;zoom:0.96}
             .kk-sheet:last-child{page-break-after:auto;break-after:auto}`;
-        const sheet = (pr) => (
+        const sheet = (pr) => { const _sc = tsuCapScales(pr, TSU_BOXCAP.kk, TSU_KK_UP); return (
         <div className="kk-sheet" style={{background:'white',color:'#000',width:'210mm',minHeight:'296mm',padding:'6mm 7mm 4mm',boxSizing:'border-box',fontFamily:'"Hiragino Sans","Meiryo","Yu Gothic Medium","Yu Gothic",sans-serif',lineHeight:1.3}}>
           <div className="kkfix" style={{fontSize:'10px'}}>別紙様式３－３</div>
           <div className="kkfix" style={{textAlign:'center',fontSize:'15px',fontWeight:'bold',margin:'2px 0 6px'}}>【個別機能訓練計画書】{pr.zantei ? '（暫定）' : ''}</div>
@@ -60370,18 +60415,18 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           <div className="kkfix" style={sec}>Ⅰ　利用者の基本情報<span style={{fontSize:'8px',fontWeight:'normal',marginLeft:8}}>※別紙様式3-1・3-2を別途活用すること</span></div>
           <div className="kkgrow" style={{flexGrow:34}}>
           <table style={{width:'100%',borderCollapse:'collapse'}}><tbody>
-            <tr style={{height:52}}><td style={{...lab,width:'18%'}}>利用者本人の希望</td><td data-cap="honninKibou" style={{...cell,width:'32%'}}>{pr.honninKibou}</td><td style={{...lab,width:'18%'}}>家族の希望</td><td data-cap="kazokuKibou" style={cell}>{pr.kazokuKibou}</td></tr>
-            <tr style={{height:52}}><td style={lab}>本人の社会参加の状況</td><td data-cap="shakaiSanka" style={cell}>{pr.shakaiSanka}</td><td style={lab}>居宅の環境（環境因子）</td><td data-cap="kyotakuKankyo" style={cell}>{pr.kyotakuKankyo}</td></tr>
+            <tr style={{height:52}}><td style={{...lab,width:'18%'}}>利用者本人の希望</td><td data-cap="honninKibou" {...tsuCapCell(_sc, 'honninKibou', {...cell,width:'32%'})}>{pr.honninKibou}</td><td style={{...lab,width:'18%'}}>家族の希望</td><td data-cap="kazokuKibou" {...tsuCapCell(_sc, 'kazokuKibou', cell)}>{pr.kazokuKibou}</td></tr>
+            <tr style={{height:52}}><td style={lab}>本人の社会参加の状況</td><td data-cap="shakaiSanka" {...tsuCapCell(_sc, 'shakaiSanka', cell)}>{pr.shakaiSanka}</td><td style={lab}>居宅の環境（環境因子）</td><td data-cap="kyotakuKankyo" {...tsuCapCell(_sc, 'kyotakuKankyo', cell)}>{pr.kyotakuKankyo}</td></tr>
           </tbody></table></div>
 
           <div className="kkfix" style={sec}>健康状態・経過</div>
           <div className="kkgrow" style={{flexGrow:42}}>
           <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed'}}><colgroup><col style={{width:'22%'}}/><col style={{width:'19%'}}/><col style={{width:'19%'}}/><col style={{width:'19%'}}/><col style={{width:'21%'}}/></colgroup><tbody>
             {/* ★ 2026-12-18 trial774(本部「発症日の枠は小さく、病名が多いので病名の枠を大きく」): 発症日・入院日・退院日は右の 1 つの小さい枠に縦に並べる */}
-            <tr style={{height:30}}><td style={{...lab,width:'22%'}}>病名</td><td data-cap="byomei" style={cell} colSpan={3}>{pr.byomei}</td><td data-testid="kk-print-dates" style={{...cell,width:'21%',fontSize:'7.5px',lineHeight:1.3,whiteSpace:'nowrap'}}>発症・受傷：{pr.hasshoDate}<br/>入院：{pr.nyuinDate}<br/>退院：{pr.taiinDate}</td></tr>
-            <tr style={{height:30}}><td style={lab}>治療経過</td><td data-cap="chiryoKeika" style={cell} colSpan={4}>{pr.chiryoKeika}</td></tr>
-            <tr style={{height:30}}><td style={lab}>合併疾患・状態</td><td data-cap="gappei" style={cell} colSpan={4}>{pr.gappei}</td></tr>
-            <tr style={{height:34}}><td style={lab}>機能訓練実施上の留意事項</td><td data-cap="ryuiPoint" style={cell} colSpan={4}>{pr.ryuiPoint}</td></tr>
+            <tr style={{height:30}}><td style={{...lab,width:'22%'}}>病名</td><td data-cap="byomei" {...tsuCapCell(_sc, 'byomei', cell)} colSpan={3}>{pr.byomei}</td><td data-testid="kk-print-dates" style={{...cell,width:'21%',fontSize:'7.5px',lineHeight:1.3,whiteSpace:'nowrap'}}>発症・受傷：{pr.hasshoDate}<br/>入院：{pr.nyuinDate}<br/>退院：{pr.taiinDate}</td></tr>
+            <tr style={{height:30}}><td style={lab}>治療経過</td><td data-cap="chiryoKeika" {...tsuCapCell(_sc, 'chiryoKeika', cell)} colSpan={4}>{pr.chiryoKeika}</td></tr>
+            <tr style={{height:30}}><td style={lab}>合併疾患・状態</td><td data-cap="gappei" {...tsuCapCell(_sc, 'gappei', cell)} colSpan={4}>{pr.gappei}</td></tr>
+            <tr style={{height:34}}><td style={lab}>機能訓練実施上の留意事項</td><td data-cap="ryuiPoint" {...tsuCapCell(_sc, 'ryuiPoint', cell)} colSpan={4}>{pr.ryuiPoint}</td></tr>
           </tbody></table></div>
           <div className="kkfix" style={{fontSize:'8px',color:'#333',margin:'1px 0 0'}}>※①〜⑤に加えて、介護支援専門員から、居宅サービス計画上の利用者本人等の意向、総合的な支援方針等について確認すること。</div>
 
@@ -60390,9 +60435,9 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           <div className="kkgrow" style={{flexGrow:40}}>
           <table style={{width:'100%',borderCollapse:'collapse'}}><tbody>
             <tr><td style={{...lab,width:'50%'}}>機能訓練の短期目標（今後3ヶ月）　目標達成度（達成・一部・未達）：{pr.shortAchieve||''}</td><td style={lab}>機能訓練の長期目標　目標達成度（達成・一部・未達）：{pr.longAchieve||''}</td></tr>
-            <tr style={{height:30}}><td data-cap="shortKinou" style={cell}>（機能）{pr.shortKinou}</td><td data-cap="longKinou" style={cell}>（機能）{pr.longKinou}</td></tr>
-            <tr style={{height:30}}><td data-cap="shortKatsudo" style={cell}>（活動）{pr.shortKatsudo}</td><td data-cap="longKatsudo" style={cell}>（活動）{pr.longKatsudo}</td></tr>
-            <tr style={{height:30}}><td data-cap="shortSanka" style={cell}>（参加）{pr.shortSanka}</td><td data-cap="longSanka" style={cell}>（参加）{pr.longSanka}</td></tr>
+            <tr style={{height:30}}><td data-cap="shortKinou" {...tsuCapCell(_sc, 'shortKinou', cell)}>（機能）{pr.shortKinou}</td><td data-cap="longKinou" {...tsuCapCell(_sc, 'longKinou', cell)}>（機能）{pr.longKinou}</td></tr>
+            <tr style={{height:30}}><td data-cap="shortKatsudo" {...tsuCapCell(_sc, 'shortKatsudo', cell)}>（活動）{pr.shortKatsudo}</td><td data-cap="longKatsudo" {...tsuCapCell(_sc, 'longKatsudo', cell)}>（活動）{pr.longKatsudo}</td></tr>
+            <tr style={{height:30}}><td data-cap="shortSanka" {...tsuCapCell(_sc, 'shortSanka', cell)}>（参加）{pr.shortSanka}</td><td data-cap="longSanka" {...tsuCapCell(_sc, 'longSanka', cell)}>（参加）{pr.longSanka}</td></tr>
           </tbody></table></div>
           <div style={{fontSize:'8px',color:'#333',margin:'1px 0 0'}}>※短期目標（長期目標を達成するために必要な行為）は、訓練実施期間内に達成を目指す項目のみを記載することとして差し支えない。目標達成の目安となる期間もあわせて記載すること。</div>
           <div className="kkfix" style={{fontSize:'10px',fontWeight:'bold',margin:'5px 0 2px'}}>個別機能訓練項目</div>
@@ -60425,14 +60470,14 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           </tbody></table>
           <div className="kkgrow" style={{flexGrow:22}}>
           <table style={{width:'100%',borderCollapse:'collapse'}}><tbody>
-            <tr style={{height:46}}><td style={{...lab,width:'40%'}}>利用者本人・家族等がサービス利用時間以外に実施すること</td><td data-cap="jikangaiJisshi" style={cell}>{pr.jikangaiJisshi}</td><td style={{...lab,width:'14%'}}>特記事項</td><td data-cap="tokki" style={cell}>{pr.tokki}</td></tr>
+            <tr style={{height:46}}><td style={{...lab,width:'40%'}}>利用者本人・家族等がサービス利用時間以外に実施すること</td><td data-cap="jikangaiJisshi" {...tsuCapCell(_sc, 'jikangaiJisshi', cell)}>{pr.jikangaiJisshi}</td><td style={{...lab,width:'14%'}}>特記事項</td><td data-cap="tokki" {...tsuCapCell(_sc, 'tokki', cell)}>{pr.tokki}</td></tr>
           </tbody></table></div>
 
           <div className="kkfix" style={sec}>Ⅲ　個別機能訓練実施後の対応</div>
           <div className="kkgrow" style={{flexGrow:30}}>
           <table style={{width:'100%',borderCollapse:'collapse'}}><tbody>
             <tr><td style={{...lab,width:'50%',textAlign:'center'}}>個別機能訓練の実施による変化</td><td style={{...lab,textAlign:'center'}}>個別機能訓練実施における課題とその要因</td></tr>
-            <tr style={{height:64}}><td data-cap="henka" style={cell}>{pr.henka}</td><td data-cap="kadai" style={cell}>{pr.kadai}</td></tr>
+            <tr style={{height:64}}><td data-cap="henka" {...tsuCapCell(_sc, 'henka', cell)}>{pr.henka}</td><td data-cap="kadai" {...tsuCapCell(_sc, 'kadai', cell)}>{pr.kadai}</td></tr>
           </tbody></table></div>
           <div className="kkfix" style={{fontSize:'8px',color:'#333',margin:'1px 0 0'}}>※実施結果等をふまえ、目標の見直しや訓練項目の変更等を行った場合は計画書の再作成又は更新等を行うこと。初回作成時にはⅢについては記載不要である。</div>
 
@@ -60444,7 +60489,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </tbody></table></td></tr>
           </tbody></table>
         </div>
-        );
+        ); };
         // ★ ケアマネ送付セット(2026-08-13): 前回計画書(評価入り)と変更点一覧つき送付状を自動生成。
         //   printRecが未保存の編集中でも、直前の保存済みレコードを「前回」とみなす。
         const _pi = records.findIndex(r=>r.id===printRec.id);
