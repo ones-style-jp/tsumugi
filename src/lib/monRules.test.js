@@ -9,7 +9,7 @@ describe('monHqRules(本部の 18 項目のルール)', () => {
       '利用終了の方には「継続」「再開」「次回」と書かない。', '参加しただけで「達成」としない。', 'なければ「意向の記録なし」と書き、体調から満足度を推測しない。',
       '理由が不明なら「理由の記録なし」とする。', '主治医・ケアマネジャー・家族への共有の要否を書く。', '各項目80〜120字。', '「見守っていきます」「活動意欲を大切に」などの決まり文句を繰り返さず'].forEach(s => expect(t).toContain(s));
   });
-  it('血圧の基準に数字が入っている(空欄のまま渡さない)', () => { expect(t).toContain('上140以上/下90以上、上100未満'); expect(t).not.toContain('__'); expect(MON_BP_STD).toEqual({ hiSys: 140, hiDia: 90, lowSys: 100 }); });
+  it('血圧の基準に数字が入っている(空欄のまま渡さない)', () => { expect(t).toContain('上155以上/下90以上、上100未満'); expect(t).not.toContain('__'); expect(MON_BP_STD).toEqual({ hiSys: 155, hiDia: 90, lowSys: 100 }); });
   it('基準は替えられる', () => { expect(monHqRules({ bp: { hiSys: 150, lowSys: 90 } })).toContain('上150以上/下90以上、上90未満'); });
   it('要確認は 本文ではなく check に', () => { expect(t).toContain('JSON の "check"'); });
   it('目標が材料に無いときは「計画」「目標」を使わない言い方に', () => { expect(monHqRules({ hasGoal: false })).toContain('「計画」「目標」という言葉は使わない'); expect(t).toContain('目標に対する変化の評価が困難でした'); });

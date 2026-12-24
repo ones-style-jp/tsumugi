@@ -3,7 +3,8 @@
 //   ・14 血圧の基準 = つむぎが前から使っている 上140以上 / 下90以上 と、低めは 上100未満(本部の返事で数字を替える)
 //   ・18 「要確認」は 本文に書かず、JSON の "check" に入れてもらう(職員の画面にだけ出す。ケアマネには出さない)
 //   ・8 計画の目標が材料に無いとき、9 の ③ の選ぶ欄、6 の ⑤ の選ぶ欄 の扱いを かっこで添える
-export const MON_BP_STD = { hiSys: 140, hiDia: 90, lowSys: 100 };
+// ★ 2026-12-24 夜 本部「血圧の基準は 上は 155 以上」→ 上 155 以上 / 下 90 以上 = 高め・上 100 未満 = 低め(下と低めは仮のまま)
+export const MON_BP_STD = { hiSys: 155, hiDia: 90, lowSys: 100 };
 
 export function monHqRules(opt) {
   const o = opt || {}; const bp = { ...MON_BP_STD, ...(o.bp || {}) };

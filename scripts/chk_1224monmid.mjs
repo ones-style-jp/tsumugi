@@ -94,7 +94,7 @@ await confirmRow(info.C);
 const sC = await sheetOf(info.ids[2], '2026年12月');
 r.default_sofar = !!sC && sC.sheet.s1.text.includes('12月は24日までの予定7回のうち2回ご利用いただきました（出席2回）') && sC.sheet.s1.sel === '一部実施できなかった' && !sC.sheet.s3.text.includes('体力測定');
 if (ASK) { r.ask_before_default = asked === 2;
-  r.hq_rules = pA.includes('■ 必ず守るルール（本部の指示') && [...Array(18)].every((_, i) => pA.includes(`\n${i + 1}. `)) && pA.includes('上140以上/下90以上、上100未満') && pA.includes('各項目のtextは80〜120字') && pA.includes('"check":[]') && !pA.includes('今後も見守っていきます」「継続して支援');
+  r.hq_rules = pA.includes('■ 必ず守るルール（本部の指示') && [...Array(18)].every((_, i) => pA.includes(`\n${i + 1}. `)) && pA.includes('上155以上/下90以上、上100未満') && pA.includes('各項目のtextは80〜120字') && pA.includes('"check":[]') && !pA.includes('今後も見守っていきます」「継続して支援');
   r.hq_lines = pA.includes('実施日（この表を作る日）: 2026年12月24日') && pA.includes('利用状況: 利用中');
   const recA = await page.evaluate(([id]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); return (d.monitoringRecords || []).find(x => x.patientId === id && x.period === '2026年12月') || null; }, [info.ids[0]]);
   r.check_saved = !!recA && JSON.stringify(recA.monAiCheck) === JSON.stringify(['12月8日の血圧が高めだった理由']); // 先の日付(26日)の点は外す
