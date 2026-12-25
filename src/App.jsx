@@ -133,6 +133,7 @@ import {
 } from './lib/syncOps';
 import { tkNeedList, kkNeedList } from './lib/tkNeed.js'; // ★ trial754: 計画書の入力が必要な欄
 import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } from './lib/planImport.js';
+import { planDupGroups, planDupMerge, planDupKey } from './lib/planDup.js'; // ★ trial827: 同じ作成日の計画書を 1 つに
 import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシート(3-1・3-2)から定型文の合う候補
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
@@ -59967,18 +59968,27 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const saveRecord = (close=true) => {
     if (!editing) return;
     if (close && _kkAiGate(editing)) return; // ★ trial760: AI の下書きを確かめるまで完成にしない(一時保存はできる)
-    const list = [...(appData.kinouKeikakuRecords||[])];
+    // ★ trial827(12/25 本部「同じ日の計画書が 2 つある方がいる。1 つにした方がいい」): 保存して閉じるとき、同じ作成日の計画書がほかにあれば まとめるか聞く
+    let _dupM = null;
+    if (close) { const _k = planDupKey(editing, dateIsoAny); const _same = _k ? records.filter(r => r.id !== editing.id && planDupKey(r, dateIsoAny) === _k) : [];
+      if (_same.length) {
+        if (_same.some(r => planSignFor(appData.planSigns, r))) alert(`同じ作成日（${editing.createdDate}）の個別機能訓練計画書が ほかにもあり、そちらには署名があります。\nこのまま保存します。一覧の「1 つにまとめる」で、どちらを残すか選んでください。`);
+        else if (window.confirm(`同じ作成日（${editing.createdDate}）の個別機能訓練計画書が、ほかに ${_same.length} 件あります。\n\n1 つにまとめますか？\n・OK: いま書いている計画書を残します。ほかの分は、空いている欄だけ こちらに写してから消します\n・キャンセル: まとめずに保存します（一覧の「1 つにまとめる」で あとからでもまとめられます）`)) _dupM = planDupMerge(editing, _same, { signed: !!planSignFor(appData.planSigns, editing) });
+      } }
+    const _rm = new Set(_dupM ? _dupM.removeIds.map(String) : []);
+    const list = [...(appData.kinouKeikakuRecords||[])].filter(r => !_rm.has(String(r.id)));
     const idx = list.findIndex(r => r.id === editing.id);
-    const rec = { ...editing, draft: !close, _savedAt: syncNow() }; // ★ draft=一時保存中(作成予定に「続きから作成」で残す・2026-09-08)
+    const rec = { ...(_dupM ? _dupM.rec : editing), draft: !close, _savedAt: syncNow() }; // ★ draft=一時保存中(作成予定に「続きから作成」で残す・2026-09-08)
     if (idx >= 0) list[idx] = rec; else list.push(rec);
+    let _tomb = null; if (_dupM) { let ad = appData; _dupM.removeIds.forEach(id => { ad = { ...ad, deletedIds: addTombstone(ad, 'kinouKeikakuRecords', id) }; }); _tomb = ad.deletedIds; }
     // ★ 前回計画書の評価(達成度)も同時保存: 評価は前回レコード側に書き込む
-    if (prevEvalPatch && _prevRec) {
+    if (prevEvalPatch && _prevRec && !_rm.has(String(_prevRec.id))) {
       const pi = list.findIndex(r => r.id === _prevRec.id);
       if (pi >= 0) list[pi] = { ...list[pi], ...prevEvalPatch, _savedAt: syncNow() };
     }
     // ★ 2026-11-01(ユーザー「計画書からでも自立度を入力できてお互い更新される方が楽」): 完成で保存した計画書の自立度をフェイスシート(LIFE・各計画書の保存先)へ反映(値があり違うときだけ・新しい方が勝つ)
     const _ptsBf = close ? backfillFaceSheetLevels(appData.patients, pid, { adlLevel: rec.jiritsuBody, dementiaLevel: rec.jiritsuDementia }) : null;
-    onSave({ ...appData, ...(_ptsBf ? { patients: _ptsBf } : {}), kinouKeikakuRecords: list }, { manual:true, message: close ? (_ptsBf ? '✓ 個別機能訓練計画書を保存しました（自立度をフェイスシートにも反映しました）' : '✓ 個別機能訓練計画書を保存しました') : '✓ 一時保存しました' });
+    onSave({ ...appData, ...(_ptsBf ? { patients: _ptsBf } : {}), kinouKeikakuRecords: list, ...(_tomb ? { deletedIds: _tomb } : {}) }, { manual:true, message: close ? (_dupM ? '✓ 同じ作成日の計画書を 1 つにまとめて保存しました' : _ptsBf ? '✓ 個別機能訓練計画書を保存しました（自立度をフェイスシートにも反映しました）' : '✓ 個別機能訓練計画書を保存しました') : '✓ 一時保存しました' });
     setPrevEvalPatch(null);
     if (dirtyRef) dirtyRef.current = false;
     if (close) setEditing(null);
@@ -59986,6 +59996,18 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   };
   React.useEffect(() => { if (!saveFnRef) return; saveFnRef.current = () => { if (editing) saveRecord(); }; });
 
+  // ★ trial827: 一覧の「1 つにまとめる」= 残す 1 件を選ぶ。署名のある計画書があるときは そちらしか残せない(署名を消さないため)
+  const _dupGroups = planDupGroups(records, dateIsoAny);
+  const mergeDup = (g, keep) => {
+    const signed = !!planSignFor(appData.planSigns, keep); const others = g.recs.filter(r => r.id !== keep.id);
+    const m = planDupMerge(keep, others, { signed });
+    if (!window.confirm(`作成日 ${keep.createdDate || ''} の個別機能訓練計画書を 1 つにまとめます。\n\n選んだ計画書を残し、ほかの ${others.length} 件は消します。${signed ? '\n（残す計画書には署名があるので、中身はそのままにします）' : m.filled.length ? `\n残す計画書の空いている ${m.filled.length} 欄は、消す方の内容を写します。` : ''}\n\nよろしいですか？`)) return;
+    const rm = new Set(m.removeIds.map(String)); let ad = appData; m.removeIds.forEach(id => { ad = { ...ad, deletedIds: addTombstone(ad, 'kinouKeikakuRecords', id) }; });
+    onSave({ ...appData, kinouKeikakuRecords: (appData.kinouKeikakuRecords || []).filter(r => !rm.has(String(r.id))).map(r => r.id === keep.id ? { ...m.rec, _savedAt: syncNow() } : r), deletedIds: ad.deletedIds }, { manual: true, message: '✓ 1 つにまとめました' });
+    if (editing && rm.has(String(editing.id))) setEditing(null);
+  };
+  // ★ trial827: 作る・見直すとき、いちばん新しい計画書が 今日の作成日なら 新しく作らずに それを開く(同じ日の計画書を増やさない)
+  const _startFromLatest = () => { const r0 = records[0]; if (r0 && (r0.draft || planDupKey(r0, dateIsoAny) === tsuTodayIso())) setEditing({ ...r0 }); else if (r0) dupRecord(r0); else setEditing(newRecord()); };
   const delRecord = (id) => {
     if (!window.confirm('この計画書を削除します。よろしいですか？')) return;
     onSave({ ...appData, kinouKeikakuRecords: (appData.kinouKeikakuRecords||[]).filter(r=>r.id!==id), deletedIds: addTombstone(appData,'kinouKeikakuRecords',id) }, { manual:true, message:'削除しました' });
@@ -59998,9 +60020,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     if (kkFocusBase(navFocus) !== 'start_edit') return;
     _retRef.current = kkFocusRet(navFocus);
     if (!editing) {
-      if (records[0] && records[0].draft) setEditing({ ...records[0] });
-      else if (records[0]) dupRecord(records[0]);
-      else setEditing(newRecord());
+      _startFromLatest();
     }
     if (onFocusHandled) onFocusHandled();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60107,7 +60127,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
         <div data-testid="kk-split-main" style={_split ? { flex: '1 1 0', minWidth: 0 } : undefined}>
         {/* ★ 2026-12-18 trial774(本部「新規作成とその後の更新を 1 か所で」「①② を取ってから計画書」): 作る・続きを書く・見直すは この 1 つのボタン */}
         {!editing && pid && patient ? <KkFlowCard appData={appData} patient={patient} family="kinou" navigateTo={navigateTo} state={records[0] ? (records[0].draft ? 'draft' : 'done') : 'none'}
-          onStart={() => { if (records[0] && records[0].draft) setEditing({ ...records[0] }); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
+          onStart={_startFromLatest} onBlank={() => setEditing(newRecord())}/> : null}
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-kk-edit="1">
             {kpOpen && <TkKkPlanAi appData={appData} patient={patient} editing={editing} sk={latestSeikatsu} ky={latestKyomi} tk={_tkLatest} onClose={()=>setKpOpen(false)}
@@ -60404,6 +60424,20 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </div>
             ) : (
               <div className="space-y-2">
+                {_dupGroups.length > 0 && <div data-testid="kk-dup" className="rounded-xl border-2 border-orange-400 bg-orange-50 p-4 space-y-3">
+                  <div className="text-sm font-bold text-orange-900">作成日が同じ計画書があります。残す 1 つを選んで まとめてください。</div>
+                  {_dupGroups.map(g => { const anySigned = g.recs.some(r => planSignFor(appData.planSigns, r)); return (
+                    <div key={g.key} data-testid="kk-dup-group" className="rounded-lg border border-orange-200 bg-white p-3 space-y-2">
+                      <div className="text-[13px] font-bold text-slate-800">作成日 {g.recs[0].createdDate || g.key}（{g.recs.length} 件）</div>
+                      {g.recs.map(r => { const sg = !!planSignFor(appData.planSigns, r); const can = !anySigned || sg; return (
+                        <div key={r.id} data-testid="kk-dup-rec" className="flex items-center gap-2 flex-wrap text-[13px]" style={{ justifyContent: 'flex-start' }}>
+                          <span className="text-[11px] font-bold rounded-full px-2 py-0.5 border border-slate-300 text-slate-700 whitespace-nowrap">{r.draft ? '一時保存' : '完成'}{sg ? '・署名あり' : ''}</span>
+                          <span className="min-w-0 flex-1 text-slate-700 truncate" style={{ maxWidth: 420 }}>短期目標(機能): {r.shortKinou || '（未入力）'}{r._savedAt ? `・${new Date(Number(r._savedAt)).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 保存` : ''}</span>
+                          <button type="button" onClick={() => setSidePickId(r.id)} className="tsu-tap px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold whitespace-nowrap" style={{ minHeight: 36 }}>見る</button>
+                          <button type="button" data-testid="kk-dup-keep" disabled={!can} onClick={() => mergeDup(g, r)} title={can ? 'この計画書を残して、ほかを消します' : '署名のある計画書を残してください'} className="tsu-tap px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold whitespace-nowrap disabled:opacity-40" style={{ minHeight: 36 }}>これを残してまとめる</button>
+                        </div>); })}
+                    </div>); })}
+                </div>}
                 {records.length>=2 && (
                   <div className="bg-white rounded-xl border border-slate-200 p-4 mb-1">
                     <div className="text-sm font-bold text-blue-700 mb-2">目標の推移（見直し比較・新しい順）</div>
