@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, Fragment } from 'react';
+import { tsuRecHalfOf } from './lib/recHalf.js'; // ★ 1225a: 振替・臨時の記録の時間帯を 1 か所で
 import ReactDOM from 'react-dom';
 import { createRoot as _tsuCreateRoot } from 'react-dom/client';
 import { 
@@ -11468,6 +11469,19 @@ const isPatientActiveOnDate = (p, targetDateStr) => {
 //   終了日より後に残り、日誌・実績・分析などに出ていた。記録の日付(「○月○日」＋年)が利用期間外なら、どの画面でも扱わない。
 const recIsoOf = (r) => { const m = String(r?.date || '').match(/(\d+)月(\d+)日/); if (!m || !r?.year) return ''; return `${r.year}-${String(m[1]).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}`; };
 const recordWithinPatientPeriod = (r, p) => { if (!p) return true; const iso = recIsoOf(r); return !iso || isPatientActiveOnDate(p, iso); };
+// ★ 2026-12-25 1225a: 振替・臨時の記録が その日の どの時間帯の分か('AM'|'PM'|'1日'|'')。臨時は月間スケジュールのセルで決める(記録に時間帯が入らない)。
+//   送迎表・日誌・提供記録入力・連絡帳・ホーム・分析が これを使う(前は「記録に時間帯が無ければ午前」で、午後だけの臨時の方が午前にも出ていた)
+function tsuRecHalf(appData, rec, p, iso) {
+  try {
+    if (!rec) return '';
+    const i = String(iso || recIsoOf(rec) || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(i)) return (rec.furikaeAmpm === 'AM' || rec.furikaeAmpm === 'PM' || rec.furikaeAmpm === '1日') ? rec.furikaeAmpm : '';
+    const pp = p || (appData?.patients || []).find(x => x && x.id === rec.patientId) || null;
+    const d = new Date(i + 'T00:00:00');
+    const sh = appData?.monthlyShifts?.[i.slice(0, 7)]?.[rec.patientId] || {};
+    const base = pp ? ((getScheduleOnDate(pp, i) || [])[d.getDay()] || '') : '';
+    return tsuRecHalfOf(rec, sh, d.getDate(), base);
+  } catch { return (rec && (rec.furikaeAmpm === 'AM' || rec.furikaeAmpm === 'PM' || rec.furikaeAmpm === '1日')) ? rec.furikaeAmpm : ''; }
+}
 
 // ★ 基本利用曜日(scheduleAmPm)の「その日付時点での有効値」を、変更履歴から逆算して返す。
 //   利用開始の数ヶ月後に増回/減回した場合、その適用開始日(applyFrom)より前の日付には
@@ -11704,7 +11718,7 @@ const tsuTodayCap = (appData) => { const none = { cut: 0, counted: [], isToday: 
   const pmAll = new Map((appData?.patients || []).map(p => [p.id, p]));
   const att = (r) => !!r && (r.status === '出席' || r.status === '振替' || r.status === '臨時');
   const isToday = (r) => { const t = String((r && r.date) || ''); const dm = t.match(/(\d+)月(\d+)日/); if (dm) return Number(dm[1]) === m && Number(dm[2]) === d && (!r.year || Number(r.year) === y); return /^\d{4}-\d{2}-\d{2}/.test(t) && t.slice(0, 10) === iso; };
-  const halfOf = (r) => { if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return r.furikaeAmpm; const p = pmAll.get(r.patientId); return p ? (getScheduleOnDate(p, iso)[dow] || '') : ''; };
+  const halfOf = (r) => { if (r.status === '振替' || r.status === '臨時') { const _h = tsuRecHalf(appData, r, pmAll.get(r.patientId), iso); if (_h) return _h; } /* ★ 1225a */ const p = pmAll.get(r.patientId); return p ? (getScheduleOnDate(p, iso)[dow] || '') : ''; };
   const halves = []; (appData?.ticketRecords || []).forEach(r => { if (!att(r) || !isToday(r)) return; if (!recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return; halves.push(halfOf(r)); });
   const counted = capTodayCounted(open, halves, now.getHours());
   return { cut: open.length - counted.length, counted, isToday, w: (r) => (att(r) ? capTodayWeight(halfOf(r), counted) : 0) };
@@ -14182,7 +14196,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
             const sh = appData.monthlyShifts?.[monthKey]?.[p.id]?.[`${dayNum}_${sl}`]; const st = sh !== undefined ? String(sh) : (isBase ? '〇' : '空欄');
             const rec = recOf(p);
             let coming = st === '〇' || st === '出席' || st === '臨時' || st.startsWith('振') || (st === '欠席' && isBase);
-            if (rec && (rec.status === '振替' || rec.status === '臨時')) { const fa = rec.furikaeAmpm; if (fa === sl || fa === '1日' || (!fa && isBase)) coming = true; else if (fa) coming = false; }
+            if (rec && (rec.status === '振替' || rec.status === '臨時')) { const fa = tsuRecHalf(appData, rec, p, todayIso); /* ★ 1225a */ if (fa === sl || fa === '1日' || (!fa && isBase)) coming = true; else if (fa) coming = false; }
             if (!coming) return;
             let status = rec ? rec.status : (st === '欠席' ? '欠席' : '出席');
             if (tsuPauseForces(p, todayIso, rec)) status = '休止'; // ★ 1127d: 記録が 出席 のままでも、休止の期間なら休止(中身の入った記録は除く)
@@ -14218,7 +14232,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
           const tierOf = (due) => due <= t0 ? 'today' : due <= weekEnd ? 'week' : 'month';
           const tasks = { today: [], week: [], month: [] };
           // 今日その方が来る時間帯('AM'|'PM'|'1日'|'')。振替/臨時の記録があればその時間帯、欠席なら''
-          const slotToday = (pid) => { const r = byPid.get(pid); if (r && (r.status === '振替' || r.status === '臨時')) return r.furikaeAmpm || slotOf(pmap.get(pid)) || 'AM'; if (r && r.status === '欠席') return ''; return slotOf(pmap.get(pid)); };
+          const slotToday = (pid) => { const r = byPid.get(pid); if (r && (r.status === '振替' || r.status === '臨時')) return tsuRecHalf(appData, r, pmap.get(pid), null) || slotOf(pmap.get(pid)) || 'AM'; /* ★ 1225a */ if (r && r.status === '欠席') return ''; return slotOf(pmap.get(pid)); };
           // ★ 2026-10-30(ユーザー要望「午前0名・午後0名のときは書かなくてよい」): 0名の側は出さない(午前だけ・午後だけ)。どちらも0名(今日来る方がいない)ならその人数だけ
           const ampmText = (ids) => { let a = 0, p = 0, none = 0; ids.forEach(id => { const v = slotToday(id); if (v === '1日') { a++; p++; } else if (v === 'AM') a++; else if (v === 'PM') p++; else none++; }); return { t: [a ? `午前 ${a}名` : '', p ? `午後 ${p}名` : ''].filter(Boolean).join('・') || `${ids.length}名`, none }; };
           // ★ 2026-10-26(ユーザー要望「ホームに載せる通知の種類を選べるように。体力測定は要らない、本日の業務にしか出さない など」): systemSettings.homeTasks[種類]={on, todayOnly}
@@ -16236,7 +16250,7 @@ const computeAttendingNow = (appData) => {
     let inSlot;
     if (ov !== undefined && ov !== '') inSlot = (ov === '〇' || ov === '出席' || ov === '臨時' || String(ov).startsWith('振'));
     else { const base = (getScheduleOnDate(p, iso) || {})[dow] || ''; inSlot = (base === slot || base === '1日'); }
-    if (rec && (rec.status === '振替' || rec.status === '臨時') && rec.furikaeAmpm) inSlot = (rec.furikaeAmpm === slot || rec.furikaeAmpm === '1日');
+    { const _h = (rec && (rec.status === '振替' || rec.status === '臨時')) ? tsuRecHalf(appData, rec, p, iso) : ''; if (_h) inSlot = (_h === slot || _h === '1日'); } // ★ 1225a
     if (!inSlot) return;
     if (rec && ['出席', '振替', '臨時'].includes(rec.status)) { set.add(String(p.id)); return; }
     if (!getPauseReasonOnDate(p, iso)) set.add(String(p.id));
@@ -31194,7 +31208,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
       // 振替の record があれば furikaeAmpm を優先（普段の曜日に来なくても表示する）
       const rec = (appData.ticketRecords||[]).find(r=>r.patientId===p.id && recMatchesDateYear(r, targetDateStr3, _selYear4));
       if (rec && (rec.status === '振替' || rec.status === '臨時')) {
-        const fa = rec.furikaeAmpm;
+        const fa = tsuRecHalf(appData, rec, (appData.patients||[]).find(pt=>pt.id===p.id), selectedDate); // ★ 1225a: 臨時は月間スケジュールのセルの時間帯
         if (fa) return fa === timeFilter || fa === '1日';
         if (typeof rec.tokki === 'string') {
           if (rec.tokki.includes('1日分振替')) return true;
@@ -37670,7 +37684,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
     const _rIso = (dm && r.year) ? `${r.year}-${String(dm[1]).padStart(2, '0')}-${String(dm[2]).padStart(2, '0')}` : '';
     let ap = p && di >= 0 ? (getScheduleOnDate(p, _rIso)[di] || '') : '';
     // 振替記録は furikaeAmpm を優先 (普段の曜日スケジュールに無い場合も正しく振り分け)
-    if (r.status === '振替' && r.furikaeAmpm) ap = r.furikaeAmpm;
+    if (r.status === '振替' || r.status === '臨時') { const _h = tsuRecHalf(appData, r, p, _rIso); if (_h) ap = _h; } // ★ 1225a: 臨時も月間スケジュールの時間帯で
     return { ...r, amPm: ap, _dow };
   }), [recs, patMap]);
 
@@ -37718,7 +37732,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
   const _recWeight = React.useCallback((r) => {
     if (r.status !== '出席' && r.status !== '振替' && r.status !== '臨時') return 0;
     if (_todayCap.isToday(r)) return _todayCap.w(r); // ★ 1210b: 今日の記録は、終わった時間帯の分だけ(分母と同じ決まり)
-    if ((r.status === '振替' || r.status === '臨時') && r.furikaeAmpm) return r.furikaeAmpm === '1日' ? 2 : 1;
+    { const _h = (r.status === '振替' || r.status === '臨時') ? tsuRecHalf(appData, r, patMap[r.patientId], null) : ''; if (_h) return _h === '1日' ? 2 : 1; } // ★ 1225a
     const p = patMap[r.patientId];
     const dm = String(r.date||'').match(/(\d+)月(\d+)日/);
     if (p && dm && r.year) {
@@ -40024,7 +40038,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
       if(!p) return true;
       // ★ 2026-09-28(ユーザー指摘): 提供記録入力で振替/臨時にした人は、基本利用曜日でも月間シフトでもなく
       //   記録そのものの区分(furikaeAmpm)で午前/午後を判定する(基本曜日以外の日は shifts が空欄で消えていた)
-      const _ap = (r.status === '臨時' || (r.status && r.status.startsWith('振'))) ? String(r.furikaeAmpm || r.ampm || '') : '';
+      const _ap = (r.status === '臨時' || (r.status && r.status.startsWith('振'))) ? String(tsuRecHalf(appData, r, p, selectedDate) || r.ampm || '') : ''; // ★ 1225a
       if (_ap === 'AM' || _ap === 'PM') return _ap === ampmFilter;
       // 区分が無い振替/臨時(基本利用日の人が状態だけ振替にした等)は、従来どおり基本曜日・月間シフトで判定し、どちらでも無ければ両方に出す
       const base = getScheduleOnDate(p, selectedDate)?.[dow] || '';
@@ -40320,7 +40334,7 @@ function ContactBookView({ appData, selectedDate, setSelectedDate, onSave, dirty
     // ★ 2026-10-02(ユーザー要望・送迎表の赤丸): 連絡帳を出力した時刻を記録(cbPrintedAt_AM/PM)。送迎表は「この時刻より後に変わった分」だけ赤丸にする
     try {
       const at = syncNow(); const ids = new Set(targets.map(r => String(r.id)));
-      const _slotOf = (r) => { if (r.furikaeAmpm === 'AM' || r.furikaeAmpm === 'PM') return r.furikaeAmpm; const _af = (sharedAmpm === 'AM' || sharedAmpm === 'PM') ? sharedAmpm : null; if (_af) return _af; const pt = (appData.patients||[]).find(x => x.id === r.patientId); const dow = new Date(selectedDate).getDay(); const v = getScheduleOnDate(pt, selectedDate)[dow]; /* ★ 1129a/trial660: その日の基本利用日 */ return v === 'PM' ? 'PM' : 'AM'; };
+      const _slotOf = (r) => { { const _h = (r.status === '振替' || r.status === '臨時') ? tsuRecHalf(appData, r, null, null) : r.furikaeAmpm; if (_h === 'AM' || _h === 'PM') return _h; } /* ★ 1225a */ const _af = (sharedAmpm === 'AM' || sharedAmpm === 'PM') ? sharedAmpm : null; if (_af) return _af; const pt = (appData.patients||[]).find(x => x.id === r.patientId); const dow = new Date(selectedDate).getDay(); const v = getScheduleOnDate(pt, selectedDate)[dow]; /* ★ 1129a/trial660: その日の基本利用日 */ return v === 'PM' ? 'PM' : 'AM'; };
       // ★ 2026-10-29(ユーザー要望): 出した内容(次回利用日・お迎え時間・送りの時間・連絡事項)も控える(前の日の連絡帳はこの控えで出す・tsuCbIssuedOf)。
       //   出力に使った用紙(print-content-cb-○)の印から読むので、出したものと同じになる。前と同じ中身なら控えは書き直さない
       const _issOf = (r) => { try { const el = document.querySelector(`#print-content-cb-${r.patientId} [data-cb-next-d]`); if (!el) return null; return { d: el.getAttribute('data-cb-next-d') || '', t: el.getAttribute('data-cb-next-t') || '', drop: el.getAttribute('data-cb-drop') || '', ra: el.getAttribute('data-cb-ren-all') || '', rp: el.getAttribute('data-cb-ren-pat') || '' }; } catch { return null; } };
@@ -42438,7 +42452,7 @@ const tpAttendsOnG = (appData, iso, sl, pid) => {
   const base = getScheduleOnDate(p, iso)?.[dow] || ''; const hit = base === sl || (base === '1日' && sl === 'AM');
   const recs = tpRecsOnG(appData, pid, iso);
   if (hit && !recs.some(r => r.status === '欠席' || r.status === '休業' || r.status === '休止')) return true;
-  const slotOf = (r) => r.furikaeAmpm ? (r.furikaeAmpm === '1日' ? 'AM' : r.furikaeAmpm) : (/午後/.test(String(r.tokki || '')) ? 'PM' : 'AM');
+  const slotOf = (r) => { const h = tsuRecHalf(appData, r, p, iso); return h === '1日' ? 'AM' : (h || 'AM'); }; // ★ 1225a
   return recs.some(r => (r.status === '振替' || r.status === '臨時') && slotOf(r) === sl);
 };
 // ★ 2026-11-16 trial583(ユーザー「『なし』は大抵 臨時や休止。休止から13:15で再開した、と分かるように。休止・欠席・臨時・休業が出ると嬉しい」):
@@ -42875,7 +42889,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     return m;
   }, [appData.ticketRecords]);
   const _recsOn = (pid, iso) => (_recByDay.get(iso) || []).filter(r => r.patientId === pid);
-  const _recSlot = (r) => { const fa = r.furikaeAmpm; if (fa) return fa === '1日' ? 'AM' : fa; const tk = String(r.tokki || ''); if (/午後/.test(tk)) return 'PM'; if (/午前/.test(tk)) return 'AM'; return 'AM'; };
+  const _recSlot = (r, p, iso) => { const h = tsuRecHalf(appData, r, p, iso); return h === '1日' ? 'AM' : (h || 'AM'); }; // ★ 1225a: 臨時は月間スケジュールのセルの時間帯(前は時間帯が無いと午前)
   // ★ 2026-10-30(柴又店: 休止の終了日(10/26)を過ぎたのに来週の送迎表で休み扱い): 休止中に先の日を開いて保存された記録(状態=休止)が残っていた。
   //   提供記録入力はその日を開くと出席に戻すが、送迎表は記録をそのまま読んでいた → 「休止」の記録は、その日が休止の期間(履歴)に入っているときだけ休みと数える
   //   ★ 2026-11-22 1122a: 無視するのは「期間外 かつ 今日以降」だけ。過ぎた日の休止は事実として休み(月間スケジュール・提供記録入力と同じ読み方)
@@ -42904,7 +42918,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       } else {
         attending = baseHit && !_recAbsent(p, iso); // ★ 2026-09-16e: 生statusではなく期間ベース(_isPausedOn)で休止判定 / ★ 2026-09-30: 当日の欠席記録
         // ★ 2026-09-30: 提供記録の振替/臨時(この時間帯)で来る方
-        if (!attending) { const _ra = _recsOn(p.id, iso).find(r => (r.status === '振替' || r.status === '臨時') && _recSlot(r) === sl); if (_ra) { attending = true; furikae = _ra.status === '振替'; rinji = _ra.status === '臨時'; } }
+        if (!attending) { const _ra = _recsOn(p.id, iso).find(r => (r.status === '振替' || r.status === '臨時') && _recSlot(r, p, iso) === sl); if (_ra) { attending = true; furikae = _ra.status === '振替'; rinji = _ra.status === '臨時'; } }
       }
       if (!attending) return;
       // ★ 2026-11-13 trial572(ユーザー「基本の送迎表は休み・休止で変わらず全員を出す。休止は別の印で」): 基本の送迎表(2099の週)では休止中の方も外さない(印だけ付ける)。
@@ -45575,7 +45589,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                             {/* ★ 2026-10-15(ユーザー要望): 未割当は徒歩(オレンジ)と見分けやすいよう赤みの点線に */}
                             <div className="text-[10px] font-bold text-rose-700 flex items-center leading-tight gap-1"><span className="whitespace-nowrap shrink-0" data-testid="tp-un-count">未割当 {(pl.un||[]).length}名</span>{/* ★ 2026-12-11(総点検・iPad の幅): 人数と「名」が 2 行に分かれていた */}<span className="ml-auto font-normal text-rose-600 text-[9px] text-right">名前を長押しして車・徒歩・その他へ移動</span></div>
                             {(pl.un||[]).map(m => (
-                              <div key={m.pid} className={`flex items-center gap-1 text-[15px] font-bold text-slate-700 py-0 ${dragMv&&dragMv.iso===iso&&dragMv.slot===sl&&String(dragMv.pid)===String(m.pid)?'opacity-40':''} ${_isFurikae(iso, sl, m.pid)?'bg-emerald-100 rounded':(_isFirstVisit(m.pid, iso)?'bg-sky-100 rounded':'')}`}>
+                              <div key={m.pid} data-tpun={`${iso}_${sl}_${m.pid}`} className={`flex items-center gap-1 text-[15px] font-bold text-slate-700 py-0 ${dragMv&&dragMv.iso===iso&&dragMv.slot===sl&&String(dragMv.pid)===String(m.pid)?'opacity-40':''} ${_isFurikae(iso, sl, m.pid)?'bg-emerald-100 rounded':(_isFirstVisit(m.pid, iso)?'bg-sky-100 rounded':'')}`}>
                                 <span className="flex-1 min-w-0 leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2 px-1 select-none" style={{touchAction:'pan-y', WebkitTouchCallout:'none', WebkitUserSelect:'none'}} onContextMenu={e=>e.preventDefault()} {..._dragHandlers(m.pid, iso, sl)}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></span>
                                 <span className="text-[12px] text-slate-500" style={{fontVariantNumeric:'tabular-nums'}}>{_fmtT(m.t)}</span>
                                 {/* ★ 2026-10-01(試験版・ユーザー指示「移動はドラッグでできるのでプルダウンは不要」): 移動先の選択は廃止(名前の長押しドラッグで移動) */}
@@ -56604,19 +56618,9 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   const _matchesAmpm = (r, p) => {
     if (ampm === '1日') return true;
     if (r.status === '振替' || r.status === '臨時') {
-      const fa = r.furikaeAmpm;
-      if (fa) return fa === ampm || fa === '1日';
-      if (typeof r.tokki === 'string') {
-        if (r.tokki.includes('1日分振替')) return true;
-        if (ampm === 'AM' && r.tokki.includes('AM分振替')) return true;
-        if (ampm === 'PM' && r.tokki.includes('PM分振替')) return true;
-      }
-      // 何の情報もない振替記録: scheduleAmPm に該当があればそれを使い、
-      // それも無ければ AM にデフォルト（提供記録入力と整合させる）
-      const slot = getScheduleOnDate(p, _diaryIsoDate)[dow] || ''; // ★ 1129a/trial660: その日の基本利用日
-      if (slot === 'AM' || slot === 'PM' || slot === '1日') {
-        return [ampm,'1日'].includes(slot);
-      }
+      // ★ 1225a: 時間帯は tsuRecHalf(記録の時間帯 → 特記 → 月間スケジュールのセル → 基本利用日)。臨時はセルが先(前は午後だけの臨時が午前にも出た)
+      const h = tsuRecHalf(appData, r, p, _diaryIsoDate);
+      if (h) return h === ampm || h === '1日';
       return ampm === 'AM';
     }
     // ★ 2026-10-07: その日時点の基本利用曜日で判定(曜日を変えた方の過去の日誌から欠席などの記録が抜けないように)
