@@ -2,10 +2,10 @@
 //   「AWS の 写真・PDF が 0 になっている」): 利用量の集計の決まり(鍵の名前だけで数える・中身は読まない)。画面を持たない = 検査しやすい形で ここに置く
 //
 // AI の記録の鍵: usage/anthropic/<年月>/<日時>-<乱数>-<系統>-i<入力>-o<出力>-s<店舗>[.<使いみち>].json
-//   使いみち(use): monitoring = モニタリングの下書き / careplan = ケアプランから計画書の下書き / planimport = 前の計画書の取り込み
+//   使いみち(use): monitoring = モニタリングの下書き / careplan = ケアプランから計画書の下書き / planimport = 前の計画書の取り込み / kkplan = チェックシートから個別機能訓練の案
 //   2026-12-23 より前の記録には 使いみちが無い → 系統で見分ける(haiku = モニタリング・sonnet/opus = 計画書(内訳の記録なし)= plan)
-export const AI_USES = ['monitoring', 'careplan', 'planimport', 'plan', 'other'];
-export const AI_USE_LABEL = { monitoring: 'モニタリングの下書き', careplan: '計画書: ケアプランから下書き', planimport: '計画書: 前の計画書の取り込み', plan: '計画書（内訳の記録なし）', other: 'そのほか' };
+export const AI_USES = ['monitoring', 'careplan', 'planimport', 'kkplan', 'plan', 'other']; // ★ trial826: kkplan = 個別機能訓練計画書の チェックシートから訓練の案
+export const AI_USE_LABEL = { monitoring: 'モニタリングの下書き', careplan: '計画書: ケアプランから下書き', planimport: '計画書: 前の計画書の取り込み', kkplan: '計画書: チェックシートから訓練の案', plan: '計画書（内訳の記録なし）', other: 'そのほか' };
 export const aiUseClean = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
 export function aiUsageKey({ ym, stamp, rand, fam, input, output, sid, use }) {
   const u = aiUseClean(use);

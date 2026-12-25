@@ -133,6 +133,8 @@ import {
 } from './lib/syncOps';
 import { tkNeedList, kkNeedList } from './lib/tkNeed.js'; // ★ trial754: 計画書の入力が必要な欄
 import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } from './lib/planImport.js';
+import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシート(3-1・3-2)から定型文の合う候補
+import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
 import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
 import { CP_MAX_PDF_BYTES, CP_MAX_IMAGES, cpBuildRequest, cpParseResponse, cpProposals, cpApply, cpWarnings, cpKeep, cpDiffKeep, CP_READ_KIND, cpReadId, cpReadPrefix, cpReadRecord, cpReadsOf, cpFindRead, cpReadLabel, cpProposalsKk, cpReadStatus, cpProposalsUk, cpApplyUk } from './lib/carePlanAi.js'; // ★ 2026-12-11 trial721: ケアプランの読み取り(AI)
@@ -22233,7 +22235,7 @@ function GlobalAiPanel({ staffSession }) {
           <div>今月（{c.ym}）<b>{c.month?.calls ?? 0} 回</b>・入力 {Number(c.month?.input || 0).toLocaleString()} トークン・出力 {Number(c.month?.output || 0).toLocaleString()} トークン（日本語はおよそ 1 トークン＝1〜2 文字）・概算 <b>約 {Number(c.month?.estJpy || 0).toLocaleString()} 円</b>（${c.month?.estUsd ?? 0}）</div>
           {/* ★ 2026-12-23(本部「月ごと + 店舗ごとに。モニタリングでいくら・計画書でいくら。計画書は ケアプランからの下書きと 前の計画書の読み込みを分けて」) */}
           {Array.isArray(c.months) && c.months.length > 0 && (() => { const td = { border:'1px solid #e2e8f0', padding:'3px 8px', whiteSpace:'nowrap' }; const tr = { ...td, textAlign:'right' };
-            const uses = ['monitoring', 'careplan', 'planimport', 'plan', 'other'].filter(k => c.months.some(mo => mo.byUse && mo.byUse[k])); const ul = c.useLabel || {};
+            const uses = ['monitoring', 'careplan', 'planimport', 'kkplan', 'plan', 'other'].filter(k => c.months.some(mo => mo.byUse && mo.byUse[k])); const ul = c.useLabel || {};
             const cell = (v) => v ? <>{v.calls} 回・約 {Number(v.estJpy || 0).toLocaleString()} 円</> : <span style={{color:'#cbd5e1'}}>—</span>;
             return (<div data-testid="usage-ai-months" style={{overflowX:'auto',marginTop:4}}><table style={{borderCollapse:'collapse',fontSize:11,minWidth:560}}>
               <thead><tr style={{background:'#f1f5f9'}}>{['月','店舗','回数','入力トークン','出力トークン','概算(円)', ...uses.map(k => ul[k] || k)].map(h2 => <th key={h2} style={{...td,textAlign:'left'}}>{h2}</th>)}</tr></thead>
@@ -59843,16 +59845,16 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const patient = (appData.patients||[]).find(p => p.id === pid);
   const exItems = appData.systemSettings?.exerciseItems || [];
   // ★ trial760(12/15 本部): ケアプランの読み取り結果(通所介護計画書で読んだもの)から入れる。入れたあとは「確かめました」を押すまで完成・ダウンロードに進めない(通所介護計画書と同じ)
-  const [cpAiOpen, setCpAiOpen] = React.useState(false);
+  const [kpOpen, setKpOpen] = React.useState(false); // ★ trial826: チェックシートから訓練の案(AI)。前の「ケアプランから入れる（AI）」は外した(個別機能訓練計画書はチェックシートが中心)
   const _cpAiOn = tsuCpAiAllowed(appData);
   const [piOpen, setPiOpen] = React.useState(false); // ★ trial824: 前の個別機能訓練計画書を AI で取り込む小窓
   // ★ 2026-12-25: 入力が必要な欄(空のあいだ薄いオレンジ・上に「未入力 N か所」= 押すと次の空欄へ)。決まりは lib/tkNeed.js kkNeedList
   const _needL = editing ? kkNeedList(editing, !TSU_ESIGN) : []; const _needS = new Set(_needL.map(x => x.key)); const _nd = (k) => _needS.has(k);
   const _needIdx = React.useRef(0);
   const _needJump = () => { try { const els = [...document.querySelectorAll('[data-kk-edit] [data-tsu-need="1"]')]; if (!els.length) return; const el = els[_needIdx.current % els.length]; _needIdx.current += 1; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('tsu-need-flash'); void el.offsetWidth; el.classList.add('tsu-need-flash'); } catch {} };
-  const _kkAiGate = (r) => { if (r && r.aiDraft && !r.aiDraft.checked) { alert('AI の下書きを、まだ確かめていません。\nケアプランの原本と見比べて、「確かめました」を押してからにしてください。'); return true; } return false; };
+  const _kkAiGate = (r) => { if (r && r.aiDraft && !r.aiDraft.checked) { alert(r.aiDraft.kind === 'kkplan' ? 'AI の案を、まだ確かめていません。\nチェックシートと見比べて、「確かめました」を押してからにしてください。' : 'AI の下書きを、まだ確かめていません。\nケアプランの原本と見比べて、「確かめました」を押してからにしてください。'); return true; } return false; };
   const facility = tsumugiFacilityInfo(appData);
-  React.useEffect(() => { const on = () => { if (!editing && tsuBgIntentTake('kkimport', pid)) setPiOpen(true); }; // ★ trial824: 知らせの「開く」から来たとき
+  React.useEffect(() => { const on = () => { if (!editing && tsuBgIntentTake('kkimport', pid)) setPiOpen(true); else if (editing && tsuBgIntentTake('kkplan', pid)) setKpOpen(true); }; // ★ trial824: 知らせの「開く」から来たとき(trial826: 訓練の案も)
     on(); window.addEventListener('tsumugi-bg-open', on); return () => window.removeEventListener('tsumugi-bg-open', on); }, [pid, !!editing]); // editing の有無が変わったときだけ見る
   const records = (appData.kinouKeikakuRecords||[]).filter(r => r.patientId === pid)
     .sort((a,b) => tsuByJpDesc('createdDate')(a,b));
@@ -59925,7 +59927,21 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     return { ...o, longKinou: o.longKinou || _capCut(String(uk.longGoal || '').trim(), C.longKinou), shortKinou: o.shortKinou || _capCut(lastShort, C.shortKinou),
       honninKibou: String(o.honninKibou || '').trim() ? o.honninKibou : _capCut(uk.ikou, C.honninKibou), ryuiPoint: String(o.ryuiPoint || '').trim() ? o.ryuiPoint : _capCut(uk.ryui, C.ryuiPoint),
       fromOther: `運動器機能向上計画書（${uk.createdDate || '作成日なし'}）` }; };
-  const newRecord = () => _kkFromUk({
+  // ★ trial826(12/25 本部「通所介護計画書で使っているもの(家族の希望など)は AI ではなく通所介護計画書から読み込む」):
+  //   いちばん新しい通所介護計画書(一時保存は除く)から、同じ欄(希望・社会参加・居宅の環境・自立度・健康状態)を写す。新規作成のときは自動で(空でない欄だけ)
+  const _tkLatest = (appData.tsushoKeikakuRecords || []).filter(r => r && r.patientId === pid && !r.draft).sort((a, b) => tsuByJpDesc('createdDate')(a, b) || ((b.createdAt || 0) - (a.createdAt || 0)))[0] || null;
+  const KK_FROM_TK = [['honninKibou', 'honninKibou', '本人の希望'], ['kazokuKibou', 'kazokuKibou', '家族の希望'], ['shakaiSanka', 'shakaiSanka', '社会参加の状況'], ['kyotakuKankyo', 'kyotakuKankyo', '居宅の環境'], ['jiritsuBody', 'adlLevel', '障害高齢者の日常生活自立度'], ['jiritsuDementia', 'demLevel', '認知症高齢者の日常生活自立度'], ['gappei', 'kenkoJotai', '合併疾患・服薬']];
+  const _kkTkAuto = () => { const o = {}; if (!_tkLatest) return o; KK_FROM_TK.forEach(([k, tk]) => { const v = String(_tkLatest[tk] || '').trim(); if (v) o[k] = _capCut(v, TSU_BOXCAP.kk[k]); }); return o; };
+  const _kkWithTk = (o) => ({ ...o, ..._kkTkAuto() });
+  const importFromTk = () => {
+    if (!_tkLatest) { alert('この方の通所介護計画書がまだありません。'); return; }
+    const a = _kkTkAuto(); const ks = Object.keys(a).filter(k => String(a[k]) !== String((editing && editing[k]) || '').trim());
+    if (!ks.length) { alert('通所介護計画書と同じ内容です（入れるものはありません）。'); return; }
+    const lb = (k) => (KK_FROM_TK.find(x => x[0] === k) || [])[2] || k; const filled = ks.filter(k => String((editing && editing[k]) || '').trim());
+    if (!window.confirm(`通所介護計画書（${_tkLatest.createdDate || '作成日なし'}）から、次の欄を入れます。\n\n${ks.map(lb).join('・')}${filled.length ? `\n\n入力済みの ${filled.map(lb).join('・')} は、通所介護計画書の内容に置きかわります。` : ''}\n\nよろしいですか？`)) return;
+    upd(Object.fromEntries(ks.map(k => [k, a[k]])));
+  };
+  const newRecord = () => _kkFromUk(_kkWithTk({
     id: `kk_${pid}_${Date.now()}`, patientId: pid, createdAt: Date.now(),
     createdDate: toReiwa(tsuTodayIso()), prevDate: '', firstDate: '',
     author: '', authorJob: '機能訓練指導員', coAuthors: '',   // ★ 共同作成者(多職種共同作成の記録・2026-08-19)
@@ -59940,7 +59956,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     jikangaiJisshi: '', tokki: '',
     henka: '', kadai: '',
     setsumeiDate: '', setsumeisha: '',
-  });
+  }));
 
   const upd = (patch) => { setEditing(e => ({ ...e, ...patch })); markDirty(); };
   const updProg = (i, patch) => { setEditing(e => ({ ...e, programs: (e.programs||[]).map((p,idx)=> idx===i ? {...p,...patch} : p) })); markDirty(); };
@@ -59995,6 +60011,10 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const _latestBy = (arr) => (arr||[]).filter(r=>r.patientId===pid).sort((a,b)=>tsuByJpDesc('recordDate')(a,b)||((b.createdAt||0)-(a.createdAt||0)))[0] || null;
   const latestSeikatsu = _latestBy(appData.seikatsuKinouRecords);
   const latestKyomi = _latestBy(appData.kyomiKanshinRecords);
+  // ★ trial826: チェックシートから 定型文の合う候補(AI を使わない)。目標の「定型文から ▼」のいちばん上・留意事項の札のはじめ・訓練項目の上に出す
+  const _kkSug = React.useMemo(() => kkSuggest({ sk: latestSeikatsu, ky: latestKyomi, presets: _kkP }), [latestSeikatsu, latestKyomi, _kkP]);
+  const _sugTop = (k) => ({ presetTop: _kkSug[k], presetTopLabel: 'チェックシートに合う候補' });
+  const addSugProg = (t) => { setEditing(e => { const ps = [...((e && e.programs) || [])]; if (ps.some(x => String((x && x.content) || '').trim() === t)) return e; const i = ps.findIndex(x => !String((x && x.content) || '').trim()); if (i >= 0) ps[i] = { ...ps[i], content: t }; else ps.push({ ...blankProgram(), content: t }); return { ...e, programs: ps }; }); markDirty(); };
   const _appendField = (key, text) => { if(!text) return; setEditing(e => { const cur=(e[key]||'').trim(); return {...e, [key]: cur ? `${cur}\n${text}` : text}; }); markDirty(); };
   // 生活機能チェック(ADL/IADL/起居/心身機能) → 「機能訓練実施上の留意事項」へ取り込む
   const importFromSeikatsu = () => {
@@ -60072,7 +60092,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
         {editing && <>
           {_needL.length > 0 ? <button type="button" data-testid="kk-need-chip" onClick={_needJump} title={_needL.map(x => x.label).join('・')} className="tsu-tap-h px-3 py-2 rounded-lg text-sm font-bold border border-orange-400 bg-orange-50 text-orange-800 active:scale-95 whitespace-nowrap">未入力 {_needL.length}<span className="hidden sm:inline"> か所</span></button>
             : <span data-testid="kk-need-done" className="text-xs font-bold text-emerald-700 whitespace-nowrap"><span className="hidden sm:inline">必要な欄はすべて</span>入力済み</span>}
-          {_cpAiOn && <button type="button" data-testid="kk-ai-open" onClick={()=>setCpAiOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="ケアプランの読み取り結果から、本人・家族の希望・留意事項・目標の案を入れます">ケアプランから入れる（AI）</button>}
+          {_cpAiOn && <button type="button" data-testid="kk-plan-ai-open" onClick={()=>setKpOpen(true)} className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="生活機能チェック・興味・関心チェックから、目標と訓練項目の案を作ります(読み取ったケアプラン・通所介護計画書とも合わせます)">チェックシートから訓練の案（AI）</button>}
           <button onClick={()=>saveRecord(false)} className="px-4 py-2 bg-white border border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg text-sm font-bold active:scale-95" title="編集画面を開いたまま保存します">一時保存</button>
           <button data-testid="kk-save-close" onClick={()=>saveRecord(true)} className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow active:scale-95">保存して閉じる</button>
         </>}
@@ -60090,13 +60110,13 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
           onStart={() => { if (records[0] && records[0].draft) setEditing({ ...records[0] }); else if (records[0]) dupRecord(records[0]); else setEditing(newRecord()); }} onBlank={() => setEditing(newRecord())}/> : null}
         {!pid ? <div className="text-center text-slate-400 py-20 font-bold">利用者を登録してください</div> : editing ? (
           <div className="max-w-4xl mx-auto space-y-4 tsu-plan-wide" data-kk-edit="1">
-            {cpAiOpen && <TkCarePlanAi target="kk" appData={appData} patient={patient} editing={editing} prevKeep={null} caps={TSU_BOXCAP.kk} onClose={()=>setCpAiOpen(false)}
-              onApply={(patch, keep, meta)=>{ upd({ ...patch, aiDraft: { at: Date.now(), keys: meta.keys, checked: null } }); setCpAiOpen(false); }} />}
+            {kpOpen && <TkKkPlanAi appData={appData} patient={patient} editing={editing} sk={latestSeikatsu} ky={latestKyomi} tk={_tkLatest} onClose={()=>setKpOpen(false)}
+              onApply={(patch, keys)=>{ upd({ ...patch, aiDraft: { at: Date.now(), keys, kind: 'kkplan', checked: null } }); setKpOpen(false); }} />}
             {editing.aiDraft && (editing.aiDraft.checked ? (
               <div data-testid="kk-ai-checked" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-[13px] text-emerald-900">AI の下書き（{(editing.aiDraft.keys||[]).length} 欄）は、{new Date(editing.aiDraft.checked.at).toLocaleDateString('ja-JP')} に確かめ済みです。</div>
             ) : (
               <div data-testid="kk-ai-banner" className="rounded-xl border-2 border-orange-400 bg-orange-50 px-4 py-3 flex items-center gap-3 flex-wrap">
-                <div className="min-w-0 flex-1 text-sm text-orange-900 leading-relaxed">{editing.aiDraft.kind === 'import' ? <><b>AI で前の計画書から取り込みました（{(editing.aiDraft.keys||[]).length} 欄）。</b>元の計画書と見比べて、直す所を直してから「確かめました」を押してください。</> : <><b>AI の下書きが {(editing.aiDraft.keys||[]).length} 欄に入っています。</b>ケアプランの原本と見比べて、直す所を直してから「確かめました」を押してください。</>}それまでは、保存して閉じる・ダウンロード・ケアマネ送付セットに進めません（一時保存はできます）。</div>
+                <div className="min-w-0 flex-1 text-sm text-orange-900 leading-relaxed">{editing.aiDraft.kind === 'import' ? <><b>AI で前の計画書から取り込みました（{(editing.aiDraft.keys||[]).length} 欄）。</b>元の計画書と見比べて、直す所を直してから「確かめました」を押してください。</> : editing.aiDraft.kind === 'kkplan' ? <><b>AI の案が {(editing.aiDraft.keys||[]).length} 欄に入っています。</b>生活機能チェック・興味・関心チェックと見比べて、この方に合うように直してから「確かめました」を押してください。</> : <><b>AI の下書きが {(editing.aiDraft.keys||[]).length} 欄に入っています。</b>ケアプランの原本と見比べて、直す所を直してから「確かめました」を押してください。</>}それまでは、保存して閉じる・ダウンロード・ケアマネ送付セットに進めません（一時保存はできます）。</div>
                 <button type="button" data-testid="kk-ai-confirm" onClick={()=>upd({ aiDraft: { ...editing.aiDraft, checked: { at: Date.now() } } })} className="shrink-0 px-4 rounded-lg bg-emerald-600 text-white text-sm font-bold active:scale-95" style={{minHeight:44}}>確かめました</button>
               </div>))}
             {/* 計画書連携: 他様式から取り込む */}
@@ -60117,7 +60137,17 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||'日付なし'}）`:'（未作成）'}</span>
                 </button>
                 {/* ★ 2026-10-14(ユーザー指示): 「運動メニューから訓練項目を取り込む」は廃止(定型文のプルダウンで入力) */}
+                <button onClick={importFromTk} data-testid="kk-from-tk" title="通所介護計画書の 本人・家族の希望・社会参加・居宅の環境・自立度・健康状態 を入れます(AI は使いません)"
+                  className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
+                  通所介護計画書から取り込む <span className="font-normal opacity-70">{_tkLatest?`（${_tkLatest.createdDate||'作成日なし'}）`:'（未作成）'}</span>
+                </button>
               </div>
+              {/* ★ trial826: チェックシートに合う候補(AI なし) */}
+              {_kkSug.any ? <div data-testid="kk-suggest" className="mt-3 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-[12px] text-emerald-900 leading-relaxed">
+                <div className="font-bold">チェックシートに合う候補を出しています</div>
+                {_kkSug.why.map((w, i) => <div key={i} data-testid="kk-suggest-why">{w}</div>)}
+                <div className="text-slate-600 mt-0.5">目標の「定型文から ▼」のいちばん上・留意事項の札のはじめ・訓練項目の上に出ます。</div>
+              </div> : (!latestSeikatsu && !latestKyomi) ? <div data-testid="kk-suggest-none" className="mt-3 text-[12px] text-emerald-900">生活機能チェック・興味・関心チェックを入れると、目標と訓練項目に合う候補が出ます。</div> : null}
             </div>
             {/* 基本情報 */}
             {/* ★ 前回計画書の評価(新計画書の作成と同時に入力。 保存先は前回レコード側) */}
@@ -60224,7 +60254,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               <div className="grid grid-cols-1 gap-3">{/* ★ 2026-12-11(総点検・スマホの幅): 列の幅の指定が無く、中身の幅(432px)に広がって右が欠けていた */}
                 <KKField label="治療経過（手術がある場合は手術日・術式等）" box={TSU_BOXCAP.kk.chiryoKeika} value={editing.chiryoKeika} onChange={v=>upd({chiryoKeika:v})} rows={2}/>
                 <KKField label="合併疾患・コントロール状態（高血圧・心疾患・呼吸器疾患・糖尿病等）" box={TSU_BOXCAP.kk.gappei} value={editing.gappei} onChange={v=>upd({gappei:v})} rows={2}/>
-                <KKField label="機能訓練実施上の留意事項（開始前・訓練中の留意事項、運動強度・負荷量等）" box={TSU_BOXCAP.kk.ryuiPoint} need={_nd('ryuiPoint')} value={editing.ryuiPoint} onChange={v=>upd({ryuiPoint:v})} rows={2} presets={_kkP.ryui} presetMode="check"/>
+                <KKField label="機能訓練実施上の留意事項（開始前・訓練中の留意事項、運動強度・負荷量等）" box={TSU_BOXCAP.kk.ryuiPoint} need={_nd('ryuiPoint')} value={editing.ryuiPoint} onChange={v=>upd({ryuiPoint:v})} rows={2} presets={[..._kkSug.ryui, ..._kkP.ryui.filter(t => !_kkSug.ryui.includes(t))]} presetMode="check"/>
               </div>
             </div>
             {/* Ⅱ 目標 */}
@@ -60234,16 +60264,16 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                 <div className="space-y-2">
                   <div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">短期目標（今後3ヶ月）</span>
                     <select data-testid="kk-short-achieve" value={editing.shortAchieve} onChange={e=>upd({shortAchieve:e.target.value})} className="px-2 py-1 border border-slate-300 rounded text-xs outline-none"><option value="">達成度</option><option>達成</option><option>一部</option><option>未達</option></select></div>
-                  <KKField label="（機能）" box={TSU_BOXCAP.kk.shortKinou} need={_nd('shortGoal')} value={editing.shortKinou} onChange={v=>upd({shortKinou:v})} rows={2} presets={_kkP.goalKinou}/>{kkIcfRow('shortKinou')}
-                  <KKField label="（活動）" box={TSU_BOXCAP.kk.shortKatsudo} need={_nd('shortGoal')} value={editing.shortKatsudo} onChange={v=>upd({shortKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>{kkIcfRow('shortKatsudo')}
-                  <KKField label="（参加）" box={TSU_BOXCAP.kk.shortSanka} need={_nd('shortGoal')} value={editing.shortSanka} onChange={v=>upd({shortSanka:v})} rows={2} presets={_kkP.goalSanka}/>{kkIcfRow('shortSanka')}
+                  <KKField label="（機能）" box={TSU_BOXCAP.kk.shortKinou} need={_nd('shortGoal')} value={editing.shortKinou} onChange={v=>upd({shortKinou:v})} rows={2} presets={_kkP.goalKinou} {..._sugTop('goalKinou')}/>{kkIcfRow('shortKinou')}
+                  <KKField label="（活動）" box={TSU_BOXCAP.kk.shortKatsudo} need={_nd('shortGoal')} value={editing.shortKatsudo} onChange={v=>upd({shortKatsudo:v})} rows={2} presets={_kkP.goalKatsudo} {..._sugTop('goalKatsudo')}/>{kkIcfRow('shortKatsudo')}
+                  <KKField label="（参加）" box={TSU_BOXCAP.kk.shortSanka} need={_nd('shortGoal')} value={editing.shortSanka} onChange={v=>upd({shortSanka:v})} rows={2} presets={_kkP.goalSanka} {..._sugTop('goalSanka')}/>{kkIcfRow('shortSanka')}
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center gap-2"><span className="text-xs font-bold text-slate-600">長期目標</span>
                     <select value={editing.longAchieve} onChange={e=>upd({longAchieve:e.target.value})} className="px-2 py-1 border border-slate-300 rounded text-xs outline-none"><option value="">達成度</option><option>達成</option><option>一部</option><option>未達</option></select></div>
-                  <KKField label="（機能）" box={TSU_BOXCAP.kk.longKinou} need={_nd('longGoal')} value={editing.longKinou} onChange={v=>upd({longKinou:v})} rows={2} presets={_kkP.goalKinou}/>{kkIcfRow('longKinou')}
-                  <KKField label="（活動）" box={TSU_BOXCAP.kk.longKatsudo} need={_nd('longGoal')} value={editing.longKatsudo} onChange={v=>upd({longKatsudo:v})} rows={2} presets={_kkP.goalKatsudo}/>{kkIcfRow('longKatsudo')}
-                  <KKField label="（参加）" box={TSU_BOXCAP.kk.longSanka} need={_nd('longGoal')} value={editing.longSanka} onChange={v=>upd({longSanka:v})} rows={2} presets={_kkP.goalSanka}/>{kkIcfRow('longSanka')}
+                  <KKField label="（機能）" box={TSU_BOXCAP.kk.longKinou} need={_nd('longGoal')} value={editing.longKinou} onChange={v=>upd({longKinou:v})} rows={2} presets={_kkP.goalKinou} {..._sugTop('goalKinou')}/>{kkIcfRow('longKinou')}
+                  <KKField label="（活動）" box={TSU_BOXCAP.kk.longKatsudo} need={_nd('longGoal')} value={editing.longKatsudo} onChange={v=>upd({longKatsudo:v})} rows={2} presets={_kkP.goalKatsudo} {..._sugTop('goalKatsudo')}/>{kkIcfRow('longKatsudo')}
+                  <KKField label="（参加）" box={TSU_BOXCAP.kk.longSanka} need={_nd('longGoal')} value={editing.longSanka} onChange={v=>upd({longSanka:v})} rows={2} presets={_kkP.goalSanka} {..._sugTop('goalSanka')}/>{kkIcfRow('longSanka')}
                 </div>
               </div>
             </div>
@@ -60258,6 +60288,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               <div className="grid grid-cols-12 gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1">
                 <div className="col-span-4">プログラム内容（何を目的に〜する）</div><div className="col-span-3">留意点</div><div className="col-span-2">頻度(週○回)</div><div className="col-span-2">時間</div><div className="col-span-1"></div>
               </div>
+              {_kkSug.progContent.length > 0 && <div data-testid="kk-sug-prog" className="flex flex-wrap items-center gap-1.5 mb-2" style={{ justifyContent: 'flex-start' }}>
+                <span className="text-[11px] font-bold text-emerald-800">チェックシートに合う訓練:</span>
+                {_kkSug.progContent.map((t, i) => { const has = (editing.programs || []).some(x => String((x && x.content) || '').trim() === t);
+                  return <button key={i} type="button" data-testid="kk-sug-prog-btn" disabled={has} onClick={() => addSugProg(t)} className="tsu-tap px-2.5 py-1 rounded-full border border-emerald-500 bg-emerald-50 text-emerald-800 text-[12px] font-bold disabled:opacity-40">{has ? '入れた: ' : '＋ '}{t}</button>; })}
+              </div>}
               <div className="space-y-2">
                 {(editing.programs||[]).map((pr,i)=>(
                   <div key={i} className="grid grid-cols-12 gap-2 items-start bg-slate-50 rounded-lg p-2">
@@ -61017,6 +61052,101 @@ const tsuCpFileToB64 = (file) => new Promise((res, rej) => { const fr = new File
 const tsuCpImageToJpeg = (file) => new Promise((res, rej) => { const url = URL.createObjectURL(file); const img = new Image();
   img.onload = () => { try { const M = 1568; const k = Math.min(1, M / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.85).split(',')[1] || ''); } catch (e) { rej(e); } finally { URL.revokeObjectURL(url); } };
   img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('写真を読めませんでした。')); }; img.src = url; });
+// ★ trial826(12/25 本部「個別機能訓練計画書は 興味・関心と生活機能を見て、AI が こういう運動がいいというプランを立てる。通所介護計画書はケアプランをもとに」):
+//   材料 = 生活機能チェック(3-2)・興味・関心チェック(3-1)が中心。読み取り済みのケアプラン(cpread)・通所介護計画書は 合わせる相手として渡す(ファイルは送らない)。
+//   案は 目標(長期・短期 × 機能・活動・参加)・訓練項目・留意事項・利用時間以外に実施すること。入れたあとは「確かめました」まで完成にしない(aiDraft kind:kkplan)
+function TkKkPlanAi({ appData, patient, editing, sk, ky, tk, onApply, onClose }) {
+  const _sid = String(appData?._sbStoreId || ''); const pid = patient?.id;
+  const [cp, setCp] = useState(undefined); // undefined = 確かめ中 / null = 無い / 読み取りの控え
+  React.useEffect(() => { let alive = true; if (pid == null) { setCp(null); return undefined; }
+    tsuCpReadsLoad(_sid, pid).then(rs => { if (!alive) return; const pf = ((patient?.personalFile?.files) || []).filter(f => f && f.categoryId === 'cat_3'); const st = cpReadStatus(rs || [], pf); setCp((rs || []).find(r => r && r.result && !st.stale.has(r.key)) || null); })
+      .catch(() => { if (alive) setCp(null); }); return () => { alive = false; }; }, [_sid, pid]); // 利用者が変わったときだけ
+  const [step, setStep] = useState('pick'); const [err, setErr] = useState(''); const [res, setRes] = useState(null); const [rows, setRows] = useState([]); const [sec, setSec] = useState(0);
+  const _bgKey = `kkplan:${pid}`; const _bgMine = React.useRef(null); const _alive = React.useRef(true);
+  React.useEffect(() => { _alive.current = true; return () => { _alive.current = false; }; }, []);
+  React.useEffect(() => { if (step !== 'reading') return undefined; const t0 = Date.now(); setSec(0); const iv = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(iv); }, [step]);
+  const _show = (p) => { setErr(''); setRes(p); setRows(kpRows(p.result, editing)); setStep('result'); };
+  const _bgJobs = React.useSyncExternalStore(bgJobSubscribe, bgJobList, bgJobList);
+  React.useEffect(() => { // 閉じたあとも続いていた案づくり → 続いていれば「考えています」・終わっていれば その案を出す
+    const run = _bgJobs.find(j => j.key === _bgKey && j.status === 'run'); if (run) { if (run.id !== _bgMine.current && step !== 'reading') setStep('reading'); return; }
+    const fin = [..._bgJobs].reverse().find(j => j.key === _bgKey && j.id !== _bgMine.current); if (!fin) return; const r = bgJobTake(fin.id);
+    if (fin.status === 'done' && r && r.p) _show(r.p); else { setErr((fin.errs || [])[0] || ''); setStep('pick'); }
+  }, [_bgJobs]); // 作業の一覧が変わったときだけ
+  const run = async () => {
+    if (!sk && !ky) { setErr('生活機能チェックか興味・関心チェックを、先に入れてください。'); return; }
+    setErr(''); setStep('reading');
+    const _sk = _tsuBg.storeKey ? _tsuBg.storeKey() : 'local';
+    const _jid = bgJobStart({ kind: 'kkplan', key: _bgKey, label: '個別機能訓練の案づくり', total: 0, view: 'kinou_keikaku', pid, storeKey: _sk, hint: '個別機能訓練計画書の入力の画面で「チェックシートから訓練の案（AI）」を押すと、案が出ます。' }); _bgMine.current = _jid;
+    try {
+      const body = kpBuildRequest({ sk, ky, cp: cp ? cp.result : null, tk, cur: editing, caps: TSU_BOXCAP.kk, careLevel: patient?.careLevel });
+      const ctx = tsuFilesCtx(); const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 150000);
+      let r; try { r = await fetch('/api/ai-draft', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-tsu-token': ctx.staffToken || '' }, body: JSON.stringify({ ...body, storeId: ctx.storeId || '' }), signal: ac.signal }); } finally { clearTimeout(to); }
+      let data = null; try { data = await r.json(); } catch { data = null; }
+      if (data && data.notConfigured) throw new Error('AI が未設定です。つむぎ管理局の「外部サービス設定」で登録してください。');
+      if (!r.ok) throw new Error((data && ((data.error && data.error.message) || (typeof data.error === 'string' ? data.error : ''))) || `案を作れませんでした（${r.status}）。少し待ってからもう一度お試しください。`);
+      const p = kpParseResponse(data); if (!p.ok) throw new Error(p.error);
+      if (_alive.current) { bgJobDismiss(_jid); _show(p); } else bgJobFinish(_jid, { status: 'done', msg: `${patient?.name || ''} 様の個別機能訓練の案ができました。`, result: { p } });
+    } catch (e) { const m = e && e.name === 'AbortError' ? '2 分半たっても終わらなかったので止めました。もう一度お試しください。' : String((e && e.message) || e);
+      if (_alive.current) { bgJobDismiss(_jid); setErr(m); setStep('pick'); } else bgJobFinish(_jid, { status: 'error', errs: [`${patient?.name || ''} 様: ${m}`] }); }
+  };
+  const setPick = (i, v) => setRows(rs => rs.map((r, j) => j === i ? { ...r, pick: v } : r));
+  const nOn = rows.filter(r => r.pick != null && r.pick >= 0).length;
+  const apply = () => { const { rec, keys } = kpApply(editing, rows); if (!keys.length) return; const patch = {}; keys.forEach(k => { patch[k] = rec[k]; }); onApply(patch, keys); };
+  const btn = 'px-4 rounded-lg text-sm font-bold active:scale-95'; const h44 = { minHeight: 44 };
+  const _src = [
+    ['sk', '生活機能チェック（様式 3-2）', sk ? (sk.recordDate || '日付なし') : '', '中心'],
+    ['ky', '興味・関心チェック（様式 3-1）', ky ? (ky.recordDate || '日付なし') : '', '中心'],
+    ['cp', 'ケアプラン（読み取り済み）', cp === undefined ? '確かめています…' : cp ? cpReadLabel(cp, tkIsoToReiwa) : '', '合わせる'],
+    ['tk', '通所介護計画書', tk ? (tk.createdDate || '作成日なし') : '', '合わせる'],
+  ];
+  const _optBtn = (i, v, label, on) => <button key={v} type="button" data-testid={`kp-opt-${rows[i].key}-${v}`} onClick={() => setPick(i, v)} className={`text-left px-3 py-2 rounded-lg border text-[13px] leading-relaxed ${on ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-bold' : 'border-slate-200 bg-white text-slate-700'}`} style={{ minHeight: 44 }}>{label}</button>;
+  return ReactDOM.createPortal((
+    <div data-testid="kp-ai" className="fixed inset-0 flex items-start justify-center bg-black/40 p-3 overflow-y-auto" style={{ zIndex: 10000 }}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full my-4" style={{ maxWidth: step === 'result' ? 900 : 560 }} onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-200">
+          <div className="text-base font-bold text-slate-800">チェックシートから訓練の案（AI）</div>
+          <span className="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 text-orange-700 text-[11px] font-bold">{tsuCpAiTestOnly(appData) ? '試験中・テスト店舗だけ' : '試験中'}</span>
+          <div className="flex-1" />
+          <button type="button" data-testid="kp-close" onClick={onClose} className="px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-bold" style={h44}>閉じる</button>
+        </div>
+        {step !== 'result' ? (
+          <div className="px-5 py-4 space-y-3">
+            <div className="flex items-center gap-2"><div className="text-sm font-bold text-slate-800">AI が見るもの</div><TsuHint>個別機能訓練計画書は、興味・関心チェックで聞いた「したいこと」と、生活機能チェックで見た家での生活の様子から目標と訓練を考えます(厚労省の手順)。ケアプランと通所介護計画書は、食い違わないように合わせるために見ます。ファイルは送らないので、ケアプランの読み取りの費用はかかりません。</TsuHint></div>
+            <div className="space-y-1.5" data-testid="kp-src">{_src.map(([k, l, v, role]) => (
+              <div key={k} data-testid={`kp-src-${k}`} data-on={v && v !== '確かめています…' ? '1' : '0'} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] ${v ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
+                <span className="shrink-0 text-[11px] font-bold px-1.5 rounded border border-current">{role}</span><span className="font-bold whitespace-nowrap">{l}</span><span className="min-w-0 flex-1 text-right">{v || 'まだありません'}</span></div>))}</div>
+            {!sk && !ky && <div data-testid="kp-nosheet" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] text-orange-900 leading-relaxed">生活機能チェックと興味・関心チェックが、まだありません。上の帯の ①② から先に入れてください。</div>}
+            {cp === null && <div className="text-[12px] text-slate-600 leading-relaxed">ケアプランを読み取ると、合わせて考えます(通所介護計画書の「ケアプランから下書きを作る（AI）」で読み取ったものが、ここでも使えます)。</div>}
+            {err && <div data-testid="kp-err" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] text-orange-900 leading-relaxed whitespace-pre-wrap">{err}</div>}
+            {step === 'reading' ? <div data-testid="kp-reading" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-3 text-sm text-emerald-900 font-bold">案を考えています… {sec} 秒<div className="text-[12px] font-normal mt-1">閉じても続きます。できたら右下に知らせが出ます。</div></div>
+              : <button type="button" data-testid="kp-run" onClick={run} disabled={(!sk && !ky) || cp === undefined} className={`${btn} w-full bg-emerald-600 text-white disabled:opacity-40`} style={h44}>案を作る</button>}
+          </div>
+        ) : (
+          <div className="px-5 py-4 space-y-3" data-testid="kp-result">
+            {res && res.result.reason && <div data-testid="kp-reason" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900 leading-relaxed"><b>考え方:</b> {res.result.reason}</div>}
+            {res && res.result.unsure.length > 0 && <div data-testid="kp-unsure" className="rounded-lg border border-orange-400 bg-orange-50 px-3 py-2 text-[13px] text-orange-900 leading-relaxed"><b>確かめてほしいこと:</b> {res.result.unsure.join('／')}</div>}
+            <div className="text-[12px] text-slate-600">入れたい案を選んでください。入っている欄は、はじめは「入れない」になっています(選ぶと置きかえ。留意事項は後ろに足します)。</div>
+            {rows.map((r, i) => (
+              <div key={r.key} data-testid={`kp-row-${r.key}`} data-pick={String(r.pick)} className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                <div className="text-sm font-bold text-slate-800">{r.label}</div>
+                {r.cur ? <div className="text-[12px] text-slate-500">いま: {r.cur}</div> : null}
+                <div className="grid gap-1.5">
+                  {r.key === 'programs' ? _optBtn(i, 0, <span>{r.programs.map((pg, j) => <span key={j} className="block">{j + 1}. {pg.content}{pg.point ? `（${pg.point}）` : ''}{pg.freqWeek ? `・週${pg.freqWeek}回` : ''}{pg.time ? `・${pg.time}` : ''}{pg.why ? <span className="block text-[12px] font-normal text-slate-600 pl-4">理由: {pg.why}</span> : null}</span>)}{r.cur ? <span className="block text-[12px] text-orange-800 mt-1">いまの訓練項目と置きかえます</span> : null}</span>, r.pick === 0)
+                    : r.options.map((t, j) => _optBtn(i, j, t, r.pick === j))}
+                  {_optBtn(i, -1, '入れない', r.pick < 0)}
+                </div>
+              </div>))}
+            {res && <div className="text-[12px] text-slate-500" data-testid="kp-usage">使った量: 入力 {res.usage.input.toLocaleString()}・出力 {res.usage.output.toLocaleString()} トークン</div>}
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button type="button" onClick={() => { setStep('pick'); setRes(null); setRows([]); }} className={`${btn} border border-slate-300 bg-white text-slate-700`} style={h44}>作り直す</button>
+              <button type="button" data-testid="kp-apply" onClick={apply} disabled={!nOn} className={`${btn} bg-emerald-600 text-white disabled:opacity-40`} style={h44}>選んだ {nOn} 欄を計画書に入れる</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  ), document.body);
+}
 function TkCarePlanAi({ appData, patient, editing, prevKeep, caps, onApply, onClose, target = 'tk', initialPfId = null, kobetsu = false }) {
   const isUk = target === 'uk'; // ★ trial824: 運動器機能向上計画書(個別サービス計画書の形 = kobetsu)からも開く
   const isKk = target === 'kk' || isUk; // ★ trial760: 個別機能訓練計画書からも開く(読み取った結果は同じものを使う)

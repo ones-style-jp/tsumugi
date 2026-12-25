@@ -81,29 +81,10 @@ const nav = page.locator('button:visible, a:visible', { hasText: /^個別機能�
 await nav.click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800);
 await page.getByTestId('kk-tab-kinou_keikaku').click({ timeout: 1500 }).catch(() => {}); await page.waitForTimeout(600); // 12/23: サイドバーから開くと 作成予定が最初 → ③ の計画書へ
 await (await _kkNew(page)).click().catch(() => {}); await page.waitForTimeout(700);
-R((await page.getByTestId('kk-ai-open').count()) === 1, '個別機能訓練計画書に「ケアプランから入れる（AI）」');
-await page.getByTestId('kk-ai-open').click(); await page.getByTestId('tk-ai-result').waitFor({ timeout: 4000 }).catch(() => {});
-// ★ trial825: 個別機能訓練計画書では 開いたときに 前に読み取った結果(いちばん新しいもの)が そのまま出る
-R((await page.getByTestId('tk-ai-result').count()) === 1 && (await page.getByTestId('tk-ai-reused').count()) === 1 && posts.length === 3, '開いたときに 通所介護計画書で読み取った結果がそのまま出る(AI に送らない)', posts.length);
-await page.locator('button', { hasText: '別のファイルを選ぶ' }).click(); await page.getByTestId('tk-ai-past').waitFor({ timeout: 4000 }).catch(() => {});
-R((await page.getByTestId('tk-ai-past-use').count()) === 2 && (await page.getByTestId('tk-ai-result').count()) === 0, '「別のファイルを選ぶ」で 選ぶ画面(前の結果 2 件)に戻れる・勝手に戻らない');
-await page.getByTestId('tk-ai-past-use').last().click(); await page.getByTestId('tk-ai-result').waitFor({ timeout: 4000 });
-R(posts.length === 3 && (await page.getByTestId('tk-ai-reused').count()) === 1, '個別機能訓練計画書では AI に送らない', posts.length);
-const keys = await page.locator('[data-testid^="tk-ai-row-"]').evaluateAll(es => es.map(e => e.getAttribute('data-testid').replace('tk-ai-row-', '')));
-R(JSON.stringify(keys) === JSON.stringify(['honninKibou', 'kazokuKibou', 'ryuiPoint', 'longKatsudo', 'shortKatsudo']), '個別機能訓練計画書の欄(希望・留意事項・目標(活動))', keys);
-R((await page.getByTestId('tk-ai-row-longKatsudo').getAttribute('data-on')) === '0' && (await page.getByTestId('tk-ai-row-ryuiPoint').getAttribute('data-on')) === '1', '目標ははじめチェックなし・留意事項はチェック', [await page.getByTestId('tk-ai-row-longKatsudo').getAttribute('data-on'), await page.getByTestId('tk-ai-row-ryuiPoint').getAttribute('data-on'), (await page.getByTestId('tk-ai-text-ryuiPoint').inputValue().catch(() => '')).slice(0, 60)]);
-await page.getByTestId('tk-ai-opt-longKatsudo-0').click(); await page.waitForTimeout(200);
-R((await page.getByTestId('tk-ai-row-longKatsudo').getAttribute('data-on')) === '1', '目標の案を選ぶとチェックが付く');
-await page.getByTestId('tk-ai-apply').click(); await page.waitForTimeout(500);
-R((await page.getByTestId('tk-ai').count()) === 0 && (await page.getByTestId('kk-ai-banner').count()) === 1, '入れると小窓が閉じて「確かめました」の帯');
-const vals = await page.locator('input:visible, textarea:visible').evaluateAll(es => es.map(e => e.value));
-R(vals.includes('デイで歩く練習を続け屋外を杖で歩ける') && vals.some(v => /転倒に注意。/.test(v)), '長期目標(活動)と留意事項に入った', vals.filter(v => /転倒|歩/.test(v)).map(v => v.slice(0, 40)));
-const nd = dialogs.length; await page.getByTestId('kk-save-close').click(); await page.waitForTimeout(400);
-R(dialogs.length === nd + 1 && /確かめていません/.test(dialogs[dialogs.length - 1] || '') && (await page.getByTestId('kk-ai-banner').count()) === 1, '確かめる前は 保存して閉じる に進めない');
-await page.getByTestId('kk-ai-confirm').click(); await page.waitForTimeout(300);
-R((await page.getByTestId('kk-ai-checked').count()) === 1, '確かめました で 確かめ済み');
-await page.getByTestId('kk-save-close').click(); await page.waitForTimeout(800);
-const saved = await page.evaluate((pid) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const r = (d.kinouKeikakuRecords || []).find(x => x.patientId === pid); return r ? { lk: r.longKatsudo, ai: !!(r.aiDraft && r.aiDraft.checked) } : null; }, pid);
-R(saved && saved.lk === 'デイで歩く練習を続け屋外を杖で歩ける' && saved.ai, '保存される(確かめ済みの印つき)', saved);
+// ★ trial826(12/25 本部): 個別機能訓練計画書は チェックシートが中心 →「ケアプランから入れる（AI）」は外し、「チェックシートから訓練の案（AI）」の中で 読み取ったケアプランを合わせる相手に使う
+R((await page.getByTestId('kk-ai-open').count()) === 0 && (await page.getByTestId('kk-plan-ai-open').count()) === 1, '個別機能訓練計画書は「チェックシートから訓練の案（AI）」(ケアプランのボタンは無い)');
+await page.getByTestId('kk-plan-ai-open').click(); await page.getByTestId('kp-ai').waitFor({ timeout: 4000 }); await page.waitForTimeout(800);
+R((await page.getByTestId('kp-src-cp').getAttribute('data-on')) === '1' && posts.length === 3, '通所介護計画書で読み取ったケアプランが「合わせる」材料に出る(読み直さない)', await page.getByTestId('kp-src-cp').innerText());
+await page.getByTestId('kp-close').click(); await page.waitForTimeout(300);
 console.log(`\n${ok} PASS / ${ng} FAIL`);
 await b.close(); process.exit(ng ? 1 : 0);
