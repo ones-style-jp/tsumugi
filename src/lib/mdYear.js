@@ -34,6 +34,9 @@ export function recYearOf(r) {
   const im = String(r.id == null ? '' : r.id).match(/^tr_.*_(\d{4})_(\d{1,2})_(\d{1,2})$/);
   const dm = String(r.date || '').match(/(\d+)月\s*(\d+)日/);
   if (im && dm && Number(im[2]) === Number(dm[1]) && Number(im[3]) === Number(dm[2])) return Number(im[1]);
+  // ★ 2026-12-25(本部「来年の 1 月が 前の年の 1 月と被らないように」): 番号が作った時刻(Date.now())の古い記録は、その時刻にいちばん近い年(記録は その日の前後に作る)
+  const tn = (typeof r.id === 'number' || /^\d{13}$/.test(String(r.id == null ? '' : r.id))) ? Number(r.id) : 0;
+  if (dm && tn > 1e12 && tn < 1e13) { const c = new Date(tn); return mdNearYear(+dm[1], +dm[2], `${c.getFullYear()}-${_pad(c.getMonth() + 1)}-${_pad(c.getDate())}`); }
   return null;
 }
 export function recOnDay(r, dateStr, year) {
@@ -83,4 +86,26 @@ export function famTokkiOvOf(ftoPid, dateKey, recId, year) {
 export function jstDayOf(isoOrMs) {
   const t = isoOrMs == null ? Date.now() : (typeof isoOrMs === 'number' ? isoOrMs : new Date(isoOrMs).getTime());
   return new Date((isNaN(t) ? Date.now() : t) + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+// ★ 2026-12-25(本部「表示に年は付けなくていいが、裏で 来年の 1 月が前の年の 1 月と被らないように」)
+//   振替の特記(「12月28日AM分振替」「1月5日へ振替」)が その年のその日(iso)を指すか。特記の月日の年は 振替の記録の日にいちばん近い年。
+//   「11月5日」の中の「1月5日」は別の日として読む。年の分からない古い記録は前どおり(月日だけ)
+export function tokkiFuriRefersTo(r, iso) {
+  const t = String((r && r.tokki) || ''); if (!t.includes('振替')) return false;
+  const bm = String(iso || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (!bm) return false;
+  const ry = recYearOf(r); const rdm = String((r && r.date) || '').match(/(\d+)月\s*(\d+)日/);
+  const rIso = (ry && rdm) ? `${ry}-${String(+rdm[1]).padStart(2, '0')}-${String(+rdm[2]).padStart(2, '0')}` : '';
+  const re = /(?:^|[^0-9])(\d{1,2})月\s*(\d{1,2})日/g; let m;
+  while ((m = re.exec(t))) { if (+m[1] !== +bm[2] || +m[2] !== +bm[3]) continue; if (!rIso || mdNearYear(+m[1], +m[2], rIso) === +bm[1]) return true; }
+  return false;
+}
+//   月間表の印「振(M/D)」で その年のその日(iso)から振り替えたマス。返すのは 印のあるマスの日付(YYYY-MM-DD)の一覧。年は マスの年月にいちばん近い年
+export function shiftFuriFromCells(monthlyShifts, pid, iso) {
+  const bm = String(iso || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (!bm) return [];
+  const tag = `振(${+bm[2]}/${+bm[3]})`; const out = [];
+  Object.entries(monthlyShifts || {}).forEach(([ym, mo]) => { const ymm = String(ym).match(/^(\d{4})-(\d{1,2})$/); if (!ymm) return; const dd = (mo && mo[pid]) || {};
+    Object.keys(dd).forEach(k => { if (dd[k] !== tag) return; const dn = parseInt((String(k).split('_')[0]) || '0', 10); if (!dn) return;
+      const cIso = `${ymm[1]}-${String(+ymm[2]).padStart(2, '0')}-${String(dn).padStart(2, '0')}`; if (mdNearYear(+bm[2], +bm[3], cIso) === +bm[1]) out.push(cIso); }); });
+  return out;
 }

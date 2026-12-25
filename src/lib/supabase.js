@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { sameStateIgnoringMeta, mergeTpTelDone, mergeTaskDone, pickHolidays, pushEmptyGuard, pushShrinkGuard, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, mergeObjKeys, pickObjNewer, cmCardsPreferStored } from './logic.js';
 import { portalMergePatientFromFamily, portalAppendDocUpdate, portalMergeFaceSheetFromCM, portalMergePatientDocsFromCM, portalMarkDocUpdatesRead, PATIENT_TEXT_FL, mergeEmergencyContacts, histDedup, FAMILY_CONTACT_FL, PATIENT_FIELDLEVEL_KEYS, schedHistTs } from './portalLogic.js'; // ★ 2026-10-18 データ保護: ポータルの書き込み計算(サーバー /api/portal と共通)
 import { mergeAsmtRecs } from './asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
+import { recYearOf } from './mdYear.js'; // ★ 2026-12-25: 同期の重なり判定で 年の無い古い記録の年
 import { msPickPid } from './msMerge.js'; // ★ 2026-12-02 1202b: 月間の予定の消した行を戻さない
 import { tsuDeviceSigOf, tsuWhoHash, deviceNameSameGuess, tsuDeviceAutoLabel, deviceNamePick } from './deviceSame.js'; // ★ 2026-12-08 trial703: 同じ端末の別のブラウザを見分ける手がかり
 
@@ -1807,7 +1808,7 @@ export async function supabaseMergeAndSyncStateForStore(storeId, localData, opts
     //   空欄の記録が入力済みの記録を上書きするのを防ぐ。 データが多い方(同点なら新しい方)を残す。
     // ★ 操作ログ方式に移行済みの場合、この正規化はスナップショットを書き換えてしまうので行わない。
     if (!isOplogFrozen('ticketRecords') && Array.isArray(merged.ticketRecords)) {
-      const keyOf = (r) => `${r.patientId}|${r.date}|${r.year||''}`;
+      const keyOf = (r) => `${r.patientId}|${r.date}|${r.year||recYearOf(r)||''}`; // ★ 2026-12-25: 年の無い古い記録は番号から年を読む(前の年の同じ日の記録と 1 件にまとめない)
       const FIELDS = ['temp_AM','temp_PM','bpUpSt_AM','bpUpSt_PM','bpDnSt_AM','bpDnSt_PM','plSt_AM','plSt_PM','bpUpEn_AM','bpUpEn_PM','bpDnEn_AM','bpDnEn_PM','plEn_AM','plEn_PM','massage','tokki','kibunArrival','kibunDeparture','actualTime'];
       const score = (r) => { let s=0; FIELDS.forEach(f=>{ if(r && r[f]) s++; }); if(r && r.exercises && Object.keys(r.exercises).length) s+=Object.keys(r.exercises).length; if(r && r.status && r.status!=='出席') s+=1; return s; };
       const best = new Map();
@@ -2334,12 +2335,42 @@ const _pkB2U = (buf) => { const u = new Uint8Array(buf); let s = ''; for (let i 
 export const tsuPasskeyAvailable = () => { try { return typeof window !== 'undefined' && !!window.PublicKeyCredential && !!navigator.credentials && window.isSecureContext; } catch { return false; } };
 // ★ 2026-11-01 trial496: 「自動入力」のパスキー(ID 欄に触れたとき)が使えるブラウザか(iOS 16〜の Safari・Chrome・Edge など)
 export async function tsuPasskeyAutofillAvailable() { try { if (!tsuPasskeyAvailable()) return false; const P = window.PublicKeyCredential; if (typeof P.isConditionalMediationAvailable !== 'function') return false; return !!(await P.isConditionalMediationAvailable()); } catch { return false; } }
+// ★ 2026-12-25 trial830(本部「ホーム画面のアプリにするとパスキーが使えない・スマホも iPad も」):
+//   Safari(iPhone・iPad・Mac)は「押した直後」でないと端末のパスキーを呼べない(ホーム画面のアプリでは断られる・Safari の画面では確かめの画面が 1 枚増える)。
+//   前は押したあとにサーバーへ問いかけを取りに行ってから呼んでいた → 問いかけを前もって受け取っておき(ログイン画面・登録の欄を開いたとき)、押した瞬間に呼ぶ。
+//   サーバーの問いかけの控えは読んで書く作りなので、問いかけの受け取りと確認は 1 本ずつ(同時だと片方の問いかけが消える)
+let _pkQ = Promise.resolve();
+const _pkSerial = (fn) => { const p = _pkQ.then(fn, fn); _pkQ = p.catch(() => {}); return p; };
+let _pkPre = null, _pkPreP = null; // ログインの問いかけ(サーバーは 20 分 → 端末は 18 分まで使う)
+export function tsuPkLoginPrefetch() {
+  try { if (!tsuPasskeyAvailable()) return Promise.resolve(null); } catch { return Promise.resolve(null); }
+  if (_pkPre && _pkPre.exp - 3 * 60 * 1000 > Date.now()) return Promise.resolve(_pkPre.options);
+  if (_pkPreP) return _pkPreP;
+  _pkPreP = _pkSerial(() => staffApi({ action: 'passkey_login_options', long: true })).then(j => { if (j && j.options && j.options.challenge) _pkPre = { options: j.options, exp: Date.now() + 18 * 60 * 1000 }; return _pkPre && _pkPre.options; }).catch(() => null).finally(() => { _pkPreP = null; });
+  return _pkPreP;
+}
+const _pkPreTake = () => { const p = _pkPre; _pkPre = null; return p && p.exp > Date.now() ? { ...p.options, timeout: 60000 } : null; };
+let _pkRegPre = null, _pkRegP = null; // 登録の問いかけ(サーバーは 5 分・1 人 1 つ → 端末は 4 分半まで使う)
+export function tsuPkRegPrefetch(token) {
+  try { if (!token || !tsuPasskeyAvailable()) return Promise.resolve(null); } catch { return Promise.resolve(null); }
+  if (_pkRegPre && _pkRegPre.token === token && _pkRegPre.exp - 2 * 60 * 1000 > Date.now()) return Promise.resolve(_pkRegPre.options);
+  if (_pkRegP) return _pkRegP;
+  _pkRegP = staffApi({ action: 'passkey_reg_options', token }).then(j => { if (j && j.options && j.options.challenge) _pkRegPre = { token, options: j.options, exp: Date.now() + 4.5 * 60 * 1000 }; return _pkRegPre && _pkRegPre.options; }).catch(() => null).finally(() => { _pkRegP = null; });
+  return _pkRegP;
+}
+// Safari の仲間(iPhone・iPad はどのブラウザでも Safari の仕組み・Mac の Safari): サーバーの返事のあとに自動でパスキーを呼ぶと断られる → ボタンを 1 回押してもらう
+export const tsuPkNeedsTap = () => { try { const ua = navigator.userAgent || ''; if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return true; return /Safari\/[0-9]/.test(ua) && !/(Chrome|Edg|OPR|Firefox)\/[0-9]|Chromium/.test(ua); } catch { return false; } };
+// 押してすぐ断られた(前の自動入力の問いかけが片づく前など・0.7 秒以内)ときだけ 1 回やり直す。取り消し(人が押す)はそれより遅いのでやり直さない
+const _pkCall = async (fn, conditional) => { const t0 = Date.now(); try { return await fn(); } catch (e) { if (conditional || !e || e.name === 'AbortError' || Date.now() - t0 > 700) throw e; await new Promise(r => setTimeout(r, 400)); return await fn(); } };
 export async function supabaseHqPasskeyRegister(token) {
-  const { options } = await staffApi({ action: 'passkey_reg_options', token });
-  const cred = await navigator.credentials.create({ publicKey: { ...options, challenge: _pkU2B(options.challenge), user: { ...options.user, id: _pkU2B(options.user.id) }, excludeCredentials: (options.excludeCredentials || []).map(c => ({ ...c, id: _pkU2B(c.id) })) } });
+  const _pre = (_pkRegPre && _pkRegPre.token === token && _pkRegPre.exp > Date.now()) ? _pkRegPre.options : null; _pkRegPre = null;
+  const options = _pre || (await staffApi({ action: 'passkey_reg_options', token })).options; // ★ trial830: 受け取ってあればサーバーを待たずに(押した直後に)登録の画面を出す
+  const _creq = { publicKey: { ...options, challenge: _pkU2B(options.challenge), user: { ...options.user, id: _pkU2B(options.user.id) }, excludeCredentials: (options.excludeCredentials || []).map(c => ({ ...c, id: _pkU2B(c.id) })) } };
+  const cred = await _pkCall(() => navigator.credentials.create(_creq), false);
   const r = cred.response;
   const j = await staffApi({ action: 'passkey_reg_verify', token, device: _devName(), credential: { id: cred.id, type: cred.type, response: { clientDataJSON: _pkB2U(r.clientDataJSON), attestationObject: _pkB2U(r.attestationObject) } } });
   try { if (j && j.pk_uid && Array.isArray(j.pk_ids)) tsuPasskeySignalAccepted(options.rp && options.rp.id, j.pk_uid, j.pk_ids); } catch {} // ★ trial580: 登録のついでに端末の古い残りを片づける
+  setTimeout(() => { tsuPkRegPrefetch(token); }, 0); // ★ trial830: 次の登録(別のパスキー)の分を受け取り直す
   return j;
 }
 // ★ 2026-11-01 trial496(ユーザー「他のサイトのように ID を自動入力する時点で顔・指紋が出てほしい」): conditional=true で「自動入力」の問いかけ
@@ -2349,13 +2380,19 @@ export async function supabaseHqPasskeyRegister(token) {
 export const tsuPasskeySignalStale = (rpId, credentialId) => { try { const P = window.PublicKeyCredential; if (P && typeof P.signalUnknownCredential === 'function' && rpId && credentialId) return P.signalUnknownCredential({ rpId, credentialId }).catch(() => {}); } catch {} };
 export const tsuPasskeySignalAccepted = (rpId, userId, ids) => { try { const P = window.PublicKeyCredential; if (P && typeof P.signalAllAcceptedCredentials === 'function' && rpId && userId && Array.isArray(ids)) return P.signalAllAcceptedCredentials({ rpId, userId, allAcceptedCredentialIds: ids }).catch(() => {}); } catch {} };
 // ★ trial580: allow=この人の登録済みパスキーの id 一覧(ID・パスワードのあとや、古いパスキーだったときのやり直し)→ 端末はその中からだけ出す。expectSid=入力した ID の人以外のパスキーは拒む
-export async function supabaseHqPasskeyLogin({ conditional = false, signal, onAuth, allow = null, expectSid = '' } = {}) {
-  const { options } = await staffApi({ action: 'passkey_login_options', ...(conditional ? { long: true } : {}) });
+export async function supabaseHqPasskeyLogin(opts = {}) {
+  try { return await _pkLoginRun(opts); }
+  finally { if (!opts.conditional) setTimeout(() => { tsuPkLoginPrefetch(); }, 0); } // ★ trial830: 使った(取り消した)問いかけの代わりを受け取っておく(確認が済んでから)
+}
+async function _pkLoginRun({ conditional = false, signal, onAuth, allow = null, expectSid = '' } = {}) {
+  const _pre = conditional ? null : _pkPreTake(); // ★ trial830: 受け取ってあれば、ここでサーバーを待たない(押した直後のまま端末のパスキーを呼ぶ)
+  const options = _pre || (await _pkSerial(() => staffApi({ action: 'passkey_login_options', ...(conditional ? { long: true } : {}) }))).options;
   const _allow = Array.isArray(allow) && allow.length ? allow.map(id => ({ type: 'public-key', id: _pkU2B(id) })) : [];
-  const cred = await navigator.credentials.get({ ...(conditional ? { mediation: 'conditional' } : {}), ...(signal ? { signal } : {}), publicKey: { ...options, challenge: _pkU2B(options.challenge), allowCredentials: _allow } });
+  const _greq = { ...(conditional ? { mediation: 'conditional' } : {}), ...(signal ? { signal } : {}), publicKey: { ...options, challenge: _pkU2B(options.challenge), allowCredentials: _allow } };
+  const cred = await _pkCall(() => navigator.credentials.get(_greq), conditional);
   try { if (onAuth) onAuth(); } catch {} // ★ 2026-11-01 trial497: 指紋・顔が終わった瞬間(サーバーの確認の前)に画面へ「ログインしています…」を出すため
   const r = cred.response;
-  let j; try { j = await staffApi({ action: 'passkey_login_verify', device: _devName(), expect_sid: expectSid || undefined, credential: { id: _pkB2U(cred.rawId), type: cred.type, response: { clientDataJSON: _pkB2U(r.clientDataJSON), authenticatorData: _pkB2U(r.authenticatorData), signature: _pkB2U(r.signature), userHandle: r.userHandle ? _pkB2U(r.userHandle) : '' } } }); }
+  let j; try { j = await _pkSerial(() => staffApi({ action: 'passkey_login_verify', device: _devName(), expect_sid: expectSid || undefined, credential: { id: _pkB2U(cred.rawId), type: cred.type, response: { clientDataJSON: _pkB2U(r.clientDataJSON), authenticatorData: _pkB2U(r.authenticatorData), signature: _pkB2U(r.signature), userHandle: r.userHandle ? _pkB2U(r.userHandle) : '' } } })); }
   catch (e) { const d = e && e.data; if (d && d.pk_stale) { tsuPasskeySignalStale(options.rpId, d.pk_stale); if (d.pk_uid && Array.isArray(d.pk_allow)) tsuPasskeySignalAccepted(options.rpId, d.pk_uid, d.pk_allow); e.pkAllow = d.pk_allow || []; e.pkSid = d.pk_sid || ''; e.pkStale = true; } throw e; } // ★ trial580: 古いパスキー → 端末に知らせ、登録済みの一覧を呼び元へ
   try { if (j.pk_uid && Array.isArray(j.pk_ids)) tsuPasskeySignalAccepted(options.rpId, j.pk_uid, j.pk_ids); } catch {} // ★ trial580: 入れたついでに端末の古い残りを片づける
   if (j.sb_token) setSbAccessToken(j.sb_token, j.sb_exp);

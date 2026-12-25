@@ -55,7 +55,7 @@ import { TSU_ESIGN, TSU_CM_TABS } from './lib/releaseFlags.js'; // ★ 2026-12-2
 import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, planSignHashFull, strokesToPath, planSignSvg, planSignOf, planSignValid, planSignFor, planSignNew, planSignDateJp, planSignWho, PLAN_SNAP_KIND, planSnapPrefix, planSnapId, planSignTitle, signPalmDown, signPalmRest } from './lib/planSign.js'; // ★ 2026-12-21: 計画書の 画面での署名 // ★ 2026-12-21: 退所後の自動削除の前の知らせ
 import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSnap, FS_PLAN_LABEL } from './lib/fsPlanLink.js'; // ★ trial803: 通所介護計画書 ⇄ フェイスシート
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
-import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
+import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, tokkiFuriRefersTo, shiftFuriFromCells } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { tkFlowFit, TK_FLOW_AVAIL } from './lib/tkFlowFit.js'; // ★ 2026-12-24 紙の「1日の流れ」を 枠に入れる(行が多いと下の欄が紙からはみ出した)
 import { bgJobStart, bgJobList, bgJobSubscribe, bgJobProgress, bgJobCancel, bgJobCanceled, bgJobFinish, bgJobTake, bgJobDismiss, bgJobAnyRunning, bgJobLine } from './lib/bgJobs.js'; // ★ 2026-12-24 AI の下書き・読み取りを 画面の外で続ける(別の画面へ行っても止まらない)
 import { asmtRecords, asmtSave, asmtRemove } from './lib/asmtRecs.js'; // ★ 2026-12-19 trial778: アセスメントの保存した回
@@ -147,7 +147,7 @@ import {
   supabaseLoadStateMetaForStore,
   tsuLastPushInfo, // ★ 2026-11-24 trial624
   supabaseStaffLogin,
-  supabaseHqPasskeyRegister, supabaseHqPasskeyLogin, supabaseHqPasskeyList, supabaseHqPasskeyDelete, tsuPasskeyAvailable, tsuPasskeyAutofillAvailable, // ★ 2026-10-23 本部のパスキー ★ 2026-11-01 自動入力
+  supabaseHqPasskeyRegister, supabaseHqPasskeyLogin, supabaseHqPasskeyList, supabaseHqPasskeyDelete, tsuPasskeyAvailable, tsuPasskeyAutofillAvailable, tsuPkLoginPrefetch, tsuPkRegPrefetch, tsuPkNeedsTap, // ★ 2026-10-23 本部のパスキー ★ 2026-11-01 自動入力 ★ trial830 前もって受け取る問いかけ
   portalLoadState, portalSubscribeState, portalResolveStore, portalListStores, hasPortalToken, setPortalToken, // ★ 2026-10-18 データ保護(段階3.5): ポータルのサーバー経由
   supabaseStaffRefreshSbToken, setSbAccessToken, getSbAccessState, // ★ 2026-10-17 データ保護(段階1)
   supabaseStaffChangePassword,
@@ -1239,6 +1239,12 @@ const getActiveRecorderName = () => {
 //   - 新規/再保存した記録には year を持たせ、その年でのみ一致するようにする (= その年で確定)。
 //   これにより、未対応の箇所が残っても従来挙動に degrade するだけで壊れない。
 const recMatchesDateYear = (r, dateStr, year) => !!r && recOnDay(r, dateStr, year); // ★ 2026-12-21: 年は数で比べる・year の無い記録は番号(tr_…_年_月_日)から(lib/mdYear.js)
+// ★ 2026-12-25(本部「表示に年は付けなくていいが、裏で 来年の 1 月が前の年の 1 月と被らないように」):
+//   記録の日付を年つき(YYYY-MM-DD)で。年の分からない記録は 今日から見た いちばんありそうな年(recYearGuess)
+const tsuRecIsoGuess = (r) => { const x = recYmd(r, tsuTodayIso()); return x ? `${x.y}-${String(x.m).padStart(2, '0')}-${String(x.d).padStart(2, '0')}` : ''; };
+//   振替の特記・月間表の印「振(M/D)」が その年のその日を指すか(lib/mdYear.js)
+const tsuTokkiFuriRefersTo = tokkiFuriRefersTo;
+const tsuShiftFuriFromCells = shiftFuriFromCells;
 
 // ★ 確定モニタリングを分析（個人）へ反映してよいか。
 //   2026-09-30(試験版・ユーザー指示): 確定した時点で反映する(確定と同時にケアマネのお知らせにも配信)。
@@ -11239,7 +11245,7 @@ const tsuPauseGroups = (p, recs) => {
 //   その後に欠席・休止(記録／月間表のシフト／休止期間)になった日を指している=古い上書きなら、自動計算(次の来所日)に戻す
 const tsuNextOverrideStale = (patient, ov, baseIso, appData) => { try {
   const m = String(ov || '').match(/(\d+)月(\d+)日/); if (!m || !patient) return false;
-  const b = new Date(baseIso); let y = b.getFullYear(); if (+m[1] < b.getMonth() + 1) y += 1; const dt = new Date(y, +m[1] - 1, +m[2]); if (isNaN(dt.getTime())) return false;
+  const y = cbNextYear(+m[1], +m[2], String(baseIso || '').slice(0, 10)); const dt = new Date(y, +m[1] - 1, +m[2]); // ★ 2026-12-25: 連絡帳の次回の決まりにそろえる if (isNaN(dt.getTime())) return false;
   if (getPauseReasonOnDate(patient, dt)) return true;
   const r = (appData?.ticketRecords || []).find(x => x && x.patientId === patient.id && recMatchesDateYear(x, `${+m[1]}月${+m[2]}日`, y));
   if (r && (r.status === '欠席' || r.status === '休業' || (r.status === '休止' && getPauseReasonOnDate(patient, dt)))) return true; // ★ 2026-10-30(柴又店): 休止の期間外に残った「休止」の記録(休止中に先の日を保存した残り)では捨てない
@@ -11442,7 +11448,7 @@ const tsuMonListable = (p, y, m) => { if (!p) return false; const mm = String(m)
 const tsuMonEndIso = (p) => { const v = p && p.endDate; if (!v) return ''; const sv = String(v); return /^\d{4}-\d{2}-\d{2}/.test(sv) ? sv.slice(0, 10) : (dateIsoAny(sv) || ''); };
 const tsuMonEndsIn = (p, y, m) => { const ed = tsuMonEndIso(p); if (!ed) return false; const mm = String(m).padStart(2, '0'); return ed >= `${y}-${mm}-01` && ed <= `${y}-${mm}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
 // その月に1回でも通所(出席・振替・臨時)したか
-const tsuMonAttendedIn = (appData, p, y, m) => (appData?.ticketRecords || []).some(r => { const mt = r && r.date && String(r.date).match(/(\d+)月/); return !!mt && r.patientId === p.id && parseInt(mt[1]) === m && (!r.year || Number(r.year) === y) && (r.status === '出席' || r.status === '振替' || r.status === '臨時'); });
+const tsuMonAttendedIn = (appData, p, y, m) => (appData?.ticketRecords || []).some(r => { const mt = r && r.date && String(r.date).match(/(\d+)月/); return !!mt && r.patientId === p.id && parseInt(mt[1]) === m && (recYearOf(r) == null || recYearOf(r) === y) && (r.status === '出席' || r.status === '振替' || r.status === '臨時'); });
 const isPatientStartedByToday = (p) => { if (!p || !p.startDate) return true; const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; return String(p.startDate).slice(0,10) <= today; };
 const isPatientActiveOnDate = (p, targetDateStr) => {
     if (!p || !targetDateStr) return true;
@@ -11490,7 +11496,7 @@ const tsuTpIsCbStub = (pl) => { if (!pl || typeof pl !== 'object' || pl._final |
   return n === 0; };
 const tsuCbTimeToTransport = (plans, pat, forDate, selectedDate, timeStr, appData, now) => {
   const dm = String(forDate || '').match(/(\d+)月(\d+)日/); if (!dm || !pat) return plans;
-  const yy = new Date(selectedDate).getFullYear(); const cand = new Date(yy, +dm[1] - 1, +dm[2]); const sd = new Date(selectedDate); sd.setHours(0, 0, 0, 0); const y = cand < sd ? yy + 1 : yy;
+  const y = cbNextYear(+dm[1], +dm[2], String(selectedDate || '').slice(0, 10)); // ★ 2026-12-25: 年は連絡帳の次回の決まり(前は 少しでも前の日なら次の年 → 数日前の古い次回が来年の送迎表に入った)
   const iso = `${y}-${String(+dm[1]).padStart(2, '0')}-${String(+dm[2]).padStart(2, '0')}`;
   const raw = String(timeStr || '').replace(/[\s　]/g, ''); const tm = raw.match(/^(\d{1,2})時(\d{1,2})?分?$/) || raw.match(/^(\d{1,2}):(\d{2})$/); if (!tm) return plans;
   const t = `${+tm[1]}:${tm[2] != null && tm[2] !== '' ? String(tm[2]).padStart(2, '0') : '--'}`;
@@ -11538,8 +11544,7 @@ const getTransportDropAtFor = (patientId, nextDateDisplay, baseIso, appData) => 
   if (appData?.systemSettings?.tpDropShown === false) return ''; // ★ 2026-10-25(ユーザー): 送りの時間を非表示の店舗は連絡帳にも出さない
   try {
     const m = String(nextDateDisplay || '').match(/(\d+)月(\d+)日/); if (!m) return '';
-    const bm = String(baseIso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); let y = bm ? Number(bm[1]) : new Date().getFullYear();
-    if (bm && (+m[1] < +bm[2] || (+m[1] === +bm[2] && +m[2] < +bm[3]))) y += 1;
+    const y = cbNextYear(+m[1], +m[2], baseIso); // ★ 2026-12-25: 連絡帳の次回の決まりにそろえる
     const iso = `${y}-${String(+m[1]).padStart(2,'0')}-${String(+m[2]).padStart(2,'0')}`;
     const tp = appData.transportPlans || {};
     for (const sl of ['AM','PM']) {
@@ -11711,7 +11716,7 @@ const tsuTodayCap = (appData) => { const none = { cut: 0, counted: [], isToday: 
   const open = capOpenHalves(closed.includes(dow), hol); if (!open.length) return none;
   const pmAll = new Map((appData?.patients || []).map(p => [p.id, p]));
   const att = (r) => !!r && (r.status === '出席' || r.status === '振替' || r.status === '臨時');
-  const isToday = (r) => { const t = String((r && r.date) || ''); const dm = t.match(/(\d+)月(\d+)日/); if (dm) return Number(dm[1]) === m && Number(dm[2]) === d && (!r.year || Number(r.year) === y); return /^\d{4}-\d{2}-\d{2}/.test(t) && t.slice(0, 10) === iso; };
+  const isToday = (r) => { const t = String((r && r.date) || ''); const dm = t.match(/(\d+)月(\d+)日/); if (dm) return Number(dm[1]) === m && Number(dm[2]) === d && (recYearOf(r) == null || recYearOf(r) === y); return /^\d{4}-\d{2}-\d{2}/.test(t) && t.slice(0, 10) === iso; };
   const halfOf = (r) => { if (r.status === '振替' || r.status === '臨時') { const _h = tsuRecHalf(appData, r, pmAll.get(r.patientId), iso); if (_h) return _h; } /* ★ 1225a */ const p = pmAll.get(r.patientId); return p ? (getScheduleOnDate(p, iso)[dow] || '') : ''; };
   const halves = []; (appData?.ticketRecords || []).forEach(r => { if (!att(r) || !isToday(r)) return; if (!recordWithinPatientPeriod(r, pmAll.get(r.patientId))) return; halves.push(halfOf(r)); });
   const counted = capTodayCounted(open, halves, now.getHours());
@@ -21232,6 +21237,7 @@ function StaffInviteAcceptView({ code, onLogin }) {
   const [done, setDone] = React.useState(null); // ★ 2026-11-01: { pin, session } 登録できたら PIN を一度だけ見せてから入る
   const [pinSelf, setPinSelf] = React.useState(false); // ★ trial715: 自分で決めた番号に変える小窓
   const [pk, setPk] = React.useState({ busy: false, done: false, msg: '' }); // ★ 2026-11-01 従業員のパスキー(10/23 決定②: 本人登録の流れで一緒に登録)
+  useTsuPkRegPrefetch(done && done.session && done.session.token); // ★ trial830
   const registerPasskey = async () => { if (!done || pk.busy) return; setPk({ busy: true, done: false, msg: '' });
     try { await supabaseHqPasskeyRegister(done.session.token); try { localStorage.setItem('tsumugiStaffPasskeyDev', '1'); } catch {} setPk({ busy: false, done: true, msg: 'この端末に登録しました。次からはログイン画面の「パスキーで入る」で、ID・パスワードなしで入れます。' }); }
     catch (e) { setPk({ busy: false, done: false, msg: e && e.name === 'NotAllowedError' ? '登録を取り消しました（あとから各種設定→ログイン情報でも登録できます）' : ((e && e.message) || '登録できませんでした（あとから各種設定→ログイン情報でも登録できます）') }); } };
@@ -21480,6 +21486,8 @@ function TsuAdminHandover({ members, adminAuth, onSetAdminAuth, roleChoices, inS
 //   端末(「パスワード」アプリ・Chrome など)に、登録し直す前の古いパスキーが残っていて そちらが選ばれると、つむぎは 登録済みのパスキーだけを出して もう 1 回 確かめる(11/16 からの作り)。
 //   だまって 2 回になるので 理由が分からなかった → そうなったときは、入ったあとに 1 回だけ 理由と直し方を出す(印は この窓の sessionStorage)
 const tsuPkStaleMark = () => { try { sessionStorage.setItem('tsumugiPkStaleNote', '1'); } catch {} };
+// ★ 2026-12-25 trial830: 登録の欄を開いているあいだ、登録の問いかけを前もって受け取っておく(押した直後に登録の画面を出すため・Safari のホーム画面のアプリ)
+function useTsuPkRegPrefetch(token) { React.useEffect(() => { if (!token) return undefined; tsuPkRegPrefetch(token); const t = setInterval(() => { tsuPkRegPrefetch(token); }, 60 * 1000); return () => clearInterval(t); }, [token]); }
 function TsuPkStaleNote() {
   const [on, setOn] = React.useState(() => { try { return sessionStorage.getItem('tsumugiPkStaleNote') === '1'; } catch { return false; } });
   if (!on) return null;
@@ -22761,6 +22769,7 @@ function HqAccountsPanel({ staffSession }) {
 }
 function HqPasskeyPanel({ staffSession }) {
   const tok = staffSession && staffSession.token;
+  useTsuPkRegPrefetch(tok); // ★ trial830
   const [list, setList] = React.useState(null); const [busy, setBusy] = React.useState(false); const [msg, setMsg] = React.useState('');
   React.useEffect(() => { if (!tok) return; (async () => { try { setList(await supabaseHqPasskeyList(tok)); } catch (e) { setList([]); setMsg((e && e.message) || '読み込めませんでした'); } })(); }, [tok]);
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -23520,16 +23529,11 @@ function StaffLoginGate({ onLogin }) {
       const staff = await supabaseStaffLogin({ username: form.username, password: form.password, code: form.needCode ? form.code : '', noMail: _tryPk });
       if (staff && staff._needCode) { // ★ 本部: 確認コードの入力へ
         if (_tryPk && staff._passkeyFirst) {
-          _condStop(); await _pkBlur();
+          // ★ 2026-12-25 trial830: iPhone・iPad・Mac の Safari は、サーバーの返事のあとに自動でパスキーを呼ぶと断られる(ホーム画面のアプリ)・確かめの画面が増える → 「パスキーで確かめる」を 1 回押してもらう
+          if (tsuPkNeedsTap()) { setForm(f=>({...f, loading:false, pkBusy:'', pkAsk: { kind: 'hq', allow: staff._pkAllow, sid: staff._pkSid }})); return; }
+          _condStop(); _pkBlur();
           try { const st2 = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: staff._pkAllow, expectSid: staff._pkSid }); await finishLogin(st2); return; } // ★ trial580: この人の登録済みパスキーだけを端末に出す(古い残りを選ばせない)
-          catch (e2) { // パスキーを取り消した・使えない → メールを送ってコード入力へ
-            _condStart(); setForm(f=>({...f, pkBusy:''}));
-            const _cancel = !!(e2 && e2.name === 'NotAllowedError');
-            if (!_cancel) { try { localStorage.removeItem('tsumugiHqPasskeyDev'); } catch {} } // ★ 2026-10-26: この端末のパスキーでは入れなかった → 次からは自動で試さない(メールが先)
-            let st3; try { st3 = await supabaseStaffLogin({ username: form.username, password: form.password, code: '' }); }
-            catch (e3) { setForm(f=>({...f, loading:false, needCode:true, code:'', sent:false, mailErr: (e3 && e3.message) || '送れませんでした', error: _cancel ? 'パスキーを取り消しました' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）`})); return; }
-            if (st3 && st3._needCode) { _toCode(st3, _cancel ? 'パスキーを取り消しました。メールの確認コードを入れてください' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）。メールの確認コードを入れてください`); return; }
-            await finishLogin(st3); return; }
+          catch (e2) { await _hqPkFail(e2); return; }
         }
         _toCode(staff, '');
         return; }
@@ -23541,14 +23545,39 @@ function StaffLoginGate({ onLogin }) {
       setForm(f=>({...f, loading:false, pkBusy:'', error: msg + debug}));
     }
   };
+  // パスキーを取り消した・使えない → メールを送ってコード入力へ(本部の ID・パスワードのあと)
+  const _hqPkFail = async (e2) => {
+    _condStart(); setForm(f=>({...f, pkBusy:'', pkAsk:null}));
+    const _cancel = !!(e2 && e2.name === 'NotAllowedError');
+    if (!_cancel) { try { localStorage.removeItem('tsumugiHqPasskeyDev'); } catch {} } // ★ 2026-10-26: この端末のパスキーでは入れなかった → 次からは自動で試さない(メールが先)
+    let st3; try { st3 = await supabaseStaffLogin({ username: form.username, password: form.password, code: '' }); }
+    catch (e3) { setForm(f=>({...f, loading:false, needCode:true, code:'', sent:false, mailErr: (e3 && e3.message) || '送れませんでした', error: _cancel ? 'パスキーを取り消しました' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）`})); return; }
+    if (st3 && st3._needCode) { _toCode(st3, _cancel ? 'パスキーを取り消しました。メールの確認コードを入れてください' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）。メールの確認コードを入れてください`); return; }
+    await finishLogin(st3);
+  };
+  // ★ 2026-12-25 trial830: 「パスキーで確かめる」のボタン(Safari の仲間)。kind=hq: ID・パスワードのあとの本部の確かめ / stale: 前のパスキーが選ばれたので、いま登録しているパスキーで入り直す
+  const pkAskGo = async () => {
+    const a = form.pkAsk; if (!a || form.loading) return;
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); _pkBlur();
+    let st2; try { st2 = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: a.allow, expectSid: a.sid }); } // (ここまでサーバーを待たないので「押した直後」のまま)
+    catch (e2) {
+      if (a.kind === 'hq') { await _hqPkFail(e2); return; }
+      _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', pkAsk:null, error: (e2 && e2.name === 'NotAllowedError') ? 'パスキーでのログインを取り消しました' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください`})); return;
+    }
+    if (a.kind === 'stale') { tsuPkStaleMark(); try { localStorage.setItem(st2 && st2.role === 'super_admin' ? 'tsumugiHqPasskeyDev' : 'tsumugiStaffPasskeyDev', '1'); } catch {} }
+    await finishLogin(st2);
+  };
+  const pkAskCancel = async () => { const a = form.pkAsk; if (!a || form.loading) return; if (a.kind === 'hq') { setForm(f=>({...f, loading:true, error:''})); await _hqPkFail({ name: 'NotAllowedError' }); return; } setForm(f=>({...f, pkAsk:null})); _condStart(); };
+  // 古いパスキーのやり直しを Safari の仲間ではボタンで(サーバーの返事のあとは自動で呼べない)
+  const _pkStaleAsk = (e) => { setForm(f=>({...f, loading:false, pkBusy:'', error:'', pkAsk: { kind: 'stale', allow: e.pkAllow, sid: e.pkSid }})); };
   // ★ 2026-11-16 trial580: ボタンのパスキー。サーバーが「古いパスキー」と返したら、その人の登録済みパスキーだけを出して1回やり直す(登録済みが無ければそのまま案内)
-  const _pkLoginWithRetry = async () => { try { return await supabaseHqPasskeyLogin({ onAuth: _pkAuthed }); } catch (e) { if (e && e.pkStale && Array.isArray(e.pkAllow) && e.pkAllow.length) { const _st = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: e.pkAllow, expectSid: e.pkSid }); tsuPkStaleMark(); return _st; } /* ★ trial798: 古いパスキーが選ばれて 2 回になった → 入ったあとに 1 回だけ知らせる */ if (e && e.pkStale) { const e2 = new Error('この端末のパスキーは古いものです。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください'); throw e2; } throw e; } };
+  const _pkLoginWithRetry = async () => { try { return await supabaseHqPasskeyLogin({ onAuth: _pkAuthed }); } catch (e) { if (e && e.pkStale && Array.isArray(e.pkAllow) && e.pkAllow.length && tsuPkNeedsTap()) { e.pkAskStale = true; throw e; } /* ★ trial830 */ if (e && e.pkStale && Array.isArray(e.pkAllow) && e.pkAllow.length) { const _st = await supabaseHqPasskeyLogin({ onAuth: _pkAuthed, allow: e.pkAllow, expectSid: e.pkSid }); tsuPkStaleMark(); return _st; } /* ★ trial798: 古いパスキーが選ばれて 2 回になった → 入ったあとに 1 回だけ知らせる */ if (e && e.pkStale) { const e2 = new Error('この端末のパスキーは古いものです。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください'); throw e2; } throw e; } };
   // ★ 2026-10-23 本部のパスキー(Touch ID・Face ID): ID・パスワード・確認コードなしで入る(登録は管理局の「パスキー」から)
   const passkeyLogin = async () => {
     if (!isSupabaseEnabled) { setForm(f=>({...f, error:'Supabase が未接続です'})); return; }
-    setForm(f=>({...f, loading:true, error:''})); _condStop(); await _pkBlur();
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); _pkBlur();
     try { const staff = await _pkLoginWithRetry(); try { localStorage.setItem('tsumugiHqPasskeyDev', '1'); } catch {} await finishLogin(staff); } // ★ 2026-10-26: パスキーで入れた端末に印(次からは自動) ★ trial580: 古いパスキーなら登録済みだけでやり直す
-    catch (err) { _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした')})); }
+    catch (err) { if (err && err.pkAskStale) { _pkStaleAsk(err); return; } _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした')})); }
   };
   // ★ 2026-11-01 従業員のパスキー: この端末で職員が登録した(または入れたことがある)ときだけ、ID・パスワードなしの「パスキーで入る」を出す(印 tsumugiStaffPasskeyDev)
   const _staffPkDev = (() => { try { return localStorage.getItem('tsumugiStaffPasskeyDev') === '1'; } catch { return false; } })();
@@ -23557,12 +23586,12 @@ function StaffLoginGate({ onLogin }) {
   //   → iPad では ①欄からの自動入力(conditional UI)を使わない ②代わりに「パスキーで入る」を押して開く(押す前にカーソルを欄から外す = 画面のまん中に出る見込み)。
   //   iPhone・PC は今までどおり。実機でしか確かめられない(検査は「iPad では自動入力を頼まない・ボタンが出る・押す前に欄から外れる」まで)
   const _ipad = (() => { try { return !!_ios && Math.min(window.screen.width, window.screen.height) >= 700; } catch { return false; } })();
-  const _pkBlur = async () => { try { const a = document.activeElement; if (a && a !== document.body && typeof a.blur === 'function') { a.blur(); if (_ios) await new Promise(r => setTimeout(r, 250)); } } catch {} };
+  const _pkBlur = () => { try { const a = document.activeElement; if (a && a !== document.body && typeof a.blur === 'function') a.blur(); } catch {} }; // ★ trial830: 0.25 秒待つのをやめた(待つと Safari が「押した直後」と見なさず、ホーム画面のアプリでパスキーが断られる)
   const passkeyLoginStaff = async () => {
     if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') { setForm(f=>({...f, error:'Supabase が未接続です'})); return; } // (自動テストの見本ビルドでは API を模擬)
-    setForm(f=>({...f, loading:true, error:''})); _condStop(); await _pkBlur();
+    setForm(f=>({...f, loading:true, error:''})); _condStop(); _pkBlur();
     try { const staff = await _pkLoginWithRetry(); try { localStorage.setItem('tsumugiStaffPasskeyDev', '1'); } catch {} await finishLogin(staff); }
-    catch (err) { _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした。ID とパスワードで入ってください')})); }
+    catch (err) { if (err && err.pkAskStale) { _pkStaleAsk(err); return; } _condStart(); setForm(f=>({...f, loading:false, pkBusy:'', error: err && err.name === 'NotAllowedError' ? 'パスキーでのログインを取り消しました' : ((err && err.message) || 'パスキーで入れませんでした。ID とパスワードで入ってください')})); }
   };
   // ★ 2026-11-01 trial496(ユーザー「他のサイトは ID を自動入力する時点で顔認証が出る。つむぎは ID・パスワードを打ってログインしてから認証で手間が多い」):
   //   パスキーの「自動入力」(WebAuthn conditional UI)。ログイン画面を開いた時点でブラウザに「つむぎのパスキーがあれば ID 欄で出して」と頼んでおく。
@@ -23599,6 +23628,7 @@ function StaffLoginGate({ onLogin }) {
       if (err && err.pkStale && !c.retried) {
         c.retried = true;
         if (!(Array.isArray(err.pkAllow) && err.pkAllow.length)) { setForm(f=>({...f, loading:false, pkBusy:'', error: 'この端末のパスキーは古いものです。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください'})); return; }
+        if (tsuPkNeedsTap()) { _pkStaleAsk(err); return; } // ★ trial830: Safari の仲間はボタンで入り直す
         try { setForm(f=>({...f, loading:true, error:''})); const staff2 = await supabaseHqPasskeyLogin({ onAuth: () => { if (gen === c.gen) _pkAuthed(); }, allow: err.pkAllow, expectSid: err.pkSid }); if (gen !== c.gen) return; tsuPkStaleMark(); _condStop(); try { localStorage.setItem(staff2 && staff2.role === 'super_admin' ? 'tsumugiHqPasskeyDev' : 'tsumugiStaffPasskeyDev', '1'); } catch {} _pkAuthed(); await finishLogin(staff2); return; }
         catch (e2) { if (gen !== c.gen) return; setForm(f=>({...f, loading:false, pkBusy:'', error: (e2 && e2.name === 'NotAllowedError') ? 'この端末に登録済みのパスキーが見つかりませんでした。ID とパスワードで入り、各種設定の「パスキー」で登録し直してください' : `パスキーで入れませんでした（${(e2 && e2.message) || ''}）。ID とパスワードで入ってください`})); c.timer = setTimeout(() => { if (gen === c.gen) _condStart(); }, 1500 * Math.pow(2, c.fails - 1)); return; }
       }
@@ -23607,6 +23637,14 @@ function StaffLoginGate({ onLogin }) {
     }
   };
   useEffect(() => { _condStart(); return () => { _condStop(); }; }, []); // (ログイン画面を開いたとき一度・離れるとき止める)
+  // ★ 2026-12-25 trial830: ボタンのパスキー用の問いかけを前もって受け取っておく(開いたとき・1 分ごとに期限を見る・画面に戻ったとき)
+  //   (受け取るのは パスキーのボタンが出る端末だけ = パスキーで入ったことのある端末・iPad。みんなで使う端末がログイン画面のままサーバーに問い合わせ続けないように)
+  useEffect(() => { if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') return undefined; if (!tsuPasskeyAvailable()) return undefined;
+    const _hqPkDev = (() => { try { return localStorage.getItem('tsumugiHqPasskeyDev') === '1'; } catch { return false; } })(); if (!(_staffPkDev || _hqPkDev || _ipad)) return undefined;
+    const t0 = setTimeout(() => { tsuPkLoginPrefetch(); }, 300); const t = setInterval(() => { tsuPkLoginPrefetch(); }, 60 * 1000);
+    const onVis = () => { if (document.visibilityState === 'visible') tsuPkLoginPrefetch(); }; document.addEventListener('visibilitychange', onVis);
+    return () => { clearTimeout(t0); clearInterval(t); document.removeEventListener('visibilitychange', onVis); }; }, []);
+  useEffect(() => { if (form.needCode && tsuPasskeyAvailable()) tsuPkLoginPrefetch(); }, [form.needCode]); // ★ trial830: 確認コードの画面の「パスキーで入る」の分
   const finishLogin = async (staff) => {
     {
       const session = tsuBuildStaffSession(staff); // ★ 2026-10-19 段階4: kind(store/person)・memberId・hasPin も持つ
@@ -23660,7 +23698,7 @@ function StaffLoginGate({ onLogin }) {
         <form onSubmit={handleSubmit}>
           <div style={{marginBottom:14}}>
             <label style={{display:'block',fontSize:12,fontWeight:'bold',color:'#475569',marginBottom:6}}>ログインID<span style={{fontWeight:'normal',color:'#64748b',marginLeft:6}}>（登録したメールアドレスでも入れます）</span></label>{/* ★ 2026-11-19 trial591: ID の欄にメールアドレスも可(サーバーが ID で見つからなければメールで探す) */}
-            <ImeSafeInput value={form.username} onChange={e=>setForm(f=>({...f,username:toHalfWidth(e.target.value),error:''}))} autoFocus={!_ios} autoComplete={_ipad ? 'username' : 'username webauthn'} data-testid="login-id" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            <ImeSafeInput value={form.username} onChange={e=>setForm(f=>({...f,username:toHalfWidth(e.target.value),error:'',pkAsk:null}))} autoFocus={!_ios} autoComplete={_ipad ? 'username' : 'username webauthn'} data-testid="login-id" lang="en" autoCapitalize="off" autoCorrect="off" spellCheck={false}
               style={{width:'100%',padding:'12px 14px',border:'1px solid #cbd5e1',borderRadius:12,fontSize:15,fontWeight:'bold',outline:'none',boxSizing:'border-box'}}/>{/* ★ 2026-11-01 trial496: "webauthn" で ID 欄にパスキーの候補(指紋・顔)が出る */}
           </div>
           <div style={{marginBottom:18}}>
@@ -23687,11 +23725,24 @@ function StaffLoginGate({ onLogin }) {
                 style={{width:'100%',padding:'12px 14px',border:'1px solid #cbd5e1',borderRadius:12,fontSize:20,fontWeight:'bold',letterSpacing:6,outline:'none',textAlign:'center',boxSizing:'border-box'}}/>
             </div>
           )}
+          {form.pkAsk && !form.needCode && (
+            <div data-testid="pk-ask" style={{marginBottom:14,padding:'12px 14px',background:'#f0f7e0',border:'1px solid #c5dea0',borderRadius:12}}>
+              <div style={{fontSize:13,fontWeight:'bold',color:'#3d5021',marginBottom:10,lineHeight:1.6}}>{form.pkAsk.kind === 'hq' ? 'ID とパスワードを確かめました。続けて パスキー（指紋・顔）で確かめます' : 'この端末に前のパスキーが残っていました。いま登録しているパスキーで入り直します'}</div>
+              <button type="button" data-testid="pk-ask-go" onClick={pkAskGo} disabled={form.loading}
+                style={{width:'100%',minHeight:48,padding:'12px',background:'#7daa3d',color:'white',border:'none',borderRadius:12,fontSize:15,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
+                パスキーで確かめる（指紋・顔）
+              </button>
+              <button type="button" data-testid="pk-ask-cancel" onClick={pkAskCancel} disabled={form.loading}
+                style={{width:'100%',minHeight:44,marginTop:8,padding:'10px',background:'white',color:'#3d5021',border:'1px solid #c5dea0',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
+                {form.pkAsk.kind === 'hq' ? 'メールの確認コードで入る' : 'やめる'}
+              </button>
+            </div>
+          )}{/* ★ 2026-12-25 trial830: Safari の仲間は、サーバーの返事のあとのパスキーをボタンで(押した直後でないと断られる) */}
           {form.error && <div style={{color:'#dc2626',fontSize:12,fontWeight:'bold',marginBottom:12,textAlign:'center',padding:'8px 12px',background:'#fef2f2',borderRadius:8}}>{form.error}</div>}
-          <button type="submit" disabled={form.loading}
+          {!(form.pkAsk && !form.needCode) && <button type="submit" disabled={form.loading}
             style={{width:'100%',padding:'14px',background: form.loading ? '#cbd5e1' : '#7daa3d',color:'white',border:'none',borderRadius:12,fontSize:15,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer',letterSpacing:1}}>
             {form.loading ? <><BusySpin/>ログイン中...</> : 'ログイン'}
-          </button>
+          </button>}
         </form>
         {_ipad && !_staffPkDev && tsuPasskeyAvailable() && !form.needCode && (
           <button type="button" data-testid="staff-passkey-login-sub" onClick={passkeyLoginStaff} disabled={form.loading}
@@ -24937,7 +24988,7 @@ export default function App() {
               // ★診断: テーブル方式なのにこの従来マージへ落ちた場合は必ず記録する(ガード素通りの検出)
               if (TABLE_ENABLED) syncLog('pull-merge-tr', { cloud: (Array.isArray(merged.ticketRecords)?merged.ticketRecords.length:0), prev: prev.ticketRecords.length });
               const tomb = (merged.deletedIds && merged.deletedIds.ticketRecords) || {};
-              const keyOf = (r) => `${r.patientId}|${r.date}|${r.year||''}`;
+              const keyOf = (r) => `${r.patientId}|${r.date}|${r.year||recYearOf(r)||''}`; // ★ 2026-12-25: 年の無い古い記録は番号から(前の年の同じ日と 1 つにしない)
               const map = new Map();
               (Array.isArray(merged.ticketRecords) ? merged.ticketRecords : []).forEach(r => { if (r) map.set(keyOf(r), r); });
               let _preserved = 0, _missing = 0;
@@ -29774,7 +29825,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   //   件数ではなく中身の変化を検知する。
   const _trSig = React.useMemo(() => {
     const selM = new Date(selectedDate).getMonth() + 1;
-    try { return JSON.stringify((appData.ticketRecords || []).filter(r => { const m = r.date?.match(/(\d+)月/); return m && parseInt(m[1]) === selM; })); }
+    try { const _ymSig = String(selectedDate || '').slice(0, 7); return JSON.stringify((appData.ticketRecords || []).filter(r => recYmKey(r, tsuTodayIso()) === _ymSig)); } // ★ 2026-12-25: 年も
     catch { return String((appData.ticketRecords || []).length); }
   }, [appData.ticketRecords, selectedDate]);
   // ★ 利用者の「表示可否に関わる項目」(利用開始/終了日・状態・基本利用曜日)のシグネチャ。
@@ -29856,8 +29907,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           //   方法A: 振替記録 tokki「○月○日…分振替」から逆引き
           //   方法B: シフト側の振替タグ「振(M/D)」から逆引き (スケジュール表はこのタグで振替を表示するため最も確実)
           const _furiTag = `振(${new Date(selectedDate).getMonth()+1}/${new Date(selectedDate).getDate()})`;
-          const hasFurikaeFromHere = (appData.ticketRecords||[]).some(r=>r.patientId===p.id && r.status==='振替' && (r.tokki||'').includes(targetDateStr2) && (r.tokki||'').includes('振替'))
-            || Object.values(appData.monthlyShifts||{}).some(mo => Object.values((mo && mo[p.id]) || {}).some(v => v === _furiTag));
+          void _furiTag; // ★ 2026-12-25: 印と特記は年も見る(前の年の同じ月日から振り替えた分で 欠席の行を出さない)
+          const hasFurikaeFromHere = (appData.ticketRecords||[]).some(r=>r.patientId===p.id && r.status==='振替' && tsuTokkiFuriRefersTo(r, selectedDate))
+            || tsuShiftFuriFromCells(appData.monthlyShifts, p.id, selectedDate).length > 0;
           if (!comingAM && !comingPM && !hasRecord && !hasFurikaeFromHere && !hasAbsentOrFuriThisDay) return false;
           return true;
       })
@@ -29933,15 +29985,13 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
              pData.tokki = ""; pData.exercises = {}; pData.kibunArrival = ""; pData.kibunArrivalReason = "";
              pData.kibunDeparture = ""; pData.kibunDepartureReason = ""; pData.done = false;
              // ★ 欠席記録が欠けていても、この日を振替元とする振替(記録 or シフトタグ)があれば欠席として表示
-             const _furiFrom = (appData.ticketRecords || []).find(r => r.patientId === p.id && r.status === '振替' && (r.tokki||'').includes(targetDateStr) && (r.tokki||'').includes('振替'));
+             const _furiFrom = (appData.ticketRecords || []).find(r => r.patientId === p.id && r.status === '振替' && tsuTokkiFuriRefersTo(r, selectedDate)); // ★ 2026-12-25: 年も見る
              const _md0 = new Date(selectedDate);
              const _furiTag0 = `振(${_md0.getMonth()+1}/${_md0.getDate()})`;
              // 振替先(シフトタグ)が置かれている日付ラベルを探す → 「○月○日へ振替」と表示
-             let _furiDestLabel = '';
-             Object.values(appData.monthlyShifts||{}).forEach(mo => {
-               const dd = (mo && mo[p.id]) || {};
-               Object.keys(dd).forEach(k => { if (dd[k] === _furiTag0) { const dn = parseInt((k.split('_')[0])||'0'); if (dn) _furiDestLabel = `${_md0.getMonth()+1}月${dn}日`; } });
-             });
+             let _furiDestLabel = ''; void _furiTag0;
+             // ★ 2026-12-25: 年も見る・振替先の月は 印のあるマスの月(前は この日の月 → 12/28 → 1/5 が「12月5日へ振替」になっていた)
+             tsuShiftFuriFromCells(appData.monthlyShifts, p.id, selectedDate).forEach(cIso => { const [, cm, cd] = cIso.split('-').map(Number); _furiDestLabel = `${cm}月${cd}日`; });
              if (_furiFrom || _furiDestLabel) {
                obsMarkRecEdit(p.id, selectedDate, 'status'); obsMarkRecEdit(p.id, selectedDate, 'tokki');
                pData.status = '欠席';
@@ -30054,11 +30104,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     _logExLost(_localPatientsRef.current, filtered, _dateChanged ? 'date' : 'seed');
     setLocalPatients(filtered);
     // 月全体表示用：選択月のレコードのみ保持してメモリ節約
-    const selM2 = new Date(selectedDate).getMonth() + 1;
-    setLocalTicketRecords((appData.ticketRecords || []).filter(r => {
-      const m = r.date?.match(/(\d+)月/);
-      return m && parseInt(m[1]) === selM2;
-    }));
+    const _selYm2 = String(selectedDate || '').slice(0, 7); // ★ 2026-12-25: 年も見る(前の年の同じ月の記録を 月の表示に混ぜない。保存は番号ごとに重ねるので ほかの記録は消えない)
+    setLocalTicketRecords((appData.ticketRecords || []).filter(r => recYmKey(r, tsuTodayIso()) === _selYm2));
     if (dirtyRef) dirtyRef.current = false;
     // ★ patients (基本利用日 等の変更) / monthlyShifts / ticketRecords も依存に追加するが、
     //   ユーザーが編集中 (dirty) の時はリセットしない (打ち消されるバグ防止)
@@ -31181,10 +31228,10 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   if (filterMode === 'month') {
     const selM = new Date(selectedDate).getMonth() + 1;
     const targetPid = monthPatientId || ((appData.patients||[])[0]?.id);
+    const _selYm = String(selectedDate || '').slice(0, 7); void selM; // ★ 2026-12-25: 年も
     displayRecords = displayRecords.filter(r => {
       if (r.patientId !== targetPid) return false;
-      const m = r.date?.match(/(\d+)月/);
-      return m && parseInt(m[1]) === selM;
+      return recYmKey(r, tsuTodayIso()) === _selYm;
     });
   }
 
@@ -36660,8 +36707,8 @@ function AttrSection({appData, tY, tM, baseMonth, attrMonth, setAttrMonth, perio
         // 「4月1日」形式の場合
         if(typeof r.date === 'string' && r.date.includes('月')) {
           const m = parseInt(r.date.split('月')[0]);
-          // 年の判定は難しいため当月分のみ（aM2と一致）
-          return m === aM2 && r.status !== '欠席' && r.status !== '休業';
+          // ★ 2026-12-25: 年も見る(前は月の数字だけ → 前の年の同じ月の出席も数えていた)
+          return m === aM2 && recYmKey(r, tsuTodayIso()) === monthStr && r.status !== '欠席' && r.status !== '休業';
         }
         // YYYY-MM-DD形式の場合
         return r.date.startsWith(monthStr) && r.status !== '欠席' && r.status !== '休業';
@@ -37763,7 +37810,8 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
       // yr=null means match any year (legacy behavior), yr=number means match specific year
       const mRecs = allRecs.filter(r => {
         const m2 = r.date?.match(/(\d+)月/);
-        return m2 && parseInt(m2[1]) === mo;
+        if (!(m2 && parseInt(m2[1]) === mo)) return false;
+        return yr == null || recYmKey(r, tsuTodayIso()) === `${yr}-${String(mo).padStart(2, '0')}`; // ★ 2026-12-25: 年を渡したときは その年だけ
       });
       // ★ 振替=出席扱い。 振替済みの欠席(tokkiに「へ振替」)は相殺で分母から除外
       const pl = mRecs.filter(r=> r.status==='出席'||r.status==='振替'||r.status==='臨時'||r.status==='休止'||(r.status==='欠席'&&!(r.tokki||'').includes('へ振替')));
@@ -37781,8 +37829,7 @@ function OperationDashboardView({ appData, setAppData, onShowPrintPreview }) {
 
     return targetMonths.map(ym => {
       const [y,mo] = ym.split('-').map(Number);
-      const curr = calcMonth(mo);
-      const prev = calcMonth(mo); // same month prev year (no year info in records)
+      const curr = calcMonth(mo, y); // ★ 2026-12-25: その年の月だけ(前は 前の年の同じ月も足していた)
       return { label:`${y}年${mo}月`, mo, ...curr };
     }).reverse();
   }, [recsAP, targetMonths, appData.ticketRecords]);
@@ -42434,7 +42481,7 @@ const tpSnapOfBase = (b) => { if (!b || typeof b !== 'object') return { cars: {}
   return { cars, walkers, walkT, others: (b.others || []).filter(x => x != null).map(pidOf) }; };
 // ★ trial579: 連絡帳に印字した次回のお迎え時間(cbIssued)。送迎表(1113b)と同じ決まりをホームにも: 渡した時間と今の時間が違うときだけ要連絡・同じなら控えと違っても出さない
 const tpCbIssuedMapG = (appData) => { const m = new Map(); try { (appData.ticketRecords || []).forEach(r => { if (!r || !r.cbIssued || r.patientId == null) return; let o = null; try { o = JSON.parse(r.cbIssued); } catch { return; } if (!o || !o.d || !o.t) return;
-  const dm = String(o.d).match(/(\d+)月(\d+)日/); if (!dm) return; const y0 = Number(r.year) || new Date().getFullYear(); const rm = String(r.date || '').match(/^(\d+)月/); const y = (rm && +dm[1] < +rm[1]) ? y0 + 1 : y0;
+  const dm = String(o.d).match(/(\d+)月(\d+)日/); if (!dm) return; const y = cbNextYear(+dm[1], +dm[2], tsuRecIsoGuess(r)); /* ★ 2026-12-25: 渡した次回の年は 記録の日から(連絡帳の次回の決まり) */
   const iso = `${y}-${String(+dm[1]).padStart(2, '0')}-${String(+dm[2]).padStart(2, '0')}`; const tm = String(o.t).replace(/[\s　頃ごろ]/g, '').match(/^(\d{1,2})[時:](\d{1,2})?分?$/); if (!tm) return;
   const t = `${+tm[1]}:${tm[2] != null && tm[2] !== '' ? String(tm[2]).padStart(2, '0') : '--'}`; const key = `${iso}|${r.patientId}`; const prev = m.get(key); const at = Number(o.at) || 0; if (!prev || at >= prev.at) m.set(key, { t, at }); }); } catch {} return m; };
 const tpRecsOnG = (appData, pid, iso) => (appData.ticketRecords || []).filter(r => r && r.patientId === pid && recIsoOf(r) === iso);
@@ -43184,7 +43231,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   //   → 連絡帳の控え(record.cbIssued の 次回利用日 d と お迎え時間 t・出力のたびに記録される)を「ご家族に渡した時間」として基準にする。同じ方・同じ日は新しい出力を採る。
   //   渡した時間と今の乗る時間が違えば赤枠(連絡済で消える)。渡した時間と同じなら、配布の控えと違っていても赤枠にしない(ご家族は最新を知っている)
   const _cbIssuedRef = React.useMemo(() => { const m = new Map(); try { (appData.ticketRecords || []).forEach(r => { if (!r || !r.cbIssued || r.patientId == null) return; let o = null; try { o = JSON.parse(r.cbIssued); } catch { return; } if (!o || !o.d || !o.t) return;
-    const dm = String(o.d).match(/(\d+)月(\d+)日/); if (!dm) return; const y0 = Number(r.year) || new Date().getFullYear(); const rm = String(r.date || '').match(/^(\d+)月/); const y = (rm && +dm[1] < +rm[1]) ? y0 + 1 : y0;
+    const dm = String(o.d).match(/(\d+)月(\d+)日/); if (!dm) return; const y = cbNextYear(+dm[1], +dm[2], tsuRecIsoGuess(r)); /* ★ 2026-12-25: 渡した次回の年は 記録の日から(連絡帳の次回の決まり) */
     const iso = `${y}-${String(+dm[1]).padStart(2, '0')}-${String(+dm[2]).padStart(2, '0')}`;
     const tm = String(o.t).replace(/[\s　頃ごろ]/g, '').match(/^(\d{1,2})[時:](\d{1,2})?分?$/); if (!tm) return;
     const t = `${+tm[1]}:${tm[2] != null && tm[2] !== '' ? String(tm[2]).padStart(2, '0') : '--'}`;
@@ -43976,7 +44023,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const srcLabel = `${fD.getMonth()+1}月${fD.getDate()}日`;
     // 既存の欠席理由(振替リンク以外)を引き継ぎ
     let cat = '', detail = '';
-    const srcRec = (appData.ticketRecords||[]).find(r => r.patientId === pid && r.date === srcLabel && (r.year ? r.year === fD.getFullYear() : true));
+    const srcRec = (appData.ticketRecords||[]).find(r => r.patientId === pid && recMatchesDateYear(r, srcLabel, fD.getFullYear()));
     if (srcRec && srcRec.status === '欠席' && String(srcRec.tokki||'').trim() && !/へ振替/.test(srcRec.tokki)) {
       const pr = parseAbsReason(String(srcRec.tokki).trim()); cat = pr.cat || ''; detail = pr.cat ? (pr.detail || '') : String(srcRec.tokki).trim();
     }
@@ -44029,12 +44076,12 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     } else { setShift2(fD, fromSl, '欠席'); setShift2(tD, toSl, '振替'); }
     const recs = JSON.parse(JSON.stringify(appData.ticketRecords||[]));
     const upsert = (dObj, dateStr, patch) => {
-      const idx = recs.findIndex(r => r.patientId === pid && r.date === dateStr && (r.year ? r.year === dObj.getFullYear() : true));
+      const idx = recs.findIndex(r => r.patientId === pid && recMatchesDateYear(r, dateStr, dObj.getFullYear()));
       if (idx >= 0) recs[idx] = { ...recs[idx], ...patch, _savedAt: syncNow() };
       else recs.push({ id: `tr_${pid}_${dObj.getFullYear()}_${dObj.getMonth()+1}_${dObj.getDate()}`, patientId: pid, name: pt.name, kana: pt.kana||'', date: dateStr, year: dObj.getFullYear(), dayOfWeek: dayNames[dObj.getDay()], temp:'',bpUpSt:'',bpDnSt:'',plSt:'',bpUpEn:'',bpDnEn:'',plEn:'',massage:'',exercises:{},actualTime:'', kibunArrival:'',kibunArrivalReason:'',kibunDeparture:'',kibunDepartureReason:'',done:false, ...patch, _savedAt: syncNow() });
     };
     if (_sdBack) {
-      const fi = recs.findIndex(r => r.patientId === pid && r.date === srcLabel && (r.year ? r.year === fD.getFullYear() : true));
+      const fi = recs.findIndex(r => r.patientId === pid && recMatchesDateYear(r, srcLabel, fD.getFullYear()));
       if (fi >= 0) { if (ticketHasClinicalData(recs[fi])) { ['status','furikaeAmpm','tokki'].forEach(f=>obsMarkRecEditRec(recs[fi], f)); recs[fi] = { ...recs[fi], status: '出席', furikaeAmpm: '', tokki: '', _savedAt: syncNow() }; /* ★ 1202b: 直した印 */ } else { _delIds.push(String(recs[fi].id)); recs.splice(fi, 1); } }
     } else if (_sdFwd) {
       upsert(tD, destLabel, { status: '振替', furikaeAmpm: toSl, tokki: tsuSdFuriTokki(srcLabel, fromSl, reasonText) });
@@ -44042,7 +44089,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       const oD = new Date(mv.origIso); const oLabel = `${oD.getMonth()+1}月${oD.getDate()}日`;
       upsert(oD, oLabel, { status: '欠席', tokki: `${destLabel}${toSl}へ振替${reasonText ? '（'+reasonText+'）' : ''}` });
       upsert(tD, destLabel, { status: '振替', furikaeAmpm: toSl, tokki: `${oLabel}${mv.origSl || ''}分振替` });
-      const fi = recs.findIndex(r => r.patientId === pid && r.date === srcLabel && (r.year ? r.year === fD.getFullYear() : true));
+      const fi = recs.findIndex(r => r.patientId === pid && recMatchesDateYear(r, srcLabel, fD.getFullYear()));
       if (fi >= 0) { if (!ticketHasClinicalData(recs[fi])) { _delIds.push(String(recs[fi].id)); recs.splice(fi, 1); } }
     } else {
     upsert(fD, srcLabel, { status: '欠席', tokki: `${destLabel}${toSl}へ振替${reasonText ? '（'+reasonText+'）' : ''}` });
@@ -47222,6 +47269,7 @@ function tsuPendingInitialReportSet(appData) {
 // ★ 2026-10-19 段階4: 各種設定→システム「ログインとロックの設定」(管理者)＋本人ログインの PIN ＋「この端末をみんなで使う」
 // ★ 2026-11-01 従業員のパスキー: 本人アカウントで入っているとき、各種設定からも登録・一覧・外すができる(本部の HqPasskeyPanel と同じ仕組み)
 function TsuPersonPasskeyBox({ token }) {
+  useTsuPkRegPrefetch(token); // ★ trial830
   const [list, setList] = React.useState(null); const [busy, setBusy] = React.useState(false); const [msg, setMsg] = React.useState('');
   React.useEffect(() => { if (!token) return; (async () => { try { setList(await supabaseHqPasskeyList(token)); } catch (e) { setList([]); setMsg((e && e.message) || '読み込めませんでした'); } })(); }, [token]);
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -56378,12 +56426,12 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
           //   driver(運転者)・carTimes(車別の時間)は利用者非依存なのでそのままコピー。
           const _rankG = (st)=>st==='出席'?0:(st==='振替'||st==='臨時')?1:st==='欠席'?2:st==='休止'?3:st==='休業'?4:5;
           const _matchG = (r,p,dw,iso)=>{ const _sg = iso ? getScheduleOnDate(p, iso) : tsuSchedNow(p); if(ampm==='1日')return true; if(r.status==='振替'||r.status==='臨時'){ const fa=r.furikaeAmpm; if(fa)return fa===ampm||fa==='1日'; if(typeof r.tokki==='string'){ if(r.tokki.includes('1日分振替'))return true; if(ampm==='AM'&&r.tokki.includes('AM分振替'))return true; if(ampm==='PM'&&r.tokki.includes('PM分振替'))return true; } const slot=_sg[dw]||''; if(['AM','PM','1日'].includes(slot))return [ampm,'1日'].includes(slot); return ampm==='AM'; } return [ampm,'1日'].includes(_sg[dw]); };
-          const _pidsForDate=(dStr,dw,iso)=>{ const rec=(appData.ticketRecords||[]).filter(r=>r.date===dStr).filter(r=>{const p=(appData.patients||[]).find(pp=>pp.id===r.patientId);if(!p)return false;return _matchG(r,p,dw,iso);}).map(r=>({pid:r.patientId,status:r.status})); const recPids=new Set(rec.map(r=>r.pid)); const extra=(appData.patients||[]).filter(p=>{ if(recPids.has(p.id))return false; if(iso && !isPatientActiveOnDate(p, iso))return false; if(getPatientDisplayStatus&&getPatientDisplayStatus(p)!=='利用中')return false; const slot=(iso?(getScheduleOnDate(p,iso)||[]):tsuSchedNow(p))[dw]||''; if(ampm==='1日')return ['AM','PM','1日'].includes(slot); return slot===ampm||slot==='1日'; }).map(p=>({pid:p.id,status:'出席'})); return [...new Set([...rec,...extra].sort((a,b)=>_rankG(a.status)-_rankG(b.status)).map(x=>x.pid))]; }; /* ★ Setで利用者ID重複排除(振替の重複記録で送迎が二重に出ないように) */
+          const _pidsForDate=(dStr,dw,iso)=>{ const rec=(appData.ticketRecords||[]).filter(r=>recMatchesDateYear(r, dStr, iso ? Number(String(iso).slice(0,4)) : null)).filter(r=>{const p=(appData.patients||[]).find(pp=>pp.id===r.patientId);if(!p)return false;return _matchG(r,p,dw,iso);}).map(r=>({pid:r.patientId,status:r.status})); const recPids=new Set(rec.map(r=>r.pid)); const extra=(appData.patients||[]).filter(p=>{ if(recPids.has(p.id))return false; if(iso && !isPatientActiveOnDate(p, iso))return false; if(getPatientDisplayStatus&&getPatientDisplayStatus(p)!=='利用中')return false; const slot=(iso?(getScheduleOnDate(p,iso)||[]):tsuSchedNow(p))[dw]||''; if(ampm==='1日')return ['AM','PM','1日'].includes(slot); return slot===ampm||slot==='1日'; }).map(p=>({pid:p.id,status:'出席'})); return [...new Set([...rec,...extra].sort((a,b)=>_rankG(a.status)-_rankG(b.status)).map(x=>x.pid))]; }; /* ★ Setで利用者ID重複排除(振替の重複記録で送迎が二重に出ないように) */
           const _curDow = new Date(selectedDate).getDay();
           const curPids = _pidsForDate(dateStr, _curDow, selectedDate);
           const prevPids = _pidsForDate(`${_d.getMonth()+1}月${_d.getDate()}日`, _d.getDay(), prevKey.slice(0,10));
           // ★ 当週(コピー先)で欠席/休止/休業の人は、その人の車(送迎)を表示しない → 対応付けから除外
-          const _absentNow = new Set((appData.ticketRecords||[]).filter(r=>r.date===dateStr && (r.status==='欠席'||r.status==='休業'||r.status==='休止')).map(r=>r.patientId));
+          const _absentNow = new Set((appData.ticketRecords||[]).filter(r=>recMatchesDateYear(r, dateStr, Number(String(selectedDate).slice(0,4))) && (r.status==='欠席'||r.status==='休業'||r.status==='休止')).map(r=>r.patientId));
           // ★ 送迎キーは「利用者ID」で統一する(手動保存・表示もID基準)。 先週のキーが行番号なら
           //   prevPids[行番号]→利用者ID に解決し、今週のキーは常に利用者IDで書く。
           //   これで先週と今週で並び順が違っても、車は必ず本人に付く(別人へのズレを防止)。
@@ -56641,7 +56689,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
   const _applyKyugyo = (st, pid, iso, dw) => ((st === '出席' || st === '振替' || st === '臨時' || !st) && (_dayIsKyugyo(iso, dw) || _shiftKyugyo(pid, iso))) ? '休業' : st;
   // 既存の ticketRecords から該当者を抽出
   const _recordedRaw = (appData.ticketRecords||[])
-    .filter(r=>r.date===dateStr)
+    .filter(r=>recMatchesDateYear(r, dateStr, Number(String(selectedDate).slice(0,4)))) // ★ 2026-12-25: 前の年の同じ日の記録を混ぜない
     .filter(r=>{ const p=(appData.patients||[]).find(pp=>pp.id===r.patientId); if(!p) return false; if (!isPatientActiveOnDate(p, selectedDate)) return false; /* ★ 2026-10-01: 利用終了日より後(開始日より前)の記録は日誌に出さない */ return _matchesAmpm(r, p); });
   // ★ 同一利用者・同一日に複数記録(振替の重複など)がある場合は1件に絞る(データの多い方を優先)。 日誌の二重表示を防ぐ。
   const _rpMap = new Map();
@@ -56974,7 +57022,7 @@ function DailyLogView({ appData, onSave, selectedDate, setSelectedDate, sharedAm
     // ★ 入力画面と同一の行構築(2026-08-25): 重複記録の絞り込み・記録なしの予定者・patientId/kana を持たせ、
     //   並びも同じにする。 patientId が無いと迎え/送りの号車(IDキー保存)がプレビューで引けず空白になっていた。
     const _rawRecs = (appData.ticketRecords||[])
-      .filter(r=>r.date===dateStr)
+      .filter(r=>recMatchesDateYear(r, dateStr, Number(String(selectedDate).slice(0,4)))) // ★ 2026-12-25: 年も
       .filter(r=>{ const p=(appData.patients||[]).find(pp=>pp.id===r.patientId); if(!p) return false; if (!isPatientActiveOnDate(p, selectedDate)) return false; return _match(r, p); });
     const _dmap = new Map();
     _rawRecs.forEach(r => { const ex=_dmap.get(r.patientId); const sc=(x)=>Object.keys(x).filter(k=>k[0]!=='_'&&x[k]!==''&&x[k]!=null).length; if(!ex || sc(r)>sc(ex)) _dmap.set(r.patientId, r); });
@@ -66661,7 +66709,7 @@ function AbsenceFaxView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
                 if (parts.length < 3) return;
                 const dateStr = `${parseInt(parts[1])}月${parseInt(parts[2])}日`;
                 newTickets = newTickets.map(r => {
-                  if (r.patientId !== pid || r.date !== dateStr || r.status !== '欠席') return r;
+                  if (r.patientId !== pid || !recMatchesDateYear(r, dateStr, parseInt(parts[0], 10)) || r.status !== '欠席') return r; // ★ 2026-12-25: 前の年の同じ日の欠席を書きかえない
                   // 元 tokki が「○月○日AMへ振替（理由）」の形なら、振替ノートを保持して理由だけ差し替える
                   const m = (r.tokki || '').match(/^(.+?へ振替)/);
                   const newTokki = m ? `${m[1]}（${fx.reason}）` : fx.reason;
@@ -68710,7 +68758,7 @@ const tsuSpAutoEvents = (appData, patient) => {
     // 休み連絡: 欠席日と理由(ticketRecord.tokki)も記載
     fh.filter(h=>h.type==='absence' && (h.patientId===patient.id || h.patientName===patient.name)).forEach(h=>{
       let dl='', reason='';
-      if (h.dateIso) { const d=new Date(h.dateIso); dl=`${d.getMonth()+1}/${d.getDate()}`; const lbl=`${d.getMonth()+1}月${d.getDate()}日`; const rec=(appData.ticketRecords||[]).find(r=>r.patientId===patient.id && r.date===lbl && r.status==='欠席'); reason=(rec&&rec.tokki)||''; }
+      if (h.dateIso) { const d=new Date(h.dateIso); dl=`${d.getMonth()+1}/${d.getDate()}`; const lbl=`${d.getMonth()+1}月${d.getDate()}日`; const rec=(appData.ticketRecords||[]).find(r=>r.patientId===patient.id && recMatchesDateYear(r, lbl, d.getFullYear()) && r.status==='欠席'); reason=(rec&&rec.tokki)||''; }
       push(`fax_abs_${h.id}`, (h.dateIso||h.timestamp), ((h.dateIso && tsuAbsFromOf(appData, String(h.dateIso).slice(0,10), patient.id)) || 'ご家族/ご本人'), `休み連絡${dl?`（${dl}）`:''}${reason?`　理由: ${reason}`:''}`, h.by || h.recorder || h.staff); // ★ trial711: 連絡元は、欠席のときに選んだ方・休み連絡の連絡者があればそれ
     });
     // 各種連絡: 件名+本文も記載

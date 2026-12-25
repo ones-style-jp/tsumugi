@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, jstDayOf } from './mdYear.js';
+import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, jstDayOf, tokkiFuriRefersTo, shiftFuriFromCells } from './mdYear.js';
 
 describe('年の無い月日に 基準の日にいちばん近い年を当てる', () => {
   it('12 月の欠席 → 1 月へ振替(次の年)', () => { expect(mdNearIso('1月5日', '2026-12-28')).toBe('2027-01-05'); expect(mdNearYear(1, 5, '2026-12-28')).toBe(2027); });
@@ -16,7 +16,7 @@ describe('記録の年', () => {
     expect(recYearOf({ id: 'tr_12_2026_12_28', date: '12月28日' })).toBe(2026);
     expect(recYearOf({ id: 'tr_p_a_b_2027_1_5', date: '1月5日' })).toBe(2027);
     expect(recYearOf({ id: 'tr_12_2026_12_28', date: '12月27日' })).toBe(null);
-    expect(recYearOf({ id: 1797838097155, date: '12月28日' })).toBe(null);
+    expect(recYearOf({ id: 1797838097155, date: '12月28日' })).toBe(2026); // ★ 2026-12-25: 作った時刻の番号からも年を読む(前は null = どの年にも合う)
     expect(recYearOf(null)).toBe(null);
   });
   it('その年のその日の記録か', () => {
@@ -68,4 +68,31 @@ describe('ご家族向けの特記の 表示/非表示(鍵に年が無い)', () 
 describe('サーバーで日本の今日', () => {
   it('UTC の 12/31 15:00 は 日本の 1/1', () => { expect(jstDayOf('2026-12-31T15:00:00.000Z')).toBe('2027-01-01'); expect(jstDayOf('2026-12-31T14:59:59.000Z')).toBe('2026-12-31'); });
   it('数でも', () => { expect(jstDayOf(Date.UTC(2026, 11, 31, 20))).toBe('2027-01-01'); });
+});
+
+describe('2026-12-25 来年の 1 月を 前の年の 1 月と取り違えない', () => {
+  const ts = (y, m, d) => new Date(y, m - 1, d, 10).getTime();
+  it('年の無い古い記録: 番号(作った時刻)から年', () => {
+    expect(recYearOf({ id: ts(2026, 1, 6), date: '1月5日' })).toBe(2026);
+    expect(recYearOf({ id: String(ts(2027, 1, 6)), date: '1月5日' })).toBe(2027);
+    expect(recYearOf({ id: ts(2027, 1, 2), date: '12月28日' })).toBe(2026); // 年明けに 前の年の暮れの分を入れた
+    expect(recOnDay({ id: ts(2026, 1, 6), date: '1月5日' }, '1月5日', 2027)).toBe(false);
+    expect(recOnDay({ id: 'abc', date: '1月5日' }, '1月5日', 2027)).toBe(true); // 番号からも分からない古い記録は 前どおり
+  });
+  it('振替の特記はその年のその日だけ', () => {
+    const r27 = { id: 'tr_1_2027_1_5', date: '1月5日', year: 2027, tokki: '12月28日AM分振替' };
+    expect(tokkiFuriRefersTo(r27, '2026-12-28')).toBe(true);
+    expect(tokkiFuriRefersTo(r27, '2027-12-28')).toBe(false);
+    const r26 = { id: 'tr_1_2026_1_9', date: '1月9日', year: 2026, tokki: '1月5日PM分振替' };
+    expect(tokkiFuriRefersTo(r26, '2027-01-05')).toBe(false);
+    expect(tokkiFuriRefersTo(r26, '2026-01-05')).toBe(true);
+    expect(tokkiFuriRefersTo({ year: 2026, date: '11月9日', tokki: '11月5日分振替' }, '2026-01-05')).toBe(false); // 「11月5日」の中の「1月5日」
+    expect(tokkiFuriRefersTo({ date: '1月9日', tokki: '1月5日分振替' }, '2027-01-05')).toBe(true); // 年の分からない古い記録は 月日だけ
+  });
+  it('月間の印「振(M/D)」も年を見る・振替先の月は印のマスの月', () => {
+    const ms = { '2026-01': { 7: { '9_AM': '振(1/5)' } }, '2027-01': { 7: { '12_PM': '振(12/28)' } } };
+    expect(shiftFuriFromCells(ms, 7, '2027-01-05')).toEqual([]);
+    expect(shiftFuriFromCells(ms, 7, '2026-01-05')).toEqual(['2026-01-09']);
+    expect(shiftFuriFromCells(ms, 7, '2026-12-28')).toEqual(['2027-01-12']);
+  });
 });

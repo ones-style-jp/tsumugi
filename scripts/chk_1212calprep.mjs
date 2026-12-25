@@ -122,7 +122,7 @@ async function login(dev, { mark = false, cred = true } = {}) {
 try {
   // D1 iPad・印なし・鍵あり
   { const { ctx, page, calls } = await login('iPad Pro 11 landscape');
-    ok(!calls.some(c => c.action === 'passkey_login_options'), `D iPad: 開いただけでは パスキーの自動入力を頼まない (呼び出し ${calls.length} 回)`);
+    ok(!(await page.evaluate(() => window.__pkCalls || [])).some(c => c.cond) /* ★ trial830: 問いかけは前もって受け取るので、欄の自動入力を頼んだかは端末の呼び出しで見る */, `D iPad: 開いただけでは パスキーの自動入力を頼まない (呼び出し ${calls.length} 回)`);
     ok((await page.getByTestId('login-id').getAttribute('autocomplete')) === 'username', `D iPad: ID の欄はパスキーの候補を出さない (${await page.getByTestId('login-id').getAttribute('autocomplete')})`);
     const sub = page.getByTestId('staff-passkey-login-sub');
     ok(await sub.isVisible() && (await page.getByTestId('staff-passkey-login').count()) === 0, 'D iPad: ログインの下に「パスキー…こちら」のボタン');
@@ -140,19 +140,19 @@ try {
     await ctx.close(); }
   // D2 iPad・印あり
   { const { ctx, page, calls } = await login('iPad Pro 11 landscape', { mark: true });
-    ok(await page.getByTestId('staff-passkey-login').isVisible() && (await page.getByTestId('staff-passkey-login-sub').count()) === 0 && !calls.some(c => c.action === 'passkey_login_options'), 'D iPad(パスキーで入ったことのある端末): 上の「パスキーで入る」だけ・自動入力は頼まない');
+    ok(await page.getByTestId('staff-passkey-login').isVisible() && (await page.getByTestId('staff-passkey-login-sub').count()) === 0 && !(await page.evaluate(() => window.__pkCalls || [])).some(c => c.cond) /* ★ trial830: 問いかけは前もって受け取るので、欄の自動入力を頼んだかは端末の呼び出しで見る */, 'D iPad(パスキーで入ったことのある端末): 上の「パスキーで入る」だけ・自動入力は頼まない');
     await ctx.close(); }
   // D3 iPad・縦
   { const { ctx, page, calls } = await login('iPad Pro 11');
-    ok(await page.getByTestId('staff-passkey-login-sub').isVisible() && !calls.some(c => c.action === 'passkey_login_options'), 'D iPad(縦): 同じ');
+    ok(await page.getByTestId('staff-passkey-login-sub').isVisible() && !(await page.evaluate(() => window.__pkCalls || [])).some(c => c.cond) /* ★ trial830: 問いかけは前もって受け取るので、欄の自動入力を頼んだかは端末の呼び出しで見る */, 'D iPad(縦): 同じ');
     await ctx.close(); }
   // D4 iPhone: 今までどおり
   { const { ctx, page, calls } = await login('iPhone 13', { cred: false });
-    ok(calls.some(c => c.action === 'passkey_login_options' && c.long === true) && (await page.getByTestId('login-id').getAttribute('autocomplete')) === 'username webauthn' && (await page.getByTestId('staff-passkey-login-sub').count()) === 0, 'D iPhone: 今までどおり(欄からの自動入力・ボタンは増えない)');
+    ok((await page.evaluate(() => window.__pkCalls || [])).some(c => c.cond) && (await page.getByTestId('login-id').getAttribute('autocomplete')) === 'username webauthn' && (await page.getByTestId('staff-passkey-login-sub').count()) === 0, 'D iPhone: 今までどおり(欄からの自動入力・ボタンは増えない)');
     await ctx.close(); }
   // D5 PC: 今までどおり
   { const { ctx, page, calls } = await login('', { cred: false });
-    ok(calls.some(c => c.action === 'passkey_login_options' && c.long === true) && (await page.getByTestId('login-id').getAttribute('autocomplete')) === 'username webauthn' && (await page.getByTestId('staff-passkey-login-sub').count()) === 0, 'D PC: 今までどおり(欄からの自動入力・ボタンは増えない)');
+    ok((await page.evaluate(() => window.__pkCalls || [])).some(c => c.cond) && (await page.getByTestId('login-id').getAttribute('autocomplete')) === 'username webauthn' && (await page.getByTestId('staff-passkey-login-sub').count()) === 0, 'D PC: 今までどおり(欄からの自動入力・ボタンは増えない)');
     await ctx.close(); }
 } catch (e) { ok(false, `D 台本が止まった: ${String(e.message).split('\n')[0].slice(0, 160)}`); }
 await b.close(); console.log(fails ? `FAIL ${fails} / ${n}` : `ALL PASS ${n}`); process.exit(fails ? 1 : 0);
