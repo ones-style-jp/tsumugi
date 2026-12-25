@@ -103,9 +103,10 @@ const PIN = '246813';
 // ===== D ログイン画面 =====
 const b64u = (s) => Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const STAFF = { id: 'st1', username: 'hanako', role: 'staff', store_id: 's1', stores: { name: 'テスト店', short_name: 'テスト' }, display_name: '見本 花子', kind: 'person', member_id: 'm1', has_pin: true };
-async function login(dev, { mark = false, cred = true } = {}) {
+async function login(dev, { mark = false, cred = true, sa = false } = {}) {
   const ctx = await b.newContext({ ...(dev ? devices[dev] : { viewport: { width: 1366, height: 900 } }), locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); const page = await ctx.newPage(); page.on('dialog', d => d.accept());
   await page.addInitScript(() => { try { const C = navigator.credentials; const g = C.get.bind(C); window.__pkCalls = []; C.get = (o) => { const a = document.activeElement; window.__pkCalls.push({ cond: !!(o && o.mediation === 'conditional'), active: a ? a.tagName : '' }); return g(o); }; } catch {} });
+  if (sa) await page.addInitScript(() => { try { Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true }); } catch {} }); // ★ trial831: ホーム画面のアプリのふり
   const cdp = await ctx.newCDPSession(page); await cdp.send('WebAuthn.enable');
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
   if (cred) await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: { credentialId: Buffer.from('cred-1').toString('base64'), isResidentCredential: true, rpId: 'localhost', privateKey: crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'), userHandle: Buffer.from('staff:st1').toString('base64'), signCount: 0 } });
@@ -153,6 +154,15 @@ try {
   // D5 PC: 今までどおり
   { const { ctx, page, calls } = await login('', { cred: false });
     ok((await page.evaluate(() => window.__pkCalls || [])).some(c => c.cond) && (await page.getByTestId('login-id').getAttribute('autocomplete')) === 'username webauthn' && (await page.getByTestId('staff-passkey-login-sub').count()) === 0, 'D PC: 今までどおり(欄からの自動入力・ボタンは増えない)');
+    await ctx.close(); }
+  // D6 iPhone・ホーム画面のアプリ・印なし(trial831 本部「アプリ版だとパスキーで入るボタンがない」)
+  { const { ctx, page, calls } = await login('iPhone 13', { sa: true, cred: false }); // (仮のパスキーを置くと 欄の自動入力で先に入ってしまう)
+    const sub = page.getByTestId('staff-passkey-login-sub');
+    ok(await sub.isVisible().catch(() => false), 'D iPhone ホーム画面のアプリ(印なし): 「パスキーで入る」が出る');
+    if (await sub.isVisible().catch(() => false)) { await sub.tap();
+      await page.waitForFunction(() => !!(window.__tsumugiE2E && window.__tsumugiE2E.staffSession), null, { timeout: 8000 }).catch(() => {});
+      const pk = await page.evaluate(() => window.__pkCalls || []);
+      ok(pk.some(c => !c.cond), `D iPhone ホーム画面のアプリ: 押すと パスキーを呼ぶ (${JSON.stringify(pk).slice(0, 160)})`); }
     await ctx.close(); }
 } catch (e) { ok(false, `D 台本が止まった: ${String(e.message).split('\n')[0].slice(0, 160)}`); }
 await b.close(); console.log(fails ? `FAIL ${fails} / ${n}` : `ALL PASS ${n}`); process.exit(fails ? 1 : 0);

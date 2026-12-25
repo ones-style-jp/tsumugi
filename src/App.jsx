@@ -23640,7 +23640,7 @@ function StaffLoginGate({ onLogin }) {
   // ★ 2026-12-25 trial830: ボタンのパスキー用の問いかけを前もって受け取っておく(開いたとき・1 分ごとに期限を見る・画面に戻ったとき)
   //   (受け取るのは パスキーのボタンが出る端末だけ = パスキーで入ったことのある端末・iPad。みんなで使う端末がログイン画面のままサーバーに問い合わせ続けないように)
   useEffect(() => { if (!isSupabaseEnabled && String(import.meta.env.VITE_E2E_DEMO || '') !== '1') return undefined; if (!tsuPasskeyAvailable()) return undefined;
-    const _hqPkDev = (() => { try { return localStorage.getItem('tsumugiHqPasskeyDev') === '1'; } catch { return false; } })(); if (!(_staffPkDev || _hqPkDev || _ipad)) return undefined;
+    const _hqPkDev = (() => { try { return localStorage.getItem('tsumugiHqPasskeyDev') === '1'; } catch { return false; } })(); if (!(_staffPkDev || _hqPkDev || _ipad || _sa)) return undefined; // ★ trial831: ホーム画面のアプリも(下のボタンが出るので)
     const t0 = setTimeout(() => { tsuPkLoginPrefetch(); }, 300); const t = setInterval(() => { tsuPkLoginPrefetch(); }, 60 * 1000);
     const onVis = () => { if (document.visibilityState === 'visible') tsuPkLoginPrefetch(); }; document.addEventListener('visibilitychange', onVis);
     return () => { clearTimeout(t0); clearInterval(t); document.removeEventListener('visibilitychange', onVis); }; }, []);
@@ -23744,12 +23744,12 @@ function StaffLoginGate({ onLogin }) {
             {form.loading ? <><BusySpin/>ログイン中...</> : 'ログイン'}
           </button>}
         </form>
-        {_ipad && !_staffPkDev && tsuPasskeyAvailable() && !form.needCode && (
+        {(_ipad || _sa) && !_staffPkDev && tsuPasskeyAvailable() && !form.needCode && (
           <button type="button" data-testid="staff-passkey-login-sub" onClick={passkeyLoginStaff} disabled={form.loading}
             style={{width:'100%',minHeight:44,marginTop:10,padding:'10px',background:'white',color:'#3d5021',border:'1px solid #c5dea0',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
-            パスキー（指紋・顔）を登録してある方はこちら
+            パスキーで入る（指紋・顔を登録してある方）
           </button>
-        )}
+        )}{/* ★ 2026-12-25 trial831(本部「アプリ版だとパスキーで入るボタンがない」): ホーム画面のアプリは Safari と保存場所が別で、Safari で付いた端末の印(tsumugiStaffPasskeyDev)が見えず上のボタンが出なかった → 印の無いホーム画面のアプリにもこのボタンを出す(一度入れば印が付いて上のボタンになる) */}
         {form.needCode && tsuPasskeyAvailable() && (
           <button type="button" data-testid="passkey-login" onClick={passkeyLogin} disabled={form.loading}
             style={{width:'100%',marginTop:10,padding:'12px',background:'white',color:'#3d5021',border:'2px solid #94c456',borderRadius:12,fontSize:14,fontWeight:'bold',cursor: form.loading ? 'wait' : 'pointer'}}>
