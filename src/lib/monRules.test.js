@@ -12,7 +12,7 @@ describe('monHqRules(本部の 18 項目のルール)', () => {
   it('血圧の基準に数字が入っている(空欄のまま渡さない)', () => { expect(t).toContain('上155以上/下90以上、上100未満'); expect(t).not.toContain('__'); expect(MON_BP_STD).toEqual({ hiSys: 155, hiDia: 90, lowSys: 100 }); });
   it('基準は替えられる', () => { expect(monHqRules({ bp: { hiSys: 150, lowSys: 90 } })).toContain('上150以上/下90以上、上90未満'); });
   it('要確認は 本文ではなく check に', () => { expect(t).toContain('JSON の "check"'); });
-  it('目標が材料に無いときは「計画」「目標」を使わない言い方に', () => { expect(monHqRules({ hasGoal: false })).toContain('「計画」「目標」という言葉は使わない'); expect(t).toContain('目標に対する変化の評価が困難でした'); });
+  it('目標が材料に無いときは「計画」「目標」を使わない言い方に', () => { const n = monHqRules({ hasGoal: false }); expect(n).toContain('「計画」「目標」という言葉は使わず'); expect(n).toContain('目標が無いことを理由に「評価困難」としない'); expect(t).toContain('目標に対する変化の評価が困難でした'); });
 });
 
 describe('monCheckList(AI の「要確認」を画面に出せる形に)', () => {

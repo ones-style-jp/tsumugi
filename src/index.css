@@ -979,3 +979,8 @@ input::-webkit-datetime-edit-hour-field, input::-webkit-datetime-edit-minute-fie
    知らせの帯が 署名の画面のボタン(一筆戻す・書き直す)の上に重なり、押しても反応しないことがあった(知らせの文が長いときほど覆う)。
    署名の画面を閉じたあと まだ時間内なら 知らせは そのまま見える。 */
 body:has([data-testid="sign-full"]) [data-testid="save-toast"] { display: none !important; }
+
+/* ★ 2026-12-28 trial837(本部「送迎表で 時間を変えて赤枠になると、数字が少し見切れる」):
+   赤枠を 2px の線にすると、欄の中が 2px せまくなって 太い字(Windows など)で左の数字が欠けた。
+   線は 1px のまま、内側に 1px の影を重ねて 太く見せる(欄の中の広さは ふつうの欄と同じ) */
+.tsu-tp-redbox { box-shadow: inset 0 0 0 1px #dc2626; }
