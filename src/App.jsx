@@ -29870,7 +29870,9 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
     
     const filtered = appData.patients.filter(p => {
           if (!isPatientActiveOnDate(p, selectedDate)) return false;
-          const _notStarted = tsuNotStarted(p, appData); // ★ 2026-11-21 trial606: 利用開始日が未設定で記録のない方(まだ始まっていない)は出さない → ★ 2026-12-26: その日に来る予定なら出す(下)
+          // ★ 2026-11-21 trial606: 利用開始日が未設定で記録のない方(まだ始まっていない)は出さない。利用開始日を入れると その日から出る(isPatientActiveOnDate)
+          // ★ 2026-12-27(本部「利用開始日が空でも出すと、利用者マスタで先に登録した方まで出てしまう。開始日を入れたら出る形に」): 12/26 の「来る予定の日は出す」をやめて元に戻した
+          if (tsuNotStarted(p, appData)) return false;
           let shiftAM = appData.monthlyShifts?.[monthKey]?.[p.id]?.[`${dayNum}_AM`];
           let shiftPM = appData.monthlyShifts?.[monthKey]?.[p.id]?.[`${dayNum}_PM`];
           // ★ その日付時点の基本利用曜日 (後から増回した曜日を過去に出さない)
@@ -29917,10 +29919,6 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
           const hasFurikaeFromHere = (appData.ticketRecords||[]).some(r=>r.patientId===p.id && r.status==='振替' && tsuTokkiFuriRefersTo(r, selectedDate))
             || tsuShiftFuriFromCells(appData.monthlyShifts, p.id, selectedDate).length > 0;
           if (!comingAM && !comingPM && !hasRecord && !hasFurikaeFromHere && !hasAbsentOrFuriThisDay) return false;
-          // ★ 2026-12-26(本部「扇橋店で 28 日午後に来る予定の方が 提供記録入力にいない。連絡帳と日誌にはいる」):
-          //   利用開始日が空で記録の無い方は「最初の記録ができると出る」はずが、出ないので最初の記録を入れられなかった。
-          //   その日のその時間帯に来る予定(基本利用日・月間の 〇 / 出席 / 臨時 / 振替)の方は出す(連絡帳・日誌と同じ)。欠席の印だけの日は今までどおり出さない
-          if (_notStarted && ![stateAM, statePM].some(v => v === '〇' || v === '出席' || v === '臨時' || (typeof v === 'string' && v.startsWith('振')))) return false;
           return true;
       })
       .map(p => {
