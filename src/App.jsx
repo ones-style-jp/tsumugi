@@ -26,7 +26,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 //   版の比べ方: "upd-2026-1122b" → 日付 20261122 と末尾 b。日付が古ければ古い版。同じ日付なら末尾の文字で比べる(trial は同じ日の安定版より新しい扱い)
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
-import { monAsOf, monFitSplit, monMidRule, monDropFuture } from './lib/monAsOf';
+import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount } from './lib/monAsOf';
 import { monHqRules, monCheckList, monAiParse, MON_BP_STD } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
@@ -2567,7 +2567,9 @@ const TSU_MON_TIME_RULE = `・「日ごとの記録（日付順）」が当月�
 ・日付を並べるときは、かならず小さい日から順に書く。休んだ日だけを先にまとめてから、前の日付の通所に戻らない（悪い例:「3日と10日はお休みで、再開後の8日は」→ 良い例:「3日はお休みで、8日は通所され、10日はお休みでした」）。
 ・「再開」は、休止や続けてのお休みの【後の】通所にだけ使う。その日より後に休みがあっても、前の通所を「再開後」と書かない。
 ・日ごとの数値について「記録が残っている」「数値の記録はない」とは書かない（数値が無い日は、数値に触れないだけでよい）。`;
-const tsuMonthAttendance = (appData, patient, y, m) => {
+// ★ 2026-12-28 1228a: opt.todayNeedsData = きょうの分は 数値などが入ってから数える(モニタリングの文だけ。朝に作ると きょうの予定が「来ていない回」に見えたため)。
+//   きょうが基本利用日で、まだ 利用にも お休みにも数えていなければ plannedSoFar から外す(todayPending)
+const tsuMonthAttendance = (appData, patient, y, m, opt) => {
   const out = { planned: 0, attended: 0, shukseki: 0, furikae: 0, rinji: 0, absent: 0, kyushi: 0, rate: null, absRecs: [], plannedSoFar: 0, rateSoFar: null, attDays: [] }; // ★ trial817: plannedSoFar = きょうまでの予定(今月だけ月全体と違う)・attDays = 利用に数えた日
   try {
     if (!patient || !y || !m) return out;
@@ -2575,6 +2577,7 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
     const mk = `${y}-${String(m).padStart(2, '0')}`;
     const closed = (appData.systemSettings && appData.systemSettings.facilityInfo && appData.systemSettings.facilityInfo.closedDays) || [0];
     const baseOf = (d) => { const ds = `${mk}-${String(d).padStart(2, '0')}`; const dow = new Date(y, m - 1, d).getDay(); const b = (getScheduleOnDate(patient, ds) || {})[dow] || ''; return { ds, dow, b, isBase: b === 'AM' || b === 'PM' || b === '1日' }; };
+    let _todayPlanned = false; const _tnd = !!(opt && opt.todayNeedsData);
     // 予定: 月間スケジュールの基本利用日(休業日を除く)
     for (let d = 1; d <= dim; d++) {
       const { ds, dow, b, isBase } = baseOf(d); if (!isBase) continue;
@@ -2582,6 +2585,7 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
       if (closed.includes(dow)) continue;
       const ap = holidayAmpmOn(appData.holidays, ds); if (ap && holidayClosesSlots(ap, b === 'AM' || b === '1日', b === 'PM' || b === '1日')) continue;
       out.planned++; if (!cur || d <= today) out.plannedSoFar++;
+      if (cur && d === today) _todayPlanned = true;
     }
     // 利用: 提供記録の 出席・振替・臨時
     const rank = (x) => x.status==='出席'?0:x.status==='振替'?1:x.status==='臨時'?2:x.status==='欠席'?3:4;
@@ -2594,7 +2598,7 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
     const sh = ((appData.monthlyShifts || {})[mk] || {})[patient.id] || {};
     byDay.forEach((r, d) => {
       const { ds, isBase } = baseOf(d); if (!isPatientActiveOnDate(patient, ds)) return;
-      const future = cur && d > today; const hasData = ticketHasClinicalData(r);
+      const hasData = ticketHasClinicalData(r); const future = (cur && d > today) || (_tnd && cur && d === today && !hasData); // ★ 1228a: きょうの空の記録は「これから」と同じ扱い(モニタリングだけ)
       const ovA = String(sh[`${d}_AM`] || ''), ovP = String(sh[`${d}_PM`] || '');
       if (r.status === '振替') { if (!future || hasData) { out.furikae++; out.attended++; out.attDays.push(d); } return; }
       if (r.status === '臨時') { if (!future || hasData) { out.rinji++; out.attended++; out.attDays.push(d); } return; }
@@ -2609,6 +2613,7 @@ const tsuMonthAttendance = (appData, patient, y, m) => {
       if (r.status === '欠席') { if (isBase && !(r.tokki || '').includes('へ振替')) { out.absent++; out.absRecs.push(r); } return; }
       if (r.status === '休止') { if (isBase) { out.kyushi++; out.absRecs.push(r); } return; }
     });
+    if (_tnd && cur && _todayPlanned && !out.attDays.includes(today) && !out.absRecs.some(r => { const mm = String((r && r.date) || '').match(/^(\d+)月(\d+)日$/); return mm && parseInt(mm[2]) === today; })) { out.plannedSoFar = Math.max(0, out.plannedSoFar - 1); out.todayPending = true; }
     out.rate = out.planned ? Math.round(out.attended / out.planned * 100) : null;
     out.rateSoFar = out.plannedSoFar ? Math.round(out.attended / out.plannedSoFar * 100) : null;
   } catch {}
@@ -45582,7 +45587,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                   <span aria-hidden="true" className={`block w-5 h-5 rounded border-2 text-[12px] font-bold leading-none flex items-center justify-center ${_dn ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-red-600 bg-white text-transparent'}`}>✓</span>
                                 </button>) : <span aria-hidden="true" data-testid={`tp-dot-${iso}-${sl}-${m.pid}`} data-on="0" className="shrink-0 w-6 h-8 block" />; })()}
                                 <button onClick={()=>{ if (!dragMv) setEditP({pid:m.pid}); }} {..._dragHandlers(m.pid, iso, sl)} title="タップ=場所・乗車時間の編集 / 長押し=つかんで移動(別の日に落とすと振替)" className="text-[16px] font-bold text-slate-800 flex-1 min-w-0 text-left leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2" style={{touchAction:'pan-y'}}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></button>{_isTplIso(iso) && _tplPausedNow(m.pid) && <span data-testid="tp-paused-tag" className="ml-1 shrink-0 text-[10px] leading-none px-1 py-0.5 rounded border border-slate-300 bg-slate-100 text-slate-600">休止中</span>}
-                                <TpTimeInput value={_fmtT(m.t)} normalize={_normTimeInput} onCommit={v => setTime(iso, sl, m.pid, v)} data-testid={`tp-time-${m.pid}`} data-tel={_tpRed(pl, iso, m.pid) ? '1' : '0'} data-notime={/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? '0' : '1'} placeholder="—:—" className={`w-[58px] text-center text-[16px] font-bold rounded px-0.5 py-1 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border-2 border-red-600 text-slate-800' : (/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? 'border border-slate-300' : 'border-2 border-amber-400 bg-amber-50')}`} style={{fontVariantNumeric:'tabular-nums'}}/>
+                                <TpTimeInput value={_fmtT(m.t)} normalize={_normTimeInput} onCommit={v => setTime(iso, sl, m.pid, v)} data-testid={`tp-time-${m.pid}`} data-tel={_tpRed(pl, iso, m.pid) ? '1' : '0'} data-notime={/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? '0' : '1'} placeholder="—:—" className={`w-[58px] text-center text-[16px] font-bold rounded px-0 py-1 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border border-red-600 text-slate-800 tsu-tp-redbox' : (/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? 'border border-slate-300' : 'border-2 border-amber-400 bg-amber-50')}`} style={{fontVariantNumeric:'tabular-nums'}}/>
                                 {/* ★ 2026-10-21: 送りで家に着く時間。押すとテンキーで直せる(送りが迎えと同じ日もここで)。その日に送りの時間が1つでもあれば、空いている方にも出す */}
                                 {_dropShown && (() => { const _da = _dropAtOf(pl, m.pid); const _any = Object.values(pl.dropAt || {}).some(Boolean); if (!_da && !_any && pl.dropMode === 'custom') return null; /* ★ 2026-10-23: 迎えと同じの日はいつも出す(ここから入れ始められる) */ return <button type="button" data-testid={`tp-dat-${m.pid}`} onClick={() => setSeatAtKp({ iso, sl, cid: c.id, pid: m.pid })} title="送りで家に着く時間（押すと入力）" className={`tsu-tap-s shrink-0 text-[12px] font-bold tabular-nums whitespace-nowrap rounded px-1 py-0.5 ${_da ? (_dropAtAutoOf(pl, m.pid) ? 'text-slate-400' : 'text-indigo-600') : 'text-slate-300 border border-dashed border-slate-300'}`}>送{_da || '--:--'}</button>; })()}
                               </div>
@@ -45615,7 +45620,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                 {(() => { const raw = String(m.t ?? ''); const own = /\d/.test(raw); const shown = !own && raw !== '' ? _walkStd(sl) : (/^\d{1,2}:\d?$/.test(raw) ? raw : _fmtT(raw));
                                   return <TpTimeInput data-testid={`tp-walk-time-${m.pid}`} value={shown} normalize={_normTimeInput} placeholder={_walkStd(sl) || '—:—'} title="到着時間（空にすると標準＝開始の1分前）"
                                     onCommit={v2 => { if (!v2) { if (raw !== '徒歩') setWalkTime(iso, sl, m.pid, '徒歩'); return; } if (!own && v2 === _walkStd(sl)) return; if (v2 !== raw) setWalkTime(iso, sl, m.pid, v2); }}
-                                    className={`w-[54px] text-center text-[15px] font-bold rounded px-0.5 py-0.5 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border-2 border-red-600 text-slate-800 bg-white' : (own && _fmtT(raw) !== _walkStd(sl) ? 'border border-orange-500 text-orange-800 bg-orange-50' : 'border border-orange-200 text-slate-600 bg-white')}`} style={{fontVariantNumeric:'tabular-nums'}}/>; })()}
+                                    className={`w-[54px] text-center text-[15px] font-bold rounded px-0 py-0.5 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border border-red-600 text-slate-800 bg-white tsu-tp-redbox' : (own && _fmtT(raw) !== _walkStd(sl) ? 'border border-orange-500 text-orange-800 bg-orange-50' : 'border border-orange-200 text-slate-600 bg-white')}`} style={{fontVariantNumeric:'tabular-nums'}}/>; })()}
                               </div>
                             ))}
                             {!(pl.walkers||[]).length && <div className="text-[10px] text-orange-500">ここにドロップで徒歩</div>}
@@ -64557,7 +64562,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     // ★ 2026-11-27 trial653(ユーザー「術後の痛みの話と手術前の血圧の平均が1文につながり、時系列が逆。要約に時系列を反映して」):
     //   記録は入力した順に並んでいて日付順ではなかった → 日付順に。日ごとの数値と休んだ日を1本の時系列(dayLines)で AI に渡す
     const _dayNo = (r) => { const m = String((r && r.date) || '').match(/(\d+)月\s*(\d+)日/); return m ? Number(m[2]) : 99; };
-    const _att = tsuMonthAttendance(appData, patient, tY, tM); // ★ 1126b: 回数は利用者実績と同じ数え方
+    const _att = tsuMonthAttendance(appData, patient, tY, tM, { todayNeedsData: true }); // ★ 1126b: 回数は利用者実績と同じ数え方 ／ 1228a: きょうの分は 記録が入ってから
     // ★ 2026-12-24 trial817(本部「24日に作った文に 25日・28日のことが書いてある」): 材料にする記録は「利用に数えた日」のものだけ。
     //   前は その月の 出席・振替・臨時 の記録を全部渡していたので、先の日の空の記録(自動でできた出席・これからの振替)も
     //   「12月25日 出席: 数値の記録なし」と AI に渡っていた
@@ -64704,7 +64709,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       }, staffSession?.storeId);
 
       const _raw = (data.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('').trim(); // ★ trial759: 新しいモデルは考える段(thinking)が先に来るので、文の部分だけ読む
-      const text = (_raw && monDropFuture(tsuMonScrub(_raw, { hasPlan: true, hasFitness: !!fitnessText }), d.asOf)) || (_raw ? _raw : 'エラー：テキストが取得できませんでした'); // ★ trial570: 体力測定が無いのに触れた文は落とす(全部落ちたら元のまま)
+      const text = (_raw && monMidCount(monDropFuture(tsuMonScrub(_raw, { hasPlan: true, hasFitness: !!fitnessText }), d.asOf), d.asOf)) || (_raw ? _raw : 'エラー：テキストが取得できませんでした'); // ★ trial570: 体力測定が無いのに触れた文は落とす(全部落ちたら元のまま)
       setResults(prev => ({...prev, [patient.id]: {text, loading:false, error:null}}));
     } catch(e) {
       setResults(prev => ({...prev, [patient.id]: {text:'', loading:false, error: String(e.message||e)}}));
@@ -65255,9 +65260,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       }
       const parts = [`${hp ? '通所介護計画に沿って、' : ''}個別機能訓練（運動プログラム）・健康チェック（バイタル測定）・送迎を行いました。`];
       // ★ 1126c: 予定=基本利用日の数(休業を除く)・利用=出席+振替+臨時(内訳つき)。臨時があると予定より多くなるので出席率は書かない
-      if (d.planned!=null) { const _bd = [d.shukseki?`出席${d.shukseki}回`:'', d.furikae?`振替${d.furikae}回`:'', d.rinji?`臨時${d.rinji}回`:''].filter(Boolean).join('・');
-        // ★ trial817(本部「3回来ているのに『4回のうち3回』。4回めは これから」): 月の途中は きょうまでの予定に対して書く
-        parts.push(`${d.month}は${d.mid ? `${d.asOfDay}日までの` : ''}予定${d.mid ? d.plannedSoFar : d.planned}回のうち${d.attended}回ご利用いただきました${_bd ? `（${_bd}）` : ''}。`); }
+      // ★ 2026-12-28 1228a(本部「月の途中で作ると 残り 1 回あっても『4回中3回』になる」): 月の途中は 予定の回数と並べない(「○日までに ○回ご利用」・お休みは 記録がある回だけ)
+      if (d.planned!=null) parts.push(monUseSentence(d));
       parts.push(hp ? 'おおむね計画どおりにサービスを行うことができました。' : 'おおむね予定どおりにサービスを行うことができました。');
       return parts.join('');
     } catch { return ''; }
@@ -65383,7 +65387,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 利用状況: ${_monUseLine(patient)}
 対象月: ${d.month}
 実施日（この表を作る日）: ${_monImplLine()}
-通所実績: ${d.mid ? `${tM}月${d.asOfDay}日までの` : ''}予定${d.mid ? d.plannedSoFar : d.planned}回（基本利用日の数・休業日を除く）のうち${d.attended}回ご利用（出席${d.shukseki||0}回・振替${d.furikae||0}回・臨時${d.rinji||0}回）${d.attended===0?(d.mid?`　※${tM}月${d.asOfDay}日まで一度も通所なし`:'　※当月は一度も通所なし'):''}（文中で回数に触れるときはこの数字をそのまま使う。出席率は書かない）
+通所実績: ${monAiUseLine(d, tM)}
 欠席・休みの状況: 当月 欠席/休み ${_absCount}回。 理由: ${_absReasons}
 取り組んだ運動メニュー: ${exerciseNowText}
 運動メニューの変化: ${exerciseChangeText}
@@ -65417,7 +65421,7 @@ ${optionsDesc}
     MON_ITEMS.forEach(it => {
       const v = obj[it.key] || {};
       const sel = it.options.includes(v.sel) ? v.sel : '';
-      out[it.key] = { sel, text: monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
+      out[it.key] = { sel, text: monMidCount(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), d.asOf) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
     out._check = monCheckList(obj.check).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
