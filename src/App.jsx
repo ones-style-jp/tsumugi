@@ -43797,10 +43797,23 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   // ★ 長押しドラッグ移動(2026-09-12h 店舗要望): 名前を長押し(0.2秒)→そのまま別の車/徒歩/その他/未割当へドロップ。
   //   行の上半分=その行の前に割り込み/下半分=その行の後ろ。矢印より直感的に並べ替え・車またぎができる。
   const [dragMv, setDragMv] = useState(null); // {pid, name, iso, x, y}
+  // ★ 2026-12-28 trial838(本部「送迎表で 利用者を長押ししたら、複数の方をまとめて選べると、車が変わったときの移動が楽」):
+  //   名前を 長く押して(0.5 秒ほど)その場で離す → 「まとめて選ぶ」が始まる。選んでいる間は 名前を押すと 選ぶ / 外す。
+  //   下の帯の行き先を押すか、選んだ方の 1 人をつかんで動かすと、選んだ方が 並びのまま 全員動く(保存は 1 回 = 「戻す」1 回で戻る)。
+  //   同じ日・同じ時間帯の 迎えの中だけ(別の日へ動かす = 振替は 今までどおり 1 名ずつ)
+  const [tpSel, setTpSel] = useState(null); // { iso, sl, pids: [] }
+  const tpSelRef = React.useRef(null); tpSelRef.current = tpSel;
+  const _selSkipRef = React.useRef(0); // 長押しで選んだ直後の click を 二重に数えない
+  const _tpToast = (msg) => { try { window.dispatchEvent(new CustomEvent('tsumugi-toast', { detail: { msg } })); } catch {} };
+  const _selToggle = (iso, sl, pid) => setTpSel(s0 => {
+    if (!s0 || s0.iso !== iso || s0.sl !== sl) return { iso, sl, pids: [pid] };
+    const has = s0.pids.some(x => String(x) === String(pid)); const pids = has ? s0.pids.filter(x => String(x) !== String(pid)) : [...s0.pids, pid];
+    return pids.length ? { ...s0, pids } : null; });
+  const _selGroup = (d) => { const s0 = tpSelRef.current; return (s0 && d && d.kind !== 'drop' && d.kind !== 'abs' && s0.iso === d.iso && s0.sl === d.slot && s0.pids.length > 1 && s0.pids.some(x => String(x) === String(d.pid))) ? s0.pids : null; };
   const _dragTimerRef = useRef(null);
   const _dragGhostRef = React.useRef(null); // ★ trial572: ドラッグ中の名前の札は state を介さず直接動かす(毎移動の全体描き直しをやめる)
   const _dragDownRef = React.useRef(null); // ★ 2026-11-03 trial508: 長押しを始めた位置(少し動いても取り消さないため)
-  const moveMemberAt = (iso, sl, pid, dest, beforePid) => mutate(iso, sl, (pl) => {
+  const _moveOne = (pl, pid, dest, beforePid) => {
     let carried = null;
     Object.keys(pl.cars||{}).forEach(cid => { const i = (pl.cars[cid]||[]).findIndex(m => m.pid === pid); if (i >= 0) carried = pl.cars[cid].splice(i,1)[0]; });
     ['walkers','others','un'].forEach(k => { const i = (pl[k]||[]).findIndex(m => m.pid === pid); if (i >= 0) { carried = pl[k].splice(i,1)[0]; if (k === 'walkers') carried = { ...carried, t: '' }; } });
@@ -43813,6 +43826,16 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     const item = { ...carried, t: carried.t === '徒歩' ? '' : carried.t };
     const bi = beforePid != null ? pl.cars[dest].findIndex(m => m.pid === beforePid) : -1;
     if (bi >= 0) pl.cars[dest].splice(bi, 0, item); else pl.cars[dest].push(item);
+  };
+  const moveMemberAt = (iso, sl, pid, dest, beforePid) => mutate(iso, sl, (pl) => { _moveOne(pl, pid, dest, beforePid); });
+  // ★ trial838: 選んだ方を まとめて動かす。並びは いまの表の並びのまま(車の順 → 徒歩 → その他 → 未割当)。落とした先の行が 選んだ方なら 末尾へ
+  const moveMembersAt = (iso, sl, pids, dest, beforePid) => mutate(iso, sl, (pl) => {
+    const want = new Set((pids || []).map(String));
+    const cids = [...cars.map(c => c.id), ...Object.keys(pl.cars || {}).filter(cid => !cars.some(c => c.id === cid))];
+    const all = [...cids.flatMap(cid => ((pl.cars || {})[cid] || []).map(m => m.pid)), ...(pl.walkers || []).map(m => m.pid), ...(pl.others || []).map(m => m.pid), ...(pl.un || []).map(m => m.pid)];
+    const inPl = all.filter(x => want.has(String(x))); const rest = (pids || []).filter(x => !inPl.some(y => String(y) === String(x)));
+    const bp = (beforePid != null && want.has(String(beforePid))) ? null : beforePid;
+    [...inPl, ...rest].forEach(pid => _moveOne(pl, pid, dest, bp));
   });
   // ★ 2026-09-16d(店舗指摘): ドロップ先の判定を共通化。行の「下半分」に落とすとその行の"次"へ挿入
   //   (最後の行の下半分=末尾)。従来は行以外の余白でしか末尾に入れられず、行が詰まっているとシビアだった。
@@ -43838,6 +43861,24 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     return { iso: ziso, slot: zsl, zone: dest, pid };
   };
   useEffect(() => { try { document.body.classList.toggle('tsumugi-dragging', !!dragMv); } catch {} return () => { try { document.body.classList.remove('tsumugi-dragging'); } catch {} }; }, [dragMv]);
+  const _tpSelOn = !!tpSel;
+  useEffect(() => {
+    if (!_tpSelOn) return;
+    const onClick = (ev) => {
+      const el = ev.target; if (!el || !el.closest || el.closest('[data-tpselbar]')) return;
+      const grab = el.closest('[data-tpdrag]'); const row = grab && grab.closest('[data-tprow]'); const zone = row && row.closest('[data-tpdrop]');
+      if (!row || !zone) return; const z = zone.getAttribute('data-tpdrop') || ''; if (/^(d:|ds:)/.test(z) || z === 'dsu') return; // 送りの一覧・座席は対象外
+      const pidA = row.getAttribute('data-tppid'); if (pidA == null) return;
+      ev.stopPropagation(); ev.preventDefault();
+      if (Date.now() - _selSkipRef.current < 400) return; // 長押しで選んだ直後の click
+      const iso = row.getAttribute('data-tpiso') || zone.getAttribute('data-tpiso'); const sl = row.getAttribute('data-tpslot') || zone.getAttribute('data-tpslot') || 'AM';
+      const s0 = tpSelRef.current; if (s0 && (s0.iso !== iso || s0.sl !== sl)) { _tpToast('まとめて選べるのは、同じ日・同じ時間帯の方です（「選択をやめる」を押すと、ほかの日で選び直せます）'); return; }
+      _selToggle(iso, sl, isNaN(Number(pidA)) ? pidA : Number(pidA));
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') setTpSel(null); };
+    document.addEventListener('click', onClick, true); document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('click', onClick, true); document.removeEventListener('keydown', onKey); };
+  }, [_tpSelOn]);
   useEffect(() => {
     if (!dragMv) return;
     // ★ 2026-11-13 trial572(ユーザー「ドラッグして次の所まで持っていくと10〜15秒止まってから反映される」): これまでは指が動くたびに
@@ -43878,6 +43919,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       // ★ 2026-12-11(iPad 幅の点検): 未割当の名前を長押しすると、上に「徒歩」「その他」の枠が出て一覧が下へずれ、指を動かさずに離すだけで徒歩に入っていた。
       //   つかんだ所から指がほとんど動いていない(12px 未満)ときは、どこにも入れない
       const _still = (d) => !!d && typeof d.x === 'number' && typeof e.clientX === 'number' && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 12;
+      // ★ trial838: 長く押して(つかんでから 0.35 秒 = 押してから 0.5 秒)その場で離した → まとめて選ぶ(選んでいれば 外す)。迎えの名前だけ
+      { const d0 = dragMv; if (d0 && (d0.kind || 'pick') === 'pick' && !_everMoved && _still(d0) && Date.now() - (d0.at || Date.now()) >= 350) {
+          _selSkipRef.current = Date.now(); _selToggle(d0.iso, d0.slot, d0.pid);
+          try { const _eat2 = (ev) => { ev.stopPropagation(); ev.preventDefault(); document.removeEventListener('click', _eat2, true); }; document.addEventListener('click', _eat2, true); setTimeout(() => document.removeEventListener('click', _eat2, true), 350); } catch {}
+      } }
       setDragMv(d => {
         if (d && t && !_still(d)) {
           const ziso = t.iso;
@@ -43900,7 +43946,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             // 送りの枠どうしの移動だけ受け付ける(迎え⇔送り・別の日へは動かさない)
             if (d.kind === 'drop' && _toDrop && ziso === d.iso && zsl === d.slot && String(before) !== String(d.pid)) moveMemberDropAt(d.iso, d.slot, d.pid, dest.slice(2), bp);
           } else if (ziso === d.iso && zsl === d.slot) {
-            if (String(before) !== String(d.pid)) moveMemberAt(d.iso, d.slot, d.pid, dest, bp);
+            const _g = _selGroup(d); // ★ trial838: 選んだ方の 1 人をつかんで動かした → 選んだ方を 全員
+            if (_g) { moveMembersAt(d.iso, d.slot, _g, dest, bp); setTpSel(null); }
+            else if (String(before) !== String(d.pid)) moveMemberAt(d.iso, d.slot, d.pid, dest, bp);
+          } else if (_selGroup(d)) {
+            _tpToast('まとめて動かせるのは、同じ日・同じ時間帯の中だけです。別の日へ動かす（振替）は、1名ずつ行ってください');
           } else {
             // ★ 2026-09-12k(店舗要望): 別の日/時間帯へドロップ=振替として登録(確認ダイアログ付き)
             setTimeout(() => performFurikaeMove(d.pid, d.iso, d.slot, ziso, zsl, dest, bp), 0);
@@ -43920,7 +43970,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   //   data-tpdrag を付け、CSS(src/index.css)で文字の選択・長押しメニューを出さない。ドラッグ中は画面全体の文字選択も止める(下の effect)。
   const _dragHandlers = (pid, iso, sl, kind) => ({
     'data-tpdrag': '1',
-    onPointerDown: (e) => { const x = e.clientX, y = e.clientY; _dragDownRef.current = { x, y }; clearTimeout(_dragTimerRef.current); _dragTimerRef.current = setTimeout(() => { setDragMv({ pid, name: _pname(pid), iso, slot: sl, x, y, kind: kind || 'pick' }); }, 150); }, // ★ 2026-09-16d: 0.35→0.2秒 ★ 2026-11-03 trial508(ユーザー「感度が悪い」): 0.15秒に・指がわずかに動いても取り消さない(8px まで)
+    onPointerDown: (e) => { const x = e.clientX, y = e.clientY; _dragDownRef.current = { x, y }; clearTimeout(_dragTimerRef.current); _dragTimerRef.current = setTimeout(() => { setDragMv({ pid, name: _pname(pid), iso, slot: sl, x, y, kind: kind || 'pick', at: Date.now() }); }, 150); }, // ★ 2026-09-16d: 0.35→0.2秒 ★ 2026-11-03 trial508(ユーザー「感度が悪い」): 0.15秒に・指がわずかに動いても取り消さない(8px まで)
     onPointerMove: (e) => { if (!dragMv && _dragTimerRef.current) { const d0 = _dragDownRef.current; if (!d0 || Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > 8) clearTimeout(_dragTimerRef.current); } },
     onPointerUp: () => { clearTimeout(_dragTimerRef.current); },
     onPointerLeave: () => { if (!dragMv) clearTimeout(_dragTimerRef.current); },
@@ -45211,6 +45261,8 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
         <span className="tsu-tpo-legend flex items-center gap-1 text-[10px] text-slate-500 whitespace-nowrap" data-testid="tp-legend">
           <span className="border border-red-600 rounded px-1 leading-tight">時間</span>=変更<span className="bg-emerald-200 rounded px-1 ml-1 leading-tight">緑</span>=振替<span className="bg-sky-200 rounded px-1 ml-1 leading-tight">水色</span>=初回
         </span>
+        {/* ★ trial838: まとめて選ぶ やり方の案内(ⓘ) */}
+        <span data-testid="tp-sel-hint" className="shrink-0"><TsuHint><b>何人かをまとめて動かす</b>: 名前を長く押して（0.5秒ほど）その場で離すと「まとめて選ぶ」が始まります。続けて ほかの方の名前を押すと選べます（もう一度押すと外れます）。下に出る帯の行き先（車・徒歩・未割当）を押すか、選んだ方のうち 1 人をつかんで動かすと、選んだ方が全員動きます。まとめて動かせるのは、同じ日・同じ時間帯の迎えの中だけです（別の日へ動かす＝振替は 1 名ずつ）。</TsuHint></span>
           <div className="tsu-tpo-sp flex-1"/>
           <button onClick={()=>setCopyAsk(true)} data-testid="tp-copy-prev" className={`${_tpTemplate ? 'hidden ' : ''}bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 h-10 px-3 rounded-xl font-bold text-sm inline-flex items-center`} title="前の週または基本の送迎表から、この週の送迎表を作ります（「この週を基本にする」もここ）">コピー</button>
           <button onClick={()=>setAutoCalc({ haisha: false, jikan: true, arrive: true, drop: _dropShown /* ★ 2026-11-05 trial522(ユーザー要望): 送りの時間を表示しない店舗は、送りの時間のチェックを最初は外す */, days: new Set(days.map(d=>_iso(d))), slots: new Set(['AM','PM']), cars: new Set(cars.map(c=>c.id)) })} disabled={!!routing} data-testid="tp-autocalc" className="bg-emerald-600 hover:bg-emerald-700 text-white h-10 px-3 rounded-xl font-bold text-sm inline-flex items-center disabled:opacity-50" title="配車・時間を、日と時間帯を選んで自動で計算">{routing ? (
@@ -45595,7 +45647,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
                                 <button type="button" onClick={() => setTelDone(iso, sl, m.pid, !_dn)} data-testid={`tp-dot-${iso}-${sl}-${m.pid}`} data-on="1" data-done={_dn ? '1' : '0'} title={`${_ac}。${_dn ? '対応済（押すと取り消し）' : '対応したら押して対応済に'}`} className="shrink-0 w-6 h-8 flex items-center justify-center">
                                   <span aria-hidden="true" className={`block w-5 h-5 rounded border-2 text-[12px] font-bold leading-none flex items-center justify-center ${_dn ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-red-600 bg-white text-transparent'}`}>✓</span>
                                 </button>) : <span aria-hidden="true" data-testid={`tp-dot-${iso}-${sl}-${m.pid}`} data-on="0" className="shrink-0 w-6 h-8 block" />; })()}
-                                <button onClick={()=>{ if (!dragMv) setEditP({pid:m.pid}); }} {..._dragHandlers(m.pid, iso, sl)} title="タップ=場所・乗車時間の編集 / 長押し=つかんで移動(別の日に落とすと振替)" className="text-[16px] font-bold text-slate-800 flex-1 min-w-0 text-left leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2" style={{touchAction:'pan-y'}}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></button>{_isTplIso(iso) && _tplPausedNow(m.pid) && <span data-testid="tp-paused-tag" className="ml-1 shrink-0 text-[10px] leading-none px-1 py-0.5 rounded border border-slate-300 bg-slate-100 text-slate-600">休止中</span>}
+                                <button onClick={()=>{ if (!dragMv) setEditP({pid:m.pid}); }} {..._dragHandlers(m.pid, iso, sl)} title="タップ=場所・乗車時間の編集 / 長押し=つかんで移動(別の日に落とすと振替) / 長く押して離す=まとめて選ぶ" className="text-[16px] font-bold text-slate-800 flex-1 min-w-0 text-left leading-tight underline decoration-dotted decoration-slate-300 underline-offset-2" style={{touchAction:'pan-y'}}><AutoFitLine style={{width:'100%',maxWidth:'6.6em'}}>{_pname(m.pid)}</AutoFitLine></button>{_isTplIso(iso) && _tplPausedNow(m.pid) && <span data-testid="tp-paused-tag" className="ml-1 shrink-0 text-[10px] leading-none px-1 py-0.5 rounded border border-slate-300 bg-slate-100 text-slate-600">休止中</span>}
                                 <TpTimeInput value={_fmtT(m.t)} normalize={_normTimeInput} onCommit={v => setTime(iso, sl, m.pid, v)} data-testid={`tp-time-${m.pid}`} data-tel={_tpRed(pl, iso, m.pid) ? '1' : '0'} data-notime={/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? '0' : '1'} placeholder="—:—" className={`w-[58px] text-center text-[16px] font-bold rounded px-0 py-1 outline-none shrink-0 ${_tpRed(pl, iso, m.pid) ? 'border border-red-600 text-slate-800 tsu-tp-redbox' : (/^\d{1,2}:\d{2}$/.test(String(_fmtT(m.t) || '')) ? 'border border-slate-300' : 'border-2 border-amber-400 bg-amber-50')}`} style={{fontVariantNumeric:'tabular-nums'}}/>
                                 {/* ★ 2026-10-21: 送りで家に着く時間。押すとテンキーで直せる(送りが迎えと同じ日もここで)。その日に送りの時間が1つでもあれば、空いている方にも出す */}
                                 {_dropShown && (() => { const _da = _dropAtOf(pl, m.pid); const _any = Object.values(pl.dropAt || {}).some(Boolean); if (!_da && !_any && pl.dropMode === 'custom') return null; /* ★ 2026-10-23: 迎えと同じの日はいつも出す(ここから入れ始められる) */ return <button type="button" data-testid={`tp-dat-${m.pid}`} onClick={() => setSeatAtKp({ iso, sl, cid: c.id, pid: m.pid })} title="送りで家に着く時間（押すと入力）" className={`tsu-tap-s shrink-0 text-[12px] font-bold tabular-nums whitespace-nowrap rounded px-1 py-0.5 ${_da ? (_dropAtAutoOf(pl, m.pid) ? 'text-slate-400' : 'text-indigo-600') : 'text-slate-300 border border-dashed border-slate-300'}`}>送{_da || '--:--'}</button>; })()}
@@ -46130,9 +46182,21 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
             </>)}
           </div>
         </div>); })(), document.body)}
+      {/* ★ trial838: まとめて選んでいる方の行に色と枠(迎えの一覧だけ。送りの一覧・座席には付けない) */}
+      {tpSel && <style>{tpSel.pids.map(pid => `[data-tpdrop]:not([data-tpdrop^="d:"]):not([data-tpdrop^="ds:"]):not([data-tpdrop="dsu"]) [data-tprow][data-tpiso="${tpSel.iso}"][data-tpslot="${tpSel.sl}"][data-tppid="${String(pid).replace(/[^0-9A-Za-z_\-]/g, '')}"]`).join(',\n') + ' { background: #ffedd5 !important; outline: 2px solid #ea580c; outline-offset: -2px; }'}</style>}
+      {tpSel && ReactDOM.createPortal((
+        <div data-tpselbar="1" data-testid="tp-sel-bar" style={{position:'fixed', left:'50%', bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'calc(env(safe-area-inset-bottom, 0px) + 76px)' : 20 /* スマホは 下のバーの上・広い画面は 下の端 */, transform:'translateX(-50%)', zIndex:100001, width:'max-content', maxWidth:'calc(100vw - 24px)', background:'#fff', border:'2px solid #ea580c', borderRadius:14, boxShadow:'0 8px 24px rgba(0,0,0,0.25)', padding:'8px 12px', display:'flex', flexWrap:'wrap', alignItems:'center', justifyContent:'flex-start', gap:8}}>
+          <span data-testid="tp-sel-n" style={{fontWeight:'bold', fontSize:15, color:'#9a3412', whiteSpace:'nowrap'}}>{tpSel.pids.length}名を選択中<span style={{fontSize:12, fontWeight:'normal', color:'#475569'}}>（{tpSel.sl === 'PM' ? '午後' : '午前'}の迎え）</span></span>
+          <span style={{fontSize:13, color:'#475569', whiteSpace:'nowrap'}}>移す先：</span>
+          {[...cars.map(c => [c.id, c.name]), ['walk', '徒歩'], ['un', '未割当']].map(([dest, label]) => (
+            <button key={dest} type="button" data-testid={`tp-sel-to-${dest}`} onClick={() => { const s0 = tpSel; moveMembersAt(s0.iso, s0.sl, s0.pids, dest, null); setTpSel(null); _tpToast(`${s0.pids.length}名を「${label}」へ移しました（「戻す」で元に戻せます）`); }}
+              style={{minHeight:44, padding:'0 14px', borderRadius:10, border:'1px solid #059669', background:'#ecfdf5', color:'#065f46', fontWeight:'bold', fontSize:15, whiteSpace:'nowrap'}}>{label}</button>))}
+          <button type="button" data-testid="tp-sel-cancel" onClick={() => setTpSel(null)} style={{minHeight:44, padding:'0 12px', borderRadius:10, border:'1px solid #cbd5e1', background:'#fff', color:'#475569', fontWeight:'bold', fontSize:14, whiteSpace:'nowrap'}}>選択をやめる</button>
+        </div>
+      ), document.body)}
       {dragMv && ReactDOM.createPortal((
         <div ref={_dragGhostRef} style={{position:'fixed', left: 0, top: 0, transform: `translate(${dragMv.x + 10}px, ${dragMv.y - 14}px)`, willChange: 'transform', zIndex: 100002, pointerEvents:'none', background:'#1d4ed8', color:'white', fontWeight:'bold', fontSize:14, padding:'6px 12px', borderRadius:10, boxShadow:'0 8px 24px rgba(0,0,0,0.35)'}}>
-          {dragMv.name} <span style={{fontSize:11, opacity:0.85}}>青い線の位置に入ります</span>
+          {dragMv.name}{(_selGroup(dragMv) || []).length > 1 ? ` ほか${_selGroup(dragMv).length - 1}名` : ''} <span style={{fontSize:11, opacity:0.85}}>青い線の位置に入ります</span>
         </div>
       ), document.body)}
       {tpSettings && ReactDOM.createPortal((
