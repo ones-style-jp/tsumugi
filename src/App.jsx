@@ -11468,6 +11468,11 @@ const isPatientActiveOnDate = (p, targetDateStr) => {
 // ★ 2026-10-01(南水元 報告「9/28に退所した方が日誌に出席と出る」): 利用終了日を入れる前に作られた提供記録(中身は記録者だけ)が
 //   終了日より後に残り、日誌・実績・分析などに出ていた。記録の日付(「○月○日」＋年)が利用期間外なら、どの画面でも扱わない。
 const recIsoOf = (r) => { const m = String(r?.date || '').match(/(\d+)月(\d+)日/); if (!m || !r?.year) return ''; return `${r.year}-${String(m[1]).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}`; };
+// ★ 2026-12-27 1227b(本部「利用者を登録するときに、利用開始日を設定してくださいの注意書きを」): 利用開始日(YYYY-MM-DD・読めなければ空)と、
+//   利用開始日より前にある記録の数・いちばん古い日(利用者マスタの注意書きに使う)
+const tsuStartIso = (p) => { const v = p && p.startDate; if (!v) return ''; const sv = String(v).trim(); return /^\d{4}-\d{2}-\d{2}/.test(sv) ? sv.slice(0, 10) : (dateIsoAny(sv) || ''); };
+const tsuRecsBeforeStart = (p, recs) => { const sd = tsuStartIso(p); if (!sd || !p) return { n: 0, first: '' }; let n = 0, first = '';
+  (recs || []).forEach(r => { if (!r || r.patientId !== p.id) return; const iso = recIsoOf(r); if (!iso || iso >= sd) return; n++; if (!first || iso < first) first = iso; }); return { n, first }; };
 const recordWithinPatientPeriod = (r, p) => { if (!p) return true; const iso = recIsoOf(r); return !iso || isPatientActiveOnDate(p, iso); };
 // ★ 2026-12-25 1225a: 振替・臨時の記録が その日の どの時間帯の分か('AM'|'PM'|'1日'|'')。臨時は月間スケジュールのセルで決める(記録に時間帯が入らない)。
 //   送迎表・日誌・提供記録入力・連絡帳・ホーム・分析が これを使う(前は「記録に時間帯が無ければ午前」で、午後だけの臨時の方が午前にも出ていた)
@@ -11691,7 +11696,10 @@ const cleanupStaleEmptyRecords = (next, prevP, nextP, prevShifts) => {
   try {
     if (!next || !prevP || !nextP) return { next, ids: [] };
     const recs = next.ticketRecords || [];
-    const ids = recs.filter(r => r && r.id != null && r.patientId === nextP.id && _isEmptyAttendRec(r) && _recValidForPatient(prevP, r, prevShifts) && !_recValidForPatient(nextP, r, next.monthlyShifts)).map(r => String(r.id));
+    // ★ 2026-12-27 1227b(本部「空の出席が消えるってことですか？」): 利用開始日を 記録より後の日にしても、その前の空の出席は消さない(画面に出なくなるだけ)。
+    //   開始日の入れまちがいで 来た日の印が消えると、日付を直しても戻らないため。開始日を直せば そのまま出る。残したくないときは 各種設定の「残骸」の道具で消せる
+    const _sdIso = tsuStartIso(nextP);
+    const ids = recs.filter(r => r && r.id != null && r.patientId === nextP.id && _isEmptyAttendRec(r) && !(_sdIso && recIsoOf(r) && recIsoOf(r) < _sdIso) && _recValidForPatient(prevP, r, prevShifts) && !_recValidForPatient(nextP, r, next.monthlyShifts)).map(r => String(r.id));
     if (!ids.length) return { next, ids };
     const idSet = new Set(ids); const now = syncNow();
     const tomb = { ...(next.deletedIds || {}) }; const m = { ...(tomb.ticketRecords || {}) }; ids.forEach(id => { m[id] = now; }); tomb.ticketRecords = m;
@@ -49136,6 +49144,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               <div className="flex flex-col min-w-0 flex-1">
                 <span className="font-bold text-[16px] text-slate-800 truncate flex items-center gap-1">{p.name}{pendingInitialReportSet.has(p.id) && <span title="初回ご利用報告が未報告です。タップで初回報告を開く" onClick={(e)=>{ e.stopPropagation(); setPersonalFileModal({ patient: p, initialTab: 'cat_7' }); }} className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded px-1 py-0.5 shrink-0 cursor-pointer hover:bg-amber-200">初回報告</span>}{bday && <><span title="今月が誕生月" className="text-[9px] font-bold text-yellow-700 bg-yellow-50 border border-yellow-200 rounded px-1">誕</span>{bdayDate && <span className="text-[9px] text-yellow-600 font-bold">{bdayDate}</span>}</>}</span>
                 {p.careLevel && <span className="text-[11px] text-blue-600 font-bold">{p.careLevel}</span>}
+                {/* ★ 2026-12-27 1227b: 利用開始日が空の方の札(退所済みの一覧には出さない) */}
+                {patientStatusFilter !== '退所済み' && !String(p.startDate || '').trim() && <span data-testid="pm-nostart" className="text-[10px] font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded px-1 py-0.5 w-fit">利用開始日 未設定</span>}
                 {/* ★ 未来の介護度変更予定(認定開始日前)を名簿にも表示(2026-08-26 店舗要望) */}
                 {(() => { const _t = tsuTodayIso(); const _f = (p.careLevelHistory||[]).filter(h=>h.from&&h.from>_t&&h.value).sort((a,b)=>a.from.localeCompare(b.from))[0]; return _f ? <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-300 rounded px-1 py-0.5 w-fit">{parseInt(_f.from.slice(5,7))}月から{_f.value}</span> : null; })()}
                 {_sortExtra}
@@ -49229,6 +49239,12 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
             {activeDetailTab === 'basic' && (<>
               {/* ① 状態・利用開始日・利用終了日 (文字数に合わせた幅で横並び・折り返し) */}
               <div className="flex flex-wrap gap-4 items-start"><div style={{width:128}}><label className="block text-sm font-bold text-slate-600 mb-1.5">状態</label>{isResigned ? (<div className="w-full px-3 py-2.5 bg-slate-200 border border-slate-300 rounded-xl font-bold text-base text-slate-600 text-center">終了</div>) : getPausePlanned(localPatient) ? (<div className="w-full px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-xl font-bold text-sm text-amber-700 text-center">利用中（休止予定）</div>) : localPatient.status === '休止' ? (<div className="w-full px-3 py-2.5 bg-orange-50 border border-orange-200 rounded-xl font-bold text-sm text-orange-700 text-center">休止中</div>) : (<><div className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-sm text-slate-700 text-center">利用中</div><div className="text-[10px] text-slate-400 mt-1">休止は月間スケジュールで設定</div></>)}</div><LabelInput width={172} label="利用開始日" type="date" disabled={isOff} value={localPatient.startDate} onChange={e => updateLP('startDate', e.target.value)} /><LabelInput width={172} label="利用終了日" type="date" disabled={isOff && !isEditingResigned} value={localPatient.endDate} onFocus={() => { endDateFocusRef.current = localPatient.endDate || ''; }} onChange={e => updateLP('endDate', e.target.value)} onBlur={e => { const v = e.target.value; if (v && v !== endDateFocusRef.current) setAutoDeleteModal({ endDate: v, years: (localPatient.autoDeleteYears != null ? localPatient.autoDeleteYears : (localPatient.autoDeleteAfter5Years ? 5 : 0)) }); }} /></div>
+              {/* ★ 2026-12-27 1227b(本部「利用開始日を設定してくださいの注意書きを」): 利用開始日が空のとき・記録より後の日のときの知らせ(退所済みの方には出さない) */}
+              {!isResigned && (() => { const _recs = pendingTickets || appData.ticketRecords || [];
+                if (!String(localPatient.startDate || '').trim()) { const _used = _recs.some(r => r && r.patientId === localPatient.id);
+                  return (<div data-testid="pm-start-note" className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-xl px-3 py-2 leading-relaxed" style={{maxWidth:560}}>利用開始日が入っていません。{_used ? 'はじめて利用した日を入れてください。' : '入れるまで、提供記録入力には出ません。利用が決まったら入れてください。'}</div>); }
+                const _w = tsuRecsBeforeStart(localPatient, _recs); if (!_w.n) return null;
+                return (<div data-testid="pm-start-early" className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-xl px-3 py-2 leading-relaxed" style={{maxWidth:560}}>利用開始日より前に、記録が {_w.n} 件あります（いちばん古い記録 {_w.first.replace(/-/g, '/')}）。このままだと、その日の記録は画面に出なくなります。はじめて利用した日か、それより前の日を入れてください。</div>); })()}
 
               {/* 休止情報・休止履歴は「サービス提供内容」タブ(月間スケジュールの上)へ移動しました */}
               {/* ② 氏名・フリガナ・性別・生年月日 — 縦並びレイアウト (見やすく入力しやすく) */}
@@ -51248,9 +51264,11 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
               </div>
               {/* ★ 利用開始日(任意) */}
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">利用開始日 <span className="text-slate-400 text-xs font-normal">（任意・分かれば）</span></label>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">利用開始日 <span className="text-slate-400 text-xs font-normal">（決まっていれば）</span></label>
                 <input type="date" value={newPatientStart} onChange={e=>setNewPatientStart(e.target.value)}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl text-base outline-none focus:border-blue-400"/>
+                {/* ★ 2026-12-27 1227b(本部「利用開始日を設定してくださいの注意書きを」): 空のまま登録すると 提供記録入力に出ないことを その場で知らせる(先に登録だけする使い方があるので 必須にはしない) */}
+                {!String(newPatientStart || '').trim() && <div data-testid="np-start-note" className="mt-1.5 text-sm font-bold text-orange-800 bg-orange-50 border border-orange-300 rounded-xl px-3 py-2 leading-relaxed">利用開始日を設定してください。入れるまで、提供記録入力には出ません。まだ決まっていないときは、決まったあとに利用者マスタで入れてください。</div>}
               </div>
               {/* ★ 基本利用日(任意): 半日型のため AM/PM のみ。 曜日ごとに 空→AM→PM→空 で切替。 サービス提供内容にそのまま反映 */}
               <div>
