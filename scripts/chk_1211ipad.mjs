@@ -58,7 +58,7 @@ for (const sz of ['P', 'L', 'S']) {
     ok(c0.un > 0 && c2.un === c0.un, `H ${sz} 動かさずに離す → 未割当のまま (${c0.un} → ${c2.un})`);
     await go('transport'); await w(page, 500); const d0 = await cnt();
     const nm2 = page.locator('[data-tpdrop="un"] >> text=/^(見本|例示|架空|試作|模擬|仮名|参考|練習|雛形)/').first(); const b2 = await nm2.boundingBox(); const x2 = b2.x + 14, y2 = b2.y + 9;
-    await ts(x2, y2); await w(page, 1000); for (let i = 1; i <= 8; i++) { await tm(x2 + 4 * i, y2 - (y2 - d0.carTop) * i / 8); await w(page, 60); } await w(page, 400); await te(); await w(page, 800); const d1 = await cnt();
+    await ts(x2, y2); await w(page, 1000); const dG = await cnt(); /* 12/28(trial839): つかんだ名前は その場のまま・まわりが動く → 車の位置は つかんだあとで見る */ for (let i = 1; i <= 8; i++) { await tm(x2 + 4 * i, y2 - (y2 - dG.carTop) * i / 8); await w(page, 60); } await w(page, 400); await te(); await w(page, 800); const d1 = await cnt();
     ok(d1.un === d0.un - 1 && !/なし/.test(d1.car1), `H ${sz} 車へ動かす → 車に入る (未割当 ${d0.un} → ${d1.un})`);
     // ---------- L11 未割当の見出し
     const un = await page.evaluate(() => { const e = document.querySelector('[data-testid="tp-un-count"]'); if (!e) return null; const r = e.getBoundingClientRect(); return { h: Math.round(r.height), t: e.innerText }; });
