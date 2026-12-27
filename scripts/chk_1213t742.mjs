@@ -133,6 +133,7 @@ const adm = (page) => page.evaluate(() => sessionStorage.setItem('tsumugiActiveR
   // 同じ日の車へ落としても 何も起きない
   const z0 = await page.locator(`[data-tpdrop="${S.carId}"][data-tpiso="${S.iso}"][data-tpslot="AM"]`).first().boundingBox();
   await page.mouse.move(c1.x + c1.width / 2, c1.y + c1.height / 2); await page.mouse.down(); await w(page, 350);
+  { const zz = await page.locator(`[data-tpdrop="${S.carId}"][data-tpiso="${S.iso}"][data-tpslot="AM"]`).first().boundingBox(); if (zz) Object.assign(z0, zz); } // 12/28(trial839): つかんだ名前は その場のまま・まわりが動く → 落とす先は つかんだあとの位置で見る
   for (let i = 1; i <= 10; i++) { await page.mouse.move(c1.x + (z0.x + 40 - c1.x) * i / 10, c1.y + (z0.y + z0.height - 12 - c1.y) * i / 10); await w(page, 30); }
   await w(page, 150); await page.mouse.up(); await w(page, 600);
   const same = await page.evaluate((S) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); return d.transportPlans[`${S.iso}_AM`].cars[S.carId].length; }, S);
@@ -140,6 +141,7 @@ const adm = (page) => page.evaluate(() => sessionStorage.setItem('tsumugiActiveR
   // 次の日の車へ → 振替の小窓
   const c2 = await chip.boundingBox();
   await page.mouse.move(c2.x + c2.width / 2, c2.y + c2.height / 2); await page.mouse.down(); await w(page, 350);
+  { const zz = await zone.boundingBox(); if (zz) Object.assign(z, zz); }
   for (let i = 1; i <= 12; i++) { await page.mouse.move(c2.x + (z.x + 40 - c2.x) * i / 12, c2.y + (z.y + z.height - 12 - c2.y) * i / 12); await w(page, 30); }
   await w(page, 200); await page.mouse.up(); await w(page, 800);
   const fk = page.locator('div', { hasText: /を振替として登録/ }).last();

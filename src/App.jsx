@@ -138,7 +138,7 @@ import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } fr
 import { planDupGroups, planDupMerge, planDupKey } from './lib/planDup.js'; // ★ trial827: 同じ作成日の計画書を 1 つに
 import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシート(3-1・3-2)から定型文の合う候補
 import { kkExIdsOf, kkRecordPlan, kkRecordPlanText } from './lib/kkToRecord.js'; // ★ trial835: 計画書の訓練項目で選んだ運動を 提供記録入力の個別運動へ
-import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
+import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence, exKindPlanOptions } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
 import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
@@ -43813,6 +43813,21 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   const _dragTimerRef = useRef(null);
   const _dragGhostRef = React.useRef(null); // ★ trial572: ドラッグ中の名前の札は state を介さず直接動かす(毎移動の全体描き直しをやめる)
   const _dragDownRef = React.useRef(null); // ★ 2026-11-03 trial508: 長押しを始めた位置(少し動いても取り消さないため)
+  // ★ 2026-12-28 trial839(本部「午後の方を長押しすると 画面がずれる」): つかむと 上の段(午前など)に「徒歩・その他・未割当」の枠が出て、その高さだけ 下の段が押し下げられていた。
+  //   つかむ直前の 名前の位置を控え、枠が出たあとに ずれた分だけ スクロールで戻す(名前が 指の下から動かない)。離したときも同じ(枠が消える分)。
+  //   動かさずに離した = つかんだ名前を目印に・動かして離した = 離した所の枠(車・徒歩 など)を目印に
+  const _dragAnchorRef = React.useRef(null); const _dragElRef = React.useRef(null);
+  const _yScrollerOf = (el) => { let n = el && el.parentElement; while (n && n !== document.body && n !== document.documentElement) { try { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 2) return n; } catch {} n = n.parentElement; } return document.scrollingElement || document.documentElement; };
+  //   ただし その日・時間帯の車が 上の帯の下に隠れるところまでは 動かさない(sec = その日・時間帯の いちばん上の枠。未割当の名前を つかんで 車へ運ぶときに 車が見えなくなるため)
+  const _dragAnchorSet = (el, iso, sl) => { try { _dragElRef.current = el || null; if (!el || !el.isConnected) { _dragAnchorRef.current = null; return; }
+    let sec = null; try { sec = iso ? document.querySelector(`[data-tpdrop][data-tpiso="${iso}"][data-tpslot="${sl || 'AM'}"]`) : null; } catch {}
+    _dragAnchorRef.current = { el, top: el.getBoundingClientRect().top, sec, secTop: sec ? sec.getBoundingClientRect().top : null }; } catch { _dragAnchorRef.current = null; } };
+  const _dragAnchorEnd = (e) => { try {
+    const d0 = _dragDownRef.current; const still = !d0 || typeof e.clientX !== 'number' || Math.hypot(e.clientX - d0.x, e.clientY - d0.y) < 12;
+    let el = still ? _dragElRef.current : null;
+    if (!el && typeof e.clientX === 'number') { const at = document.elementFromPoint(e.clientX, e.clientY); el = at && at.closest ? at.closest('[data-tpdrop]') : null; }
+    _dragAnchorRef.current = (el && el.isConnected) ? { el, top: el.getBoundingClientRect().top } : null;
+  } catch { _dragAnchorRef.current = null; } };
   const _moveOne = (pl, pid, dest, beforePid) => {
     let carried = null;
     Object.keys(pl.cars||{}).forEach(cid => { const i = (pl.cars[cid]||[]).findIndex(m => m.pid === pid); if (i >= 0) carried = pl.cars[cid].splice(i,1)[0]; });
@@ -43861,6 +43876,16 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     return { iso: ziso, slot: zsl, zone: dest, pid };
   };
   useEffect(() => { try { document.body.classList.toggle('tsumugi-dragging', !!dragMv); } catch {} return () => { try { document.body.classList.remove('tsumugi-dragging'); } catch {} }; }, [dragMv]);
+  const _dragOn = !!dragMv;
+  React.useLayoutEffect(() => { // ★ trial839: つかんだ / 離した あとの並びで、目印が動いた分だけ スクロールで戻す(描く前に)
+    const a = _dragAnchorRef.current; _dragAnchorRef.current = null; if (!a || !a.el || !a.el.isConnected) return;
+    try { let d = a.el.getBoundingClientRect().top - a.top; const sc = _yScrollerOf(a.el);
+      if (d > 0 && a.sec && a.sec.isConnected && a.secTop != null) { // 下へ ずれた分を 戻すとき、その日・時間帯の車が 上の帯の下に入らないところまで
+        const st = document.querySelector('[data-tpstick]'); const scTop = (sc === document.scrollingElement || sc === document.documentElement) ? 0 : sc.getBoundingClientRect().top;
+        const vt = Math.max(scTop, st ? st.getBoundingClientRect().bottom : 0) + 4; const floor = Math.min(a.secTop, vt);
+        d = Math.min(d, Math.max(0, a.sec.getBoundingClientRect().top - floor)); }
+      if (Math.abs(d) >= 1) sc.scrollTop = sc.scrollTop + d; } catch {}
+  }, [_dragOn]);
   const _tpSelOn = !!tpSel;
   useEffect(() => {
     if (!_tpSelOn) return;
@@ -43915,7 +43940,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
     };
     const up = (e) => {
       if (_everMoved) { try { const _eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); document.removeEventListener('click', _eat, true); }; document.addEventListener('click', _eat, true); setTimeout(() => document.removeEventListener('click', _eat, true), 350); } catch {} }
-      const t = _dropTarget(e);
+      const t = _dropTarget(e); _dragAnchorEnd(e);
       // ★ 2026-12-11(iPad 幅の点検): 未割当の名前を長押しすると、上に「徒歩」「その他」の枠が出て一覧が下へずれ、指を動かさずに離すだけで徒歩に入っていた。
       //   つかんだ所から指がほとんど動いていない(12px 未満)ときは、どこにも入れない
       const _still = (d) => !!d && typeof d.x === 'number' && typeof e.clientX === 'number' && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 12;
@@ -43970,7 +43995,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
   //   data-tpdrag を付け、CSS(src/index.css)で文字の選択・長押しメニューを出さない。ドラッグ中は画面全体の文字選択も止める(下の effect)。
   const _dragHandlers = (pid, iso, sl, kind) => ({
     'data-tpdrag': '1',
-    onPointerDown: (e) => { const x = e.clientX, y = e.clientY; _dragDownRef.current = { x, y }; clearTimeout(_dragTimerRef.current); _dragTimerRef.current = setTimeout(() => { setDragMv({ pid, name: _pname(pid), iso, slot: sl, x, y, kind: kind || 'pick', at: Date.now() }); }, 150); }, // ★ 2026-09-16d: 0.35→0.2秒 ★ 2026-11-03 trial508(ユーザー「感度が悪い」): 0.15秒に・指がわずかに動いても取り消さない(8px まで)
+    onPointerDown: (e) => { const x = e.clientX, y = e.clientY; const _el = e.currentTarget; _dragDownRef.current = { x, y }; clearTimeout(_dragTimerRef.current); _dragTimerRef.current = setTimeout(() => { _dragAnchorSet(_el, iso, sl); setDragMv({ pid, name: _pname(pid), iso, slot: sl, x, y, kind: kind || 'pick', at: Date.now() }); }, 150); }, // ★ 2026-09-16d: 0.35→0.2秒 ★ 2026-11-03 trial508(ユーザー「感度が悪い」): 0.15秒に・指がわずかに動いても取り消さない(8px まで)
     onPointerMove: (e) => { if (!dragMv && _dragTimerRef.current) { const d0 = _dragDownRef.current; if (!d0 || Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > 8) clearTimeout(_dragTimerRef.current); } },
     onPointerUp: () => { clearTimeout(_dragTimerRef.current); },
     onPointerLeave: () => { if (!dragMv) clearTimeout(_dragTimerRef.current); },
@@ -45227,7 +45252,7 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
       {_autoCalcModal}
       {/* ★ 2026-11-09 trial531: 車の見出しのメニュー「その他（名前を入力）」の小窓(候補の一覧を閉じてから出す) */}
       {drvOther && ReactDOM.createPortal(<TsuDriverOtherPrompt testid={`tp-driver-${drvOther.cid}`} initial={(drvOther.cur && !_driverNamesFor(drvOther.iso, drvOther.sl).includes(drvOther.cur)) ? drvOther.cur : ''} onCancel={() => setDrvOther(null)} onOk={nm => { setDriver(drvOther.iso, drvOther.sl, drvOther.cid, nm); setDrvOther(null); }}/>, document.body)}
-      <TsuPhonePin testId="pin-transport"><div className={`sticky top-0 z-30 ${_tpPhone ? 'tsu-tp-stick' : ''}`}>
+      <TsuPhonePin testId="pin-transport"><div data-tpstick="1" className={`sticky top-0 z-30 ${_tpPhone ? 'tsu-tp-stick' : ''}`}>
       {/* ★ 2026-09-13c(店舗要望): 重複タイトルを削除し週切替を左端へ。バーは画面上部のタイトル帯に密着(スクロール中も固定)。凡例は同じ列に常時表示・操作説明は「?」に格納 */}
       {_tpPhone && !driveAck && ReactDOM.createPortal((
         <div data-testid="tp-drive-notice" className="fixed inset-0 z-[10060] bg-slate-900/70 flex items-center justify-center p-6">
@@ -59740,6 +59765,13 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
     on(); window.addEventListener('tsumugi-bg-open', on); return () => window.removeEventListener('tsumugi-bg-open', on); }, [pid, !!editing]); // editing の有無が変わったときだけ見る
   const _byRole = (re) => _staff.filter(s => re.test(String(s.role || ''))).map(s => s.name);
   const _recorderName = () => { try { const r = JSON.parse(sessionStorage.getItem('tsumugiActiveRecorder') || 'null'); return (r && r.id !== 'hq_viewer' && r.name) || ''; } catch { return ''; } };
+  // ★ 2026-12-28 trial839(本部「運動器機能向上計画書の実施内容を 種類の言葉に」): 「実施内容」は 訓練の種類の言葉(下肢の筋力向上訓練 など)から選ぶ。
+  //   上の段 = この方が 記録で付けている運動(マシン運動 = 基準値のあるもの・個別運動 = 枠に入っているもの)の種類。運動の名前は 下の運動メニューと 日々の記録に残す
+  const _ukKindOpts = React.useMemo(() => { const ss = appData.systemSettings || {}; const out = [];
+    if (patient) { const planned = getPlannedExercisesForDate(patient, tsuTodayIso()) || {}; const menu = Array.isArray(ss.individualExerciseItems) ? ss.individualExerciseItems : [];
+      (effExerciseItems(ss) || []).filter(it => it && it.type !== 'individual').forEach(it => { const v = planned[it.id]; if (v != null && String(v).trim() !== '' && !/^[ー—\-－―×✕]+$/.test(String(v).trim())) out.push({ id: it.id, name: it.name }); });
+      Object.values(tsuIndSlotDefaults(patient, ss) || {}).filter(Boolean).forEach(id => { const m = menu.find(x => x && x.id === id); if (m && String(m.name || '').trim()) out.push({ id: m.id, name: m.name }); }); }
+    return exKindPlanOptions(out, ss.exerciseKinds || {}); }, [patient, appData.systemSettings]);
   const _menuDefault = () => { const saved = appData.systemSettings?.undoukiMenu; if (Array.isArray(saved) && saved.length) return saved.slice(0, 20); const ex = effExerciseItems(appData.systemSettings || {}).map(i => String(i.name || '').trim()).filter(Boolean); return ex.length >= 5 ? ex.slice(0, 20) : UK_MENU_DEFAULT; };
   const _monthsFrom = (iso) => { const d = iso ? new Date(iso + 'T00:00:00') : new Date(); return [0,1,2].map(k => { const m = new Date(d.getFullYear(), d.getMonth() + k, 1); return `${m.getMonth() + 1}月`; }); };
   const _plusMonths = (iso, n) => { const d = new Date(iso + 'T00:00:00'); const e = new Date(d.getFullYear(), d.getMonth() + n, d.getDate() - 1); return `${e.getFullYear()}-${String(e.getMonth()+1).padStart(2,'0')}-${String(e.getDate()).padStart(2,'0')}`; };
@@ -59939,7 +59971,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                   <div key={i} className="border border-slate-200 rounded-lg p-3 space-y-2 bg-slate-50/60">
                     <div className="flex items-center gap-2 text-sm font-bold text-slate-700">{i + 1}か月目 {_in(m.month, v => updMonth(i, { month: v }), 'w-16 text-center')}</div>
                     <KKField label="短期目標" value={m.shortGoal || ''} onChange={v => updMonth(i, { shortGoal: v })} rows={2} max={60} presets={_kkP.ukShort}/>
-                    <KKField label="実施内容（運動メニューから選ぶ）" value={m.content || ''} onChange={v => updMonth(i, { content: v })} rows={3} max={90} presets={(editing.menu || []).map((x, k) => `${UK_CIRCLED[k] || (k + 1)} ${String(x || '').trim()}`).filter(x => x.length > 2)}/>
+                    <div data-testid="uk-content"><KKField label="実施内容（訓練の種類の言葉で）" value={m.content || ''} onChange={v => updMonth(i, { content: v })} rows={3} max={90} presets={_ukKindOpts.all} presetTop={_ukKindOpts.top} presetTopLabel="この方の運動から"/></div>
                     <div>{_lbl('実施時間（分/回・3つまで）')}<div className="flex gap-1">{[0,1,2].map(k => <input key={k} {...TSU_NOFILL} inputMode="numeric" value={(m.times || ['','',''])[k] || ''} onChange={e => { const t = [...(m.times || ['','',''])]; t[k] = e.target.value; updMonth(i, { times: t }); }} className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm text-center outline-none"/>)}</div></div>
                     <div className="flex flex-wrap items-center gap-2 text-sm">形態 {_sel(m.form, v => updMonth(i, { form: v }), ['個別','集団'], false)}</div>
                     <div className="border-t border-slate-200 pt-2 space-y-2">

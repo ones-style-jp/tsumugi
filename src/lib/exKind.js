@@ -64,3 +64,11 @@ export const exKindLine = (items, kinds) => { const { groups } = exKindGroups(it
   return groups.map((g) => `${g.mon}（${g.names.join('、')}）`).join('／'); };
 // 計画書の行の文の候補(選んだ種類から)
 export const exKindSentence = (keys) => { const ps = (Array.isArray(keys) ? keys : []).map(exKindPhrase).filter(Boolean); return ps.length ? `${ps.join('と')}を行う` : ''; };
+// ★ 2026-12-28 trial839(本部「運動器機能向上計画書の実施内容を 種類の言葉に」): 「実施内容」の欄の候補。
+//   top = この方が 記録で付けている運動の種類から(2 つ・3 つなら まとめた文も。4 つ以上は 文が長くなるので 1 つずつ選ぶ)・all = 種類の言葉ぜんぶ(EX_KINDS の順)
+export const exKindPlanOptions = (mine, kinds) => {
+  const { groups } = exKindGroups(mine, kinds);
+  const keys = groups.map((g) => g.key); const tr = keys.filter((k) => !BY[k].notTraining);
+  const top = []; if (tr.length >= 2 && tr.length <= 3) top.push(exKindSentence(tr)); keys.forEach((k) => { const ph = exKindPhrase(k); if (ph && !top.includes(ph)) top.push(ph); });
+  return { top, all: EX_KINDS.map((k) => k.phrase) };
+};

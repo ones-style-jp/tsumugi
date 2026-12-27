@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EX_KINDS, exKindGuess, exKindOf, exKindIsSet, exKindGroups, exKindLine, exKindSentence, exKindLabel } from './exKind.js';
+import { EX_KINDS, exKindGuess, exKindOf, exKindIsSet, exKindGroups, exKindLine, exKindSentence, exKindLabel, exKindPlanOptions } from './exKind.js';
 
 describe('exKindGuess(名前からの当たり)', () => {
   it('つむぎの はじめの運動メニュー(半角カナ・丸数字つき)', () => {
@@ -46,4 +46,25 @@ describe('まとめ', () => {
   });
   it('計画書の文の候補', () => { expect(exKindSentence(['leg'])).toBe('下肢の筋力向上訓練を行う'); expect(exKindSentence(['leg', 'gait'])).toBe('下肢の筋力向上訓練と歩行訓練を行う'); expect(exKindSentence([])).toBe(''); });
   it('種類は 12・名前が重ならない', () => { expect(EX_KINDS.length).toBe(12); expect(new Set(EX_KINDS.map((k) => k.label)).size).toBe(12); expect(exKindLabel('leg')).toBe('下肢筋力'); });
+});
+
+describe('運動器機能向上計画書の 実施内容の候補', () => {
+  const items = [{ id: 'u1', name: '①ﾊﾞｲｸ' }, { id: 'u2', name: '②ﾚｯｸﾞP' }, { id: 'u5', name: '⑤ﾚｯｸﾞE' }, { id: 'on', name: '温浴' }, { id: 'x', name: 'その他' }];
+  it('この方の運動から: まとめた文 + 種類ごとの言葉(運動の名前は出さない)', () => {
+    const o = exKindPlanOptions(items, {});
+    expect(o.top).toEqual(['下肢の筋力向上訓練と持久力をつける訓練を行う', '下肢の筋力向上訓練', '持久力をつける訓練', '温め・ほぐし']);
+    expect(o.top.join('')).not.toMatch(/ﾚｯｸﾞ|ﾊﾞｲｸ|温浴/);
+  });
+  it('種類が 1 つなら まとめた文は出さない・運動が無ければ 空', () => {
+    expect(exKindPlanOptions([{ id: 'u2', name: 'レッグプレス' }], {}).top).toEqual(['下肢の筋力向上訓練']);
+    expect(exKindPlanOptions([], {}).top).toEqual([]); expect(exKindPlanOptions(null, null).top).toEqual([]);
+  });
+  it('種類が 4 つ以上なら まとめた文は出さない(長くなるので 1 つずつ選ぶ)', () => {
+    const o = exKindPlanOptions([{ id: 'a', name: 'レッグプレス' }, { id: 'b', name: 'チェストプレス' }, { id: 'c', name: '片足立ち' }, { id: 'd', name: 'エアロバイク' }], {});
+    expect(o.top).toEqual(['下肢の筋力向上訓練', '上肢の筋力向上訓練', 'バランス訓練', '持久力をつける訓練']);
+  });
+  it('お店が決めた種類が先・ぜんぶの候補は 12', () => {
+    expect(exKindPlanOptions([{ id: 'u2', name: 'レッグプレス' }], { u2: 'trunk' }).top).toEqual(['体幹の筋力訓練']);
+    expect(exKindPlanOptions([], {}).all.length).toBe(12); expect(exKindPlanOptions([], {}).all[0]).toBe('下肢の筋力向上訓練');
+  });
 });
