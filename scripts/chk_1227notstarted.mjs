@@ -3,6 +3,7 @@
 //   利用開始日を入れると その日から出る。
 //   ① 開始日が空・月曜午後が基本 → 出ない ② 開始日が空・月間に臨時 → 出ない ③ 開始日 = その月曜・月曜午後 → 出る
 //   ④ 開始日が次の週 → まだ出ない ⑤ 前からの方 → 出る
+//   ⑥ 開始日が空でも 記録のある方(前からの方)は出る
 //   実行: node chk/chk_1227notstarted.mjs --port 4175
 import { chromium } from 'playwright';
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
@@ -18,16 +19,19 @@ async function open(view, ampm) {
   await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(700);
   const P = await page.evaluate(([view, dateIso, ampm, ym, dd]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3'));
     const act = (d.patients || []).filter(x => x.status === '利用中');
-    const ps = act.slice(0, 5); const ids = new Set(ps.map(x => x.id));
+    const ps = act.slice(0, 6); const ids = new Set(ps.map(x => x.id));
     ps.forEach(p => { p.scheduleHistory = []; p.scheduleChangeHistory = []; p.pauseHistory = []; delete p.startDate; delete p.endDate; });
     ps[0].scheduleAmPm = ['', 'PM', '', '', '', '', ''];   // ① 開始日が空・月曜の午後が基本
     ps[1].scheduleAmPm = ['', '', '', '', '', '', ''];     // ② 開始日が空・基本なし・月間に臨時
     ps[2].scheduleAmPm = ['', 'PM', '', '', '', '', '']; ps[2].startDate = dateIso; // ③ 開始日 = その月曜
     ps[3].scheduleAmPm = ['', 'PM', '', '', '', '', '']; ps[3].startDate = '2025-01-01'; // ⑤ 前からの方
     ps[4].scheduleAmPm = ['', 'PM', '', '', '', '', '']; { const n = new Date(dateIso + 'T00:00:00'); n.setDate(n.getDate() + 7); ps[4].startDate = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; } // ④ 開始日が次の週
-    act.slice(5).forEach(p => { p.scheduleAmPm = ['', '', '', '', '', '', '']; p.scheduleHistory = []; p.scheduleChangeHistory = []; });
+    act.slice(6).forEach(p => { p.scheduleAmPm = ['', '', '', '', '', '', '']; p.scheduleHistory = []; p.scheduleChangeHistory = []; });
+    ps[5].scheduleAmPm = ['', 'PM', '', '', '', '', '']; // ⑥ 開始日が空・前の週の記録と その日の空の出席の記録がある(12/27 本部の表の形)
     d.holidays = []; d.monthlyShifts = { [ym]: { [ps[1].id]: { [`${dd}_PM`]: '臨時' } } };
     d.ticketRecords = (d.ticketRecords || []).filter(x => !ids.has(x.patientId) || x.patientId === ps[3].id);
+    { const m0 = new Date(dateIso + 'T00:00:00'); const pv = new Date(m0); pv.setDate(m0.getDate() - 7); const mk = (x, tag) => ({ id: `tr_chk6_${tag}`, patientId: ps[5].id, name: ps[5].name, date: `${x.getMonth() + 1}月${x.getDate()}日`, year: x.getFullYear(), status: '出席', tokki: '', exercises: {} });
+      d.ticketRecords.push(mk(pv, 'prev'), mk(m0, 'day')); }
     localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); localStorage.setItem('tsumugiSidebarOpen', '0');
     sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view, pid: null, date: dateIso, ampm, t: Date.now() }));
     return ps.map(p => String(p.name).replace(/[\s　]+/g, '')); }, [view, iso(mon), ampm, iso(mon).slice(0, 7), mon.getDate()]);
@@ -41,6 +45,7 @@ const mainText = (page) => page.evaluate(() => { const m = document.querySelecto
   ok(!t.includes(P[1]), '② 利用開始日が空で記録の無い方: 月間の「臨時」の日でも出ない');
   ok(t.includes(P[2]), '③ 利用開始日を入れた方: 開始日の当日から出る');
   ok(!t.includes(P[4]), '④ 利用開始日が先の方: その日が来るまで出ない');
+  ok(t.includes(P[5]), '⑥ 利用開始日が空でも 記録のある方は出る');
   await ctx.close(); }
 ok(errs.length === 0, '画面のエラーなし', errs.slice(0, 3).join(' | '));
 await b.close(); const nf = res.filter(r => !r[0]).length; console.log(nf ? `FAIL ${nf} / ${res.length}` : `ALL PASS ${res.length}`); process.exit(nf ? 1 : 0);
