@@ -137,6 +137,7 @@ import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } fr
 import { planDupGroups, planDupMerge, planDupKey } from './lib/planDup.js'; // ★ trial827: 同じ作成日の計画書を 1 つに
 import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシート(3-1・3-2)から定型文の合う候補
 import { kkExIdsOf, kkRecordPlan, kkRecordPlanText } from './lib/kkToRecord.js'; // ★ trial835: 計画書の訓練項目で選んだ運動を 提供記録入力の個別運動へ
+import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
 import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
@@ -52901,6 +52902,18 @@ function tsuBuildDemoStore(appData, opts = {}) {
   return { patients, records, systemSettings: ss, diarySettings, monthlyShifts: ms, transportPlans: tp, planCount, patientIdSeq: newSeq, slotCount };
 }
 
+// ★ 2026-12-27 trial836: 運動 1 つの「訓練の種類」を選ぶ欄(各種設定の運動の行)。選ぶと その場で保存(systemSettings.exerciseKinds・設定の「保存」とは別)。
+//   「自動」= 名前からの当たり(exKindGuess)。お店で違うときだけ選び直す。'none' = 種類なし(計画書・モニタリングで 種類にまとめない)
+function TsuExKindPick({ item, appData, onSave }) {
+  const ss = (appData && appData.systemSettings) || {}; const kinds = (ss.exerciseKinds && typeof ss.exerciseKinds === 'object') ? ss.exerciseKinds : {};
+  const cur = (item && kinds[item.id]) || ''; const g = exKindGuess(item && item.name);
+  const set = (v) => { if (!item || item.id == null) return; const next = { ...kinds }; if (v) next[item.id] = v; else delete next[item.id]; onSave({ ...appData, systemSettings: { ...ss, exerciseKinds: next } }, { silent: true }); };
+  return (<select data-testid="ex-kind" data-ex-id={item && item.id} aria-label="訓練の種類" value={cur} onChange={e => set(e.target.value)} onPointerDown={e => e.stopPropagation()} className={`shrink-0 w-[11.5em] px-1.5 py-1 bg-white border rounded text-xs font-bold outline-none ${cur ? 'border-emerald-500 text-emerald-800' : 'border-slate-300 text-slate-600'}`}>
+    <option value="">自動（{exKindLabel(g) || '種類なし'}）</option>
+    {EX_KINDS.map(k => <option key={k.key} value={k.key}>{k.label}</option>)}
+    <option value={EX_KIND_NONE}>種類なし</option>
+  </select>);
+}
 function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSuperAdmin, isAdmin, navFocus, onFocusHandled, deviceName, updateDeviceName, lastSync, cmOnly, loginLogLoader, staffCtx, navigateTo, staffMembers, helpMembers, onStaffAccount, roleChoices, onSetAdminAuth, hoStoreName, hoStoreId, ouenCtx }) {
   const _pendSkipRef = React.useRef(false); const _saveAllRef = React.useRef(null); // ★ trial727: 「追加」を押していない入力の確かめ(saveAll)
   // ★ 2026-10-29(ユーザー「未保存の印入れてみて」): 保存していない入力がある項目の横に印(●)。保存は今までどおり1つのボタンで全部。
@@ -54227,6 +54240,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
 
           {/* サービス提供内容 */}
           {activeTab === 'record' && (<>
+            {/* ★ 2026-12-27 trial836(本部「レッグプレスなどの名前では 計画書・モニタリングで分かりづらい。下肢筋力 のような言い方に」): 運動ごとの「訓練の種類」。その場で保存(上の「保存」は要らない) */}
             <SectionCard title="運動メニューの項目">
               <div className="tsu-hint-row mb-3"><TsuHint>利用者マスタの「運動メニュー」に表示される項目を管理します。<br/>
                 <b className="text-amber-700">※ 項目を足す・消すときは、下の「適用開始月」を選びます（過去の記録はそのまま）。</b>
@@ -54246,6 +54260,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     <input value={item.name} onChange={e=>{
                       const arr=[...exerciseItems]; arr[i]={...arr[i],name:e.target.value}; setExerciseItems(arr);
                     }} className={`flex-1 px-2 py-1 bg-white border rounded text-sm font-bold outline-none focus:border-blue-400 ${item.type==='individual'?'border-emerald-300 text-emerald-700':'border-slate-200'}`}/>
+                    {item.type !== 'individual' && <TsuExKindPick item={item} appData={appData} onSave={onSave} />}
                     {item.type === 'individual' ? (
                       <span className="w-20 text-[10px] text-emerald-600 text-center italic">下の項目で単位設定</span>
                     ) : (
@@ -54339,7 +54354,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               )}
             </SectionCard>
             <SectionCard title="個別運動メニューの項目">
-              <div className="tsu-hint-row mb-3"><TsuHint>提供記録の「個別運動」で選べる項目です（屋外歩行・平行棒など）。利用者ごとの項目は利用者マスタで選びます。</TsuHint></div>
+              <div className="tsu-hint-row mb-3"><TsuHint>提供記録の「個別運動」で選べる項目です（屋外歩行・平行棒など）。利用者ごとの項目は利用者マスタで選びます。名前の右は「訓練の種類」です。計画書とモニタリングでは、運動の名前ではなく この種類の言葉（下肢筋力 など）で書きます。「自動」は名前から決めた種類で、違うときだけ選び直してください（選ぶと その場で保存されます）。</TsuHint></div>
               <p className="text-xs text-slate-400 mb-2">{indDnd.hint}</p>
               <div className="space-y-2 mb-3">
                 {individualExerciseItems.map((item, i) => (
@@ -54348,6 +54363,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
                     <input value={item.name} onChange={e=>{
                       const arr=[...individualExerciseItems]; arr[i]={...arr[i],name:e.target.value}; setIndividualExerciseItems(arr);
                     }} className="flex-1 px-2 py-1 bg-white border border-emerald-200 rounded text-sm font-bold outline-none focus:border-emerald-500"/>
+                    <TsuExKindPick item={item} appData={appData} onSave={onSave} />
                     <div className="flex items-end gap-1" title="単位は2つまで（例: kg と 回 → 5×10 が 5kg×10回）">
                       <div className="flex flex-col items-center">
                         <span className="text-[8px] text-emerald-500 leading-none mb-0.5">1単位</span>
@@ -60090,6 +60106,14 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const _exMenu = React.useMemo(() => ((appData.systemSettings && Array.isArray(appData.systemSettings.individualExerciseItems)) ? appData.systemSettings.individualExerciseItems : []).filter(m => m && m.id && String(m.name || '').trim()), [appData.systemSettings]);
   const _exSlots = React.useMemo(() => (effExerciseItems(appData.systemSettings) || []).filter(it => it && it.type === 'individual'), [appData.systemSettings]);
   const [exOpenRow, setExOpenRow] = useState(-1);
+  // ★ 2026-12-27 trial836(本部「レッグプレスなら 下肢筋力 のような言い方に」): 行ごとに「訓練の種類」(_kinds)を選ぶ。計画書の文は 種類の言葉で書き、運動の名前は 日々の記録に残す
+  const [kindOpenRow, setKindOpenRow] = useState(-1);
+  const _exKinds = (appData.systemSettings && appData.systemSettings.exerciseKinds) || {};
+  const _exMine = React.useMemo(() => { // この方が 記録で付けている運動(マシン運動 = 基準値のあるもの・個別運動 = 枠に入っているもの)
+    if (!patient) return []; const ss = appData.systemSettings || {}; const out = []; const planned = getPlannedExercisesForDate(patient, tsuTodayIso()) || {};
+    (effExerciseItems(ss) || []).filter(it => it && it.type !== 'individual').forEach(it => { const v = planned[it.id]; if (v != null && String(v).trim() !== '' && !/^[ー—\-－―×✕]+$/.test(String(v).trim())) out.push({ id: it.id, name: it.name }); });
+    Object.values(tsuIndSlotDefaults(patient, ss) || {}).filter(Boolean).forEach(id => { const m = _exMenu.find(x => x.id === id); if (m) out.push({ id: m.id, name: m.name }); });
+    return out; }, [patient, appData.systemSettings, _exMenu]);
   const _exPlan = () => kkRecordPlan({ patient, slots: _exSlots, menu: _exMenu, curDefaults: tsuIndSlotDefaults(patient, appData.systemSettings), exIds: kkExIdsOf(editing, _exMenu) });
   const applyExToRecord = () => {
     if (!editing || !patient) return; const res = _exPlan(); if (!res.changed) return;
@@ -60443,12 +60467,27 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                     <button onClick={()=>delProg(i)} className="whitespace-nowrap col-span-1 text-orange-700 hover:text-orange-800 text-xs font-bold py-1.5">削除</button>
                     <input list="kk-staff" value={pr.person} onChange={e=>updProg(i,{person:e.target.value})} placeholder="主な実施者（▼で職員・職種）" className="col-span-11 px-2 py-1 bg-white border border-slate-200 rounded text-[11px] outline-none"/>
                     {/* ★ trial835: この訓練で 日々の記録に付ける運動(お店の個別運動メニューから・いくつでも) */}
+                    {/* ★ trial836: この訓練の種類(下肢筋力 など・いくつでも)。紙には出さない。選ぶと 文の候補と、この方の その種類の運動が出る */}
+                    {(() => { const ks = (pr._kinds || []).filter(k => EX_KINDS.some(x => x.key === k)); const open = kindOpenRow === i;
+                      const tog = (k) => updProg(i, { _kinds: ks.includes(k) ? ks.filter(x => x !== k) : [...ks, k] });
+                      const mine = _exMine.filter(x => ks.includes(exKindOf(x, _exKinds))); const sen = exKindSentence(ks);
+                      return (<div data-testid="kk-prog-kind" className="col-span-12 flex flex-wrap items-center gap-1.5" style={{ justifyContent: 'flex-start' }}>
+                        <span className="text-[11px] font-bold text-slate-600">訓練の種類:</span>
+                        {!open && ks.length === 0 && <span className="text-[11px] text-slate-500">まだ選んでいません</span>}
+                        {(open ? EX_KINDS.filter(k => !k.notTraining) : EX_KINDS.filter(k => ks.includes(k.key))).map(k => { const on = ks.includes(k.key);
+                          return <button key={k.key} type="button" data-testid="kk-prog-kind-btn" data-on={on ? '1' : '0'} disabled={!open} onClick={() => tog(k.key)} className={`tsu-tap px-2.5 py-1 rounded-full border text-[12px] font-bold ${on ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-slate-600'}`}>{k.label}</button>; })}
+                        <button type="button" data-testid="kk-prog-kind-open" onClick={() => setKindOpenRow(open ? -1 : i)} className="tsu-tap px-2.5 py-1 rounded-full border border-emerald-500 bg-white text-emerald-800 text-[12px] font-bold">{open ? '閉じる' : (ks.length ? '選び直す' : '＋ 種類を選ぶ')}</button>
+                        {ks.length > 0 && !String(pr.content || '').trim() && <button type="button" data-testid="kk-prog-kind-sen" onClick={() => updProg(i, { content: sen })} className="tsu-tap px-2.5 py-1 rounded-full border border-orange-400 bg-orange-50 text-orange-800 text-[12px] font-bold">「{sen}」を文に入れる</button>}
+                        {ks.length > 0 && <span data-testid="kk-prog-kind-mine" className="basis-full text-[11px] text-slate-600">この方の この種類の運動（日々の記録）: {mine.length ? mine.map(x => x.name).join('・') : 'まだ入っていません'}</span>}
+                      </div>); })()}
                     {_exMenu.length > 0 && _exSlots.length > 0 && (() => { const ids = (pr._exIds || []).filter(id => _exMenu.some(m => m.id === id)); const open = exOpenRow === i;
                       const tog = (id) => updProg(i, { _exIds: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] });
+                      const _ks = (pr._kinds || []); const _menuK = _ks.length ? _exMenu.filter(m => ids.includes(m.id) || _ks.includes(exKindOf(m, _exKinds))) : _exMenu; // 種類を選んであれば その種類の運動だけ
                       return (<div data-testid="kk-prog-ex" className="col-span-12 flex flex-wrap items-center gap-1.5" style={{ justifyContent: 'flex-start' }}>
-                        <span className="text-[11px] font-bold text-slate-600">日々の記録で付ける運動:</span>
+                        <span className="text-[11px] font-bold text-slate-600">個別運動に入れる運動:</span>
                         {!open && ids.length === 0 && <span className="text-[11px] text-slate-500">まだ選んでいません</span>}
-                        {(open ? _exMenu : _exMenu.filter(m => ids.includes(m.id))).map(m => { const on = ids.includes(m.id);
+                        {open && _menuK.length === 0 && <span className="text-[11px] text-slate-500">この種類の個別運動は、お店のメニューにありません</span>}
+                        {(open ? _menuK : _exMenu.filter(m => ids.includes(m.id))).map(m => { const on = ids.includes(m.id);
                           return <button key={m.id} type="button" data-testid="kk-prog-ex-btn" data-on={on ? '1' : '0'} disabled={!open} onClick={() => tog(m.id)} className={`tsu-tap px-2.5 py-1 rounded-full border text-[12px] font-bold ${on ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-slate-600'}`}>{m.name}</button>; })}
                         <button type="button" data-testid="kk-prog-ex-open" onClick={() => setExOpenRow(open ? -1 : i)} className="tsu-tap px-2.5 py-1 rounded-full border border-emerald-500 bg-white text-emerald-800 text-[12px] font-bold">{open ? '閉じる' : (ids.length ? '選び直す' : '＋ 運動を選ぶ')}</button>
                       </div>); })()}
@@ -60458,7 +60497,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               {/* ★ trial835: 選んだ運動を その方の提供記録入力の個別運動へ(押したときだけ) */}
               {_exMenu.length > 0 && _exSlots.length > 0 && patient && (() => { const res = _exPlan(); const picked = kkExIdsOf(editing, _exMenu); const nm = (id) => (_exMenu.find(m => m.id === id) || {}).name || '';
                 return (<div data-testid="kk-ex-box" className="mt-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2">
-                  <div className="flex items-center gap-2 mb-1"><span className="text-xs font-bold text-emerald-800">提供記録入力の個別運動</span><TsuHint>訓練項目の行で選んだ運動を、この方の提供記録入力の個別運動に入れます。計画書の紙には出ません。値を入れた日の記録は変わりません。計画書に無い運動は消さずに、空いた枠に残します。</TsuHint></div>
+                  <div className="flex items-center gap-2 mb-1"><span className="text-xs font-bold text-emerald-800">提供記録入力の個別運動</span><TsuHint>計画書の文は「訓練の種類」の言葉（下肢の筋力向上訓練 など）で書き、運動の名前は 日々の記録に残します。訓練項目の行で「個別運動に入れる運動」を選んで下のボタンを押すと、この方の提供記録入力の個別運動に入ります。種類も運動も、計画書の紙には出ません。値を入れた日の記録は変わりません。計画書に無い運動は消さずに、空いた枠に残します。</TsuHint></div>
                   <div data-testid="kk-ex-now" className="text-xs text-slate-700 leading-relaxed">今: {res.rows.map(r => `${r.slotName} ${r.prevName || '—'}`).join(' ／ ')}</div>
                   <div data-testid="kk-ex-picked" className="text-xs text-slate-700 leading-relaxed">計画書で選んだ運動: {picked.length ? picked.map(nm).join('・') : '—'}</div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2" style={{ justifyContent: 'flex-start' }}>
@@ -65698,10 +65737,15 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const _added = [...(_nowSet)].filter(x=>![..._prevSet].some(p=>_baseName(p)===_baseName(x)));
     const _removed = [..._prevSet].filter(x=>![..._nowSet].some(n=>_baseName(n)===_baseName(x)));
     const exerciseNowText = [..._nowSet].join('、') || '記録なし';
+    // ★ 2026-12-27 trial836(本部「レッグプレスやレッグエクステンションより、下肢筋力を中心に運動した の方が伝わる」): 当月に取り組んだ運動を「訓練の種類」ごとにまとめて渡し、文は 種類の言葉で書かせる
+    const _exKindsM = (appData.systemSettings && appData.systemSettings.exerciseKinds) || {};
+    const _exDoneItems = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { const v = r.exercises?.[it.id]; if (v && typeof v === 'object') { const sel = _allInd.find(x => x.id === v.itemId); const _v = String(v.value ?? '').trim(); const has = (_v && !['×','✕','x','ー','-'].includes(_v)) || !!v.itemId; if (has && sel) m.set(sel.id, { id: sel.id, name: sel.name }); } else { const _v = String(v ?? '').trim(); if (_v && !['×','✕','x','ー','-'].includes(_v)) m.set(it.id, { id: it.id, name: it.name }); } })); return [...m.values()]; };
+    const exerciseKindText = exKindLine(_exDoneItems(_nowRecs), _exKindsM);
+    const _kindOfName = (nm) => { const it = [..._exItems, ..._allInd].find(x => x && x.name === nm); const k = it ? exKindOf(it, _exKindsM) : ''; const d = EX_KINDS.find(x => x.key === k); return d && !d.notTraining ? d.mon : ''; };
     // ★ 量の変化も検出(2026-08-30 店舗要望): 種目の増減だけでなく「バイク: 3分→5分」のような時間・回数の伸びをAIに渡す
     const _exVals = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { let v = r.exercises?.[it.id]; let nm = it.name; if (v && typeof v === 'object') { const sel = _allInd.find(ii => ii.id === v.itemId); if (!sel) return; nm = sel.name; v = v.value; } if (v == null || String(v).trim() === '') return; const sv = String(v).trim(); if (/^[○×◯✕－ー\-]+$/.test(sv)) return; m.set(nm, sv); })); return m; };
     const _nowV = _exVals(_nowRecs), _prevV = _exVals(_monthAttended(_prevM, _prevY));
-    const _valChanged = [..._nowV.keys()].filter(k => _prevV.has(k) && _prevV.get(k) !== _nowV.get(k)).map(k => `${k}: ${_prevV.get(k)}→${_nowV.get(k)}`);
+    const _valChanged = [..._nowV.keys()].filter(k => _prevV.has(k) && _prevV.get(k) !== _nowV.get(k)).map(k => { const kn = _kindOfName(k); return `${kn ? `${kn}（${k}）` : k}: ${_prevV.get(k)}→${_nowV.get(k)}`; });
     const exerciseChangeText = (_added.length||_removed.length||_valChanged.length)
       ? [ _added.length ? '今月から追加/再開: '+_added.join('、') : '', _removed.length ? '今月は実施なし: '+_removed.join('、') : '', _valChanged.length ? '量の変化(前月→今月): '+_valChanged.join('、') : '' ].filter(Boolean).join(' / ')
       : '前月から運動メニューに大きな変更なし';
@@ -65726,8 +65770,9 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 ・【分量・優先順位（重要）】変化・気づき・特筆すべき点（血圧が高めの日・体調の変化・特記の出来事・運動や体力の変化 等）を優先して記載し、変化のない項目は「大きな変化なし」程度に簡潔にまとめてよい。ケアマネが2分程度でサッと読める分量に。各項目のtextは80〜120字。
 ・ただし機能訓練・生活支援の【専門用語を適度に】交え、専門職らしい所見にしてください（例: 下肢筋力の維持、立位・歩行バランス、関節可動域、活動意欲、生活リハビリ、離床機会、転倒予防 等を文脈に応じて自然に）。専門用語の多用や堅すぎる表現は避け、読みやすさを保つこと。
 ・【最重要】下に書かれているデータだけを材料にする。書かれていないもの（体力測定・計画書・目標・評価表など）には一切触れない。「〜は行っていない」「〜が未作成」「〜が確認できない」「〜がないため」といった断り書きは絶対に書かない（ケアマネが「計画ができていないのか」と誤解するため）。例外は、下の「必ず守るルール」にある3つだけ（②の「評価困難」・③の「意向の記録なし」・運動の変更の「理由の記録なし」）。
-・【運動の変化を最優先で反映】「運動メニューの変化」に時間・回数・負荷の伸び(例: バイク3分→5分)や新しい種目があれば、②や④で必ず具体的に言及する。血圧など数値の羅列に偏らず、運動・生活機能の変化を主役にする。
+・【運動の変化を最優先で反映】「運動メニューの変化」に時間・回数・負荷の伸び(例: 持久力（バイク）3分→5分)や新しい種目があれば、②や④で必ず具体的に言及する。血圧など数値の羅列に偏らず、運動・生活機能の変化を主役にする。
 ・運動メニューの変更（マシンの増減等）があれば、その点に触れてください。運動機能・筋力・体調の観点を重視してください。
+・【運動の書き方（重要）】運動は、器具や種目の名前（レッグプレス、レッグエクステンション、バイク、ボール挟み など）ではなく、「運動の種類」の言葉（下肢の筋力、上肢の筋力、持久力、バランス、歩行 など）で書く。例:「下肢の筋力を中心に運動に取り組まれました」「持久力の運動の時間が3分から5分に延びました」。器具や種目の名前は文に書かない（「運動の種類」に入っていない運動だけ、名前で書いてよい）。
 ・通所が少ない月: 休みの回数と、記録にある理由を事実として書く（理由から体の状態を推測しない）。⑤は休みの理由に合わせて今後の対応を書く。
 　- 入院・長期の体調不良で休んだ場合 → 通所の再開時に、運動プログラムの負荷・内容を確かめ直す。
 　- 私用・通院など一時的な休み → 日程の調整。
@@ -65745,7 +65790,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 通所実績: ${d.mid ? `${tM}月${d.asOfDay}日までの` : ''}予定${d.mid ? d.plannedSoFar : d.planned}回（基本利用日の数・休業日を除く）のうち${d.attended}回ご利用（出席${d.shukseki||0}回・振替${d.furikae||0}回・臨時${d.rinji||0}回）${d.attended===0?(d.mid?`　※${tM}月${d.asOfDay}日まで一度も通所なし`:'　※当月は一度も通所なし'):''}（文中で回数に触れるときはこの数字をそのまま使う。出席率は書かない）
 欠席・休みの状況: 当月 欠席/休み ${_absCount}回。 理由: ${_absReasons}
 取り組んだ運動メニュー: ${exerciseNowText}
-運動メニューの変化: ${exerciseChangeText}
+${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓練の種類ごとにまとめたもの。かっこの中は その種類に入る運動。文には 種類の言葉を使う）: ${exerciseKindText}\n` : ''}運動メニューの変化: ${exerciseChangeText}
 バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:''}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}

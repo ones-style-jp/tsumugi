@@ -4,7 +4,9 @@
 //     ・今までの基準値(10回)は そのまま ・値を入れた日の記録は変わらない ・反映のあとは「反映済みです」
 //   C 計画書を保存 → 行に _exIds が残る
 //   D 提供記録入力: その方の個別運動に 計画書の運動が はじめから選ばれている
-//   E 個別運動のメニューが無い店舗: 欄は出ない
+//   E 個別運動のメニューが無い店舗: 個別運動の欄は出ない(訓練の種類は出る)
+//   K (trial836) 行ごとに「訓練の種類」を選ぶ → 文の候補・この方の その種類の運動・個別運動の一覧は その種類だけ
+//   S (trial836) 各種設定: 運動の名前の右に 訓練の種類(自動 = 名前から)・選ぶと その場で保存・自動に戻すと消える
 //   実行: node chk/chk_1227kkrec.mjs --port 4175
 import { chromium } from 'playwright';
 const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : (process.argv[2] && /^\d+$/.test(process.argv[2]) ? process.argv[2] : '4175'); })();
@@ -79,7 +81,43 @@ const tx = async (page, tid) => ((await page.getByTestId(tid).first().innerText(
 {
   const { ctx, page } = await newPage();
   const P = await setup(page, false, iso(today), iso(prevDay)); await go(page, 'kinou_keikaku', P.id); await openNew(page);
-  R((await page.getByTestId('kk-prog-ex').count()) === 0 && (await page.getByTestId('kk-ex-box').count()) === 0 && (await page.locator('input[list="kk-prog-content"]').count()) >= 1, 'E 個別運動のメニューが無い店舗: 欄は出ない(訓練項目の行は今までどおり)');
+  R((await page.getByTestId('kk-prog-ex').count()) === 0 && (await page.getByTestId('kk-ex-box').count()) === 0 && (await page.locator('input[list="kk-prog-content"]').count()) >= 1 && (await page.getByTestId('kk-prog-kind').count()) >= 1, 'E 個別運動のメニューが無い店舗: 個別運動の欄は出ない(訓練の種類は出る)');
+  await ctx.close();
+}
+{ // K 訓練の種類
+  const { ctx, page } = await newPage();
+  const P = await setup(page, true, iso(today), iso(prevDay)); await go(page, 'kinou_keikaku', P.id); await openNew(page);
+  const kr = page.getByTestId('kk-prog-kind').first(); await kr.scrollIntoViewIfNeeded();
+  R(/まだ選んでいません/.test(await kr.innerText()) && (await page.getByTestId('kk-prog-kind-sen').count()) === 0, 'K 訓練の種類: はじめは 選んでいない');
+  await page.getByTestId('kk-prog-kind-open').first().click(); await page.waitForTimeout(300);
+  R((await kr.getByTestId('kk-prog-kind-btn').count()) === 11, 'K 「＋ 種類を選ぶ」→ 11 種類(温め・ほぐしは 訓練に入れない)', await kr.getByTestId('kk-prog-kind-btn').count());
+  await kr.getByTestId('kk-prog-kind-btn').filter({ hasText: /^下肢筋力$/ }).click(); await page.waitForTimeout(200);
+  await page.getByTestId('kk-prog-kind-open').first().click(); await page.waitForTimeout(300);
+  R(/この方のこの種類の運動（日々の記録）:.*立ち上がり/.test((await page.getByTestId('kk-prog-kind-mine').first().innerText()).replace(/[\s　]+/g, '')) && !/階段昇降/.test(await page.getByTestId('kk-prog-kind-mine').first().innerText()), 'K 下肢筋力を選ぶ → この方の その種類の運動(立ち上がり・階段昇降は歩行なので出ない)', (await page.getByTestId('kk-prog-kind-mine').first().innerText()).slice(0, 80));
+  await page.getByTestId('kk-prog-kind-sen').first().click(); await page.waitForTimeout(200);
+  R((await page.locator('input[list="kk-prog-content"]').first().inputValue()) === '下肢の筋力向上訓練を行う' && (await page.getByTestId('kk-prog-kind-sen').count()) === 0, 'K 「…を文に入れる」→ プログラム内容に 種類の言葉の文', await page.locator('input[list="kk-prog-content"]').first().inputValue());
+  await page.getByTestId('kk-prog-ex-open').first().click(); await page.waitForTimeout(300);
+  const exr = page.getByTestId('kk-prog-ex').first();
+  R((await exr.getByTestId('kk-prog-ex-btn').count()) === 1 && /立ち上がり/.test(await exr.innerText()), 'K 個別運動の一覧は 下肢筋力の運動だけ(立ち上がり)', (await exr.innerText()).replace(/\s+/g, ' ').slice(0, 80));
+  if (process.env.SHOT_DIR) { await kr.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOT_DIR}/kkrec_K.png` }); }
+  await page.getByTestId('kk-save-close').click(); await page.waitForTimeout(1800);
+  const d = await ld(page); const rec = (d.kinouKeikakuRecords || []).filter(r => r.patientId === P.id).pop();
+  R(!!rec && JSON.stringify((rec.programs[0] || {})._kinds) === JSON.stringify(['leg']), 'K 保存 → 行に 訓練の種類が残る', rec && rec.programs && rec.programs[0]);
+  await ctx.close();
+}
+{ // S 各種設定
+  const { ctx, page } = await newPage();
+  await setup(page, true, iso(today), iso(prevDay)); await go(page, 'settings', null);
+  await page.locator('button:visible', { hasText: /^サービス提供内容/ }).first().click(); await page.waitForTimeout(800);
+  const sel = page.locator('select[data-testid="ex-kind"][data-ex-id="ie_b"]'); await sel.scrollIntoViewIfNeeded().catch(() => {});
+  R((await sel.count()) === 1 && (await sel.locator('option').first().innerText()) === '自動（歩行）' && (await sel.inputValue()) === '', 'S 個別運動メニューの「歩行練習」: はじめは 自動（歩行）', (await sel.count()) ? await sel.locator('option').first().innerText() : null);
+  R((await page.locator('select[data-testid="ex-kind"]').count()) >= 4 && (await page.locator('select[data-testid="ex-kind"][data-ex-id="ind_s1"]').count()) === 0, 'S マシン運動と個別運動メニューに出る・個別運動の枠(個別運動①)には出ない', await page.locator('select[data-testid="ex-kind"]').count());
+  await sel.selectOption('leg'); await page.waitForTimeout(1200);
+  let d = await ld(page);
+  R(((d.systemSettings || {}).exerciseKinds || {}).ie_b === 'leg' && (await sel.inputValue()) === 'leg', 'S 選ぶと その場で保存(下肢筋力)', (d.systemSettings || {}).exerciseKinds);
+  await sel.selectOption(''); await page.waitForTimeout(1200); d = await ld(page);
+  R(!('ie_b' in ((d.systemSettings || {}).exerciseKinds || {})), 'S 自動に戻すと 消える', (d.systemSettings || {}).exerciseKinds);
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/kkrec_S.png` });
   await ctx.close();
 }
 await b.close();
