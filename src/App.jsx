@@ -29,8 +29,8 @@ const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(
 import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount, monNoCount, monHasUseCount } from './lib/monAsOf';
 import { monKiouText, monKiouAdded, monKiouEnsure } from './lib/monFace';
 import { monExPattern } from './lib/monExTrend'; // ★ trial845: 運動の量が 月の中で どう推移したか(1 回だけか・途中から続いているか・日によって違うか) // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
-import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料(店舗ごと)
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monSourcesOf, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料 → trial846: お店ごとのチェックは やめた(ある記録は 全部使う)
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -52130,7 +52130,6 @@ const TSU_SETTINGS_INDEX = [
   ['record','特記の一言・音声入力','特記 一言 定型 音声入力 マイク 声'],
   ['diary','日誌','日誌 車両 車 定員 送迎車両 自動コピー 1週間前 体温 スケジュール 申し送り'],
   ['fitness','体力測定','体力測定 周期 項目 備考 定型文 実施しない'],
-  ['monitoring','AI の下書きに使う記録','モニタリング AI 下書き 材料 計画書 目標 特記 支援経過表 体調 血圧 運動 体力測定 チェック'],
   ['keikaku','要支援の計画書の名前','要支援 総合事業 個別サービス計画書 通所型サービス計画 名前'],
   ['addon','アドオン（オプション機能）','アドオン オプション 計画書 加算 LIFE 興味関心 生活機能'],
   ['system','この端末の表示','表示 全画面 文字 大きさ 自動 この端末 下のバー メニュー スマホ 3本線'],
@@ -53805,7 +53804,6 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
     { id: 'record', label: 'サービス提供内容' },
     { id: 'diary', label: '日誌' },
     { id: 'fitness', label: '体力測定' },
-    { id: 'monitoring', label: 'モニタリング' }, // ★ trial837: AI の下書きに使う記録(店舗ごと)
     { id: 'keikaku', label: '計画書' },
     { id: 'addon', label: 'アドオン' },
     { id: 'system', label: 'システム' },
@@ -53986,11 +53984,7 @@ function SettingsView({ appData, onSave, dirtyRef: _dirtyRefIn, saveFnRef, isSup
               <TsuUkSeparateSetting ss={ss} saveSS={saveSS}/>
             </SectionCard>
           </>)}
-          {activeTab === 'monitoring' && (
-            <SectionCard title="AI の下書きに使う記録">
-              <TsuMonSourcesSetting ss={ss} saveSS={saveSS}/>
-            </SectionCard>
-          )}
+          {/* ★ trial846(本部「チェックボックスは なくていい」): 各種設定の「モニタリング」(AI の下書きに使う記録)は 外した */}
           {/* ★ 2026-11-05 trial521(ユーザー「各種設定にいらない」): 計画書の定型文の欄は外した。定型文は本部が管理局で全店共通に管理する(店舗は見るだけだった) */}
           {activeTab === 'kibun' && (
             <SectionCard title="体調の理由（カスタマイズ）">
@@ -61317,26 +61311,6 @@ function TsuShienTitleSetting({ ss, saveSS }) {
   );
 }
 // ★ 2026-11-23 trial616: 運動器機能向上計画書を別の書類で作るか(店舗ごと)。既定は「作らない」= 個別サービス計画書(様式3-4)の中に運動の内容を書く
-// ★ 2026-12-28 trial837(本部「モニタリングの AI が参考にするものを チェックで。店舗ごとに。計画書のアドオンが無ければ 自動で対象外に」):
-//   AI の下書きに渡す記録を選ぶ(各種設定 → モニタリング)。チェックを変えると その場で保存。選べない材料は 理由を出して 押せなくする
-function TsuMonSourcesSetting({ ss, saveSS }) {
-  const on = monSourcesOf(ss); const locks = monSourceLocks(ss);
-  return (
-    <div className="space-y-2" data-testid="mon-src-setting">
-      <div className="tsu-hint-row"><TsuHint>モニタリングの「AIで下書き」が文を作るときに見る記録を、お店ごとに選べます。チェックを外した記録は AI に渡らず、文にも出ません。チェックを変えると その場で保存されます。すでに作った下書きは変わりません（変えたあとに もう一度「AIで下書き」をすると、新しい選び方で作ります）。</TsuHint></div>
-      <div className="grid gap-1.5" style={{ maxWidth: 560 }}>
-        <label className="flex items-center gap-3 min-h-[44px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-500" style={{ justifyContent: 'flex-start' }}>
-          <input type="checkbox" checked readOnly disabled className="w-5 h-5 shrink-0"/><span className="min-w-0"><b>通所の回数・お休みの理由・利用の状況</b><span className="block text-xs">いつも使います</span></span></label>
-        {MON_SOURCES.map(d => { const lock = locks[d.key]; return (
-          <label key={d.key} data-testid={`mon-src-row-${d.key}`} className={`flex items-center gap-3 min-h-[44px] px-3 py-1.5 rounded-lg border text-sm ${lock ? 'border-slate-200 bg-slate-50 text-slate-500' : on[d.key] ? 'border-emerald-500 bg-emerald-50 text-slate-800 cursor-pointer' : 'border-slate-300 bg-white text-slate-600 cursor-pointer'}`} style={{ justifyContent: 'flex-start' }}>
-            <input type="checkbox" data-testid={`mon-src-${d.key}`} checked={!!on[d.key]} disabled={!!lock} className="w-5 h-5 shrink-0" style={{ accentColor: '#059669' }}
-              onChange={e => saveSS({ monAiSources: monSourcesSet(ss, d.key, e.target.checked) }, e.target.checked ? `✓ 「${d.label}」を AI の材料に入れました` : `✓ 「${d.label}」を AI の材料から外しました`)}/>
-            <span className="min-w-0"><b>{d.label}</b><span className="block text-xs">{lock || d.note}</span></span>
-          </label>); })}
-      </div>
-    </div>
-  );
-}
 function TsuUkSeparateSetting({ ss, saveSS }) {
   const on = tsuUkSeparate(ss);
   return (
@@ -65991,18 +65965,27 @@ ${optionsDesc}
     const _exKindWords = EX_KINDS.filter(k => !k.notTraining).map(k => k.mon); const _exNameList = [..._exItems, ..._allInd].map(x => x && x.name).filter(Boolean);
     // 選択肢の検証 (候補外なら空に)
     const out = {}; let _goalDropped = false;
+    const _nrNo = { s1: '①', goal: '②', s2: '③', s3: '④', s4: '⑤' }; const _nrCut = [], _nrEmpty = [], _nrLeft = []; // ★ trial846: 「記録がまだありませんが」の断り書きを外した欄・空になった欄・直しきれず残った欄
     MON_ITEMS.forEach(it => {
       const v = obj[it.key] || {};
       let sel = it.options.includes(v.sel) ? v.sel : '';
       if (it.key === 'goal') { const _g = monGoalSel(sel, d.attended); if (_g !== sel) { sel = _g; _goalDropped = true; } } // ★ trial841: 「評価困難」は ご利用が 0 回か 1 回のときだけ
-      const _tx = (t0) => { const t = monDropNothing(monPolish(d.noCount ? monNoCount(t0) : t0), it.key === 's3' && d.attended >= 1 ? 'お変わりなく通所されました。' : ''); return monFitLen(d.src.vital && !_att0 && !_vitNote ? monCalmBp(d.attended >= 2 ? monNoKonnan(t) : t) : (d.attended >= 2 ? monNoKonnan(t) : t), MON_TEXT_MAX); }; // ★ trial841: 断り書き・落ち着いた血圧の文を落とす・表に入る長さに
+      const _tx = (t0) => { const _p = monPolish(d.noCount ? monNoCount(t0) : t0); let _q = _p;
+        if (d.attended >= 1 && monHasNoRecord(t0)) { // ★ trial846(本部「『記録がまだありませんが』は直してください」): 通所のあった方だけ(0 回の方の「通所の記録はありません」は そのまま)
+          _q = monDropNoRecord(_p);
+          if (!_q.trim()) { if (it.key === 's3') _q = 'お変わりなく通所されました。'; else _nrEmpty.push(_nrNo[it.key]); }
+          else if (monHasNoRecord(_q)) _nrLeft.push(_nrNo[it.key]); else if (it.key === 'goal') _nrCut.push('②');
+        }
+        const t = monDropNothing(_q, it.key === 's3' && d.attended >= 1 ? 'お変わりなく通所されました。' : ''); return monFitLen(d.src.vital && !_att0 && !_vitNote ? monCalmBp(d.attended >= 2 ? monNoKonnan(t) : t) : (d.attended >= 2 ? monNoKonnan(t) : t), MON_TEXT_MAX); }; // ★ trial841: 断り書き・落ち着いた血圧の文を落とす・表に入る長さに
       // ★ trial840: 「下肢の筋力（レッグプレス）」のように かっこで添えた運動の名前は外す
       out[it.key] = { sel, text: _tx(monDropExNames(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), _exKindWords, _exNameList)) }; // ★ trial843: 予定が残っている方は monNoCount(_tx の中)・全部終わっていれば「予定○回のうち○回」のまま // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
     // ★ trial844: その月に足された病名が どの欄にも出ていなければ ④ の先頭に足す(入りきらないときは 要確認へ)
     let _kiouMiss = [];
     if (_kiouAdd.length && out.s3) { const _ke = monKiouEnsure(MON_ITEMS.map(it => (out[it.key] || {}).text || ''), _kiouAdd.flatMap(a => a.items), out.s3.text, MON_TEXT_MAX); if (_ke.added) out.s3 = { ...out.s3, text: _ke.text }; else _kiouMiss = _ke.miss; }
-    out._check = monCheckList([...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(_kiouMiss.length ? [`④ に、当月 既往歴に足した「${_kiouMiss.join('、')}」のことが入っていません。確かめてください`] : []), ...(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []))]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
+    const _aiChk = Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []);
+    const _nrChk = [...(_nrCut.length && !_aiChk.some(c => /②[^。]*記録/.test(String(c))) ? ['② 目標の動作の記録が無いため、訓練の様子から選びました。確かめてください'] : []), ..._nrEmpty.map(no => `${no} は、書ける記録が無かったため 空にしました。確かめて記入してください`), ..._nrLeft.map(no => `${no} に「記録がない」という言い方が残っています。直してください`)]; // ★ trial846
+    out._check = monCheckList([..._nrChk, ...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(_kiouMiss.length ? [`④ に、当月 既往歴に足した「${_kiouMiss.join('、')}」のことが入っていません。確かめてください`] : []), ...(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []))]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
   };
   const _monCell = (v) => (v && typeof v==='object') ? v : { sel:'', text:(v!=null?String(v):'') };
@@ -66271,8 +66254,8 @@ ${optionsDesc}
             <span style={{color:_aiRemaining>0?'#1e40af':'#b91c1c',fontWeight:'normal'}}>
               <span data-testid="mon-ai-quota">AI下書き：<strong>残り{_aiRemaining}回</strong>（上限{_aiLimit}回{_aiBonus > 0 ? `・本部の追加${_aiBonus}回を含む` : ''}／{_aiUsed}回使用済み）</span>{_aiRemaining<=0 && <strong>— 上限に達しました。</strong>}
             </span>
-            {(() => { const t = monSourcesText(appData.systemSettings); /* ★ trial837: AI が見る記録(店舗ごと)。変えるのは 各種設定 → モニタリング */ return (
-              <span data-testid="mon-src-now" style={{color:'#475569',fontWeight:'normal'}}>AIの材料：通所の回数とお休み・{t.use.join('・')}{t.skip.length ? `（使わない：${t.skip.join('・')}）` : ''}<span style={{color:'#94a3b8'}}>　変えるのは 各種設定 →「モニタリング」</span></span>); })()}
+            {(() => { const t = monSourcesText(appData.systemSettings); /* ★ trial846: お店ごとのチェックは やめた。その月にある記録を 全部使う(対象外は 機能を使っていないお店の 計画書の目標・体力測定だけ) */ return (
+              <span data-testid="mon-src-now" style={{color:'#475569',fontWeight:'normal'}}>AIの材料：その月にある記録をすべて使います{t.skip.length ? `（対象外：${t.skip.join('・')}）` : ''}</span>); })()}
           </div>
         );
       })()}

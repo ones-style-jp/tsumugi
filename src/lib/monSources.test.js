@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './monSources';
+import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesText } from './monSources';
 
 const withPlan = { addons: { tsusho_keikaku: true } };
 
@@ -18,27 +18,17 @@ describe('monSourcesOf(モニタリングの AI に渡す材料・店舗ごと�
     expect(monSourcesOf({ ...withPlan, fitnessCycle: { disabled: true } }).fitness).toBe(false);
     expect(monSourcesOf({ ...withPlan, fitnessCycle: { disabled: false } }).fitness).toBe(true);
   });
-  it('外した材料だけ false', () => {
-    const on = monSourcesOf({ ...withPlan, monAiSources: { tokki: false, plan: false } });
-    expect(on.tokki).toBe(false); expect(on.plan).toBe(false); expect(on.sp).toBe(true); expect(on.vital).toBe(true);
-  });
-});
-
-describe('monSourcesSet(保存する形)', () => {
-  it('外すと false を足し、戻すと消える(全部使うなら 空)', () => {
-    const a = monSourcesSet(withPlan, 'sp', false); expect(a).toEqual({ sp: false });
-    const b = monSourcesSet({ ...withPlan, monAiSources: a }, 'tokki', false); expect(b).toEqual({ sp: false, tokki: false });
-    const c = monSourcesSet({ ...withPlan, monAiSources: b }, 'sp', true); expect(c).toEqual({ tokki: false });
-    expect(monSourcesSet({ ...withPlan, monAiSources: c }, 'tokki', true)).toEqual({});
-  });
-  it('知らない鍵・余計な値は 保存しない', () => {
-    expect(monSourcesSet({ monAiSources: { zzz: false, tokki: false } }, 'zzz', false)).toEqual({ tokki: false });
+  it('trial846: 前に外していたお店の設定が残っていても 見ない(全部使う)', () => {
+    const on = monSourcesOf({ ...withPlan, monAiSources: { tokki: false, plan: false, vital: false } });
+    MON_SOURCES.forEach(d => expect(on[d.key]).toBe(true));
   });
 });
 
 describe('monSourcesText(画面に出す名前)', () => {
-  it('使う / 使わない に分ける', () => {
+  it('使う / 対象外 に分ける(対象外は 機能を使っていないお店の分だけ)', () => {
     const t = monSourcesText({ monAiSources: { vital: false } });
-    expect(t.skip).toEqual(['計画書の目標', '血圧・脈拍・体温']); expect(t.use).toContain('特記'); expect(t.use).not.toContain('計画書の目標');
+    expect(t.skip).toEqual(['計画書の目標']); expect(t.use).toContain('特記'); expect(t.use).toContain('血圧・脈拍・体温'); expect(t.use).not.toContain('計画書の目標');
+    expect(monSourcesText({ addons: { tsusho_keikaku: true }, fitnessCycle: { disabled: true } }).skip).toEqual(['体力測定']);
+    expect(monSourcesText({ addons: { tsusho_keikaku: true } }).skip).toEqual([]);
   });
 });

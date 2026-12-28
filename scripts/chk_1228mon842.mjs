@@ -76,10 +76,10 @@ R(/利用状況: 長期のお休み中（2026年11月1日から・理由: 入院
 R(/「休止」「休止中」は、つむぎの中の設定の言葉。/.test(tC) && /「○月○日から、入院のためお休みが続いています」「長期のお休み」のように書く。/.test(tC), 'C2 「休止」を文に使わない指示');
 const rC = await recOf(ids.c); const sc = rC && rC.sheet;
 R(!!sc && sc.s1.text === '11月1日から入院のため利用をお休みしており、当月の通所はありませんでした。' && sc.s3.text === '現在も長期のお休み中です。' && sc.s4.text === 'お休みの期間が終わりましたら、再開の日をご相談します。', 'C3 返ってきた文の「休止」は「お休み」に直して保存', sc && [sc.s1.text, sc.s3.text, sc.s4.text]);
-// D 材料から外す
+// D 前に 材料から外していたお店(trial846: 設定が残っていても 見ない)
 await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); d.systemSettings.monAiSources = { face: false }; d.monitoringRecords = (d.monitoringRecords || []).filter(x => x.period !== '2026年11月'); localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); });
 sent.length = 0; await open('2026-11'); await ai(['検査 甲']); const tA2 = promptFor('検査 甲');
-R(!!tA2 && !/既往歴・現病歴（フェイスシート/.test(tA2) && !/当月にフェイスシートへ足された病名/.test(tA2) && !/■ 既往歴（フェイスシート）の使い方/.test(tA2) && /体調の聞き取り（/.test(tA2), 'D1 「フェイスシートの既往歴」を外す → 既往歴の行も 決まりも渡さない(ほかは残る)');
+R(!!tA2 && /既往歴・現病歴（フェイスシート/.test(tA2) && /■ 既往歴（フェイスシート）の使い方/.test(tA2) && /体調の聞き取り（/.test(tA2), 'D1 前に「フェイスシートの既往歴」を外していたお店でも、既往歴の行と決まりが渡る(trial846: チェックは やめた)');
 // E 決まった文
 await confBtnOf('検査 丁').click(); await page.waitForTimeout(500);
 await page.locator('button', { hasText: /^OK$/ }).last().click(); await page.waitForTimeout(900);

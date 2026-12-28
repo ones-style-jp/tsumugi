@@ -9,6 +9,7 @@ const PORT = process.argv.find(a => /^\d{4}$/.test(a)) || '4175';
 const OUT = arg('--out', '.'); const TAG = arg('--tag', 'base'); const MODEL = arg('--model', ''); const DRY = process.argv.includes('--dry');
 const CLOCK = arg('--clock', '2026-12-28T10:00:00+09:00'); const YM = arg('--ym', '2026-11'); const UNTIL = Number(arg('--until', '99'));
 const AI_URL = 'https://tsumugi-git-trial-ones-style.vercel.app/api/ai-draft';
+// ★ trial846: お店ごとのチェックは やめた → 組み合わせは「その記録が そもそも無いお店」として、記録そのものを入れない形で試す
 const COMBOS = {
   all: {},
   noplan: { plan: false },
@@ -93,7 +94,7 @@ async function runCombo(ck) {
     ss.fitnessItems = [{ id: 'grip_r', name: '握力（右）', unit: 'kg' }, { id: 'grip_l', name: '握力（左）', unit: 'kg' }, { id: 'standup', name: '20秒立ち上がり', unit: '回' }, { id: 'tug', name: 'TUGテスト', unit: '秒' }];
     ss.exerciseItemsHistory = []; ss.individualExerciseItems = []; delete ss.exerciseKinds; delete ss.aiUsage;
     ss.addons = { ...(ss.addons || {}), tsusho_keikaku: true }; if (ss.fitnessCycle) ss.fitnessCycle = { ...ss.fitnessCycle, disabled: false };
-    if (sources && Object.keys(sources).length) ss.monAiSources = sources; else delete ss.monAiSources;
+    delete ss.monAiSources; const off = sources || {}; // ★ trial846: off.tokki === false なら 特記を入れない(ほかも同じ)
     const pats = (d.patients || []).filter(x => x.status === '利用中' && !x.endDate).slice(0, PEOPLE.length); if (pats.length < PEOPLE.length) return null;
     const pidSet = new Set(pats.map(p => p.id));
     d.ticketRecords = (d.ticketRecords || []).filter(t => !pidSet.has(t.patientId)); d.fitnessRecords = (d.fitnessRecords || []).filter(t => !pidSet.has(t.patientId));
@@ -104,16 +105,16 @@ async function runCombo(ck) {
       const A = pats[i]; const sc = SCH[P.sch]; out[P.k] = A.id;
       A.name = P.name; A.careLevel = P.care; A.scheduleAmPm = sc.arr; A.scheduleHistory = []; A.scheduleChangeHistory = []; A.startDate = '2025-04-01'; delete A.endDate; A.status = '利用中'; A.pauseHistory = [];
       if (P.endDate) A.endDate = P.endDate;
-      A.kiou = P.kiou || ''; A.changeLog = (P.kiouLog || []).filter(e => !(e.date.slice(0, 7) === YM && Number(e.date.slice(8, 10)) > UNTIL)); A.docUpdates = []; // ★ trial842: 既往歴と その月に足された病名
+      A.kiou = off.face === false ? '' : (P.kiou || ''); A.changeLog = (off.face === false ? [] : (P.kiouLog || [])).filter(e => !(e.date.slice(0, 7) === YM && Number(e.date.slice(8, 10)) > UNTIL)); A.docUpdates = []; // ★ trial842: 既往歴と その月に足された病名
       if (P.pause) { A.status = '休止'; A.pauseHistory = [P.pause]; }
-      A.personalFile = { ...(A.personalFile || {}), supportProgress: (P.sp || []).filter(e => !(e.date.slice(0, 7) === YM && Number(e.date.slice(8, 10)) > UNTIL)).map((e, j) => ({ id: `lab_sp_${P.k}_${j}`, staff: '職員A', ...e })), supportProgressHidden: [] };
+      A.personalFile = { ...(A.personalFile || {}), supportProgress: (off.sp === false ? [] : (P.sp || [])).filter(e => !(e.date.slice(0, 7) === YM && Number(e.date.slice(8, 10)) > UNTIL)).map((e, j) => ({ id: `lab_sp_${P.k}_${j}`, staff: '職員A', ...e })), supportProgressHidden: [] };
       const mk = (m, day, o) => { const bp = (o && o.bp) || [P.bp[0] + ((day * 7) % 9) - 4, P.bp[1] + ((day * 5) % 7) - 3];
-        const r = { id: `lab_${P.k}_${n++}`, patientId: A.id, date: `${m}月${day}日`, year: Y, status: '出席', bpUpSt: String(bp[0]), bpDnSt: String(bp[1]), plSt: String(70 + (day % 8)), temp: (36.2 + (day % 4) / 10).toFixed(1), kibunArrival: (o && o.ka) || P.mood || 'good', ...(P.arrOnly ? {} : { kibunDeparture: (o && o.kd) || P.mood || 'good' }), exercises: { ...((o && o.ex) || P.ex) } };
-        if (o && o.kar) r.kibunArrivalReason = o.kar; if (o && o.kdr) r.kibunDepartureReason = o.kdr; if (o && o.tokki) r.tokki = o.tokki; return r; };
+        const r = { id: `lab_${P.k}_${n++}`, patientId: A.id, date: `${m}月${day}日`, year: Y, status: '出席', ...(off.vital === false ? {} : { bpUpSt: String(bp[0]), bpDnSt: String(bp[1]), plSt: String(70 + (day % 8)), temp: (36.2 + (day % 4) / 10).toFixed(1) }), ...(off.kibun === false ? {} : { kibunArrival: (o && o.ka) || P.mood || 'good', ...(P.arrOnly ? {} : { kibunDeparture: (o && o.kd) || P.mood || 'good' }) }), exercises: off.exercise === false ? {} : { ...((o && o.ex) || P.ex) } };
+        if (off.kibun !== false) { if (o && o.kar) r.kibunArrivalReason = o.kar; if (o && o.kdr) r.kibunDepartureReason = o.kdr; } if (o && o.tokki && off.tokki !== false) r.tokki = o.tokki; return r; };
       sc.oct.forEach(day => d.ticketRecords.push(mk(PM, day, { ex: P.prevEx })));
       if (!P.none) (P.only || sc.nov).filter(day => day <= UNTIL).forEach(day => { if (P.abs && P.abs[day]) d.ticketRecords.push({ id: `lab_${P.k}_${n++}`, patientId: A.id, date: `${M}月${day}日`, year: Y, status: '欠席', tokki: P.abs[day] }); else d.ticketRecords.push(mk(M, day, (P.days || {})[day])); });
-      (P.fit || []).filter(f => !(f.date.slice(0, 7) === YM && Number(f.date.slice(8, 10)) > UNTIL)).forEach((f, j) => d.fitnessRecords.push({ id: `lab_fit_${P.k}_${j}`, patientId: A.id, ...f }));
-      if (P.plan) d.tsushoKeikakuRecords.push({ id: `lab_plan_${P.k}`, patientId: A.id, createdDate: '令和8年9月1日', createdAt: Date.parse('2026-09-01T09:00:00+09:00'), shortGoal: P.plan.s, longGoal: P.plan.l });
+      (off.fitness === false ? [] : (P.fit || [])).filter(f => !(f.date.slice(0, 7) === YM && Number(f.date.slice(8, 10)) > UNTIL)).forEach((f, j) => d.fitnessRecords.push({ id: `lab_fit_${P.k}_${j}`, patientId: A.id, ...f }));
+      if (P.plan && off.plan !== false) d.tsushoKeikakuRecords.push({ id: `lab_plan_${P.k}`, patientId: A.id, createdDate: '令和8年9月1日', createdAt: Date.parse('2026-09-01T09:00:00+09:00'), shortGoal: P.plan.s, longGoal: P.plan.l });
     });
     localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return out;
   }, [PEOPLE, SCH, COMBOS[ck], YM, UNTIL]);

@@ -1,6 +1,6 @@
 // ★ 2026-12-28 trial837(本部「モニタリングの AI が参考にするもの(計画書・特記・支援経過表 など)を チェックで選べるように。店舗ごとに。
 //   計画書のアドオンが無い店舗は、自動で対象外に」):
-//   AI の下書きに渡す材料を 店舗ごとに選ぶ。保存先は systemSettings.monAiSources(外したものだけ false で残す・何も無ければ 全部使う)。
+//   AI の下書きに渡す材料の一覧。(trial837 では 店舗ごとにチェックで選べた → trial846 で チェックは やめた。下の monSourcesOf)
 //   通所の回数・お休みの理由・利用状況(休止 / 利用終了)は いつも渡す(これが無いと ① が書けない)。
 export const MON_SOURCES = [
   { key: 'plan', label: '計画書の目標', note: '通所介護計画書・個別機能訓練計画書の目標。② を 目標に照らして書きます' },
@@ -22,22 +22,16 @@ export function monSourceLocks(ss) {
 }
 
 // いま使う材料 { plan: true/false, … }。選べない材料は いつも false
+// ★ 2026-12-28 trial846(本部「書かれていないものを 自動で外してまとめるなら、チェックボックスは なくていい」):
+//   お店ごとのチェック(systemSettings.monAiSources)は やめた。ある記録は 全部渡す(無い記録は もともと 行ごと渡らない)。
+//   前に外していたお店の設定が残っていても 見ない(設定の値は 消さずに そのまま)。対象外になるのは 機能を使っていないお店の 計画書の目標・体力測定だけ。
 export function monSourcesOf(ss) {
-  const s = ss || {}; const saved = (s.monAiSources && typeof s.monAiSources === 'object') ? s.monAiSources : {}; const locks = monSourceLocks(s);
-  const out = {}; MON_SOURCES.forEach(d => { out[d.key] = !locks[d.key] && saved[d.key] !== false; });
+  const locks = monSourceLocks(ss || {});
+  const out = {}; MON_SOURCES.forEach(d => { out[d.key] = !locks[d.key]; });
   return out;
 }
 
-// チェックを変えたあとの 保存する形(外したものだけ false。全部使うなら 空)
-export function monSourcesSet(ss, key, on) {
-  const s = ss || {}; const saved = (s.monAiSources && typeof s.monAiSources === 'object') ? s.monAiSources : {};
-  const next = {}; MON_SOURCES.forEach(d => { if (saved[d.key] === false) next[d.key] = false; });
-  if (!MON_SOURCES.some(d => d.key === key)) return next;
-  if (on) delete next[key]; else next[key] = false;
-  return next;
-}
-
-// 画面に出す「使う / 使わない」の名前
+// 画面に出す「使う / 対象外」の名前
 export function monSourcesText(ss) {
   const on = monSourcesOf(ss);
   return { use: MON_SOURCES.filter(d => on[d.key]).map(d => d.label), skip: MON_SOURCES.filter(d => !on[d.key]).map(d => d.label) };

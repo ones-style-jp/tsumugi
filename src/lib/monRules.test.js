@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing } from './monRules';
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord } from './monRules';
 
 describe('monDraftGuide(モニタリングの AI への指示・trial840 で組み直し)', () => {
   const t = monDraftGuide({ hasGoal: true });
@@ -197,5 +197,34 @@ describe('trial843: 自然な文に(日付を並べない・「〜との記録�
   it('monUseStale: 回数を書かずに作った下書き(nc)は 回数が増えても 知らせない', () => {
     expect(monUseStale({ sheet: { implDate: '2026-12-20' }, monUse: { n: 5, nc: true } }, { attended: 8, attDays: [1, 2, 3, 4, 5, 6, 7, 8] }, 2026, 12).stale).toBe(false);
     expect(monUseStale({ sheet: { implDate: '2026-12-20' }, monUse: { n: 5 } }, { attended: 8, attDays: [1, 2, 3, 4, 5, 6, 7, 8] }, 2026, 12).stale).toBe(true);
+  });
+});
+
+describe('trial846:「記録がまだありませんが」を外す', () => {
+  it('文のはじめの前置きを外す', () => {
+    expect(monDropNoRecord('階段や歩行の動作の記録はまだありませんが、持久力の運動は5分から少しずつ延び、月の終わりには8分になりました。')).toBe('持久力の運動は5分から少しずつ延び、月の終わりには8分になりました。');
+    expect(monDropNoRecord('下肢の筋力の運動を続けられました。今月は目標の動作の記録がないため、訓練の様子を書いています。')).toBe('下肢の筋力の運動を続けられました。訓練の様子を書いています。');
+    expect(monDropNoRecord('ご家族からの情報はありませんでしたが、ご本人は笑顔で話されました。')).toBe('ご本人は笑顔で話されました。');
+  });
+  it('文の途中・終わりの断り書きも外す', () => {
+    expect(monDropNoRecord('持久力の運動は8分に延び、階段の記録はまだありませんが、歩行は安定していました。')).toBe('持久力の運動は8分に延び、歩行は安定していました。');
+    expect(monDropNoRecord('下肢の筋力の負荷を25kgに上げましたが、階段の記録はまだありません。')).toBe('下肢の筋力の負荷を25kgに上げました。');
+  });
+  it('「記録がない」だけの文は 文ごと落とす(ほかの文は残す)', () => {
+    expect(monDropNoRecord('持久力の運動を続けられました。階段の上り下りの記録はありませんでした。')).toBe('持久力の運動を続けられました。');
+    expect(monDropNoRecord('今月は、ご本人の発言の記録は確認できませんでした。')).toBe('');
+  });
+  it('断り書きの無い文・記録がある話は 触らない', () => {
+    const a = '階段は手すりを持てば10段を上り下りできました。体力測定の記録では、握力が1kg伸びました。'; expect(monDropNoRecord(a)).toBe(a); expect(monHasNoRecord(a)).toBe(false);
+    expect(monDropNoRecord('')).toBe(''); expect(monDropNoRecord(null)).toBe('');
+  });
+  it('直しきれない形は 残して 見つけられる', () => {
+    const a = '持久力の運動に長く取り組まれ、階段の記録はまだありません。'; const r = monDropNoRecord(a);
+    expect(r).toBe(a); expect(monHasNoRecord(r)).toBe(true);
+  });
+  it('指示にも 前置きに使わないことを書く', () => {
+    const g = monDraftGuide({ hasGoal: true });
+    expect(g).toContain('前置きにも使わない（「〜の記録はまだありませんが、」');
+    expect(g).toContain('本文には「目標の動作の記録はまだありません」と書かず、訓練の続き具合だけを書く。');
   });
 });
