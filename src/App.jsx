@@ -22327,6 +22327,13 @@ function GlobalAiPanel({ staffSession }) {
           <div style={{fontSize:11,color:'#475569'}}>モニタリングの下書きは 軽いモデル（入力 100 万トークン ${rt.anthropicUsdPerM?.haiku?.[0]}・出力 ${rt.anthropicUsdPerM?.haiku?.[1]}）、計画書の読み取りは 上のモデル（入力 ${rt.anthropicUsdPerM?.sonnet?.[0]}・出力 ${rt.anthropicUsdPerM?.sonnet?.[1]}）で概算しています{rt.anthropicRatesAt ? `（${rt.anthropicRatesAt} に公式の料金表で確かめた単価・1 ドル ${rt.usdJpy} 円で換算。前の版のモデルで動いた分は その版の単価）` : ''}。計画書は 1 回ごとに ケアプランや前の計画書の PDF・写真を丸ごと読むので、回数が少なくても 料金は高くなります。</div>
           {/* ★ 2026-12-28 trial849(本部「目安ではなく ちゃんとした数値はどこで」): 回数とトークンは 実際の数・円は概算。請求された金額の確かめ先を書く */}
           <div data-testid="usage-ai-exact" style={{fontSize:11,color:'#475569'}}>回数とトークンの数は 実際に使った数です。円の金額は 上の単価で計算した概算で、実際に請求された金額（ドル・会社全体の合計）は Claude Console（platform.claude.com・AI の鍵を発行したアカウント）の 利用量と請求のページで確かめられます。</div>
+          {/* ★ 2026-12-28 trial851(本部「料金を確かめる Anthropic の画面に飛べるように」): 公式の説明に載っている Console のページへ(別のタブで開く) */}
+          <div data-testid="usage-ai-links" style={{display:'flex',flexWrap:'wrap',justifyContent:'flex-start',alignItems:'center',gap:8,fontSize:12}}>
+            <span style={{color:'#475569'}}>料金を確かめる（Claude Console）:</span>
+            {[['cost', 'かかった金額を見る', 'https://platform.claude.com/spending/cost'], ['usage', '使った量を見る', 'https://platform.claude.com/spending/api-usage'], ['billing', '支払いとクレジットを見る', 'https://platform.claude.com/spending/billing']].map(([k, label, url]) => (
+              <a key={k} data-testid={`usage-ai-link-${k}`} href={url} target="_blank" rel="noopener noreferrer" style={{display:'inline-flex',alignItems:'center',minHeight:44,padding:'0 14px',border:'1px solid #15803d',borderRadius:8,color:'#15803d',background:'#fff',fontWeight:'bold',textDecoration:'none'}}>{label}</a>))}
+            <span style={{color:'#64748b',fontSize:11}}>別のタブで開きます。AI の鍵を発行したアカウントでのログインが要ります。</span>
+          </div>
           {c.useSince ? <div style={{fontSize:11,color:'#64748b'}}>計画書の内訳（ケアプランから下書き／前の計画書の取り込み）は {c.useSince} の配信後の分から分かれます。それより前の計画書の分は「計画書（内訳の記録なし）」に入ります。</div> : null}
           <div style={{fontSize:11,color:'#64748b'}}>記録は {c.since} の配信後の分からです。</div>
         </>)}</div>

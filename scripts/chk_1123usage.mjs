@@ -47,6 +47,10 @@ const open = async (usageResp) => {
   r.awsPhotos = /写真・PDF 1\.80 GB（478 件）/.test(t) && /そのほか 1 KB/.test(t);
   r.brevoNote = /Brevo（メールの予備の経路）/.test(t) && /ふだん Google メールで送っています/.test(t);
   r.aiWhy = /計画書は 1 回ごとに ケアプランや前の計画書の PDF・写真を丸ごと読む/.test(t) && /内訳（ケアプランから下書き／前の計画書の取り込み）は 2026-12-23 の配信後の分から/.test(t);
+  // ★ 2026-12-28 trial851: 料金を確かめる Claude Console へのリンク(3 つ・別のタブ・押せる高さ)
+  { const ls = page.locator('[data-testid^="usage-ai-link-"]'); const info = await ls.evaluateAll(els => els.map(a => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.innerText.trim(), Math.round(a.getBoundingClientRect().height)]));
+    r.aiLinks = info.length === 3 && info[0][0] === 'https://platform.claude.com/spending/cost' && info[1][0] === 'https://platform.claude.com/spending/api-usage' && info[2][0] === 'https://platform.claude.com/spending/billing' && info.every(x => x[1] === '_blank' && /noopener/.test(x[2]) && x[4] >= 44) && info[0][3] === 'かかった金額を見る' && /料金を確かめる（Claude Console）/.test(t);
+    console.log('リンク', JSON.stringify(info)); }
   // ③ 失敗の一覧
   await page.getByTestId('aws-backup-status-btn').click(); await page.waitForTimeout(600); const t2 = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
   r.failedList = (await page.getByTestId('aws-backup-failed').count()) === 1 && /控えに失敗しているファイル 1 件/.test(t2) && /pf\/12\/photo_abc\.jpg 7 回 HTTP 404 Object not found 最後/.test(t2);

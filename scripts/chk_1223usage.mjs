@@ -45,3 +45,12 @@ R(s.month.ym === '2026-12' && s.month.calls === 4 && aiUsageSummarize([], RATES,
   R(lab.month.calls === 760 && lab.month.estJpy > 150 && lab.month.estJpy < 260, '760 回(入力 440 万・出力 188 万トークン)で 約 200 円(前の単価では 約 2,000 円)', lab.month);
 }
 console.log(`\n結果: PASS ${ok} / FAIL ${ng}`); process.exit(ng ? 1 : 0);
+// ★ 2026-12-28 trial851: 管理局の AI の利用料の欄に 料金を確かめる Claude Console へのリンク(画面の文を そのまま確かめる)
+{
+  const fs = await import('node:fs'); const url = await import('node:url'); const path = await import('node:path');
+  const src = fs.readFileSync(path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..', 'src', 'App.jsx'), 'utf8');
+  const i = src.indexOf('data-testid="usage-ai-links"'); const seg = i >= 0 ? src.slice(i, i + 1600) : '';
+  R(i >= 0 && ['https://platform.claude.com/spending/cost', 'https://platform.claude.com/spending/api-usage', 'https://platform.claude.com/spending/billing'].every(u => seg.includes(`'${u}'`)), 'リンクは 3 つ(かかった金額 / 使った量 / 支払い)・公式の説明に載っているアドレス');
+  R(seg.includes('target="_blank"') && seg.includes('rel="noopener noreferrer"') && seg.includes('minHeight:44'), 'リンクは 別のタブで開く・押せる高さ 44px');
+  R(!/#(000|111|dc2626|ef4444|b91c1c)/i.test(seg), 'リンクの色に 黒の塗りと赤を使っていない');
+}
