@@ -12906,7 +12906,7 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
   const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const sd = new Date(`${sel}T00:00:00`);
   const dayEv = evOn(sel);
-  let tasks = []; try { tasks = tsuTaskOpenOccurrences(appData, tsuIsoAdd(sel, -31), sel, today).filter(x => x.iso === sel || (sel === today && x.iso < today)); } catch {}
+  let tasks = []; try { tasks = tsuTaskOpenOccurrences(appData, tsuIsoAdd(sel, -31), sel, today).filter(x => tsuTaskNoDate(x.t) ? sel === today : (x.iso === sel || (sel === today && x.iso < today))); } catch {} // ★ trial849: 期日なしは 今日の欄にだけ
   const memos = evs.filter(e => tsuIsMemo(e) && e.date === sel).sort(tsuMemoSort);
   // 週(選んだ日の週・月曜はじまり)
   // ★ trial564(ユーザー「ふつうのカレンダーは日曜はじまりなので、ここも日曜から」): 週・月とも日曜はじまり
@@ -12973,7 +12973,7 @@ function TsuPhoneTodaySheet({ open, onClose, appData, onSave, navigateTo }) {
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#047857', marginBottom: 4 }}>タスク（済んでいないもの）{tasks.length ? `${tasks.length}件` : ''}</div>
-            {tasks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{tasks.map(({ t, iso }) => <div key={`t${t.id}_${iso}`} data-testid={`tsu-today-task-${t.id}`} style={{ display: 'flex', flexDirection: 'column' }}>{row(`t${t.id}_${iso}`, TSU_TASK_COLOR, iso < sel ? `期限切れ ${tsuEvMd(iso)}` : (t.start || ''), (t.title || 'タスク') + (tsuEvAdminOnly(t) ? '（管理者だけ）' : ''), pname(t.patientId), () => goCal(iso))}<TsuTaskSubChecks appData={appData} onSave={onSave} taskId={t.id} iso={iso} tid={`tsu-today-task-${t.id}`} phone style={{ margin: '2px 0 2px 14px' }}/></div>)}{/* ★ trial693: 下にチェック項目 */}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>ありません</div>}
+            {tasks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{tasks.map(({ t, iso }) => <div key={`t${t.id}_${iso}`} data-testid={`tsu-today-task-${t.id}`} style={{ display: 'flex', flexDirection: 'column' }}>{row(`t${t.id}_${iso}`, TSU_TASK_COLOR, tsuTaskNoDate(t) ? TSU_NODATE_LABEL : (iso < sel ? `期限切れ ${tsuEvMd(iso)}` : (t.start || '')), (t.title || 'タスク') + (tsuEvAdminOnly(t) ? '（管理者だけ）' : ''), pname(t.patientId), () => goCal(tsuTaskNoDate(t) ? today : iso))}<TsuTaskSubChecks appData={appData} onSave={onSave} taskId={t.id} iso={iso} tid={`tsu-today-task-${t.id}`} phone style={{ margin: '2px 0 2px 14px' }}/></div>)}{/* ★ trial693: 下にチェック項目 */}</div> : <div style={{ fontSize: 13, color: '#94a3b8' }}>ありません</div>}
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 'bold', color: '#c2410c', marginBottom: 4 }}>申し送り {memos.length ? `${memos.length}件` : ''}</div>
@@ -14285,8 +14285,8 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
                 onOpen: () => openDetail({ id: e.id, badge: '予定', badgeColor: e.color || '#6366f1', date: `${x.d.getMonth()+1}/${x.d.getDate()}`, title: e.title || '予定', body: `時間：${e.start ? `${e.start}${e.end ? `〜${e.end}` : ''}` : '終日'}${pt ? `\n利用者：${pt.name} 様` : ''}${tsuMeetEvLines(e).map(t => `\n${t}`).join('')}${e.note ? `\n\n${e.note}` : ''}`, patientId: e.patientId || undefined, view: 'schedule', _read: false, _ev: e, _evDay: _tsuIsoLocal(x.d) }) }); }); } catch {} } // ★ 2026-10-27(ユーザー): 予定を押したら詳細(担当者会議の記録・利用者マスタ・カレンダーへ)
           // ★ 2026-10-30: カレンダーのタスク(kind:'task')。済んでいない回を期日で 本日(期限切れを含む)/今週/今月 に。左の四角で済みにする
           try { const _toIso = isoOf(weekEnd > monthEnd ? weekEnd : monthEnd); tsuTaskOpenOccurrences(appData, tsuIsoAdd(todayIso, -31), _toIso, todayIso).forEach(({ t, iso }) => { const d = new Date(`${iso}T00:00:00`); const pt = (t.patientId !== '' && t.patientId != null) ? (appData.patients||[]).find(p => p.id === t.patientId) : null; const md = `${d.getMonth()+1}/${d.getDate()}`;
-            add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}${tsuEvAdminOnly(t) ? '（管理者だけ）' : ''}${(() => { const c = tsuTaskCheckCount(t, iso); return c.all ? `（${c.n}/${c.all}）` : ''; })()}${tsuTaskWho(t) ? `　担当: ${tsuTaskWho(t)}` : ''}`, // ★ trial682: チェックの進み・担当 sub2: iso < todayIso ? `期限切れ（${md}）` : '', color: TSU_TASK_COLOR, view: 'schedule',
-              check: onSave ? () => tsuTaskToggle(appData, onSave, t, iso, true) : null, subs: { id: t.id, iso }, onOpen: () => { try { sessionStorage.setItem('tsumugiSchDay', iso); } catch {} navigateTo('schedule'); } }); }); } catch {}
+            add(d, { key: `task_${t.id}_${iso}`, label: `${iso > todayIso ? `${md} ` : ''}${t.title || 'タスク'}${pt ? ` ${pt.name}様` : ''}${t.start ? `　${t.start}` : ''}${tsuEvAdminOnly(t) ? '（管理者だけ）' : ''}${(() => { const c = tsuTaskCheckCount(t, iso); return c.all ? `（${c.n}/${c.all}）` : ''; })()}${tsuTaskWho(t) ? `　担当: ${tsuTaskWho(t)}` : ''}`, /* ★ trial682: チェックの進み・担当 */ sub2: tsuTaskNoDate(t) ? TSU_NODATE_LABEL : (iso < todayIso ? `期限切れ（${md}）` : ''), color: TSU_TASK_COLOR, view: 'schedule', // ★ 2026-12-28 trial849(不具合): trial682 で足した注釈が 行の終わりまで効いて、sub2(期限切れの印)・color(左の線の色)・view が 12/3 から入っていなかった → 注釈を閉じる形に
+              check: onSave ? () => tsuTaskToggle(appData, onSave, t, iso, true) : null, subs: { id: t.id, iso }, onOpen: () => { try { sessionStorage.setItem('tsumugiSchDay', tsuTaskNoDate(t) ? todayIso : iso); } catch {} navigateTo('schedule'); } }); }); } catch {}
           // 日誌(午前/午後の未入力・未確認)=本日。休業日/定休日のコマは出さない
           if (!(diarySlotKyugyo(appData, todayIso, dowN, 'AM') && diarySlotKyugyo(appData, todayIso, dowN, 'PM'))) {
             const seg = (ap) => { if (diarySlotKyugyo(appData, todayIso, dowN, ap)) return null; const l = (appData.diaryLogs||{})[`${todayIso}_${ap}`]; const it = diaryPendingItems(l, todayIso, appData.diarySettings?.cars, appData); const missing = !l; return (missing || (it && it.length)) ? `${ap === 'AM' ? '午前' : '午後'}${missing ? '（未入力）' : `（${it.join('・')} 未確認）`}` : null; };
@@ -14336,7 +14336,7 @@ function DashboardView({ appData, navigateTo, activeRecorder, notices, devNotes,
               <button type="button" role="checkbox" aria-checked="false" data-testid={`home-task-check-${t.key}`} onClick={t.check} title="済んだら押します" style={{flex:'none',width:_ph3?48:40,minHeight:_ph3?44:0,display:'flex',alignItems:'center',justifyContent:'center',background:'transparent',border:'none',borderRight:'1px solid #f1f5f9',cursor:'pointer',padding:0}}><span style={{width:20,height:20,border:`2px solid ${TSU_TASK_COLOR}`,borderRadius:5,display:'block',background:'white'}}/></button>
               <button type="button" onClick={() => t.onOpen && t.onOpen()} style={{flex:1,minWidth:0,textAlign:'left',background:'transparent',border:'none',padding: big ? '8px 12px' : '6px 10px',cursor:'pointer',display:'flex',flexDirection:'column',alignItems:'flex-start',gap:1}}>
                 <span style={{fontSize: big ? 14 : 12.5,fontWeight:'bold',color:'#1e293b',overflowWrap:'anywhere'}}>{t.label}</span>
-                {t.sub2 && <span style={{fontSize:11,fontWeight:'bold',color:'#c2410c'}}>{t.sub2}</span>}
+                {t.sub2 && <span style={{fontSize:11,fontWeight:'bold',color:t.sub2 === TSU_NODATE_LABEL ? '#047857' : '#c2410c'}}>{t.sub2}</span>}{/* ★ trial849: 期日なしは 知らせの色(オレンジ)にしない */}
               </button>
             </div>
               {t.subs && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={t.subs.id} iso={t.subs.iso} tid={`home-task-${t.key}`} phone={_ph3} style={{marginLeft:_ph3?14:12}}/>}
@@ -14753,6 +14753,12 @@ const tsuMemoCopyTo = (appData, onSave, m, iso) => {
 //   ・繰り返しに「毎月（最終営業日）」(monthly_lastbiz・定休日と1日の休業日を除いた月の最後の日)。タスクの「毎日」は営業日だけ
 const TSU_TASK_COLOR = '#059669';
 const tsuIsTask = (e) => !!e && e.kind === 'task';
+// ★ 2026-12-28 trial849(本部「日付を設定しないタスクも欲しい。期日は決まっていないけど、やらないといけないこと」): 期日を決めないタスク
+//   保存は ふつうのタスク(繰り返しなし)に noDate:true の印だけ。date は 作った日を入れておく(済みの鍵 done[date]・同期・前の版の画面のため 空にしない)。
+//   繰り返しなしのタスクは もともと「済むまで残る」→ 前の版の画面では 作った日のタスク(済むまで 日が過ぎたものとして残る)に見える。
+//   新しい画面: カレンダーのます目には出さない(evOf)・ホーム / スマホの今日の予定 / カレンダーの一覧と日の欄に「期日なし」で出す。カレンダーの購読(api/_ics.js)には出さない
+const tsuTaskNoDate = (e) => tsuIsTask(e) && e.noDate === true && (!e.repeat || e.repeat === 'none');
+const TSU_NODATE_LABEL = '期日なし';
 const tsuIsBizIso = (appData, iso) => { const closed = appData?.systemSettings?.facilityInfo?.closedDays || [0]; const d = new Date(`${iso}T00:00:00`); if (closed.includes(d.getDay())) return false; return !fullHolidaySet(appData?.holidays).has(iso); };
 const tsuFirstBizOfMonth = (appData, y, m) => { const n = new Date(y, m, 0).getDate(); for (let d = 1; d <= n; d++) { const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; if (tsuIsBizIso(appData, iso)) return iso; } return null; }; // ★ trial680
 // ★ 2026-12-03 trial682: 毎月 第 n 営業日(月初めから数えた n 番目の営業日。足りなければその月の最後の営業日)
@@ -15414,6 +15420,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     if (modal.kind !== 'task' && (!modal.repeat || modal.repeat === 'none') && modal.endDate && String(modal.endDate) < String(modal.date)) { alert('終わりの日は、開始の日より後の日を選んでください'); return; } // ★ 2026-11-07 trial529
     const evId = modal.id || `ev_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
     const ev = { ...modal, id: evId, title: modal.title.trim(), ...(modal.kind === 'task' ? { kind: 'task', color: TSU_TASK_COLOR, end: '', notify: false } : {}), _savedAt: syncNow() }; if (ev.kind !== 'task') delete ev.kind; // ★ 2026-10-30: タスク
+    // ★ trial849: 期日を決めないタスク。date は 作った日(前からあるタスクを 期日なしに変えたときは、過ぎた日ならそのまま = 済みの印を保つ・先の日なら今日)。時刻・繰り返し・前の日の知らせは持たない
+    if (ev.kind === 'task' && ev.noDate === true) { const _b0 = modal.id ? events.find(x => x.id === modal.id) : null; const _td = tsuTodayIso(); ev.date = (_b0 && _b0.date && String(_b0.date) <= _td) ? _b0.date : _td; ev.start = ''; delete ev.repeat; delete ev.repeatEvery; delete ev.repeatUntil; delete ev.monthlyNthWeeks; delete ev.closedShift; delete ev.nthBiz; delete ev.remindPrev; } else delete ev.noDate;
     if (ev.kind === 'task' && String(ckNew || '').trim()) ev.checklist = [...(ev.checklist || []), { id: `c${Date.now().toString(36)}`, text: String(ckNew).trim() }]; // ★ 2026-12-11 1211a(総点検): チェック項目の欄に打って「足す」を押さずに保存すると、その項目が入らなかった → 保存のときに足す
     if (ev.repeatEvery !== undefined) ev.repeatEvery = Math.max(1, Math.min(99, Number(ev.repeatEvery) || 1)); // ★ 1202b: 間隔の欄を空のまま保存したとき
     delete ev._allDay; delete ev._viewDay; delete ev._endNote; // ★ 2026-11-08 trial530: 「終日」の切り替えは画面だけの印(時刻が空=終日)
@@ -15513,7 +15521,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
     save(events.map(x=>x.id===e.id?{...x, repeatUntil:prevDayStr(fromDate), _savedAt:syncNow()}:x), '✓ 指定日以降の繰り返しを削除しました');
   };
   const addMonthsToDate = (dstr, months) => { if(!dstr) return ''; const [y,m,d]=dstr.split('-').map(Number); const dt=new Date(y,m-1+months,d); return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`; };
-  const evOf = (dstr) => events.filter(e=>!tsuEvHidden(e)&&occursOn(e,dstr)).map(e=> e.date===dstr ? e : {...e, date:dstr, _occ:true, _baseId:e.id, _baseDate:e.date}).sort((a,b)=>String(a.start||'99').localeCompare(String(b.start||'99')));
+  const evOf = (dstr) => events.filter(e=>!tsuEvHidden(e)&&!tsuTaskNoDate(e)&&occursOn(e,dstr)).map(e=> e.date===dstr ? e : {...e, date:dstr, _occ:true, _baseId:e.id, _baseDate:e.date}).sort((a,b)=>String(a.start||'99').localeCompare(String(b.start||'99')));
   const editEvent = (e) => { const be = e._occ ? (events.find(x=>x.id===e._baseId)||e) : e; setModal({...be, _viewDay: e.date || ''}); }; // ★ trial625: どの日から開いたか(保存では消す)
   // ★ trial625: 何日か続く・繰り返しのものは、見ていた日の分だけ消すか すべて消すかを聞く
   const delEvent = (e) => { const id = e._occ ? e._baseId : e.id; const base = events.find(x=>x.id===id) || e; const iso = e.date; if (iso && tsuEvHasDays(base) && occursOn(base, iso)) { setDelAsk({ id, iso }); return; } del(id); };
@@ -15562,8 +15570,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
   const copyEventTo = (srcId, toDstr) => {
     const base = events.find(x => x.id === srcId); if (!base || !toDstr) return false;
     const root = base.copyOf || base.id; const _k = tsuIsTask(base) ? 'タスク' : '予定';
-    if (events.some(x => (x.id === root || x.copyOf === root) && occursOn(x, toDstr))) { alert(`${fmtJp(toDstr)}には、この${_k}がすでにあります`); return false; }
-    const { done, repeat, repeatEvery, repeatUntil, monthlyNthWeeks, ...rest } = base; void done; void repeat; void repeatEvery; void repeatUntil; void monthlyNthWeeks;
+    if (events.some(x => (x.id === root || x.copyOf === root) && !tsuTaskNoDate(x) && occursOn(x, toDstr))) { alert(`${fmtJp(toDstr)}には、この${_k}がすでにあります`); return false; }
+    const { done, repeat, repeatEvery, repeatUntil, monthlyNthWeeks, noDate, ...rest } = base; void done; void repeat; void repeatEvery; void repeatUntil; void monthlyNthWeeks; void noDate; // ★ trial849: 期日なしのタスクの写しは 選んだ日のタスク
     const ev = { ...rest, id: `ev_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, date: toDstr, ...(tsuEvMulti(base) ? { endDate: tsuAddDaysIso(base.endDate, tsuDaysBetweenIso(base.date, toDstr)) } : {}), copyOf: root, notify: false, _savedAt: syncNow() }; // ★ 2026-11-07 trial529: 続く日数はそのまま
     save([...events, ev], `✓ ${fmtJp(toDstr)}に${_k}を複製しました`);
     return true;
@@ -15746,7 +15754,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                   const evs = evOf(ds).filter(e => { const bid = e._occ ? e._baseId : e.id; if (_rep(e)) { if (_seenEv.has(bid)) return false; _seenEv.add(bid); return true; } if (e._occ && k > 0) return false; if (_seenEv.has(bid)) return false; _seenEv.add(bid); return true; });
                   const ms = memosOf(ds).filter(m => { if (_seenMemo.has(m.id)) return false; _seenMemo.add(m.id); return true; });
                   if (evs.length || ms.length) _groups.push({ ds, evs, ms }); }
-                const _cnt = { event: _groups.reduce((n, g) => n + g.evs.filter(e => !tsuIsTask(e)).length, 0), task: _over.length + _groups.reduce((n, g) => n + g.evs.filter(e => tsuIsTask(e)).length, 0), memo: _groups.reduce((n, g) => n + g.ms.length, 0) };
+                const _nd = events.filter(e => tsuTaskNoDate(e) && !tsuEvHidden(e) && !tsuTaskDoneOn(e, e.date)).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.id).localeCompare(String(b.id))); // ★ trial849: 期日を決めていないタスク(済んでいないもの)
+                const _cnt = { event: _groups.reduce((n, g) => n + g.evs.filter(e => !tsuIsTask(e)).length, 0), task: _nd.length + _over.length + _groups.reduce((n, g) => n + g.evs.filter(e => tsuIsTask(e)).length, 0), memo: _groups.reduce((n, g) => n + g.ms.length, 0) };
                 _cnt.all = _cnt.event + _cnt.task + _cnt.memo;
                 const _chip = (on) => ({ minHeight: _schPhone ? 40 : 34, padding: '0 14px', borderRadius: 18, border: on ? '2px solid #059669' : '1px solid #cbd5e1', background: on ? '#ecfdf5' : 'white', color: on ? '#065f46' : '#475569', fontWeight: 'bold', fontSize: _schPhone ? 14 : 13, cursor: 'pointer', whiteSpace: 'nowrap' });
                 const _evRow = (e, ds, over) => { const _tk = tsuIsTask(e); const _bid = e._occ ? e._baseId : e.id; const _dn = _tk && tsuTaskDoneOn(e, ds); return (
@@ -15754,7 +15763,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                   <div data-testid={`sch-list-${_tk ? 'task' : 'event'}-${_bid}`} style={{ display: 'flex', alignItems: 'center', gap: _schPhone ? 6 : 10, background: _tk ? '#f0fdf4' : 'white', border: '1px solid #e2e8f0', borderLeft: `5px solid ${_tk ? TSU_TASK_COLOR : (e.color || '#6366f1')}`, borderRadius: 10, padding: _schPhone ? '6px 8px' : '6px 12px', minHeight: 44, boxSizing: 'border-box' }}>
                     {_tk && <button type="button" role="checkbox" aria-checked={_dn} data-testid={`sch-list-check-${_bid}`} onClick={() => tsuTaskToggle(appData, onSave, { id: _bid }, ds, !_dn)} title={_dn ? '済んでいないに戻す' : '済みにする'} style={{ flexShrink: 0, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}><span style={{ width: 22, height: 22, borderRadius: 6, border: `2px solid ${TSU_TASK_COLOR}`, background: _dn ? TSU_TASK_COLOR : 'white', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 'bold', lineHeight: 1 }}>{_dn ? '✓' : ''}</span></button>}
                     <button type="button" onClick={() => setEvDetail(e)} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, background: 'transparent', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', minHeight: 40 }}>
-                      <span style={{ fontSize: 13, fontWeight: 'bold', color: '#334155', minWidth: _schPhone ? 44 : 92, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{over ? <span style={{ color: '#c2410c' }}>{tsuMemoDayLabel(ds)}</span> : (_tk ? (e.start || '') : (tsuEvMulti(e) ? tsuEvRangeLabel(e) : (e.start ? `${e.start}${e.end && !_schPhone ? `〜${e.end}` : ''}` : '終日')))}</span>
+                      <span style={{ fontSize: 13, fontWeight: 'bold', color: '#334155', minWidth: _schPhone ? 44 : 92, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{over ? <span style={{ color: '#c2410c' }}>{tsuMemoDayLabel(ds)}</span> : (_tk ? (tsuTaskNoDate(e) ? TSU_NODATE_LABEL : (e.start || '')) : (tsuEvMulti(e) ? tsuEvRangeLabel(e) : (e.start ? `${e.start}${e.end && !_schPhone ? `〜${e.end}` : ''}` : '終日')))}</span>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: 'block', fontSize: 14, fontWeight: 'bold', color: _dn ? '#94a3b8' : '#1e293b', textDecoration: _dn ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{e.title || '（題名なし）'}{patName(e) ? `／${patName(e)}` : ''}</span>
                         {_tk && (tsuTaskWho(e) || tsuTaskChecks(e).length > 0) && <span data-testid={`sch-list-taskinfo-${_bid}`} style={{ display: 'block', fontSize: 11, fontWeight: 'bold', color: '#475569', marginTop: 2 }}>{tsuTaskWho(e) ? `担当: ${tsuTaskWho(e)}` : ''}{tsuTaskWho(e) && tsuTaskChecks(e).length ? '　' : ''}{tsuTaskChecks(e).length ? `チェック ${tsuTaskCheckCount(e, ds).n}/${tsuTaskCheckCount(e, ds).all}` : ''}</span>}
@@ -15779,6 +15788,11 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                         <div style={{ fontSize: 13, fontWeight: 'bold', color: '#c2410c', margin: '0 2px 6px' }}>済んでいないタスク（日が過ぎたもの）{_over.length}件</div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{_over.map(({ ds, e }) => _evRow(e, ds, true))}</div>
                       </div>)}
+                    {_kOn('task') && _nd.length > 0 && (
+                      <div data-testid="sch-list-nodate" style={{ marginBottom: 14 }}>
+                        <div style={{ fontSize: 13, fontWeight: 'bold', color: '#047857', margin: '0 2px 6px' }}>期日を決めていないタスク {_nd.length}件</div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{_nd.map(e => _evRow(e, e.date, false))}</div>
+                      </div>)}
                     {(() => { const gs = _groups.map(g => ({ ...g, evs: g.evs.filter(e => tsuIsTask(e) ? _kOn('task') : _kOn('event')), ms: _kOn('memo') ? g.ms : [] })).filter(g => g.evs.length || g.ms.length);
                       if (!gs.length) return <div style={{ fontSize: 13, color: '#64748b', padding: '12px 2px' }}>今日から 2 か月先までに、{listKind === 'event' ? '予定' : listKind === 'task' ? 'タスク' : listKind === 'memo' ? '申し送り' : '予定・タスク・申し送り'}はありません。</div>;
                       return gs.map(g => (
@@ -15801,15 +15815,12 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 <button type="button" data-testid="sch-event-add" onClick={()=>openNew(selDay)} style={{whiteSpace:'nowrap',background:'#6366f1',color:'white',border:'none',borderRadius:8,padding:_schPhone?'10px 12px':'5px 12px',fontWeight:'bold',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',gap:4}}>＋ 予定</button>{/* ★ 2026-10-30(ユーザー要望): 「追加」→「＋ 予定」(隣の「＋ タスク」とそろえる) */}
                 </div>
               </div>
-              {selEvents.length===0 ? (
-                <div style={{fontSize:13,color:'#64748b',padding:'12px 0'}}>この日の予定はありません。「＋ 予定」「＋ タスク」から登録できます。</div>
-              ) : (
-                <div style={{display:'flex',flexDirection:'column',gap:8}}>
-                  {selEvents.map(e=>{ const _tk = tsuIsTask(e); const _bid = e._occ ? e._baseId : e.id; const _dn = _tk && tsuTaskDoneOn(e, selDay); const _dI = _tk && e.done && e.done[selDay]; return (
+              {/* ★ trial849: 行は 日を渡して作る(期日を決めていないタスクは 作った日の鍵で 済みを持つ)・下に「期日を決めていないタスク」(どの日を開いても出る・済みにしたものは 7 日のあいだ 戻せるように残す) */}
+              {(() => { const _dayRow = (e, _dy) => { const _tk = tsuIsTask(e); const _bid = e._occ ? e._baseId : e.id; const _dn = _tk && tsuTaskDoneOn(e, _dy); const _dI = _tk && e.done && e.done[_dy]; return (
                     <div key={e.id} style={{display:'flex',flexDirection:'column'}}>{/* ★ trial693: タスクの下にチェック項目 */}
                     <div data-testid={_tk ? `sch-task-${_bid}` : undefined} style={{display:'flex',alignItems:'center',gap:_schPhone?6:10,flexWrap:_schPhone?'wrap':'nowrap',background:'#f8fafc',border:'1px solid #e2e8f0',borderLeft:`5px solid ${e.color||'#6366f1'}`,borderRadius:10,padding:_schPhone?'8px 10px':'8px 12px'}}>
-                      {_tk && <button type="button" role="checkbox" aria-checked={_dn} data-testid={`sch-task-check-${_bid}`} onClick={()=>tsuTaskToggle(appData, onSave, { id: _bid }, selDay, !_dn)} title={_dn ? '済んでいないに戻す' : '済みにする'} style={{flexShrink:0,width:_schPhone?44:32,height:_schPhone?44:32,display:'flex',alignItems:'center',justifyContent:'center',background:'transparent',border:'none',cursor:'pointer',padding:0}}><span style={{width:22,height:22,borderRadius:6,border:`2px solid ${TSU_TASK_COLOR}`,background:_dn?TSU_TASK_COLOR:'white',color:'white',display:'flex',alignItems:'center',justifyContent:'center',fontSize:15,fontWeight:'bold',lineHeight:1}}>{_dn?'✓':''}</span></button>}
-                      <span style={{fontSize:13,fontWeight:'bold',color:'#1e293b',minWidth:_schPhone?0:(_tk?64:96),fontVariantNumeric:'tabular-nums'}}>{_tk ? (e.start || 'タスク') : timeLabel(e)}</span>
+                      {_tk && <button type="button" role="checkbox" aria-checked={_dn} data-testid={`sch-task-check-${_bid}`} onClick={()=>tsuTaskToggle(appData, onSave, { id: _bid }, _dy, !_dn)} title={_dn ? '済んでいないに戻す' : '済みにする'} style={{flexShrink:0,width:_schPhone?44:32,height:_schPhone?44:32,display:'flex',alignItems:'center',justifyContent:'center',background:'transparent',border:'none',cursor:'pointer',padding:0}}><span style={{width:22,height:22,borderRadius:6,border:`2px solid ${TSU_TASK_COLOR}`,background:_dn?TSU_TASK_COLOR:'white',color:'white',display:'flex',alignItems:'center',justifyContent:'center',fontSize:15,fontWeight:'bold',lineHeight:1}}>{_dn?'✓':''}</span></button>}
+                      <span style={{fontSize:13,fontWeight:'bold',color:'#1e293b',minWidth:_schPhone?0:(_tk?64:96),fontVariantNumeric:'tabular-nums'}}>{_tk ? (tsuTaskNoDate(e) ? TSU_NODATE_LABEL : (e.start || 'タスク')) : timeLabel(e)}</span>
                       <div style={{flex:_schPhone?'1 1 60%':1,minWidth:0}}>
                         <div style={{fontSize:14,fontWeight:'bold',color:_dn?'#94a3b8':'#1e293b',textDecoration:_dn?'line-through':'none'}}>{e.title}{patName(e)?<span style={{fontSize:12,color:'#6366f1',marginLeft:6}}>／{patName(e)} 様</span>:null}{tsuEvAdminOnly(e) && <TsuAdminOnlyTag />}</div>
                         {_tk && _dn && <div data-testid={`sch-task-done-${_bid}`} style={{fontSize:11,color:'#047857',fontWeight:'bold'}}>済み{_dI && _dI.by ? `（${_dI.by}）` : ''}</div>}
@@ -15829,10 +15840,28 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                       <button data-testid={`sch-edit-${_bid}`} onClick={()=>editEvent(e)} style={{whiteSpace:'nowrap',background:'#e2e8f0',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#334155',cursor:'pointer'}}>編集</button>
                       <button onClick={()=>delEvent(e)} style={{whiteSpace:'nowrap',background:'#fee2e2',border:'none',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:'bold',color:'#b91c1c',cursor:'pointer'}}>削除</button>
                     </div>
-                    {_tk && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={_bid} iso={selDay} tid={`sch-task-${_bid}`} phone={_schPhone}/>}
-                    </div>); })}
+                    {_tk && <TsuTaskSubChecks appData={appData} onSave={onSave} taskId={_bid} iso={_dy} tid={`sch-task-${_bid}`} phone={_schPhone}/>}
+                    </div>); };
+                const _ndFrom = Date.now() - 7 * 86400000; const _ndAt = (v) => { const x = typeof v === 'number' ? v : Date.parse(String(v || '')); return Number.isFinite(x) ? x : Date.now(); }; // 済みにした時刻(数字でも 文字でも)
+                const _ndAll = events.filter(e => tsuTaskNoDate(e) && !tsuEvHidden(e)).filter(e => { const d = e.done && e.done[e.date]; return !d || d.off || _ndAt(d.at) >= _ndFrom; })
+                  .sort((x, y) => (tsuTaskDoneOn(x, x.date) ? 1 : 0) - (tsuTaskDoneOn(y, y.date) ? 1 : 0) || String(x.date || '').localeCompare(String(y.date || '')) || String(x.id).localeCompare(String(y.id)));
+                return (<>
+              {selEvents.length===0 ? (
+                <div style={{fontSize:13,color:'#64748b',padding:'12px 0'}}>この日の予定はありません。「＋ 予定」「＋ タスク」から登録できます。</div>
+              ) : (
+                <div style={{display:'flex',flexDirection:'column',gap:8}}>
+                  {selEvents.map(e => _dayRow(e, selDay))}
                 </div>
               )}
+              {_ndAll.length > 0 && (
+                <div data-testid="sch-nodate-box" style={{marginTop:12,paddingTop:10,borderTop:'1px dashed #a7f3d0'}}>
+                  <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:8}}>
+                    <div style={{fontSize:13,fontWeight:'bold',color:'#047857'}}>期日を決めていないタスク（{_ndAll.filter(e => !tsuTaskDoneOn(e, e.date)).length}件）</div>
+                    <TsuHint>期日を決めずに作ったタスクです。済みにするまで、どの日を開いても ここに出ます。ホームの「本日の業務」にも出ます。</TsuHint>
+                  </div>
+                  <div style={{display:'flex',flexDirection:'column',gap:8}}>{_ndAll.map(e => _dayRow(e, e.date))}</div>
+                </div>)}
+                </>); })()}
               {/* ★ 2026-10-30: この日の申し送り(ホームの「今日の申し送り」と同じもの。過ぎた日の分もここに残る) */}
               {(() => { const ms = memosOf(selDay); return (
                 <div data-testid="sch-day-memos" style={{marginTop:12,paddingTop:10,borderTop:'1px dashed #fed7aa'}}>
@@ -15866,7 +15895,7 @@ function ScheduleView({ appData, onSave, navigateTo }) {
             <div style={{padding:'20px 24px 8px'}}>
               <div style={{fontSize:23,fontWeight:'bold',color:'#1e293b',lineHeight:1.4}}>{e.title||'（無題の予定）'}</div>
               {tsuEvAdminOnly(e) && <div style={{marginTop:6}}><TsuAdminOnlyTag big /></div>}{/* ★ trial670 */}
-              <div style={{fontSize:16,color:'#475569',marginTop:10,display:'flex',alignItems:'center',gap:8}}><Clock size={17}/>{tsuEvMulti(e) ? `${fmtJp(e._baseDate || e.date)}${e.start ? ` ${e.start}` : ''} 〜 ${fmtJp(e.endDate)}${e.end ? ` ${e.end}` : ''}` : <>{fmtJp(e.date)}　{timeLabel(e)}</>}</div>
+              <div style={{fontSize:16,color:'#475569',marginTop:10,display:'flex',alignItems:'center',gap:8}}><Clock size={17}/>{tsuEvMulti(e) ? `${fmtJp(e._baseDate || e.date)}${e.start ? ` ${e.start}` : ''} 〜 ${fmtJp(e.endDate)}${e.end ? ` ${e.end}` : ''}` : (tsuTaskNoDate(e) ? '期日を決めていないタスク' : <>{fmtJp(e.date)}　{timeLabel(e)}</>)}</div>
               {e.repeat && e.repeat!=='none' && <div style={{fontSize:14,color:'#64748b',marginTop:6}}>繰り返し: {REP[e.repeat]||e.repeat}{e.repeatEvery>1?`（${e.repeatEvery}ごと）`:''}{tsuShiftOf(e._occ ? { ...e, date: e._baseDate } : e) ? `・休みの日は${tsuShiftOf(e._occ ? { ...e, date: e._baseDate } : e)==='before'?'前':'後'}の営業日` : ''}</div>}
               {(() => { const sf = tsuTaskShiftedFrom(e, e.date, appData); return sf ? <div data-testid="sch-evd-shifted" style={{fontSize:13,color:'#047857',marginTop:4}}>この回は、もとは {tsuEvMd(sf)}（休みのためずらしています）</div> : null; })()}
               {tsuIsTask(e) && tsuTaskWho(e) && <div data-testid="sch-evd-assignee" style={{fontSize:15,color:'#334155',marginTop:6,fontWeight:'bold'}}>担当: {tsuTaskWho(e)}</div>}
@@ -15912,7 +15941,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
         //   終了の日付が開始と違えば「何日か続く予定」(endDate・trial529)。終日は時刻を空に。スマホは下から出る全幅の紙、iPad/PC は真ん中の小窓。
         //   行や入力は部品(コンポーネント)にしない(描き直すたびに作り直され、入力中に焦点が外れるため)
         const isTask = modal.kind === 'task';
-        const rep = !!(modal.repeat && modal.repeat !== 'none');
+        const noDate = isTask && modal.noDate === true; // ★ trial849: 期日を決めないタスク(日付・時刻・繰り返しの欄を出さない)
+        const rep = !noDate && !!(modal.repeat && modal.repeat !== 'none');
         const allDay = isTask ? false : (modal._allDay !== undefined ? !!modal._allDay : (!!modal.id && !modal.start && !modal.end));
         const pill = { boxSizing:'border-box', padding:'7px 10px', border:'none', borderRadius:10, background:'#eceff3', fontSize:15, color:'#1e293b', outline:'none', fontVariantNumeric:'tabular-nums', minHeight:36, fontFamily:'inherit' };
         const pillDate = { ...pill, width:170, maxWidth:'100%', height:40, lineHeight:'26px' }, pillTime = { ...pill, width:112, height:40, lineHeight:'26px' }; // ★ trial676(ユーザー「時刻の欄の縦が日付より小さい」): iPad は空の時刻の欄が低くなる → 高さを日付とそろえる
@@ -15951,7 +15981,11 @@ function ScheduleView({ appData, onSave, navigateTo }) {
               style={{width:'100%',boxSizing:'border-box',padding:'12px 14px',border:'none',borderRadius:14,fontSize:17,fontWeight:'bold',color:'#1e293b',outline:'none',marginBottom:10,background:'white',boxShadow:'0 1px 2px rgba(0,0,0,0.05)'}}/>
             {/* 日時のカード: 開始・終了・終日・繰り返し */}
             <div style={card} data-testid="sch-when-card">
-              {row('開始', <>
+              {isTask && row('期日を決めない', <>
+                <TsuHint>期日が決まっていないけれど、やらないといけないことに使います。済みにするまで、ホームの「本日の業務」と カレンダーの「期日を決めていないタスク」に出ます。あとで期日を決めるときは、ここを切にして日付を選びます。</TsuHint>
+                {toggle(noDate, (v)=>setModal(m=>({...m, noDate: v, ...(v ? { start:'', repeat:'none', remindPrev:false } : {})})), 'sch-nodate')}
+              </>, { last: noDate })}
+              {!noDate && row('開始', <>
                 <input type="date" data-testid="sch-start-date" value={modal.date||''} onChange={e=>setStartDate(e.target.value)} style={pillDate}/>
                 {!allDay && <input type="time" data-testid="sch-start-time" value={modal.start||''} onChange={e=>setModal(m=>({...m,start:e.target.value}))} style={pillTime}/>}
                 {!allDay && modal.start && clearTimeBtn('start', '開始')}
@@ -15972,8 +16006,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                   {tsuEvMulti({ ...modal, endDate: modal.endDate }) && <span style={{fontSize:11,color:'#047857',fontWeight:'bold',marginLeft:'auto'}}>{tsuDaysBetweenIso(modal.date, modal.endDate) + 1}日間</span>}
                 </div>)}
               {!isTask && row('終日', toggle(allDay, (v)=>setModal(m=>({...m,_allDay:v,...(v?{start:'',end:''}:{})})), 'sch-allday'))}
-              {isTask && <div style={{fontSize:11,color:'#64748b',padding:'0 0 8px',borderBottom:'1px solid #eef0f3'}}>時刻は決めなくてもかまいません。</div>}
-              {row('繰り返し', <>
+              {isTask && !noDate && <div style={{fontSize:11,color:'#64748b',padding:'0 0 8px',borderBottom:'1px solid #eef0f3'}}>時刻は決めなくてもかまいません。</div>}
+              {!noDate && row('繰り返し', <>
                 <select data-testid="sch-repeat" value={modal.repeat||'none'} onChange={e=>setModal(m=>{ const rp2=e.target.value; const upd={...m, repeat:rp2, repeatEvery:m.repeatEvery||1, ...(rp2 !== 'none' ? { endDate: '' } : {})}; if(rp2==='monthly_lastbiz' && m.date){ const [yy,mm]=m.date.split('-').map(Number); const lb=tsuLastBizOfMonth(appData,yy,mm); if(lb) upd.date=lb; } if(rp2==='monthly_firstbiz' && m.date){ const [yy,mm]=m.date.split('-').map(Number); const fb=tsuFirstBizOfMonth(appData,yy,mm); if(fb) upd.date=fb; } if(rp2==='monthly_nbiz' && m.date){ const [yy,mm]=m.date.split('-').map(Number); const nb=tsuNthBizOfMonth(appData,yy,mm,m.nthBiz||1); if(nb) upd.date=nb; if(!m.nthBiz) upd.nthBiz=1; } if(m.kind==='task' && TSU_SHIFT_REPEATS.has(rp2) && m.closedShift===undefined && !m.id) upd.closedShift='before'; /* ★ trial680: 新しいタスクは「前の営業日」から */ /* ★ 2026-10-30: 毎月（最終営業日）はその月の最終営業日から */ if(rp2==='monthly_nth' && (!m.monthlyNthWeeks||!m.monthlyNthWeeks.length) && m.date){ upd.monthlyNthWeeks=[nthOfMonth(m.date)]; } return upd; })} style={{...pill,paddingRight:28,appearance:'auto',WebkitAppearance:'menulist'}}>
                   <option value="none">しない</option>
                   <option value="daily">毎日</option>
@@ -16049,8 +16083,8 @@ function ScheduleView({ appData, onSave, navigateTo }) {
                 options={_ao.options} tail={[{ value: TSU_TASK_OTHER, label: 'その他の方を足す・消す' }]}
                 onChange={v=>{ if (v === TSU_TASK_OTHER) { setTaskOther(true); return; } setModal(m=>({...m, assignee: v || ''})); }} style={{...pill,maxWidth:'100%'}}/>); })()}
               {taskOther && ReactDOM.createPortal(<TsuTaskOtherBox appData={appData} onSave={onSave} current={modal.assignee || ''} onPick={(nm)=>{ setModal(m=>m ? ({...m, assignee: nm || ''}) : m); setTaskOther(false); }} onRemoved={(nm)=>setModal(m=>(m && tsuTaskNameKey(m.assignee) === tsuTaskNameKey(nm)) ? ({...m, assignee: ''}) : m)} onClose={()=>setTaskOther(false)}/>, document.body)}
-              {row('前の日にも知らせる', toggle(!!modal.remindPrev, (v)=>setModal(m=>({...m, remindPrev: v})), 'sch-remindprev'), { last: true })}
-              <div style={{fontSize:11,color:'#64748b',padding:'0 0 8px',marginTop:-4}}>前の日の朝の通知に「あすのタスク」として出します。</div>
+              {!noDate && row('前の日にも知らせる', toggle(!!modal.remindPrev, (v)=>setModal(m=>({...m, remindPrev: v})), 'sch-remindprev'), { last: true })}
+              {!noDate && <div style={{fontSize:11,color:'#64748b',padding:'0 0 8px',marginTop:-4}}>前の日の朝の通知に「あすのタスク」として出します。</div>}
               <div style={{borderTop:'1px solid #eef0f3',paddingTop:8}}>
                 <div style={{fontSize:12,fontWeight:'bold',color:'#64748b',marginBottom:6}}>チェック項目（手順など）</div>
                 {(modal.checklist||[]).map((c, i) => (
@@ -22290,7 +22324,9 @@ function GlobalAiPanel({ staffSession }) {
                 <tr data-testid={`usage-ai-month-${mo.ym}`} style={{fontWeight:'bold',background:'#f8fafc'}}><td style={td}>{mo.ym.replace('-', '年')}月{mo.ym === c.ym ? '（今月）' : ''}</td><td style={td}>合計</td><td style={tr}>{mo.calls}</td><td style={tr}>{Number(mo.input || 0).toLocaleString()}</td><td style={tr}>{Number(mo.output || 0).toLocaleString()}</td><td style={tr}>約 {Number(mo.estJpy || 0).toLocaleString()}</td>{uses.map(k => <td key={k} style={tr}>{cell(mo.byUse && mo.byUse[k])}</td>)}</tr>
                 {stores.map(([sid, v]) => <tr key={sid} data-testid={`usage-ai-store-${mo.ym}-${sid}`}><td style={{...td,color:'#94a3b8'}}></td><td style={td}>{sid}</td><td style={tr}>{v.calls}</td><td style={tr}>{Number(v.input || 0).toLocaleString()}</td><td style={tr}>{Number(v.output || 0).toLocaleString()}</td><td style={tr}>約 {Number(v.estJpy || 0).toLocaleString()}</td>{uses.map(k => <td key={k} style={tr}>{cell(v.byUse && v.byUse[k])}</td>)}</tr>)}
               </React.Fragment>); })}</tbody></table></div>); })()}
-          <div style={{fontSize:11,color:'#475569'}}>モニタリングの下書きは 軽いモデル（入力 100 万トークン ${rt.anthropicUsdPerM?.haiku?.[0]}・出力 ${rt.anthropicUsdPerM?.haiku?.[1]}）、計画書の読み取りは 上のモデル（入力 ${rt.anthropicUsdPerM?.sonnet?.[0]}・出力 ${rt.anthropicUsdPerM?.sonnet?.[1]}）で概算しています。計画書は 1 回ごとに ケアプランや前の計画書の PDF・写真を丸ごと読むので、回数が少なくても 料金は高くなります。</div>
+          <div style={{fontSize:11,color:'#475569'}}>モニタリングの下書きは 軽いモデル（入力 100 万トークン ${rt.anthropicUsdPerM?.haiku?.[0]}・出力 ${rt.anthropicUsdPerM?.haiku?.[1]}）、計画書の読み取りは 上のモデル（入力 ${rt.anthropicUsdPerM?.sonnet?.[0]}・出力 ${rt.anthropicUsdPerM?.sonnet?.[1]}）で概算しています{rt.anthropicRatesAt ? `（${rt.anthropicRatesAt} に公式の料金表で確かめた単価・1 ドル ${rt.usdJpy} 円で換算。前の版のモデルで動いた分は その版の単価）` : ''}。計画書は 1 回ごとに ケアプランや前の計画書の PDF・写真を丸ごと読むので、回数が少なくても 料金は高くなります。</div>
+          {/* ★ 2026-12-28 trial849(本部「目安ではなく ちゃんとした数値はどこで」): 回数とトークンは 実際の数・円は概算。請求された金額の確かめ先を書く */}
+          <div data-testid="usage-ai-exact" style={{fontSize:11,color:'#475569'}}>回数とトークンの数は 実際に使った数です。円の金額は 上の単価で計算した概算で、実際に請求された金額（ドル・会社全体の合計）は Claude Console（platform.claude.com・AI の鍵を発行したアカウント）の 利用量と請求のページで確かめられます。</div>
           {c.useSince ? <div style={{fontSize:11,color:'#64748b'}}>計画書の内訳（ケアプランから下書き／前の計画書の取り込み）は {c.useSince} の配信後の分から分かれます。それより前の計画書の分は「計画書（内訳の記録なし）」に入ります。</div> : null}
           <div style={{fontSize:11,color:'#64748b'}}>記録は {c.since} の配信後の分からです。</div>
         </>)}</div>

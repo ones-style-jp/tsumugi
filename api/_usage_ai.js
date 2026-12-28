@@ -7,25 +7,41 @@
 export const AI_USES = ['monitoring', 'careplan', 'planimport', 'kkplan', 'plan', 'other']; // ★ trial826: kkplan = 個別機能訓練計画書の チェックシートから訓練の案
 export const AI_USE_LABEL = { monitoring: 'モニタリングの下書き', careplan: '計画書: ケアプランから下書き', planimport: '計画書: 前の計画書の取り込み', kkplan: '計画書: チェックシートから訓練の案', plan: '計画書（内訳の記録なし）', other: 'そのほか' };
 export const aiUseClean = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
-export function aiUsageKey({ ym, stamp, rand, fam, input, output, sid, use }) {
-  const u = aiUseClean(use);
-  return `usage/anthropic/${ym}/${stamp}-${rand}-${fam}-i${Number(input) || 0}-o${Number(output) || 0}-s${sid}${u ? '.' + u : ''}.json`;
+// ★ 2026-12-28 trial849(本部「目安ではなく ちゃんとした数値を」→ 目安の金額が 実際の約 10 倍に出ていた): モデルの版も 鍵の名前に残す
+//   モニタリングは 12/15(安定版は 12/16)から「同じ系統のいちばん新しい版」を自動で使う = Haiku 5.5(入力 $0.10・出力 $0.50)。
+//   概算は 前の版(Haiku 4.5 = $1 / $5)の単価のままだった。鍵は …-v55-haiku-i… の形(前の版の読み取りは .*- で そのまま読める)
+export const aiVerOf = (model) => { const m = /^claude-(?:sonnet|haiku|opus)-(\d{1,2})(?:-(\d{1,2}))?(?:-|$)/.exec(String(model || '')); return m ? Number(m[1]) * 10 + (Number(m[2]) || 0) : 0; };
+export function aiUsageKey({ ym, stamp, rand, fam, input, output, sid, use, ver }) {
+  const u = aiUseClean(use); const v = Number(ver) > 0 ? `v${Math.round(Number(ver))}-` : '';
+  return `usage/anthropic/${ym}/${stamp}-${rand}-${v}${fam}-i${Number(input) || 0}-o${Number(output) || 0}-s${sid}${u ? '.' + u : ''}.json`;
 }
 export function aiUsageParseKey(key) {
   const m = /^usage\/anthropic\/(\d{4}-\d{2})\/.*-(haiku|sonnet|opus|other)-i(\d+)-o(\d+)-s([A-Za-z0-9_-]*)(?:\.([a-z0-9]+))?\.json$/.exec(String(key || '')); if (!m) return null;
   const fam = m[2]; const raw = m[6] || '';
   const use = AI_USES.includes(raw) && raw !== 'plan' ? raw : (raw ? 'other' : (fam === 'haiku' ? 'monitoring' : (fam === 'sonnet' || fam === 'opus') ? 'plan' : 'other'));
-  return { ym: m[1], fam, input: Number(m[3]) || 0, output: Number(m[4]) || 0, sid: m[5] || 'unknown', use };
+  const k = String(key); const vm = /-v(\d{1,3})-(?:haiku|sonnet|opus|other)-i\d+-o\d+-s/.exec(k); const dm = /\/(\d{8})T\d{6}-/.exec(k);
+  return { ym: m[1], fam, input: Number(m[3]) || 0, output: Number(m[4]) || 0, sid: m[5] || 'unknown', use, ver: vm ? Number(vm[1]) : 0, day: dm ? dm[1] : '' };
+}
+// 1 件の単価 [入力, 出力](ドル / 100 万トークン)。rates.anthropicUsdPerM = 今の版の単価。
+//   anthropicOlder[系統] = { below: この版より前は, rate } / anthropicNoVer[系統] = { before: この日より前の 版の印の無い記録は, ver } / anthropicLong[系統] = { from, over, rate }(長い入力の単価)
+export function aiRateFor(r, rates) {
+  const per = (rates && rates.anthropicUsdPerM) || {}; const fam = r && r.fam; let rt = per[fam] || per.other || [3, 15];
+  const nv = rates && rates.anthropicNoVer && rates.anthropicNoVer[fam]; const od = rates && rates.anthropicOlder && rates.anthropicOlder[fam]; const lg = rates && rates.anthropicLong && rates.anthropicLong[fam];
+  let ver = Number(r && r.ver) || 0;
+  if (!ver && nv && r.day && r.day < String(nv.before)) ver = Number(nv.ver) || 0;
+  if (ver && od && ver < Number(od.below)) return od.rate;
+  if (lg && (!ver || ver >= Number(lg.from)) && Number(r.input) > Number(lg.over)) return lg.rate;
+  return rt;
 }
 const blank = () => ({ calls: 0, input: 0, output: 0, estUsd: 0 });
 const add = (o, r, usd) => { o.calls += 1; o.input += r.input; o.output += r.output; o.estUsd += usd; };
 const fin = (o, usdJpy) => ({ ...o, estUsd: Math.round(o.estUsd * 1000) / 1000, estJpy: Math.round(o.estUsd * usdJpy) });
 // keys = S3 の鍵の並び。rates = { anthropicUsdPerM: { haiku: [入力, 出力], … }, usdJpy }
 export function aiUsageSummarize(keys, rates, ymNow) {
-  const per = (rates && rates.anthropicUsdPerM) || {}; const usdJpy = Number(rates && rates.usdJpy) || 150;
+  const usdJpy = Number(rates && rates.usdJpy) || 150;
   const months = {};
   for (const k of (keys || [])) {
-    const r = aiUsageParseKey(k); if (!r) continue; const rt = per[r.fam] || per.other || [3, 15]; const usd = (r.input * rt[0] + r.output * rt[1]) / 1e6;
+    const r = aiUsageParseKey(k); if (!r) continue; const rt = aiRateFor(r, rates); const usd = (r.input * rt[0] + r.output * rt[1]) / 1e6;
     const mo = months[r.ym] = months[r.ym] || { ym: r.ym, ...blank(), byStore: {}, byUse: {}, byFam: {} };
     add(mo, r, usd);
     const st = mo.byStore[r.sid] = mo.byStore[r.sid] || { ...blank(), byUse: {} }; add(st, r, usd);
