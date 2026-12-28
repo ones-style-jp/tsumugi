@@ -130,3 +130,31 @@ describe('trial841: 下書きのあとに ご利用の回数が変わったら�
     expect(monUseStale(null, att, 2026, 12).stale).toBe(false); expect(monUseStale({ monUse: { n: 1 } }, att, 2026, 12).stale).toBe(false);
   });
 });
+
+// ★ 2026-12-28 trial842(本部「休止は つむぎの中の言葉」「既往歴も入れてよい」「体調を聞いていることを ケアマネは知らない」「通所時だけのお店もある」)
+describe('trial842: 休止の言い方・既往歴・体調の聞き取り', () => {
+  it('指示:「休止」を文に使わない・長期のお休み', () => {
+    const g = monDraftGuide({ hasGoal: true });
+    expect(g).toContain('「休止」「休止中」は、つむぎの中の設定の言葉。'); expect(g).toContain('長期のお休み中、または当月の利用がない方は');
+    expect(g).not.toContain('・休止中、または');
+  });
+  it('指示: 体調は 聞き取りだと分かる書き方に。聞いているほうに合わせる(材料に体調が無ければ この行は無い)', () => {
+    const a = monDraftGuide({ kibun: 'arr' }), b = monDraftGuide({ kibun: 'both' }), d = monDraftGuide({ kibun: 'dep' }), n = monDraftGuide({});
+    expect(a).toContain('「体調」は、通所時に職員がご本人にうかがって、5 段階'); expect(a).toContain('このお店が体調をうかがうのは通所時だけ。帰宅時の体調には触れない');
+    expect(b).toContain('「体調」は、通所時と帰宅時に職員がご本人にうかがって'); expect(b).not.toContain('通所時だけ。帰宅時の体調には触れない');
+    expect(d).toContain('「帰宅時にうかがった体調は、〜」'); expect(d).toContain('このお店が体調をうかがうのは帰宅時だけ。');
+    expect(n).not.toContain('5 段階（とても良い');
+    expect(a).toContain('段階の言葉だけを書かない。');
+  });
+  it('指示: 既往歴を渡したときだけ 使い方の決まりを足す', () => {
+    const f = monDraftGuide({ face: true }), n = monDraftGuide({});
+    expect(f).toContain('■ 既往歴（フェイスシート）の使い方'); expect(f).toContain('前からある病気を、当月に起きたことのように書かない。'); expect(f).toContain('「当月にフェイスシートへ足された病名」があるときは、④に必ず書く');
+    expect(f).toContain('フェイスシートに書いた日を、診断の日のように書かない。'); expect(n).not.toContain('■ 既往歴（フェイスシート）の使い方');
+    expect(f.indexOf('■ 既往歴（フェイスシート）の使い方')).toBeLessThan(f.indexOf('■ お休みが多い月'));
+  });
+  it('monPolish:「休止」が文に残ったら「お休み」に', () => {
+    expect(monPolish('11月1日から入院のため利用を休止しており、当月の通所はありませんでした。')).toBe('11月1日から入院のため利用をお休みしており、当月の通所はありませんでした。');
+    expect(monPolish('現在は休止中です。')).toBe('現在は長期のお休み中です。'); expect(monPolish('休止期間が続いています。')).toBe('お休みの期間が続いています。');
+    expect(monPolish('入院のため休止となりました。')).toBe('入院のためお休みとなりました。');
+  });
+});

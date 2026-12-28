@@ -15,7 +15,8 @@ const COMBOS = {
   notext: { tokki: false, sp: false },
   nobody: { kibun: false, vital: false },
   noex: { exercise: false, fitness: false },
-  min: { plan: false, tokki: false, sp: false, kibun: false, vital: false, exercise: false, fitness: false },
+  min: { plan: false, tokki: false, sp: false, face: false, kibun: false, vital: false, exercise: false, fitness: false },
+  noface: { face: false },
   planex: { tokki: false, sp: false, kibun: false, vital: false, fitness: false },
 };
 const want = (arg('--combos', '') || Object.keys(COMBOS).join(',')).split(',').filter(k => COMBOS[k]);
@@ -23,38 +24,38 @@ const TF = [3, 6, 10, 13, 17, 20, 24, 27], MT = [2, 5, 9, 12, 16, 19, 23, 26, 30
 const TFo = [6, 13, 20, 27], MTo = [5, 12, 19, 26], WSo = [7, 14, 21, 28];
 // 架空の 10 名。days = 11 月の記録(日 → 上書き)。abs = 欠席(日 → 理由)。prevEx = 10 月の運動
 const PEOPLE = [
-  { k: 'A', name: '検査 A', care: '要介護1', sch: 'TF', bp: [124, 74], ex: { u1: '5分', u2: '20kg', u5: '10kg' }, prevEx: { u1: '5分', u2: '20kg', u5: '10kg' },
+  { k: 'A', name: '検査 A', kiou: '変形性膝関節症', care: '要介護1', sch: 'TF', bp: [124, 74], ex: { u1: '5分', u2: '20kg', u5: '10kg' }, prevEx: { u1: '5分', u2: '20kg', u5: '10kg' },
     days: { 10: { ex: { u1: '6分', u2: '20kg', u5: '10kg' } }, 13: { ex: { u1: '6分', u2: '20kg', u5: '10kg' }, tokki: '階段昇降の練習。手すりを持てば、ふらつきなく10段を上り下りできた' }, 17: { ex: { u1: '8分', u2: '25kg', u5: '10kg' } }, 20: { ex: { u1: '8分', u2: '25kg', u5: '10kg' } }, 24: { ex: { u1: '8分', u2: '25kg', u5: '10kg' } }, 27: { ex: { u1: '8分', u2: '25kg', u5: '10kg' }, tokki: '「先週、娘とスーパーまで歩いて行けた」と笑顔で話された', ka: 'excellent', kar: '買い物に行けてうれしい' } },
     plan: { s: '自宅の階段（13段）を、手すりを使って一人で上り下りできる', l: '近所のスーパーまで歩いて買い物に行く' } },
-  { k: 'B', name: '検査 B', care: '要介護2', sch: 'MT', bp: [138, 82], ex: { u1: '10分', u2: '30kg', u3: '15kg' }, prevEx: { u1: '10分', u2: '30kg', u3: '15kg' },
+  { k: 'B', name: '検査 B', kiou: '高血圧、糖尿病', care: '要介護2', sch: 'MT', bp: [138, 82], ex: { u1: '10分', u2: '30kg', u3: '15kg' }, prevEx: { u1: '10分', u2: '30kg', u3: '15kg' },
     days: { 12: { bp: [158, 92], ex: { u1: '10分', u2: '20kg', u3: '15kg' }, tokki: '血圧が高めのため、運動の負荷を下げて実施' }, 16: { bp: [162, 94], ex: { u1: '10分', u2: '20kg', u3: '15kg' }, tokki: '立ち上がりの際にふらつきあり。座って休み、5分ほどで落ち着いた', ka: 'normal', kd: 'bad', kdr: '少し疲れた' }, 19: { bp: [150, 88], ex: { u1: '10分', u2: '20kg', u3: '15kg' } }, 23: { ex: { u1: '10分', u2: '20kg', u3: '15kg' } }, 26: { ex: { u1: '10分', u2: '20kg', u3: '15kg' }, tokki: 'ふらつきなく過ごされた' }, 30: { ex: { u1: '10分', u2: '20kg', u3: '15kg' } } },
     sp: [{ date: '2026-11-17', from: 'ご家族（長女）', content: '電話あり。11/14 の受診で血圧の薬が変更になったとのこと。ふらつきに注意してほしいと依頼あり' }],
     plan: { s: '屋内を杖なしで安定して歩ける', l: '一人でバスに乗って外出する' } },
-  { k: 'C', name: '検査 C', care: '要介護1', sch: 'TF', bp: [130, 78], ex: { u1: '8分', u2: '25kg' }, prevEx: { u1: '8分', u2: '25kg' },
+  { k: 'C', name: '検査 C', kiou: '腰椎圧迫骨折（2025年）', care: '要介護1', sch: 'TF', bp: [130, 78], ex: { u1: '8分', u2: '25kg' }, prevEx: { u1: '8分', u2: '25kg' },
     abs: { 10: '体調不良（発熱・咳）', 13: '体調不良（発熱・咳）', 17: '体調不良（発熱・咳）', 20: '通院・受診（整形外科）', 24: '本人・家族の都合' },
     days: { 27: { ex: { u1: '5分', u2: '20kg' }, tokki: '久しぶりの通所。「体がなまった」と話され、運動は軽めに実施' } },
     plan: { s: '休まず週2回通所し、体力を保つ', l: '自宅での家事（洗濯物干し）を続ける' } },
-  { k: 'D', name: '検査 D', care: '要介護3', sch: 'MT', bp: [126, 72], ex: { u1: '5分', u2: '15kg' }, prevEx: { u1: '5分', u2: '15kg' }, none: true,
+  { k: 'D', name: '検査 D', kiou: '慢性心不全', care: '要介護3', sch: 'MT', bp: [126, 72], ex: { u1: '5分', u2: '15kg' }, prevEx: { u1: '5分', u2: '15kg' }, none: true,
     pause: { fromDate: '2026-11-01', toDate: '', reason: '入院（肺炎）' },
     sp: [{ date: '2026-11-20', from: 'ケアマネジャー', content: '電話あり。経過は良好で、12月上旬に退院の見込みとのこと。退院後に再開の日を相談する' }],
     plan: { s: '椅子からの立ち上がりを一人で行う', l: '自宅のトイレまで一人で歩く' } },
-  { k: 'E', name: '検査 E', care: '要介護2', sch: 'TF', bp: [132, 76], ex: { u1: '5分', heikobo: '2往復' }, prevEx: { u1: '5分', heikobo: '2往復' }, only: [3, 6, 10, 13], endDate: '2026-11-15',
+  { k: 'E', name: '検査 E', kiou: 'アルツハイマー型認知症', care: '要介護2', sch: 'TF', bp: [132, 76], ex: { u1: '5分', heikobo: '2往復' }, prevEx: { u1: '5分', heikobo: '2往復' }, only: [3, 6, 10, 13], endDate: '2026-11-15',
     days: { 13: { tokki: '最終日。職員や他の利用者と挨拶を交わされた' } },
     sp: [{ date: '2026-11-13', from: 'ご家族（長男）', content: '来所。11/16 に特別養護老人ホームへ入所が決まったとのこと。当事業所の利用は 11/13 が最後になる' }],
     plan: { s: '歩行器で屋内を安全に移動する', l: '' } },
-  { k: 'F', name: '検査 F', care: '要介護1', sch: 'WS', bp: [122, 70], ex: { u1: '5分', heikobo: '4往復' }, prevEx: { u1: '5分', heikobo: '3往復' },
+  { k: 'F', name: '検査 F', kiou: '脳梗塞後遺症（左片麻痺）', arrOnly: true, care: '要介護1', sch: 'WS', bp: [122, 70], ex: { u1: '5分', heikobo: '4往復' }, prevEx: { u1: '5分', heikobo: '3往復' },
     abs: { 18: '本人・家族の都合（法事）' }, days: { 11: { tokki: '歩行器での歩行。休憩なしで20m歩けた' } } },
-  { k: 'G', name: '検査 G', care: '要支援2', sch: 'TF', bp: [118, 70], ex: { u2: '15kg', u5: '8kg', fumidai: '10回' }, prevEx: { u2: '15kg', u5: '8kg', fumidai: '10回' },
+  { k: 'G', name: '検査 G', kiou: '骨粗しょう症', care: '要支援2', sch: 'TF', bp: [118, 70], ex: { u2: '15kg', u5: '8kg', fumidai: '10回' }, prevEx: { u2: '15kg', u5: '8kg', fumidai: '10回' },
     days: { 6: { tokki: '「ここに来ると体が軽くなる」と話された' } },
     sp: [{ date: '2026-11-20', from: 'ご家族（長男）', content: '来所時に話あり。「家でも自分から体操をするようになった。表情が明るくなった」とのこと' }],
     fit: [{ date: '2026-08-11', values: { grip_r: '17', grip_l: '16', standup: '5', tug: '15.2' } }, { date: '2026-11-10', values: { grip_r: '18', grip_l: '16', standup: '7', tug: '13.5' } }],
     plan: { s: '趣味の園芸を、休憩を入れながら30分続けられる', l: '地域の集まりに月1回参加する' } },
-  { k: 'H', name: '検査 H', care: '要介護1', sch: 'MT', bp: [128, 76], ex: { u1: '5分', u2: '20kg' }, prevEx: { u1: '5分', u2: '20kg' }, mood: 'normal' },
-  { k: 'I', name: '検査 I', care: '要介護2', sch: 'WS', bp: [128, 78], ex: { u1: '8分', u2: '25kg', u3: '12kg' }, prevEx: { u1: '8分', u2: '25kg', u3: '12kg' },
+  { k: 'H', name: '検査 H', arrOnly: true, care: '要介護1', sch: 'MT', bp: [128, 76], ex: { u1: '5分', u2: '20kg' }, prevEx: { u1: '5分', u2: '20kg' }, mood: 'normal' },
+  { k: 'I', name: '検査 I', kiou: '変形性膝関節症、高血圧', care: '要介護2', sch: 'WS', bp: [128, 78], ex: { u1: '8分', u2: '25kg', u3: '12kg' }, prevEx: { u1: '8分', u2: '25kg', u3: '12kg' },
     abs: { 18: '通院・受診（整形外科）' },
     days: { 11: { bp: [146, 84], ex: { u3: '12kg' }, tokki: '11/9 の夜に自宅で転倒したとのこと。右ひざに打ち身あり、痛みの訴え。下肢の運動は休み、上肢を中心に実施', ka: 'bad', kar: 'ひざが痛い', kd: 'normal' }, 14: { ex: { u3: '12kg' }, tokki: '右ひざの痛みは軽くなったとのこと。歩行は見守りで実施' }, 21: { ex: { u1: '5分', u2: '15kg', u3: '12kg' }, tokki: '受診の結果、骨に異常なしとのこと。下肢の運動を軽い負荷で再開' }, 25: { ex: { u1: '5分', u2: '15kg', u3: '12kg' } }, 28: { ex: { u1: '5分', u2: '15kg', u3: '12kg' } } },
     plan: { s: '自宅内を伝い歩きで転ばずに移動する', l: '近所の公園まで散歩する' } },
-  { k: 'J', name: '検査 J', care: '要支援1', sch: 'TF', bp: [120, 72], ex: { u1: '7分', heikobo: '3往復', fumidai: '10回' }, prevEx: { u1: '10分', u2: '20kg', fumidai: '10回' },
+  { k: 'J', name: '検査 J', kiou: '高血圧、脊柱管狭窄症', kiouLog: [{ date: '2026-11-05', field: 'kiou', label: '既往歴', oldValue: '高血圧', newValue: '高血圧、脊柱管狭窄症', note: '' }], arrOnly: true, care: '要支援1', sch: 'TF', bp: [120, 72], ex: { u1: '7分', heikobo: '3往復', fumidai: '10回' }, prevEx: { u1: '10分', u2: '20kg', fumidai: '10回' },
     plan: { s: '買い物袋を持って10分歩ける', l: '' } },
 ];
 const SCH = { TF: { nov: TF, oct: TFo, arr: ['', '', 'AM', '', '', 'AM', ''] }, MT: { nov: MT, oct: MTo, arr: ['', 'AM', '', '', 'AM', '', ''] }, WS: { nov: WS, oct: WSo, arr: ['', '', '', 'AM', '', '', 'AM'] } };
@@ -103,10 +104,11 @@ async function runCombo(ck) {
       const A = pats[i]; const sc = SCH[P.sch]; out[P.k] = A.id;
       A.name = P.name; A.careLevel = P.care; A.scheduleAmPm = sc.arr; A.scheduleHistory = []; A.scheduleChangeHistory = []; A.startDate = '2025-04-01'; delete A.endDate; A.status = '利用中'; A.pauseHistory = [];
       if (P.endDate) A.endDate = P.endDate;
+      A.kiou = P.kiou || ''; A.changeLog = (P.kiouLog || []).filter(e => !(e.date.slice(0, 7) === YM && Number(e.date.slice(8, 10)) > UNTIL)); A.docUpdates = []; // ★ trial842: 既往歴と その月に足された病名
       if (P.pause) { A.status = '休止'; A.pauseHistory = [P.pause]; }
       A.personalFile = { ...(A.personalFile || {}), supportProgress: (P.sp || []).filter(e => !(e.date.slice(0, 7) === YM && Number(e.date.slice(8, 10)) > UNTIL)).map((e, j) => ({ id: `lab_sp_${P.k}_${j}`, staff: '職員A', ...e })), supportProgressHidden: [] };
       const mk = (m, day, o) => { const bp = (o && o.bp) || [P.bp[0] + ((day * 7) % 9) - 4, P.bp[1] + ((day * 5) % 7) - 3];
-        const r = { id: `lab_${P.k}_${n++}`, patientId: A.id, date: `${m}月${day}日`, year: Y, status: '出席', bpUpSt: String(bp[0]), bpDnSt: String(bp[1]), plSt: String(70 + (day % 8)), temp: (36.2 + (day % 4) / 10).toFixed(1), kibunArrival: (o && o.ka) || P.mood || 'good', kibunDeparture: (o && o.kd) || P.mood || 'good', exercises: { ...((o && o.ex) || P.ex) } };
+        const r = { id: `lab_${P.k}_${n++}`, patientId: A.id, date: `${m}月${day}日`, year: Y, status: '出席', bpUpSt: String(bp[0]), bpDnSt: String(bp[1]), plSt: String(70 + (day % 8)), temp: (36.2 + (day % 4) / 10).toFixed(1), kibunArrival: (o && o.ka) || P.mood || 'good', ...(P.arrOnly ? {} : { kibunDeparture: (o && o.kd) || P.mood || 'good' }), exercises: { ...((o && o.ex) || P.ex) } };
         if (o && o.kar) r.kibunArrivalReason = o.kar; if (o && o.kdr) r.kibunDepartureReason = o.kdr; if (o && o.tokki) r.tokki = o.tokki; return r; };
       sc.oct.forEach(day => d.ticketRecords.push(mk(PM, day, { ex: P.prevEx })));
       if (!P.none) (P.only || sc.nov).filter(day => day <= UNTIL).forEach(day => { if (P.abs && P.abs[day]) d.ticketRecords.push({ id: `lab_${P.k}_${n++}`, patientId: A.id, date: `${M}月${day}日`, year: Y, status: '欠席', tokki: P.abs[day] }); else d.ticketRecords.push(mk(M, day, (P.days || {})[day])); });

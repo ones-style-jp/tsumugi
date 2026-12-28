@@ -33,7 +33,7 @@ export function monMidRule({ m, today, dim, mid, planned, plannedSoFar }) {
   if (!mid) return '';
   const rest = Math.max(0, (Number(planned) || 0) - (Number(plannedSoFar) || 0));
   return `・【対象月はまだ途中】きょうは${m}月${today}日。材料は${m}月${today}日までの分だけ。${m}月${today + 1}日${today + 1 < dim ? `〜${dim}日` : ''}は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない。
-・回数は「${m}月${today}日までに○回ご利用」と書く（○は通所実績の数字）。「予定○回のうち○回」「○回中○回」のように、予定の回数と並べて書かない${rest ? `（月の残りの予定 ${rest}回はまだ来ていないので、休んだように読めてしまう）` : ''}。お休みは、欠席・休止の記録がある回だけを「○回お休み」と書く。来ていない回を休みのように書かない。
+・回数は「${m}月${today}日までに○回ご利用」と書く（○は通所実績の数字）。「予定○回のうち○回」「○回中○回」のように、予定の回数と並べて書かない${rest ? `（月の残りの予定 ${rest}回はまだ来ていないので、休んだように読めてしまう）` : ''}。お休みは、欠席・長期のお休みの記録がある回だけを「○回お休み」と書く。来ていない回を休みのように書かない。
 ・「月を通して」「1か月を通して」「今月も休まず」「皆勤」など、月が終わったあとのような言い方をしない。全体の様子は「${m}月${today}日までのところ」「これまでのところ」と書く。`;
 }
 
@@ -54,7 +54,7 @@ export function monAiUseLine(d, m) {
   const bd = `出席${n(o.shukseki)}回・振替${n(o.furikae)}回・臨時${n(o.rinji)}回`;
   if (!o.mid) return `予定${n(o.planned)}回（基本利用日の数・休業日を除く）のうち${n(o.attended)}回ご利用（${bd}）${n(o.attended) === 0 ? '　※当月は一度も通所なし' : ''}（文中で回数に触れるときはこの数字をそのまま使う。出席率は書かない）`;
   const rest = Math.max(0, n(o.planned) - n(o.plannedSoFar)); const abs = n(o.absent) + n(o.kyushi);
-  return `${m}月${o.asOfDay}日までに${n(o.attended)}回ご利用（${bd}）。${n(o.attended) === 0 ? `※${m}月${o.asOfDay}日まで一度も通所なし。` : ''}お休み（欠席・休止の記録がある回）は${abs}回。${rest ? `このあと月末までに、まだ来ていない予定が${rest}回ある（休みではない）。` : ''}（文中の回数は「${m}月${o.asOfDay}日までに${n(o.attended)}回ご利用」と書く。「○回のうち○回」「○回中○回」とは書かない。出席率は書かない）`;
+  return `${m}月${o.asOfDay}日までに${n(o.attended)}回ご利用（${bd}）。${n(o.attended) === 0 ? `※${m}月${o.asOfDay}日まで一度も通所なし。` : ''}お休み（欠席・長期のお休みの記録がある回）は${abs}回。${rest ? `このあと月末までに、まだ来ていない予定が${rest}回ある（休みではない）。` : ''}（文中の回数は「${m}月${o.asOfDay}日までに${n(o.attended)}回ご利用」と書く。「○回のうち○回」「○回中○回」とは書かない。出席率は書かない）`;
 }
 
 const _toHalf = (s) => String(s == null ? '' : s).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));

@@ -82,7 +82,7 @@ r.no_future_day = !/12月2[5-9]日/.test(day) && !day.includes('検査の先の�
 r.sp_past = day.includes('検査の経過の行（10日）');
 r.no_nashi = !pA.includes('数値の記録なし');
 // ★ trial837: 月の途中は 予定の回数(分母)を渡さない(「○回のうち○回」と書かれるため)
-r.count_sofar = pA.includes('通所実績: 12月24日までに6回ご利用（出席6回・振替0回・臨時0回）。') && pA.includes('お休み（欠席・休止の記録がある回）は') && !pA.includes('通所実績: 12月24日までの予定') && pA.includes('「○回のうち○回」「○回中○回」とは書かない');
+r.count_sofar = pA.includes('通所実績: 12月24日までに6回ご利用（出席6回・振替0回・臨時0回）。') && pA.includes('お休み（欠席・長期のお休みの記録がある回）は') && !pA.includes('通所実績: 12月24日までの予定') && pA.includes('「○回のうち○回」「○回中○回」とは書かない');
 r.mid_rule = pA.includes('【対象月はまだ途中】きょうは12月24日') && (pA.includes('12月25日〜31日は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない') || pA.includes('12月25日〜31日のことは、まだ起きていないので書かない')) && pA.includes('12月24日までに○回ご利用') && pA.includes('予定の回数と並べて書かない') && pA.includes('「月を通して」') && !pA.includes('12月24日までの予定7回のうち');
 r.order_rule = pA.includes('かならず小さい日から順に書く') && pA.includes('前の通所を「再開後」と書かない') && (pA.includes('「数値の記録はない」とは書かない') || pA.includes('記録があるか無いかそのものは書かない'));
 r.no_old_fitness = !pA.includes('体力測定（当月に実施）') && !pA.includes('2026-09-10');
@@ -110,7 +110,7 @@ if (ASK) { // trial818: 上限の人数と、通所が無い方の AI
   const names = await page.locator('.tsu-mon-table tbody tr .tsu-mon-name').allInnerTexts();
   r.quota_heads = lim === nRows * 2 && names.some(x => x.includes(info.D)) && names.some(x => x.includes(info.E));
   sent.length = 0; r.rows_abs = await ai([info.D]); const pD = (sent.map(x => x.messages[0].content).find(x => x.includes(info.D))) || ''; if (DUMP) console.log(pD.slice(pD.indexOf('利用者:'), pD.indexOf('利用者:') + 260));
-  r.abs_ai = pD.includes('利用状況: 休止中（2026年12月1日から・理由: 入院のため）') && pD.includes('【この方は当月の通所がありません】') && pD.includes('12月24日まで一度も通所なし');
+  r.abs_ai = pD.includes('利用状況: 長期のお休み中（2026年12月1日から・理由: 入院のため）') && pD.includes('【この方は当月の通所がありません】') && pD.includes('12月24日まで一度も通所なし');
   const sD = await sheetOf(info.ids[3], '2026年12月'); r.abs_saved = !!sD && sD.sheet.s1.sel === '実施できなかった' && sD.sheet.s1.text === '検査の文1。' && !sD.confirmed;
   r.abs_nomaterial_default = !!sB && sB.sheet.s3.text.includes('うかがうことができませんでした'); }
 // ---- 作り直し: A(文あり・未確定)の ② を手で直したことにして、A と C(確定済み)を選んで AI をもう一度

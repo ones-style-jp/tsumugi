@@ -6,6 +6,7 @@ export const MON_SOURCES = [
   { key: 'plan', label: '計画書の目標', note: '通所介護計画書・個別機能訓練計画書の目標。② を 目標に照らして書きます' },
   { key: 'tokki', label: '特記', note: '提供記録入力の特記（その月の分）' },
   { key: 'sp', label: '支援経過表', note: 'その月に書いた経過の記録' },
+  { key: 'face', label: 'フェイスシートの既往歴', note: '既往歴・現病歴と、その月に足された病名' }, // ★ trial842
   { key: 'kibun', label: '体調と その理由', note: '通所時・帰宅時の体調と、選んだ理由' },
   { key: 'vital', label: '血圧・脈拍・体温', note: '月の平均と、日ごとの数値' },
   { key: 'exercise', label: '運動', note: '取り組んだ運動と、前の月からの変化' },

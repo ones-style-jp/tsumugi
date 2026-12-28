@@ -47,7 +47,7 @@ r.block = blk.length > 0 && prompt.includes('日ごとの記録（日付順・�
 r.order = L(d1) > 0 && L(d1) < L(d2) && L(d2) < L(d3) && L(d3) < L(d4);
 r.day_vitals = blk.includes(`・${M}月${d1}日 出席: 血圧114/68、脈拍74、体温36.5℃、体調 通所時 良い→帰宅時 とても良い`);
 r.day_absent = blk.includes(`・${M}月${d3}日 欠席（手術のため）`);
-r.day_novitals = blk.includes(`・${M}月${d4}日 出席: 体調 通所時 イマイチ`);
+r.day_novitals = blk.includes(`・${M}月${d4}日 出席: 体調 通所時 すぐれない`); // ★ trial842: AI には「イマイチ」を「すぐれない」で渡す
 r.rule = prompt.includes('■ 時系列（重要）') && prompt.includes('【出来事の前】と【出来事の後】を分けて書く') && prompt.includes('月の平均値を1文でつなげない');
 // ★ trial841: 基準に当たる日が無い月は 月の平均を渡さない(平均と 出来事の後の様子が 1 文につながることも無くなる)
 r.avg_label = prompt.includes('バイタル: 当月は、事業所の基準（上155以上/下90以上、上100未満）に当たる日も、普段と大きく違う日もありませんでした') && !prompt.includes('血圧(開始)平均');

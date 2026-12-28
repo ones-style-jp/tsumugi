@@ -72,7 +72,7 @@ describe('monAiUseLine(AI に渡す 通所実績の行・trial837)', () => {
   const base = { asOfDay: 24, planned: 4, plannedSoFar: 3, attended: 3, shukseki: 3, furikae: 0, rinji: 0, absent: 0, kyushi: 0 };
   it('月の途中は 予定の回数(分母)を渡さず、残りの予定は「まだ来ていない」と渡す', () => {
     const t = monAiUseLine({ ...base, mid: true }, 12);
-    expect(t).toContain('12月24日までに3回ご利用'); expect(t).toContain('お休み（欠席・休止の記録がある回）は0回'); expect(t).toContain('まだ来ていない予定が1回');
+    expect(t).toContain('12月24日までに3回ご利用'); expect(t).toContain('お休み（欠席・長期のお休みの記録がある回）は0回'); expect(t).toContain('まだ来ていない予定が1回');
     expect(t).not.toMatch(/予定\d+回（基本利用日/); expect(t).toContain('「○回のうち○回」「○回中○回」とは書かない');
   });
   it('月の途中で 一度も通所なし', () => { expect(monAiUseLine({ ...base, mid: true, attended: 0, shukseki: 0 }, 12)).toContain('※12月24日まで一度も通所なし'); });

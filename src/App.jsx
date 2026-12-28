@@ -27,6 +27,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount } from './lib/monAsOf';
+import { monKiouText, monKiouAdded } from './lib/monFace'; // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
 import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料(店舗ごと)
 import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
@@ -65147,23 +65148,29 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
     const moodDist = {};
     attended.forEach(r=>[r.kibunArrival,r.kibunDeparture].forEach(v=>{ if(MOOD_LABEL[v]) moodDist[v]=(moodDist[v]||0)+1; }));
     const moodDistText = ['excellent','good','normal','bad','terrible'].filter(k=>moodDist[k]).map(k=>`${MOOD_LABEL[k]}×${moodDist[k]}`).join('、');
+    // ★ 2026-12-28 trial842(本部「通所時だけ体調を聞くお店と、帰宅時も聞くお店がある」「イマイチ は ケアマネに伝わりにくい」): 通所時と帰宅時を分けて数える。
+    //   AI に渡す言葉は イマイチ → すぐれない・とても悪い → 悪い。kibunMode = その月の記録にあるほう('arr' / 'dep' / 'both' / '')
+    const MOOD_CM = { ...MOOD_LABEL, bad: 'すぐれない', terrible: '悪い' };
+    const _moodOf = (key) => { const vs = attended.map(r => r[key]).filter(v => MOOD_SCORE[v]); if (!vs.length) return { n: 0, avg: '', dist: '' }; const sc = vs.reduce((a, v) => a + MOOD_SCORE[v], 0) / vs.length; const dist = {}; vs.forEach(v => { dist[v] = (dist[v] || 0) + 1; });
+      return { n: vs.length, avg: MOOD_CM[['terrible','bad','normal','good','excellent'][Math.max(0, Math.min(4, Math.round(sc) - 1))]], dist: ['excellent','good','normal','bad','terrible'].filter(k => dist[k]).map(k => `${MOOD_CM[k]} ${dist[k]}回`).join('、') }; };
+    const moodArr = _moodOf('kibunArrival'), moodDep = _moodOf('kibunDeparture'); const kibunMode = moodArr.n && moodDep.n ? 'both' : moodArr.n ? 'arr' : moodDep.n ? 'dep' : '';
     // ★ 2026-09-16: 気分の「理由」(kibunArrivalReason/kibunDepartureReason)を日付つきでAIへ直接渡す(特記転記は廃止)。
     //   同日の通所時→帰宅時を並べるので「通所時は眠れず不調だったが帰宅時は改善」の変化も書ける。
     const kibunDetail = attended.map(r => {
       const parts = [];
       [['kibunArrival','kibunArrivalReason','通所時'],['kibunDeparture','kibunDepartureReason','帰宅時']].forEach(([mk, rk, lb]) => {
         const rs = String(r[rk]||'').trim();
-        if (rs) parts.push(`${lb}${MOOD_LABEL[r[mk]]||''}（${rs}）`);
+        if (rs) parts.push(`${lb} ${MOOD_CM[r[mk]]||''}（${rs}）`);
       });
       return parts.length ? `${r.date}: ${parts.join('／')}` : null;
     }).filter(Boolean);
     // ★ trial653: 日ごとの記録(日付順)。通所した日は数値と体調、休んだ日は理由
-    const _ml = (k) => MOOD_LABEL[k] || '';
+    const _ml = (k) => MOOD_CM[k] || '';
     const dayLines = [
       ...attended.map(r => { const v = [_src.vital && r.bpUpSt ? `血圧${r.bpUpSt}${r.bpDnSt ? '/' + r.bpDnSt : ''}` : '', _src.vital && r.plSt ? `脈拍${r.plSt}` : '', _src.vital && r.temp ? `体温${r.temp}℃` : '',
         _src.kibun && (_ml(r.kibunArrival) || _ml(r.kibunDeparture)) ? `体調 ${[_ml(r.kibunArrival) && `通所時 ${_ml(r.kibunArrival)}`, _ml(r.kibunDeparture) && `帰宅時 ${_ml(r.kibunDeparture)}`].filter(Boolean).join('→')}` : ''].filter(Boolean).join('、');
         return { n: _dayNo(r), t: `${r.date} ${r.status}${v ? `: ${v}` : '（通所）'}` }; }), // ★ trial817: 「数値の記録なし」と渡すと AI がそのまま文にする
-      ...((_att.absRecs || []).map(r => ({ n: _dayNo(r), t: `${r.date} ${r.status === '休止' ? '休止' : '欠席'}${String(r.tokki || '').trim() ? `（${String(r.tokki).trim()}）` : ''}` }))),
+      ...((_att.absRecs || []).map(r => ({ n: _dayNo(r), t: `${r.date} ${r.status === '休止' ? 'お休み（長期のお休みの期間）' : '欠席'}${String(r.tokki || '').trim() ? `（${String(r.tokki).trim()}）` : ''}` }))),
     ].filter(Boolean).sort((a, b) => a.n - b.n).map(x => x.t);
     return {
       dayLines, src: _src,
@@ -65179,7 +65186,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       prevRate,
       avgBp, maxBp, minBp, avgBpDn, highBpDays, avgPulse, avgBp2, prevAvgBp,
       avgTemp, maxTemp,
-      avgMoodKey, avgMoodLabel: avgMoodKey ? MOOD_LABEL[avgMoodKey] : null, moodDistText, kibunDetail,
+      avgMoodKey, avgMoodLabel: avgMoodKey ? MOOD_LABEL[avgMoodKey] : null, moodDistText, kibunDetail, moodArr, moodDep, kibunMode,
       tokki: tokkiList, tokkiDetail,
       fitnessRecs, fitMonth: _fitSp.inMonth, fitPrev: _fitSp.prev,
       fitnessItems: appData.systemSettings?.fitnessItems || [],
@@ -65828,7 +65835,10 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       // ★ trial841(本部「書くことがない方は 血圧のことが多い」): 決まった文でも 血圧・体温の平均は並べない。基準(上 155 以上 / 下 90 以上)に当たった日があるときだけ 回数を書く
       if (d.highBpDays) vit.push(`血圧が高め（上${MON_BP_STD.hiSys}以上／下${MON_BP_STD.hiDia}以上）の日が${d.highBpDays}回ありました。`);
       if (vit.length) parts.push(vit.join(''));
-      if (d.avgMoodLabel) parts.push(`通所時の体調はおおむね「${d.avgMoodLabel === 'イマイチ' ? 'すぐれない' : d.avgMoodLabel === 'とても悪い' ? '悪い' : d.avgMoodLabel}」でした。`);
+      // ★ trial842(本部「つむぎで体調を聞いていることを ケアマネは知らないことがある」「通所時だけのお店もある」): 聞き取りだと分かる文に・聞いているほうだけ
+      if (d.kibunMode === 'both') parts.push(d.moodArr.avg === d.moodDep.avg ? `通所時と帰宅時にうかがっている体調は、どちらもおおむね「${d.moodArr.avg}」とのことでした。` : `通所時にうかがっている体調はおおむね「${d.moodArr.avg}」、帰宅時はおおむね「${d.moodDep.avg}」とのことでした。`);
+      else if (d.kibunMode === 'arr') parts.push(`通所時にうかがっている体調は、おおむね「${d.moodArr.avg}」とのことでした。`);
+      else if (d.kibunMode === 'dep') parts.push(`帰宅時にうかがっている体調は、おおむね「${d.moodDep.avg}」とのことでした。`);
       if (d.fitMonth && d.fitMonth.length) parts.push('体力測定を行い、経過を確認しました。'); // ★ trial817: 対象月に測ったときだけ
       if (d.tokki) parts.push(`特記事項: ${d.tokki}。`);
       parts.push('心身の状況に大きな変化は見られませんでした。');
@@ -65846,8 +65856,9 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     if (patient.endDate) return `利用中（${jp(patient.endDate)}で利用終了の予定）`;
     const pi = _monPauseInfo(patient);
     const pTxt = pi ? `${jp(pi.from)}から${pi.to ? `${jp(pi.to)}まで` : ''}${pi.reason ? `・理由: ${pi.reason}` : ''}` : '';
-    if (_monPaused(patient)) return `休止中${pTxt ? `（${pTxt}）` : ''}`;
-    return `利用中${pTxt ? `（当月に休止の期間あり: ${pTxt}）` : ''}`;
+    // ★ trial842(本部「休止は つむぎの中の設定の言葉」): AI には「長期のお休み」と渡す(文に 休止 と書かれないように)
+    if (_monPaused(patient)) return `長期のお休み中${pTxt ? `（${pTxt}）` : ''}`;
+    return `利用中${pTxt ? `（当月に 長期のお休みの期間あり: ${pTxt}）` : ''}`;
   } catch { return '利用中'; } };
   // ★ trial818: 対象月にかかる休止(いちばん新しいもの)。終了日の無い休止は いま休止中のときだけ(古い残りを拾わない)
   const _monPauseInfo = (patient) => { try {
@@ -65870,7 +65881,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     // ★ 2026-09-17: 本部(管理局)のキーをサーバー経由で使うため、ここでキーの有無は問わない
     //   (従来は本部キーが使える場合でもここで落ちていた)
     if (window.__tsumugiSrvAi === false) throw new Error('AIが未設定です。つむぎ管理局の「外部サービス設定」でAPIキーを登録してください。');
-    const d = buildPatientData(patient); d.spLines = d.src.sp ? tsuSpMonthLines(appData, patient, tY, tM, d.asOf.untilIso) : []; // ★ trial711 ／ trial837: 材料から外した店舗は渡さない
+    const d = buildPatientData(patient); d.spLines = d.src.sp ? tsuSpMonthLines(appData, patient, tY, tM, d.asOf.untilIso).map(l => String(l).replace(/利用休止/g, '長期のお休み').replace(/休止/g, '長期のお休み') /* ★ trial842: 「休止」は つむぎの中の言葉 → AI には「長期のお休み」で渡す */) : []; // ★ trial711 ／ trial837: 材料から外した店舗は渡さない
     const fitnessText = d.src.fitness ? _monFitText(d, false) : ''; const _hasFit = !!fitnessText; // ★ trial570: 無いときは体力測定の行そのものを出さない ／ trial817: 対象月に測った分だけ
     // ★ 運動の記録(運動メニュー)と前月からの変化を集計 (体力測定に依存せず評価できるように)
     const _exItems = effExerciseItems(appData.systemSettings);
@@ -65921,14 +65932,20 @@ ${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓�
 ` : (d.src.vital && !_att0) ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:'、基準を超えた日はなし'}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 ` : '';
-    const _lnKibun = (d.src.kibun && !_att0) ? `通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
+    const _kbLine = (lb, mo) => mo && mo.n ? `${lb}（${mo.n}回うかがった）: おおむね「${mo.avg}」${mo.dist ? `（内訳: ${mo.dist}）` : ''}` : '';
+    const _lnKibun = (d.src.kibun && !_att0 && d.kibunMode) ? `体調の聞き取り（${d.kibunMode === 'both' ? '通所時と帰宅時' : d.kibunMode === 'arr' ? '通所時だけ。帰宅時は うかがっていない' : '帰宅時だけ。通所時は うかがっていない'}。職員がご本人にうかがって 5 段階で記録したもの）:
+${[_kbLine('通所時', d.moodArr), _kbLine('帰宅時', d.moodDep)].filter(Boolean).join('\n')}
 体調の理由（職員が選んだ・書いた その日の様子。日付つき）:
 ${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : '記入なし'}
 ` : '';
+    // ★ trial842: フェイスシートの既往歴・現病歴と、その月に足された病名(お店が材料から外したら 渡さない)
+    const _kiou = d.src.face ? monKiouText(patient) : ''; const _kiouAdd = d.src.face ? monKiouAdded(patient, tY, tM, d.asOf.untilIso) : [];
+    const _lnFace = _kiou ? `既往歴・現病歴（フェイスシート。前からの病気を含む・背景として使う）: ${_kiou}
+${_kiouAdd.length ? `当月にフェイスシートへ足された病名（かっこの中は つむぎに書いた日。診断の日ではない）: ${_kiouAdd.map(a => `${a.items.join('、')}（${tM}月${a.day}日に追記）`).join('／')}\n` : ''}` : '';
     const _lnTokki = d.src.tokki ? `特記（当月の記録・日付つき全件。体調・出来事・ご本人やご家族の話・職員の気づき）:
 ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : '記入なし'}
 ` : '';
-    const prompt = `${monDraftGuide({ hasGoal: !!_goalText, max: MON_TEXT_MAX - 20 })}
+    const prompt = `${monDraftGuide({ hasGoal: !!_goalText, max: MON_TEXT_MAX - 20, face: !!_kiou, kibun: d.src.kibun ? d.kibunMode : '' })}
 
 ■ 時系列（重要）
 ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}${d.spLines && d.spLines.length ? `\n${TSU_MON_SP_RULE}` : ''}
@@ -65939,8 +65956,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
 対象月: ${d.month}
 実施日（この表を作る日）: ${_monImplLine()}
 通所実績: ${monAiUseLine(d, tM)}
-お休み（欠席・休止の記録がある回）: ${_absCount ? `${_absCount}回。理由: ${_absReasons || '理由の記入なし'}` : 'なし'}
-${_lnEx}${_lnVital}${_lnKibun}${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}${_lnTokki}日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:
+お休み（欠席・長期のお休みの記録がある回）: ${_absCount ? `${_absCount}回。理由: ${_absReasons || '理由の記入なし'}` : 'なし'}
+${_lnEx}${_lnVital}${_lnKibun}${_lnFace}${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}${_lnTokki}日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
 ${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。ご家族・ケアマネジャーからの連絡や、特記に入りきらない出来事）:\n・${d.spLines.join('\n・')}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n` : ''}
 ■ 出力

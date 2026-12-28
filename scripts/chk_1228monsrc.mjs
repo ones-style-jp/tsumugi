@@ -58,7 +58,7 @@ const ssOf = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycare
   if (DUMP) console.log(t.slice(t.indexOf('利用者:')));
   const use = line(t, /^通所実績:/);
   R(went && sent.length >= 1, 'AI の下書きを呼べた(渡す文を受け取った)', sent.length);
-  R(use.startsWith('通所実績: 12月24日までに7回ご利用（出席7回・振替0回・臨時0回）。お休み（欠席・休止の記録がある回）は0回。このあと月末までに、まだ来ていない予定が3回ある（休みではない）。'), 'A1 通所実績の行: きょうの分(まだ来ていない)を数えず、予定の回数と並べない', use.slice(0, 110));
+  R(use.startsWith('通所実績: 12月24日までに7回ご利用（出席7回・振替0回・臨時0回）。お休み（欠席・長期のお休みの記録がある回）は0回。このあと月末までに、まだ来ていない予定が3回ある（休みではない）。'), 'A1 通所実績の行: きょうの分(まだ来ていない)を数えず、予定の回数と並べない', use.slice(0, 110));
   R(!/通所実績: [^\n]*予定\d+回（基本利用日/.test(t) && !/12月24日までの予定\d+回のうち/.test(t), 'A2 渡す文に「予定○回のうち」が無い');
   R(/回数は「12月24日までに○回ご利用」と書く/.test(t) && /予定の回数と並べて書かない/.test(t) && /「月を通して」「1か月を通して」/.test(t), 'A3 月の途中の決まり(並べて書かない・月が終わったような言い方をしない)');
   const sh = await sheetOf(info.id);
@@ -66,10 +66,10 @@ const ssOf = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycare
   R(!!sh && sh.goal.text === '今月は3回のご利用でしたが、下肢の筋力の運動を続けられました。', 'A5 「4回中3回のご利用」も直る', sh && sh.goal.text);
   R(/計画の目標（通所介護計画・個別機能訓練計画）:\n【通所介護計画】短期: 検査の短期目標/.test(t), 'B1 計画書の目標が渡る');
   R(/特記（当月の記録[^\n]*:\n・12月3日: 検査の特記（歩行が安定）/.test(t), 'B2 特記が渡る');
-  R(/バイタル: 当月は、事業所の基準（上155以上\/下90以上、上100未満）に当たる日も、普段と大きく違う日もありませんでした/.test(t) /* ★ trial841: 基準に当たる日が無い月は 平均を渡さない */ && /血圧118/.test(t) && /通所時の体調: 平均/.test(t) && /検査の体調の理由（よく眠れた）/.test(t) && /取り組んだ運動メニュー: /.test(t), 'B3 血圧・体調・運動が渡る');
+  R(/バイタル: 当月は、事業所の基準（上155以上\/下90以上、上100未満）に当たる日も、普段と大きく違う日もありませんでした/.test(t) /* ★ trial841: 基準に当たる日が無い月は 平均を渡さない */ && /血圧118/.test(t) && /体調の聞き取り（/.test(t) && /通所時（\d+回うかがった）: おおむね「/.test(t) && /検査の体調の理由（よく眠れた）/.test(t) && /取り組んだ運動メニュー: /.test(t), 'B3 血圧・体調・運動が渡る');
   R(/・12月1日 出席: 血圧118\/72、脈拍76、体温36.4℃、体調 通所時/.test(t), 'B4 日ごとの記録に 数値と体調', line(t, /^・12月1日 出席/).slice(0, 60));
   const now = await page.locator('[data-testid="mon-src-now"]').first().innerText().catch(() => '');
-  R(/AIの材料：通所の回数とお休み・計画書の目標・特記・支援経過表・体調と その理由・血圧・脈拍・体温・運動・体力測定/.test(now) && !/使わない/.test(now), 'B5 画面に「AIの材料」(初めは 全部)', now.slice(0, 90));
+  R(/AIの材料：通所の回数とお休み・計画書の目標・特記・支援経過表・フェイスシートの既往歴・体調と その理由・血圧・脈拍・体温・運動・体力測定/.test(now) && !/使わない/.test(now), 'B5 画面に「AIの材料」(初めは 全部)', now.slice(0, 90));
 }
 { // C 計画書の機能が無い店舗
   const info = await seed({ plan: false }); const n0 = sent.length;
@@ -86,7 +86,7 @@ const ssOf = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycare
   const info = await seed({ plan: true });
   await open('settings'); await page.locator('button:visible', { hasText: /^モニタリング/ }).first().click(); await page.waitForTimeout(700);
   const n = await page.locator('[data-testid^="mon-src-"][type="checkbox"]').count();
-  R(n === 7 && await page.locator('[data-testid="mon-src-plan"]').isChecked() && await page.locator('[data-testid="mon-src-plan"]').isEnabled(), 'D1 各種設定 → モニタリング に 7 つのチェック(初めは 全部入り・計画書の機能がある店舗は 押せる)', n);
+  R(n === 8 /* ★ trial842: フェイスシートの既往歴 を足した */ && await page.locator('[data-testid="mon-src-face"]').isChecked() && await page.locator('[data-testid="mon-src-plan"]').isChecked() && await page.locator('[data-testid="mon-src-plan"]').isEnabled(), 'D1 各種設定 → モニタリング に 7 つのチェック(初めは 全部入り・計画書の機能がある店舗は 押せる)', n);
   await page.locator('[data-testid="mon-src-tokki"]').uncheck(); await page.waitForTimeout(600); await page.locator('[data-testid="mon-src-vital"]').uncheck(); await page.waitForTimeout(900);
   const sv = await ssOf();
   R(JSON.stringify(sv) === JSON.stringify({ tokki: false, vital: false }), 'D2 外すと その場で保存(外したものだけ)', sv);
@@ -94,7 +94,7 @@ const ssOf = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycare
   if (DUMP) console.log(t.slice(t.indexOf('利用者:')));
   R(sent.length > n0 && !/特記（当月の記録/.test(t) && !/検査の特記/.test(t), 'D3 特記を外す → 渡す文に 特記が無い');
   R(!/バイタル\(参考/.test(t) && !/バイタル: 当月は/.test(t) && !/脈拍: 平均/.test(t) && !/血圧118/.test(t), 'D4 血圧・脈拍・体温を外す → 平均も 日ごとの数値も無い', line(t, /^・12月1日 出席/).slice(0, 60));
-  R(/通所時の体調: 平均/.test(t) && /・12月1日 出席: 体調 通所時/.test(t) && /取り組んだ運動メニュー: /.test(t) && /計画の目標（通所介護計画/.test(t), 'D5 外していない材料(体調・運動・計画書の目標)は 残る');
+  R(/体調の聞き取り（/.test(t) && /・12月1日 出席: 体調 通所時/.test(t) && /取り組んだ運動メニュー: /.test(t) && /計画の目標（通所介護計画/.test(t), 'D5 外していない材料(体調・運動・計画書の目標)は 残る');
   const now = await page.locator('[data-testid="mon-src-now"]').first().innerText().catch(() => '');
   R(/（使わない：特記・血圧・脈拍・体温）/.test(now), 'D6 画面に「使わない：特記・血圧・脈拍・体温」', now.slice(0, 120));
   await open('settings'); await page.locator('button:visible', { hasText: /^モニタリング/ }).first().click(); await page.waitForTimeout(700);

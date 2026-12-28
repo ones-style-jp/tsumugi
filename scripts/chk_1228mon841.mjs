@@ -82,7 +82,7 @@ await page.locator('button', { hasText: /^OK$/ }).last().click(); await page.wai
 const rC = await recOf(ids.c); const s3c = rC && rC.sheet && rC.sheet.s3 && rC.sheet.s3.text;
 R(/まだ何も入っていません/.test(dlgC) && !!rC && rC.confirmed === true, 'C1 何も入っていない方の確定(決まった文)');
 R(!!s3c && !/血圧平均/.test(s3c) && !/体温平均/.test(s3c) && !/バイタルは/.test(s3c), 'C2 決まった文に 血圧・体温の平均を並べない', s3c);
-R(!!s3c && /血圧が高め（上155以上／下90以上）の日が1回ありました。/.test(s3c) && /通所時の体調はおおむね「良い」でした。/.test(s3c), 'C3 基準に当たった日があるときだけ 回数を書く');
+R(!!s3c && /血圧が高め（上155以上／下90以上）の日が1回ありました。/.test(s3c) && /通所時と帰宅時にうかがっている体調は、どちらもおおむね「良い」とのことでした。/.test(s3c) /* ★ trial842: 聞き取りだと分かる文に */, 'C3 基準に当たった日があるときだけ 回数を書く');
 // D 下書きのあとに回数が変わった(12 月・20 日に作った下書き → 22 日・25 日に来た)
 await page.evaluate(([ida]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3'));
   d.monitoringRecords.push({ id: `${ida}_2026-12`, patientId: ida, period: '2026年12月', createdAt: Date.parse('2026-12-20T10:00:00+09:00'), summary: 'あ', confirmed: false,
