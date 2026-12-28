@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monKiouText, monKiouDiff, monKiouAdded } from './monFace';
+import { monKiouText, monKiouDiff, monKiouAdded, monKiouEnsure } from './monFace';
 
 describe('trial842: モニタリングの AI に渡す 既往歴と、その月に足された病名', () => {
   it('monKiouText: 利用者の既往歴が先・空なら フェイスシートの控え・改行は「、」に', () => {
@@ -26,4 +26,18 @@ describe('trial842: モニタリングの AI に渡す 既往歴と、その月�
   });
   it('monKiouAdded: 月の途中は その日まで', () => { expect(monKiouAdded(pt, 2026, 11, '2026-11-10')).toEqual([{ iso: '2026-11-05', day: 5, items: ['脊柱管狭窄症'] }]); });
   it('控えが無い方は 空', () => { expect(monKiouAdded({ kiou: '高血圧' }, 2026, 11)).toEqual([]); expect(monKiouAdded(null, 2026, 11)).toEqual([]); });
+});
+
+describe('trial844: その月に足された病名が 文に出ていないときの守り(monKiouEnsure)', () => {
+  it('どの欄にも出ていなければ ④ の先頭に足す', () => {
+    expect(monKiouEnsure(['あ', 'い', '', '体調は良いとのことでした。', 'う'], ['脊柱管狭窄症'], '体調は良いとのことでした。', 200)).toEqual({ text: '当月、既往歴に脊柱管狭窄症が加わりました。体調は良いとのことでした。', added: true, miss: ['脊柱管狭窄症'] });
+  });
+  it('どこかの欄に出ていれば 触らない(⑤ に書かれていても)', () => {
+    expect(monKiouEnsure(['あ', 'い', '', 'え', '脊柱管狭窄症をふまえ、負荷を確かめます。'], ['脊柱管狭窄症'], 'え', 200)).toEqual({ text: 'え', added: false, miss: [] });
+    expect(monKiouEnsure(['あ'], [], 'え', 200).added).toBe(false);
+  });
+  it('入りきらないときは 文を変えず、抜けている病名を返す(要確認へ)', () => {
+    const long = 'あ'.repeat(190) + '。'; const r = monKiouEnsure([long], ['脊柱管狭窄症'], long, 200);
+    expect(r.added).toBe(false); expect(r.text).toBe(long); expect(r.miss).toEqual(['脊柱管狭窄症']);
+  });
 });

@@ -27,7 +27,7 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount, monNoCount, monHasUseCount } from './lib/monAsOf';
-import { monKiouText, monKiouAdded } from './lib/monFace'; // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
+import { monKiouText, monKiouAdded, monKiouEnsure } from './lib/monFace'; // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
 import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料(店舗ごと)
 import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
@@ -65994,7 +65994,10 @@ ${optionsDesc}
       // ★ trial840: 「下肢の筋力（レッグプレス）」のように かっこで添えた運動の名前は外す
       out[it.key] = { sel, text: _tx(monDropExNames(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), _exKindWords, _exNameList)) }; // ★ trial843: 予定が残っている方は monNoCount(_tx の中)・全部終わっていれば「予定○回のうち○回」のまま // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
-    out._check = monCheckList([...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []))]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
+    // ★ trial844: その月に足された病名が どの欄にも出ていなければ ④ の先頭に足す(入りきらないときは 要確認へ)
+    let _kiouMiss = [];
+    if (_kiouAdd.length && out.s3) { const _ke = monKiouEnsure(MON_ITEMS.map(it => (out[it.key] || {}).text || ''), _kiouAdd.flatMap(a => a.items), out.s3.text, MON_TEXT_MAX); if (_ke.added) out.s3 = { ...out.s3, text: _ke.text }; else _kiouMiss = _ke.miss; }
+    out._check = monCheckList([...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(_kiouMiss.length ? [`④ に、当月 既往歴に足した「${_kiouMiss.join('、')}」のことが入っていません。確かめてください`] : []), ...(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []))]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
   };
   const _monCell = (v) => (v && typeof v==='object') ? v : { sel:'', text:(v!=null?String(v):'') };

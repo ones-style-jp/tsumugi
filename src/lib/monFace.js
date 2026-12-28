@@ -40,3 +40,14 @@ export function monKiouAdded(patient, y, m, untilIso) {
   });
   return out;
 }
+
+// ★ 2026-12-28 trial844: その月に足された病名が AI の文のどこにも出ていないとき、④ の先頭に 1 文を足す(指示では「④に必ず書く」だが、実験で 6 通りのうち 1 通りで抜けた)。
+//   texts = ①〜⑤の文の配列 ・ items = 足された病名 ・ s3 = ④ の文 ・ max = 1 欄に入る字数。入りきらないときは 文を変えず miss を返す(要確認へ)
+export function monKiouEnsure(texts, items, s3, max) {
+  const all = (Array.isArray(texts) ? texts : []).map(x => String(x == null ? '' : x)).join('\n'); const cur = String(s3 == null ? '' : s3);
+  const miss = [...new Set((Array.isArray(items) ? items : []).map(x => String(x || '').trim()).filter(Boolean))].filter(x => !all.includes(x));
+  if (!miss.length) return { text: cur, added: false, miss: [] };
+  const add = `当月、既往歴に${miss.join('、')}が加わりました。`;
+  if (Number(max) > 0 && [...(add + cur)].length > Number(max)) return { text: cur, added: false, miss };
+  return { text: add + cur, added: true, miss };
+}
