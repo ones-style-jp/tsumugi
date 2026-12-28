@@ -2,6 +2,7 @@
 //   AI は /api/ai-draft を差し替える(本物の AI は呼ばない)。時計は 2026-12-28。対象月は 2026-11。
 //   甲 = 8 回ご利用・計画書あり(返事に「記録はまだありませんが」の前置き・「記録なし」だけの文)  乙 = 当月 0 回(8 回とも 欠席の記録)  丙 = 8 回(直しきれない形)
 //   A 返ってきた文の断り書きを外す  B 0 回の方は そのまま  C 直しきれない形は 要確認へ  D 指示  E チェックをやめた(設定に項目が無い・前の設定は見ない)
+//   F trial847: 記録が 1 つも無い材料は 行ごと渡さない(丙 = 出席の記録だけ)
 //   実行: node chk/chk_1228mon846.mjs 4175
 import { chromium } from 'playwright';
 const PORT = process.argv.find(a => /^\d{4}$/.test(a)) || '4175';
@@ -42,7 +43,7 @@ const seed = () => page.evaluate(() => {
   d.monthlyShifts = d.monthlyShifts || {}; ['2026-10', '2026-11', '2026-12'].forEach(k => { if (d.monthlyShifts[k]) { [A, B, C].forEach(p => delete d.monthlyShifts[k][p.id]); } });
   let n = 0; const mk = (pid, m, day, more) => ({ id: 'chk846_' + (n++), patientId: pid, date: `${m}月${day}日`, year: Y, status: '出席', bpUpSt: '122', bpDnSt: '72', plSt: '74', temp: '36.4', kibunArrival: 'good', exercises: { u1: '6分', u2: '20kg' }, ...(more || {}) });
   [6, 13, 20, 27].forEach(day => [A, B, C].forEach(p => d.ticketRecords.push(mk(p.id, 10, day))));
-  [3, 6, 10, 13, 17, 20, 24, 27].forEach(day => { d.ticketRecords.push(mk(A.id, 11, day, day === 10 ? { tokki: '検査の特記（歩行が安定）' } : null)); d.ticketRecords.push(mk(C.id, 11, day)); d.ticketRecords.push({ id: 'chk846_' + (n++), patientId: B.id, date: `11月${day}日`, year: Y, status: '欠席', tokki: '入院のため' }); });
+  [3, 6, 10, 13, 17, 20, 24, 27].forEach(day => { d.ticketRecords.push(mk(A.id, 11, day, day === 10 ? { tokki: '検査の特記（歩行が安定）' } : null)); d.ticketRecords.push({ id: 'chk846_' + (n++), patientId: C.id, date: `11月${day}日`, year: Y, status: '出席', exercises: {} }); d.ticketRecords.push({ id: 'chk846_' + (n++), patientId: B.id, date: `11月${day}日`, year: Y, status: '欠席', tokki: '入院のため' }); });
   localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); return { a: A.id, b: B.id, c: C.id };
 });
 const open = async (view) => { await page.evaluate(([view]) => { localStorage.setItem('tsumugiSidebarOpen', '0'); sessionStorage.setItem('tsumugiMonJump', JSON.stringify({ ym: '2026-11', filter: 'none' })); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: view || 'monitoring', pid: null, t: Date.now() })); }, [view || null]);
@@ -81,5 +82,14 @@ await open('settings');
 const strip = page.locator('button:visible', { hasText: /^従業員名簿$/ }).first().locator('xpath=..');
 const nKk = await strip.locator('button', { hasText: /^計画書$/ }).count(); const nMon = await strip.locator('button', { hasText: /^モニタリング/ }).count();
 R(nKk >= 1 && nMon === 0 && (await page.locator('[data-testid="mon-src-setting"]').count()) === 0 && (await page.locator('[data-testid^="mon-src-"][type="checkbox"]').count()) === 0, 'E4 各種設定に「モニタリング」の項目も チェックも無い', { nKk, nMon });
+// F trial847: その月に 記録が 1 つも無い材料は、行ごと渡さない(丙 = 出席の記録だけ・血圧 / 体調 / 運動 / 特記 なし)
+const recC = tC.slice(tC.indexOf('■ 記録'), tC.indexOf('■ 出力'));
+R(!!recC && !/取り組んだ運動メニュー/.test(recC) && !/運動メニューの変化/.test(recC), 'F1 運動の記録が無い方: 運動の行を渡さない(「記録なし」と書かない)');
+R(!/バイタル/.test(recC) && !/脈拍: 平均/.test(recC), 'F2 血圧・脈拍・体温が無い方: バイタルの行を渡さない(「基準に当たる日は ありませんでした」と書かない)');
+R(!/特記（当月の記録/.test(recC) && !/体調の聞き取り/.test(recC) && !/体調の理由/.test(recC), 'F3 特記・体調が無い方: 行を渡さない');
+R(!/記入なし|記録なし|: なし\n(?!$)/.test(recC.replace(/お休み（[^\n]*\n/, '')), 'F4 丙の材料に「記入なし」「記録なし」が無い(お休みの行は別)', (recC.match(/[^\n]*(記入なし|記録なし)[^\n]*/) || [''])[0].slice(0, 80));
+R(/通所実績: [^\n]*8回/.test(recC) && /日ごとの記録（/.test(recC), 'F5 通所の回数と 日ごとの記録(出席した日)は 渡る');
+const recA = tA.slice(tA.indexOf('■ 記録'), tA.indexOf('■ 出力'));
+R(/取り組んだ運動メニュー: バイク、レッグプレス/.test(recA) && /バイタル: 当月は/.test(recA) && /体調の聞き取り（/.test(recA) && !/体調の理由/.test(recA) && !/記入なし/.test(recA), 'F6 記録のある方(甲)は 今までどおり渡る・体調の理由が無ければ その見出しも出さない');
 console.log(`\nOK ${ok} / NG ${ng}`);
 await b.close(); process.exit(ng ? 1 : 0);

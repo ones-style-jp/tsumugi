@@ -65908,27 +65908,28 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     // ★ 2026-12-28 trial840(本部「AI の文がおかしいという声が多い」→ 架空の 10 名 × 7 通りで確かめて組み直し): 指示は lib/monRules.js の monDraftGuide に 1 本で。
     //   材料の側も: お休みが 0 回のとき「理由の記録なし」と渡さない(そのまま文に出ていた)・当月の通所が無い方に「血圧 平均不明」「体調 平均不明」「運動 記録なし」の行を渡さない
     const _att0 = !d.attended;
-    const _lnEx = (d.src.exercise && !_att0) ? `取り組んだ運動メニュー: ${exerciseNowText}
+    // ★ 2026-12-28 trial847(本部「書かれていないものは 自動で外して要約してくれるなら、チェックボックスは なくていい」→ 確かめたら 3 つの行が『記録なし』のまま渡っていた):
+    //   その月に 記録が 1 つも無い材料は、行ごと渡さない — 運動(『取り組んだ運動メニュー: 記録なし』)・血圧 など(数値が無いのに『基準に当たる日は ありませんでした』)・特記(『記入なし』)・体調の理由(『記入なし』)・日ごとの記録(『なし』)
+    const _hasVit = d.avgBp != null || d.avgPulse != null || d.avgTemp != null;
+    const _lnEx = (d.src.exercise && !_att0 && _nowSet.size > 0) ? `取り組んだ運動メニュー: ${exerciseNowText}
 ${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓練の種類ごとにまとめたもの。かっこの中は その種類に入る運動。文には 種類の言葉を使う）: ${exerciseKindText}\n` : ''}運動メニューの変化: ${exerciseChangeText}
 ` : '';
     // ★ trial841: 基準に当たる日・前月との大きな違い・熱 が無い月は、平均や範囲を渡さない(渡すと どの方の ④ にも「血圧は落ち着いていました」が入る)
     const _vitNote = !!(d.highBpDays || (d.minBp != null && d.minBp < MON_BP_STD.lowSys) || (d.avgBp != null && d.prevAvgBp != null && Math.abs(d.avgBp - d.prevAvgBp) >= 15) || (d.maxTemp != null && parseFloat(d.maxTemp) >= 37.5));
-    const _lnVital = (d.src.vital && !_att0 && !_vitNote) ? `バイタル: 当月は、事業所の基準（上${MON_BP_STD.hiSys}以上/下${MON_BP_STD.hiDia}以上、上${MON_BP_STD.lowSys}未満）に当たる日も、普段と大きく違う日もありませんでした（血圧・脈拍・体温には、文で触れない）。
-` : (d.src.vital && !_att0) ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:'、基準を超えた日はなし'}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
+    const _lnVital = (d.src.vital && !_att0 && _hasVit && !_vitNote) ? `バイタル: 当月は、事業所の基準（上${MON_BP_STD.hiSys}以上/下${MON_BP_STD.hiDia}以上、上${MON_BP_STD.lowSys}未満）に当たる日も、普段と大きく違う日もありませんでした（血圧・脈拍・体温には、文で触れない）。
+` : (d.src.vital && !_att0 && _hasVit) ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:'、基準を超えた日はなし'}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 ` : '';
     const _kbLine = (lb, mo) => !(mo && mo.n) ? '' : d.noCount ? `${lb}: おおむね「${mo.avg}」${mo.dist && mo.dist.split('、').length > 1 ? `（出てきた答え: ${mo.dist.replace(/\s*\d+回/g, '')}）` : ''}` /* ★ trial843: 予定が残っている方は 回数を渡さない */ : `${lb}（${mo.n}回うかがった）: おおむね「${mo.avg}」${mo.dist ? `（内訳: ${mo.dist}）` : ''}`;
     const _lnKibun = (d.src.kibun && !_att0 && d.kibunMode) ? `体調の聞き取り（${d.kibunMode === 'both' ? '通所時と帰宅時' : d.kibunMode === 'arr' ? '通所時だけ。帰宅時は うかがっていない' : '帰宅時だけ。通所時は うかがっていない'}。職員がご本人にうかがって 5 段階で記録したもの）:
 ${[_kbLine('通所時', d.moodArr), _kbLine('帰宅時', d.moodDep)].filter(Boolean).join('\n')}
-体調の理由（職員が選んだ・書いた その日の様子。日付つき）:
-${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : '記入なし'}
-` : '';
+${d.kibunDetail && d.kibunDetail.length ? `体調の理由（職員が選んだ・書いた その日の様子。日付つき）:\n・${d.kibunDetail.join('\n・')}\n` : ''}` : '';
     // ★ trial842: フェイスシートの既往歴・現病歴と、その月に足された病名(お店が材料から外したら 渡さない)
     const _kiou = d.src.face ? monKiouText(patient) : ''; const _kiouAdd = d.src.face ? monKiouAdded(patient, tY, tM, d.asOf.untilIso) : [];
     const _lnFace = _kiou ? `既往歴・現病歴（フェイスシート。前からの病気を含む・背景として使う）: ${_kiou}
 ${_kiouAdd.length ? `当月にフェイスシートへ足された病名（いつ診断されたかは、ここからは分からない）: ${[...new Set(_kiouAdd.flatMap(a => a.items))].join('、')}\n` : ''}` : ''; // ★ trial843: 書いた日は渡さない(文に日付を書かない)
-    const _lnTokki = d.src.tokki ? `特記（当月の記録・日付つき全件。体調・出来事・ご本人やご家族の話・職員の気づき）:
-${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : '記入なし'}
+    const _lnTokki = (d.src.tokki && d.tokkiDetail && d.tokkiDetail.length) ? `特記（当月の記録・日付つき全件。体調・出来事・ご本人やご家族の話・職員の気づき）:
+・${d.tokkiDetail.join('\n・')}
 ` : '';
     const prompt = `${monDraftGuide({ hasGoal: !!_goalText, max: MON_TEXT_MAX - 20, face: !!_kiou, kibun: d.src.kibun ? d.kibunMode : '', noCount: d.noCount })}
 
@@ -65942,9 +65943,7 @@ ${TSU_MON_TIME_RULE}${(d.mid || d.noCount) ? `\n${monMidRule({ ...d.asOf, planne
 実施日（この表を作る日）: ${_monImplLine()}
 通所実績: ${monAiUseLine(d, tM)}
 お休み（欠席・長期のお休みの記録がある回）: ${d.noCount ? (_absCount ? `あり。理由: ${_absReasons || '理由の記入なし'}（回数は書かない）` : 'いまのところ記録なし（「休まず」とは書かない）') : (_absCount ? `${_absCount}回。理由: ${_absReasons || '理由の記入なし'}` : 'なし')}
-${_lnEx}${_lnVital}${_lnKibun}${_lnFace}${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}${_lnTokki}日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:
-${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
-${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。ご家族・ケアマネジャーからの連絡や、特記に入りきらない出来事）:\n・${d.spLines.join('\n・')}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n` : ''}
+${_lnEx}${_lnVital}${_lnKibun}${_lnFace}${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}${_lnTokki}${d.dayLines && d.dayLines.length ? `日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:\n・${d.dayLines.join('\n・')}\n` : ''}${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。ご家族・ケアマネジャーからの連絡や、特記に入りきらない出来事）:\n・${d.spLines.join('\n・')}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n` : ''}
 ■ 出力
 各欄の "sel" は、下の選択肢から最も合うものを 1 つ選ぶ（上の決まりで空にする欄は ""）。"text" は ${MON_TEXT_MAX - 20} 字まで。当月に通所が無い場合は①を必ず「実施できなかった」にする。${d.attended === 1 ? `
 【この方は当月のご利用が 1 回です】②は「評価困難」を選んでよい（text は、${d.noCount ? '空でよい。回数は書かない' : 'ご利用が 1 回だった事実を 1 文で書く'}）。` : d.attended >= 2 ? `
