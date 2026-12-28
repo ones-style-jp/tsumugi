@@ -71,7 +71,7 @@ R(/\nバイタル: 当月は、事業所の基準（上155以上\/下90以上、
 const rA = await recOf(ids.a); const sh = rA && rA.sheet; const rB = await recOf(ids.b);
 R(!!sh && sh.goal.sel === '' && sh.goal.text === '下肢の筋力の運動を続けられました。', 'B1 8 回来た方の「評価困難」は 空に・「評価が困難でした」の文は落とす', sh && sh.goal);
 R(!!rA && Array.isArray(rA.monAiCheck) && rA.monAiCheck.some(t => /② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした/.test(t)), 'B2 要確認に「② の評価を選んでください」', rA && rA.monAiCheck);
-R(!!sh && sh.s3.text === '通所時の体調は8回とも良い様子でした。' /* trial843: 「気になる変化はみられませんでした」(無かったことだけの文)も落とす */, 'B3 「血圧も落ち着いていました」を落とす・「良いで、」を直す', sh && sh.s3.text);
+R(!!sh && sh.s3.text === '通所時の体調は、毎回良い様子でした。' /* trial850: 体調の「8回とも」は「毎回」に */ /* trial843: 「気になる変化はみられませんでした」(無かったことだけの文)も落とす */, 'B3 「血圧も落ち着いていました」を落とす・「良いで、」を直す', sh && sh.s3.text);
 R(!!sh && sh.s1.text === 'あ'.repeat(88) + '。' + 'い'.repeat(88) + '。' && [...sh.s1.text].length <= 200, 'B4 200 字をこえた文は うしろの文から落とす(文の途中では切らない)', sh && [...sh.s1.text].length);
 R(!!rB && rB.sheet.goal.sel === '評価困難' && rB.sheet.goal.text === 'ご利用が1回でした。', 'B5 1 回の方の「評価困難」は そのまま', rB && rB.sheet.goal);
 R(!!rA && rA.monUse && rA.monUse.n === 8 && rB.monUse && rB.monUse.n === 1, 'B6 下書きのときの回数を控える(8 回 / 1 回)', [rA && rA.monUse, rB && rB.monUse]);

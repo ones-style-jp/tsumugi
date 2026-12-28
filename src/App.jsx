@@ -30,7 +30,7 @@ import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiU
 import { monKiouText, monKiouAdded, monKiouEnsure } from './lib/monFace';
 import { monExPattern } from './lib/monExTrend'; // ★ trial845: 運動の量が 月の中で どう推移したか(1 回だけか・途中から続いているか・日によって違うか) // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
 import { monSourcesOf, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料 → trial846: お店ごとのチェックは やめた(ある記録は 全部使う)
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord, monDropShare, monCheckNoMedical } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord, monDropShare, monCheckNoMedical, monDropObvious, monKibunPlain } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -65957,8 +65957,13 @@ ${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓�
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 ` : '';
     const _kbLine = (lb, mo) => !(mo && mo.n) ? '' : d.noCount ? `${lb}: おおむね「${mo.avg}」${mo.dist && mo.dist.split('、').length > 1 ? `（出てきた答え: ${mo.dist.replace(/\s*\d+回/g, '')}）` : ''}` /* ★ trial843: 予定が残っている方は 回数を渡さない */ : `${lb}（${mo.n}回うかがった）: おおむね「${mo.avg}」${mo.dist ? `（内訳: ${mo.dist}）` : ''}`;
+    // ★ trial850(本部「『8回とも… 7回とも普通』は 文がおかしい」): 毎回 同じ答えのときは 回数を渡さず「毎回『普通』」。通所時と帰宅時が どちらも毎回 同じ答えなら 1 行にまとめる
+    const _kbSame = (mo) => (mo && mo.n && mo.dist && mo.dist.split('、').length === 1) ? mo.avg : '';
+    const _kbLines = () => { const a = _kbSame(d.moodArr), b = _kbSame(d.moodDep);
+      if (a && b && a === b) return `通所時・帰宅時とも: 毎回「${a}」`;
+      return [a ? `通所時: 毎回「${a}」` : _kbLine('通所時', d.moodArr), b ? `帰宅時: 毎回「${b}」` : _kbLine('帰宅時', d.moodDep)].filter(Boolean).join('\n'); };
     const _lnKibun = (d.src.kibun && !_att0 && d.kibunMode) ? `体調の聞き取り（${d.kibunMode === 'both' ? '通所時と帰宅時' : d.kibunMode === 'arr' ? '通所時だけ。帰宅時は うかがっていない' : '帰宅時だけ。通所時は うかがっていない'}。職員がご本人にうかがって 5 段階で記録したもの）:
-${[_kbLine('通所時', d.moodArr), _kbLine('帰宅時', d.moodDep)].filter(Boolean).join('\n')}
+${_kbLines()}
 ${d.kibunDetail && d.kibunDetail.length ? `体調の理由（職員が選んだ・書いた その日の様子。日付つき）:\n・${d.kibunDetail.join('\n・')}\n` : ''}` : '';
     // ★ trial842: フェイスシートの既往歴・現病歴と、その月に足された病名(お店が材料から外したら 渡さない)
     const _kiou = d.src.face ? monKiouText(patient) : ''; const _kiouAdd = d.src.face ? monKiouAdded(patient, tY, tM, d.asOf.untilIso) : [];
@@ -66012,6 +66017,7 @@ ${optionsDesc}
           else if (monHasNoRecord(_q)) _nrLeft.push(_nrNo[it.key]); else if (it.key === 'goal') _nrCut.push('②');
         }
         { const _s = monDropShare(_q); if (_s !== _q) { if (!_s.trim() && _q.trim()) _shEmpty.push(_nrNo[it.key]); _q = _s; } } // ★ trial848:「ケアマネジャーと共有し」「主治医への相談」は 文に書かない(この表を読むのが ケアマネジャー)
+        _q = monKibunPlain(monDropObvious(_q)); // ★ trial850:「その間は通所されていません」を外す・体調の「N回とも」を外す
         const t = monDropNothing(_q, it.key === 's3' && d.attended >= 1 ? 'お変わりなく通所されました。' : ''); return monFitLen(d.src.vital && !_att0 && !_vitNote ? monCalmBp(d.attended >= 2 ? monNoKonnan(t) : t) : (d.attended >= 2 ? monNoKonnan(t) : t), MON_TEXT_MAX); }; // ★ trial841: 断り書き・落ち着いた血圧の文を落とす・表に入る長さに
       // ★ trial840: 「下肢の筋力（レッグプレス）」のように かっこで添えた運動の名前は外す
       out[it.key] = { sel, text: _tx(monDropExNames(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), _exKindWords, _exNameList)) }; // ★ trial843: 予定が残っている方は monNoCount(_tx の中)・全部終わっていれば「予定○回のうち○回」のまま // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす

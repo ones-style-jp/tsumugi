@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord, monDropShare, monCheckNoMedical } from './monRules';
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord, monDropShare, monCheckNoMedical, monDropObvious, monKibunPlain } from './monRules';
 
 describe('monDraftGuide(モニタリングの AI への指示・trial840 で組み直し)', () => {
   const t = monDraftGuide({ hasGoal: true });
@@ -256,5 +256,34 @@ describe('trial848: ケアマネジャーへの共有・主治医への相談を
     expect(g).toContain('「主治医」「医師」「医療機関」への相談・報告・確認は書かない');
     expect(g).toContain('"check" にも「通院の結果が記録にありません」のように入れない。');
     expect(g).not.toContain('主治医・ケアマネジャー・ご家族への共有が要るか');
+  });
+});
+
+describe('trial850: お休みのあいだ 通所していない という文・体調の「N回とも」', () => {
+  it('「その間は通所されていません。」だけの文を外す(前の文は残す)', () => {
+    expect(monDropObvious('4月10日から、入院のため長期のお休みとなりました。その間は通所されていません。')).toBe('4月10日から、入院のため長期のお休みとなりました。');
+    expect(monDropObvious('長期のお休みとなりました。お休みの間のご利用はありませんでした。')).toBe('長期のお休みとなりました。');
+    expect(monDropObvious('長期のお休みとなりました。なお、この期間は通所しておりません。')).toBe('長期のお休みとなりました。');
+  });
+  it('その文しか無いとき・ほかの事実と 1 文のときは 触らない', () => {
+    expect(monDropObvious('その間は通所されていません。')).toBe('その間は通所されていません。');
+    expect(monDropObvious('お休みの間は通所されていませんが、ご家族から様子をうかがいました。')).toBe('お休みの間は通所されていませんが、ご家族から様子をうかがいました。');
+    expect(monDropObvious('')).toBe('');
+  });
+  it('通所時と帰宅時の「N回とも」は 1 つの文に', () => {
+    expect(monKibunPlain('通所時に伺った体調は8回とも、帰宅時に伺った体調は7回とも普通とのことでした。')).toBe('通所時・帰宅時にうかがった体調は、いずれも普通とのことでした。');
+    expect(monKibunPlain('通所時にうかがった体調は8回とも、帰宅時にうかがった体調も8回とも「良い」とのことでした。')).toBe('通所時・帰宅時にうかがった体調は、いずれも「良い」とのことでした。');
+  });
+  it('片方だけの「N回とも」は「毎回」に・すぐれない日の回数は そのまま', () => {
+    expect(monKibunPlain('通所時にうかがった体調は8回とも「普通」とのことでした。')).toBe('通所時にうかがった体調は、毎回「普通」とのことでした。');
+    expect(monKibunPlain('通所時にうかがった体調は普通とのことが多く、すぐれない日が2回ありました。')).toBe('通所時にうかがった体調は普通とのことが多く、すぐれない日が2回ありました。');
+    expect(monKibunPlain('8回通所され、持久力の運動に取り組まれました。')).toBe('8回通所され、持久力の運動に取り組まれました。');
+  });
+  it('指示に 2 つの決まりが入る(通所時と帰宅時をまとめる決まりは 両方うかがうお店だけ)', () => {
+    const g = monDraftGuide({ kibun: 'both' });
+    expect(g).toContain('体調をうかがった回数（「8回とも」「7回とも」「全8回」）は書かない。');
+    expect(g).toContain('通所時と帰宅時が同じ答えなら、分けて書かず 1 つの文にまとめる');
+    expect(g).toContain('「その間は通所されていません」「お休みの間のご利用はありません」と書き足さない。');
+    expect(monDraftGuide({ kibun: 'arr' })).not.toContain('1 つの文にまとめる');
   });
 });
