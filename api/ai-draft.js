@@ -103,7 +103,11 @@ export default async function handler(req, res) {
   // 安全上限: 1回のリクエストの出力トークンを制限(コスト暴走防止)。考える段のあるモデルは、考える分を足す(短い文の依頼で返事が空にならないように)
   const _maxTok0 = _careplan ? Math.min(Number(max_tokens) || CAREPLAN_MAX_TOKENS, CAREPLAN_MAX_TOKENS) : Math.min(Number(max_tokens) || 1000, 4000);
   // ★ 2026-12-24(本部「AIの出力を解釈できませんでした / 空の応答 stop_reason: max_tokens」): モニタリングの指示が長くなり(本部の 18 項目・要確認)、考える分 + 本文 が 4,500 を超えて途中で切れていた(実測 通所 1 回の方で 2,644)→ 考える分を +6000 まで
-  const _maxTok = (!_careplan && aiThinks(_info)) ? Math.min(_maxTok0 + 6000, 10000) : _maxTok0;
+  // ★ 2026-12-28 trial848(本部「出力トークンが上がりすぎ。抑えて」→ 測ると 出力の 8 割あまりが『考える分』): 画面が noThink:true を付けてきたときだけ、考える段を止めて呼ぶ。
+  //   いまは 実験台(mon_lab.mjs --nothink)だけが付ける = 文の質を比べてから決める。止めた呼び方を断られたら(400)、今までどおりの呼び方で やり直す
+  const _noThink = !_careplan && body.noThink === true && aiThinks(_info);
+  const _maxTok = (!_careplan && aiThinks(_info) && !_noThink) ? Math.min(_maxTok0 + 6000, 10000) : _maxTok0;
+  const _maxTokThink = (!_careplan && aiThinks(_info)) ? Math.min(_maxTok0 + 6000, 10000) : _maxTok0;
   const _oc = _careplan ? (body.output_config && typeof body.output_config === 'object' ? { output_config: body.output_config } : {}) : (aiEffortLow(_info) ? { output_config: { effort: 'low' } } : {});
   const _call = (m, oc, mt) => fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -111,7 +115,8 @@ export default async function handler(req, res) {
       body: JSON.stringify({ model: m, max_tokens: mt, messages, ...(system ? { system } : {}), ...(_careplan ? { fallbacks: 'default' } : {}), ...oc }),
     });
   try {
-    let resp = await _call(model, _oc, _maxTok);
+    let resp = await _call(model, _noThink ? { ..._oc, thinking: { type: 'disabled' } } : _oc, _maxTok);
+    if (resp.status === 400 && _noThink) resp = await _call(model, _oc, _maxTokThink); // 考える段を止められないモデルなら 今までどおり
     if ((resp.status === 400 || resp.status === 404) && model !== _pinned) { model = _pinned; resp = await _call(model, _careplan ? _oc : {}, _maxTok0); }
     const data = await resp.json().catch(() => ({}));
     // ★ 2026-11-24 trial622(ユーザー「AI の件数と文字数を記録して」): 使った量を AWS S3 に 1 回 1 件で残す(usage/anthropic/<年月>/…)。鍵の名前に数字を入れ、一覧だけで集計できるようにする。

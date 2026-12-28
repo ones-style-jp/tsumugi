@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import fs from 'fs';
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : d; };
 const PORT = process.argv.find(a => /^\d{4}$/.test(a)) || '4175';
-const OUT = arg('--out', '.'); const TAG = arg('--tag', 'base'); const MODEL = arg('--model', ''); const DRY = process.argv.includes('--dry');
+const OUT = arg('--out', '.'); const TAG = arg('--tag', 'base'); const MODEL = arg('--model', ''); const DRY = process.argv.includes('--dry'); const NOTHINK = process.argv.includes('--nothink');
 const CLOCK = arg('--clock', '2026-12-28T10:00:00+09:00'); const YM = arg('--ym', '2026-11'); const UNTIL = Number(arg('--until', '99'));
 const AI_URL = 'https://tsumugi-git-trial-ones-style.vercel.app/api/ai-draft';
 // ★ trial846: お店ごとのチェックは やめた → 組み合わせは「その記録が そもそも無いお店」として、記録そのものを入れない形で試す
@@ -73,7 +73,7 @@ async function runCombo(ck) {
     const nm = (prompt.match(/^利用者: (検査 [A-J])/m) || [])[1] || '?'; const t0 = Date.now(); let data, status = 200;
     if (DRY) data = { content: [{ type: 'text', text: JSON.stringify({ s1: { sel: '実施できた', text: 'から打ちの文1。' }, goal: { sel: '概ね達成', text: 'から打ちの文2。' }, s2: { sel: '', text: 'から打ちの文3。' }, s3: { sel: '変化なし', text: 'から打ちの文4。' }, s4: { sel: 'このまま継続', text: 'から打ちの文5。' }, check: [] }) }] };
     else {
-      const fwd = { ...body, storeId: 'store_test' }; if (MODEL) fwd.model = MODEL;
+      const fwd = { ...body, storeId: 'store_test' }; if (MODEL) fwd.model = MODEL; if (NOTHINK) fwd.noThink = true; // ★ trial848: 考える段を止めた呼び方と比べる
       for (let i = 0; i < 3; i++) { try { const r = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fwd) }); status = r.status; data = await r.json().catch(() => ({})); if (r.ok) break; } catch (e) { status = 599; data = { error: String(e) }; } await new Promise(r => setTimeout(r, 3000)); }
     }
     const raw = ((data && data.content) || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord } from './monRules';
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord, monDropShare, monCheckNoMedical } from './monRules';
 
 describe('monDraftGuide(モニタリングの AI への指示・trial840 で組み直し)', () => {
   const t = monDraftGuide({ hasGoal: true });
@@ -7,7 +7,7 @@ describe('monDraftGuide(モニタリングの AI への指示・trial840 で組�
   it('本部の決まりの中身は残っている(事実だけ・実施日より後は予定・利用終了・参加だけで達成としない・④に必ず書くこと・共有)', () => {
     ['記録にある事実だけを書く。推測や創作はしない。', '実施日より後の日付は「予定」とし', 'まだ来ていない予定を欠席や未利用に含めない。',
       '利用終了の方には「継続」「再開」「次回」と書かない。', '通所した・参加しただけを根拠に「達成」「概ね達成」としない。', '体調や出席の様子から満足度を推し量らない。', 'かっこで名前を添えることもしない。', '「イマイチ」は「すぐれない」',
-      '転倒、痛み、入院、受診、低血糖、食欲低下、物忘れ、薬の変更、普段と違う血圧', '主治医・ケアマネジャー・ご家族への共有が要るかを具体的に書く。', '「見守っていきます」「活動意欲を大切に」'].forEach(s => expect(t).toContain(s));
+      '転倒、痛み、入院、受診、低血糖、食欲低下、物忘れ、薬の変更、普段と違う血圧', '事業所として運動の内容や負荷をどうするかを具体的に書く。', '「見守っていきます」「活動意欲を大切に」'].forEach(s => expect(t).toContain(s));
   });
   it('記録が無いことは 本文に書かせない(③ は空にして check へ・「理由の記録なし」「評価が困難でした」と書かない)', () => {
     expect(t).toContain('「記録がない」ことを本文に書かない。'); expect(t).toContain('sel も text も空 "" にして、"check" に「③ ご本人・ご家族の声の記録がありません。聞き取って記入してください」と入れる。');
@@ -226,5 +226,35 @@ describe('trial846:「記録がまだありませんが」を外す', () => {
     const g = monDraftGuide({ hasGoal: true });
     expect(g).toContain('前置きにも使わない（「〜の記録はまだありませんが、」');
     expect(g).toContain('本文には「目標の動作の記録はまだありません」と書かず、訓練の続き具合だけを書く。');
+  });
+});
+
+describe('trial848: ケアマネジャーへの共有・主治医への相談を 文に書かない', () => {
+  it('「ケアマネジャーと共有し、主治医への相談の要否を確認します」は 文ごと外す(ほかの文は残す)', () => {
+    expect(monDropShare('下肢の筋力の負荷は20kgのまま続けます。内容をケアマネジャーと共有し、主治医への相談の要否を確認します。')).toBe('下肢の筋力の負荷は20kgのまま続けます。');
+    expect(monDropShare('血圧が高めの日があったため、主治医に相談します。運動の前後に血圧を確かめます。')).toBe('運動の前後に血圧を確かめます。');
+  });
+  it('「ケアマネジャーと共有し、」の節だけなら 節を外す', () => {
+    expect(monDropShare('転倒の状況をケアマネジャーと共有し、歩行の運動は見守りを強めて行います。')).toBe('歩行の運動は見守りを強めて行います。');
+    expect(monDropShare('負荷を下げ、ケアマネジャーにも報告しながら、様子を見ていきます。')).toBe('負荷を下げ、様子を見ていきます。');
+    expect(monDropShare('ふらつきがあったため、ケアマネジャーに報告します。')).toBe('');
+  });
+  it('ご家族へ伝える文・記録にある事実は 触らない', () => {
+    const a = 'ふらつきがあったため、ご家族にもお伝えします。'; expect(monDropShare(a)).toBe(a);
+    const b = '主治医から運動を控えるよう言われたそうです。'; expect(monDropShare(b)).toBe(b);
+    const c = 'ケアマネジャーから、ご自宅での様子をうかがいました。'; expect(monDropShare(c)).toBe(c);
+    expect(monDropShare('')).toBe(''); expect(monDropShare(null)).toBe('');
+  });
+  it('要確認から 通院・受診の結果の話を外す', () => {
+    expect(monCheckNoMedical(['通院の結果が記録にないため、確認して記入してください', '③ ご本人・ご家族の声の記録がありません。聞き取って記入してください', '受診の内容が分かりません。確かめてください', '④ に、当月 既往歴に足した「脊柱管狭窄症」のことが入っていません。確かめてください']))
+      .toEqual(['③ ご本人・ご家族の声の記録がありません。聞き取って記入してください', '④ に、当月 既往歴に足した「脊柱管狭窄症」のことが入っていません。確かめてください']);
+    expect(monCheckNoMedical(null)).toEqual([]);
+  });
+  it('指示: 共有・主治医を書かない / 通院の結果を 要確認に入れない', () => {
+    const g = monDraftGuide({ hasGoal: true });
+    expect(g).toContain('読むのはケアマネジャー本人なので、「ケアマネジャーと共有します」');
+    expect(g).toContain('「主治医」「医師」「医療機関」への相談・報告・確認は書かない');
+    expect(g).toContain('"check" にも「通院の結果が記録にありません」のように入れない。');
+    expect(g).not.toContain('主治医・ケアマネジャー・ご家族への共有が要るか');
   });
 });

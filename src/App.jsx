@@ -30,7 +30,7 @@ import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiU
 import { monKiouText, monKiouAdded, monKiouEnsure } from './lib/monFace';
 import { monExPattern } from './lib/monExTrend'; // ★ trial845: 運動の量が 月の中で どう推移したか(1 回だけか・途中から続いているか・日によって違うか) // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
 import { monSourcesOf, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料 → trial846: お店ごとのチェックは やめた(ある記録は 全部使う)
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing, monDropNoRecord, monHasNoRecord, monDropShare, monCheckNoMedical } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -65964,7 +65964,7 @@ ${optionsDesc}
     const _exKindWords = EX_KINDS.filter(k => !k.notTraining).map(k => k.mon); const _exNameList = [..._exItems, ..._allInd].map(x => x && x.name).filter(Boolean);
     // 選択肢の検証 (候補外なら空に)
     const out = {}; let _goalDropped = false;
-    const _nrNo = { s1: '①', goal: '②', s2: '③', s3: '④', s4: '⑤' }; const _nrCut = [], _nrEmpty = [], _nrLeft = []; // ★ trial846: 「記録がまだありませんが」の断り書きを外した欄・空になった欄・直しきれず残った欄
+    const _nrNo = { s1: '①', goal: '②', s2: '③', s3: '④', s4: '⑤' }; const _nrCut = [], _nrEmpty = [], _nrLeft = [], _shEmpty = []; // ★ trial846: 「記録がまだありませんが」の断り書きを外した欄・空になった欄・直しきれず残った欄
     MON_ITEMS.forEach(it => {
       const v = obj[it.key] || {};
       let sel = it.options.includes(v.sel) ? v.sel : '';
@@ -65975,6 +65975,7 @@ ${optionsDesc}
           if (!_q.trim()) { if (it.key === 's3') _q = 'お変わりなく通所されました。'; else _nrEmpty.push(_nrNo[it.key]); }
           else if (monHasNoRecord(_q)) _nrLeft.push(_nrNo[it.key]); else if (it.key === 'goal') _nrCut.push('②');
         }
+        { const _s = monDropShare(_q); if (_s !== _q) { if (!_s.trim() && _q.trim()) _shEmpty.push(_nrNo[it.key]); _q = _s; } } // ★ trial848:「ケアマネジャーと共有し」「主治医への相談」は 文に書かない(この表を読むのが ケアマネジャー)
         const t = monDropNothing(_q, it.key === 's3' && d.attended >= 1 ? 'お変わりなく通所されました。' : ''); return monFitLen(d.src.vital && !_att0 && !_vitNote ? monCalmBp(d.attended >= 2 ? monNoKonnan(t) : t) : (d.attended >= 2 ? monNoKonnan(t) : t), MON_TEXT_MAX); }; // ★ trial841: 断り書き・落ち着いた血圧の文を落とす・表に入る長さに
       // ★ trial840: 「下肢の筋力（レッグプレス）」のように かっこで添えた運動の名前は外す
       out[it.key] = { sel, text: _tx(monDropExNames(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), _exKindWords, _exNameList)) }; // ★ trial843: 予定が残っている方は monNoCount(_tx の中)・全部終わっていれば「予定○回のうち○回」のまま // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
@@ -65982,9 +65983,9 @@ ${optionsDesc}
     // ★ trial844: その月に足された病名が どの欄にも出ていなければ ④ の先頭に足す(入りきらないときは 要確認へ)
     let _kiouMiss = [];
     if (_kiouAdd.length && out.s3) { const _ke = monKiouEnsure(MON_ITEMS.map(it => (out[it.key] || {}).text || ''), _kiouAdd.flatMap(a => a.items), out.s3.text, MON_TEXT_MAX); if (_ke.added) out.s3 = { ...out.s3, text: _ke.text }; else _kiouMiss = _ke.miss; }
-    const _aiChk = Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []);
-    const _nrChk = [...(_nrCut.length && !_aiChk.some(c => /②[^。]*記録/.test(String(c))) ? ['② 目標の動作の記録が無いため、訓練の様子から選びました。確かめてください'] : []), ..._nrEmpty.map(no => `${no} は、書ける記録が無かったため 空にしました。確かめて記入してください`), ..._nrLeft.map(no => `${no} に「記録がない」という言い方が残っています。直してください`)]; // ★ trial846
-    out._check = monCheckList([..._nrChk, ...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(_kiouMiss.length ? [`④ に、当月 既往歴に足した「${_kiouMiss.join('、')}」のことが入っていません。確かめてください`] : []), ...(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []))]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
+    const _aiChk = monCheckNoMedical(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : [])); // ★ trial848: 通院・受診の結果が無い という知らせは 出さない(通所では 取りにくい)
+    const _nrChk = [...(_nrCut.length && !_aiChk.some(c => /②[^。]*記録/.test(String(c))) ? ['② 目標の動作の記録が無いため、訓練の様子から選びました。確かめてください'] : []), ..._nrEmpty.map(no => `${no} は、書ける記録が無かったため 空にしました。確かめて記入してください`), ..._nrLeft.map(no => `${no} に「記録がない」という言い方が残っています。直してください`), ..._shEmpty.map(no => `${no} は、書ける対応が無かったため 空にしました。確かめて記入してください`)]; // ★ trial846
+    out._check = monCheckList([..._nrChk, ...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(_kiouMiss.length ? [`④ に、当月 既往歴に足した「${_kiouMiss.join('、')}」のことが入っていません。確かめてください`] : []), ..._aiChk]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
   };
   const _monCell = (v) => (v && typeof v==='object') ? v : { sel:'', text:(v!=null?String(v):'') };
