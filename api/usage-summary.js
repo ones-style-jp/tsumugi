@@ -12,7 +12,11 @@ import { getSecret } from './_secrets.js';
 import { s3FromSecrets, awsConfig } from './_s3.js';
 import { aiUsageSummarize, awsGroupOf, AI_USE_LABEL } from './_usage_ai.js';
 
-const RATES = { s3UsdPerGbMonth: 0.025, usdJpy: 150, brevoFreePerDay: 300, anthropicUsdPerM: { haiku: [1, 5], sonnet: [3, 15], opus: [15, 75], other: [3, 15] } }; // Claude は [入力, 出力] ドル/100万トークン(概算)
+const RATES = { s3UsdPerGbMonth: 0.025, usdJpy: 150, brevoFreePerDay: 300, anthropicUsdPerM: { haiku: [0.1, 0.5], sonnet: [2, 10], opus: [4, 20], other: [3, 15] }, // Claude は [入力, 出力] ドル/100万トークン(概算)。★ 1228c: 今 使っている版(Haiku 5.5 / Sonnet 5.5 / Opus 5.5)の単価に(2026-12-28 に公式の料金表で確かめた)
+  anthropicOlder: { haiku: { below: 55, rate: [1, 5] }, sonnet: { below: 50, rate: [3, 15] }, opus: { below: 55, rate: [5, 25] } }, // 前の版で動いた記録は その版の単価(Haiku 4.5 = 1 / 5)
+  anthropicNoVer: { haiku: { before: '20261216', ver: 45 } }, // 版の印が無い記録: 12/16(自動で新しい版に替わる作りが 全店に入った日)より前の Haiku は 4.5
+  anthropicLong: { haiku: { from: 55, over: 100000, rate: [0.5, 2.5] } }, // Haiku 5.5 は 入力が 10 万トークンを超える回だけ 単価が上がる
+  anthropicRatesAt: '2026-12-28' };
 
 const secretOk = (given) => {
   const want = String(process.env.ADMIN_API_SECRET || '');
