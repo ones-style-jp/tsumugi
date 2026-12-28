@@ -75,7 +75,7 @@ const ssOf = () => page.evaluate(() => (JSON.parse(localStorage.getItem('daycare
   const info = await seed({ plan: false }); const n0 = sent.length;
   await open(); await ai(info.name); const t = promptOf(sent[sent.length - 1]);
   R(sent.length > n0 && !/計画の目標（通所介護計画/.test(t) && !/検査の短期目標/.test(t), 'C1 計画書の機能が無い店舗: 目標は渡らない(計画書が残っていても)');
-  R(/目標が材料に無いことを理由に「評価困難」としない/.test(t) && /目標が無いことを理由に「評価困難」としない/.test(t), 'C2 「目標が無いことを理由に 評価困難としない」の指示');
+  R(/目標が無いことを理由に「評価困難」としない/.test(t) && /「計画」「目標」という言葉は使わない/.test(t) && !/計画の目標に対して、当月どこまで進んだか/.test(t), 'C2 「目標が無いことを理由に 評価困難としない」の指示(trial840 で 指示を組み直し)');
   const now = await page.locator('[data-testid="mon-src-now"]').first().innerText().catch(() => '');
   R(/（使わない：計画書の目標）/.test(now), 'C3 画面に「使わない：計画書の目標」', now.slice(0, 110));
   await open('settings'); await page.locator('button:visible', { hasText: /^モニタリング/ }).first().click(); await page.waitForTimeout(700);

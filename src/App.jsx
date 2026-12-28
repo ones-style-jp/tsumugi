@@ -28,7 +28,7 @@ const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount } from './lib/monAsOf';
 import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料(店舗ごと)
-import { monHqRules, monCheckList, monAiParse, MON_BP_STD } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -1934,7 +1934,8 @@ const monConfirmInto = (acc, rec, { auto = false, tsNow = Date.now(), sync = tsN
 const monDeadlineOf = (period) => { const m = String(period || '').match(/^(\d{4})年(\d{1,2})月$/); if (!m) return null; return new Date(+m[1], +m[2], 0, 18, 0, 0, 0).getTime(); };
 const monSheetHasContent = (sheet) => { if (!sheet || typeof sheet !== 'object') return false; return ['s1','goal','s2','s3','s4'].some(k => { const c = sheet[k]; return c && typeof c === 'object' ? !!(String(c.text || '').trim()) : !!(c && String(c).trim()); }); };
 // ★ 2026-12-12 trial736(12/11 の総点検「前の月の確定を取り消しても、開き直すと自動でまた確定になる」): 人が確定を取り消したもの(monNoAuto)は自動で確定しない。もう一度 確定を押すと印は消える
-const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && !r.monNoAuto && r.sheet && monSheetHasContent(r.sheet) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
+// ★ 2026-12-28 trial840: AI が「材料が無い」として空にした欄(③ など)が残り、要確認も消していない下書きは 自動で確定しない(空の欄のまま ケアマネに出さない)
+const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && !r.monNoAuto && r.sheet && monSheetHasContent(r.sheet) && !(Array.isArray(r.monAiCheck) && r.monAiCheck.length && monSheetBlanks(r.sheet).length) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
 // ★ 2026-10-02(ユーザー要望「分析個人・体力測定にBMIをグラフ化」): BMIの推移グラフ(共通)。
 //   points=[{date,bmi}](古い順)。普通体重 18.5〜25 を薄い緑の帯、65歳以上は目標 21.5〜24.9 を少し濃い帯で示し、点は判定の色。
 function BmiTrendChart({ points, age, height = 150 }) {
@@ -65519,6 +65520,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     if (!rec || !rec.sheet) {
       if (!await monConfirm(`${patient.name} 様の${monthLabelStr}のモニタリングは、まだ何も入っていません。\n① サービスの実施状況と ④ 心身の状況の変化に、記録から作った決まった文（通所の回数・血圧の平均など）を入れて確定します。\n確定すると担当ケアマネにお知らせします。よろしいですか？\n（ご自分の文で書くときは「キャンセル」を押して、先に入力してください）`)) return;
       const sheet = buildDefaultSheetFor(patient); upsertSheet(patient, sheet, {manual:true, message:'✓ 確定しました（未入力のため既定の文章）。担当ケアマネにお知らせしました'}, true); return; }
+    // ★ trial840: AI が「記録が無い」として空にした欄(③ など)が残り、要確認も消していないときは、確定の前に確かめる(手で作った表・決まった文の表は 今までどおり)
+    if (!rec.confirmed) { const _bl = (Array.isArray(rec.monAiCheck) && rec.monAiCheck.length) ? monSheetBlanks(rec.sheet) : []; if (_bl.length && !await monConfirm(`${patient.name} 様の${monthLabelStr}のモニタリングは、${_bl.join('・')} が空のままです（AI が、記録が無いため空にした欄です）。\n空のまま確定すると、担当ケアマネの画面と紙にも 空で出ます。\nこのまま確定しますか？\n（入力するときは「キャンセル」を押して、選ぶ欄か文を入れてください）`)) return; }
     upsertSheet(patient, rec.sheet, {manual:true, message: rec.confirmed ? '確定を解除しました（担当ケアマネの画面からも取り下げました）' : '✓ 確定しました。担当ケアマネにお知らせしました'}, !rec.confirmed);
   };
   // ★ 2026-10-03(ユーザー要望): 選んだ方(全員選択なら全員)をまとめて確定。未作成の方は既定の文章で作成して確定(1件ずつの「確定」と同じ)。
@@ -65526,7 +65529,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const targets = attendedPats.filter(p => (checkedIds.size ? checkedIds.has(p.id) : true) && !getSheetRecord(p.id)?.confirmed);
     if (!targets.length) { await monAlert('確定する方がいません（選んだ方はすべて確定済みです）。'); return; }
     const noSheet = targets.filter(p => !getSheetRecord(p.id)?.sheet).length;
-    if (!await monConfirm(`${targets.length}名のモニタリング（${monthLabelStr}）をまとめて確定します。${noSheet ? `\n（うち${noSheet}名は未入力のため既定の文章で確定）` : ''}\n確定すると担当ケアマネにお知らせします。よろしいですか？`)) return;
+    const _blankN = targets.filter(p => { const r0 = getSheetRecord(p.id); return !!(r0 && r0.sheet) && Array.isArray(r0.monAiCheck) && r0.monAiCheck.length > 0 && monSheetBlanks(r0.sheet).length > 0; }).length; // ★ trial840: AI が空にした欄が残っている方(要確認も残っている)
+    if (!await monConfirm(`${targets.length}名のモニタリング（${monthLabelStr}）をまとめて確定します。${noSheet ? `\n（うち${noSheet}名は未入力のため既定の文章で確定）` : ''}${_blankN ? `\n※ うち${_blankN}名は、AI が空にした欄（③ 満足度 など）が残っています。空のまま確定すると、担当ケアマネの画面と紙にも 空で出ます。` : ''}\n確定すると担当ケアマネにお知らせします。よろしいですか？`)) return;
     const acc = { existing: [...(appData.monitoringRecords || [])], anns: [...(appData.familyPersonalAnnouncements || [])] };
     const sync = syncNow(); let n = 0;
     targets.forEach(p => {
@@ -65876,8 +65880,9 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const _exVals = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { let v = r.exercises?.[it.id]; let nm = it.name; if (v && typeof v === 'object') { const sel = _allInd.find(ii => ii.id === v.itemId); if (!sel) return; nm = sel.name; v = v.value; } if (v == null || String(v).trim() === '') return; const sv = String(v).trim(); if (/^[○×◯✕－ー\-]+$/.test(sv)) return; m.set(nm, sv); })); return m; };
     const _nowV = _exVals(_nowRecs), _prevV = _exVals(_monthAttended(_prevM, _prevY));
     const _valChanged = [..._nowV.keys()].filter(k => _prevV.has(k) && _prevV.get(k) !== _nowV.get(k)).map(k => { const kn = _kindOfName(k); return `${kn ? `${kn}（${k}）` : k}: ${_prevV.get(k)}→${_nowV.get(k)}`; });
+    const _kn = (nm) => { const kn = _kindOfName(_baseName(nm)); return kn ? `${kn}（${nm}）` : nm; }; // ★ trial840: 増えた・やめた運動も 種類の言葉を先に(名前だけ渡すと 名前のまま文に出る)
     const exerciseChangeText = (_added.length||_removed.length||_valChanged.length)
-      ? [ _added.length ? '今月から追加/再開: '+_added.join('、') : '', _removed.length ? '今月は実施なし: '+_removed.join('、') : '', _valChanged.length ? '量の変化(前月→今月): '+_valChanged.join('、') : '' ].filter(Boolean).join(' / ')
+      ? [ _added.length ? '今月から追加/再開: '+_added.map(_kn).join('、') : '', _removed.length ? '今月は実施なし: '+_removed.map(_kn).join('、') : '', _valChanged.length ? '量の変化(前月→今月): '+_valChanged.join('、') : '' ].filter(Boolean).join(' / ')
       : '前月から運動メニューに大きな変更なし';
     // ★ 通所介護計画書 / 個別機能訓練計画書(あれば)の目標 → ②目標の達成・進捗の評価に使う
     const _tk = (appData.tsushoKeikakuRecords||[]).filter(r=>r.patientId===patient.id).sort((a,b)=>((Number(b.createdAt)||tsuJpKey(b.createdDate))-(Number(a.createdAt)||tsuJpKey(a.createdDate))));
@@ -65888,57 +65893,43 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     // ★ 欠席・休みの状況(回数・理由) → 休みが多い場合の④⑤判断に使う
     const _absRecs = tsuMonthAttendance(appData, patient, tY, tM).absRecs; // ★ 1126b: 欠席(基本利用日)と休止だけ・年月で・きょうまで(利用者実績と同じ)
     const _absCount = _absRecs.length;
-    const _absReasons = [...new Set(_absRecs.map(r=>(r.tokki||'').trim()).filter(Boolean))].join('、') || '理由の記録なし';
+    const _absReasons = [...new Set(_absRecs.map(r=>(r.tokki||'').trim()).filter(Boolean))].join('、');
     const optionsDesc = MON_ITEMS.map(it=>`${it.key}（${it.no}${it.title}）: 選択肢=[${it.options.join(' / ')}]`).join('\n');
     // ★ trial837: 材料の行は 材料ごとに。お店が外した材料は 行ごと渡さない(「なし」とも書かない)
-    const _lnEx = d.src.exercise ? `取り組んだ運動メニュー: ${exerciseNowText}
+    // ★ 2026-12-28 trial840(本部「AI の文がおかしいという声が多い」→ 架空の 10 名 × 7 通りで確かめて組み直し): 指示は lib/monRules.js の monDraftGuide に 1 本で。
+    //   材料の側も: お休みが 0 回のとき「理由の記録なし」と渡さない(そのまま文に出ていた)・当月の通所が無い方に「血圧 平均不明」「体調 平均不明」「運動 記録なし」の行を渡さない
+    const _att0 = !d.attended;
+    const _lnEx = (d.src.exercise && !_att0) ? `取り組んだ運動メニュー: ${exerciseNowText}
 ${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓練の種類ごとにまとめたもの。かっこの中は その種類に入る運動。文には 種類の言葉を使う）: ${exerciseKindText}\n` : ''}運動メニューの変化: ${exerciseChangeText}
 ` : '';
-    const _lnVital = d.src.vital ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:''}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
+    const _lnVital = (d.src.vital && !_att0) ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:'、基準を超えた日はなし'}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 ` : '';
-    const _lnKibun = d.src.kibun ? `通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
-体調の理由（本人の様子・日付つき。同日の通所時→帰宅時の変化にも注目し、④心身の変化・⑤今後の方向性に反映すること。③は、本人・ご家族の発言や表情が書かれているときだけ根拠にする）:
-${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : 'なし'}
+    const _lnKibun = (d.src.kibun && !_att0) ? `通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
+体調の理由（職員が選んだ・書いた その日の様子。日付つき）:
+${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : '記入なし'}
 ` : '';
-    const _lnTokki = d.src.tokki ? `特記（当月の記録・日付つき全件。体調・出来事・ご家族/職員の気づき等。③満足度・④心身の変化・⑤今後の方向性に反映すること）:
-${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : 'なし'}
+    const _lnTokki = d.src.tokki ? `特記（当月の記録・日付つき全件。体調・出来事・ご本人やご家族の話・職員の気づき）:
+${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : '記入なし'}
 ` : '';
-    const prompt = `あなたは通所介護（リハビリ特化・半日型デイサービス）の【機能訓練指導員 兼 生活相談員】です。以下のデータをもとに「通所介護モニタリング表」の各項目を作成してください。
-
-■ 文体・観点（重要）
-・当事業所は医療機関ではありません。診断・医学的判断・治療的表現（病名・治療効果の評価 等）は使わないでください。
-・機能訓練（運動）と生活機能・生活の様子の観点で、利用者本位にやさしく記述してください。
-・文末は【です・ます調】で、やわらかい語り口にしてください（例:「〜の様子がみられました」）。硬い言い切り(「〜であった」「〜できた。」)は使わない。
-・言い方は【やわらかく】。できていない点を強く否定する言い方はしない。ただし評価そのもの（達成・満足・変化）は記録の事実に合わせ、良く見せるために上げない。
-・【分量・優先順位（重要）】変化・気づき・特筆すべき点（血圧が高めの日・体調の変化・特記の出来事・運動や体力の変化 等）を優先して記載し、変化のない項目は「大きな変化なし」程度に簡潔にまとめてよい。ケアマネが2分程度でサッと読める分量に。各項目のtextは80〜120字。
-・ただし機能訓練・生活支援の【専門用語を適度に】交え、専門職らしい所見にしてください（例: 下肢筋力の維持、立位・歩行バランス、関節可動域、活動意欲、生活リハビリ、離床機会、転倒予防 等を文脈に応じて自然に）。専門用語の多用や堅すぎる表現は避け、読みやすさを保つこと。
-・【最重要】下に書かれているデータだけを材料にする。書かれていないもの（体力測定・計画書・目標・評価表など）には一切触れない。「〜は行っていない」「〜が未作成」「〜が確認できない」「〜がないため」といった断り書きは絶対に書かない（ケアマネが「計画ができていないのか」と誤解するため）。例外は、下の「必ず守るルール」にある3つだけ（②の「評価困難」・③の「意向の記録なし」・運動の変更の「理由の記録なし」）。
-・【運動の変化を最優先で反映】「運動メニューの変化」に時間・回数・負荷の伸び(例: 持久力（バイク）3分→5分)や新しい種目があれば、②や④で必ず具体的に言及する。血圧など数値の羅列に偏らず、運動・生活機能の変化を主役にする。
-・運動メニューの変更（マシンの増減等）があれば、その点に触れてください。運動機能・筋力・体調の観点を重視してください。
-・【運動の書き方（重要）】運動は、器具や種目の名前（レッグプレス、レッグエクステンション、バイク、ボール挟み など）ではなく、「運動の種類」の言葉（下肢の筋力、上肢の筋力、持久力、バランス、歩行 など）で書く。例:「下肢の筋力を中心に運動に取り組まれました」「持久力の運動の時間が3分から5分に延びました」。器具や種目の名前は文に書かない（「運動の種類」に入っていない運動だけ、名前で書いてよい）。
-・通所が少ない月: 休みの回数と、記録にある理由を事実として書く（理由から体の状態を推測しない）。⑤は休みの理由に合わせて今後の対応を書く。
-　- 入院・長期の体調不良で休んだ場合 → 通所の再開時に、運動プログラムの負荷・内容を確かめ直す。
-　- 私用・通院など一時的な休み → 日程の調整。
-　（いずれも医学的判断はせず、機能訓練・生活支援の観点で記載）
-
-${monHqRules({ hasGoal: !!_goalText })}
+    const prompt = `${monDraftGuide({ hasGoal: !!_goalText })}
 
 ■ 時系列（重要）
-${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}
+${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}${d.spLines && d.spLines.length ? `\n${TSU_MON_SP_RULE}` : ''}
 
+■ 記録（ここに書かれていることだけが材料）
 利用者: ${d.name}（${d.careLevel||''}）
 利用状況: ${_monUseLine(patient)}
 対象月: ${d.month}
 実施日（この表を作る日）: ${_monImplLine()}
 通所実績: ${monAiUseLine(d, tM)}
-欠席・休みの状況: 当月 欠席/休み ${_absCount}回。 理由: ${_absReasons}
+お休み（欠席・休止の記録がある回）: ${_absCount ? `${_absCount}回。理由: ${_absReasons || '理由の記入なし'}` : 'なし'}
 ${_lnEx}${_lnVital}${_lnKibun}${_hasFit ? `体力測定（当月に実施）: ${fitnessText}\n` : ''}${_lnTokki}日ごとの記録（日付順・通所した日の数値と、休んだ日。当月に起きた順）:
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
-${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。特記に入りきらない出来事やご家族・ケアマネジャーからの連絡が書かれている。③満足度・④心身の変化・⑤今後の方向性に反映すること）:\n・${d.spLines.join('\n・')}\n${TSU_MON_SP_RULE}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n（②目標の達成・進捗は、これらの目標に対する取り組み状況・達成度を書いてください）` : '（②目標の達成・進捗は、上の記録だけを材料に、生活機能の維持・向上の観点で自然な所見として書く。「計画」「目標」という言葉は使わない。目標が材料に無いことを理由に「評価困難」としない。「評価困難」は、当月の利用が無い・ごく少なくて様子が分からないときだけ）'}
-
-各項目で、必ず下記の選択肢から最も適切なものを1つ"sel"に選び、"text"に80〜120字の所見を上記の文体・観点とルールで書いてください。当月に通所が無い場合は①を必ず「実施できなかった」にしてください。${d.attended === 0 ? `
-【この方は当月の通所がありません】ルール7のとおり、利用が無かった事実と、記録にある理由だけを書く（運動・心身の変化は評価しない。各項目は80字より短くてよい）。②は「評価困難」、③は選択を空にして「意向の記録なし」、④は休みの理由や支援経過表にある出来事だけ、⑤は記録にある今後の予定（再開の見込み・連絡の予定）だけを書く。記録に無いことは書かず、分からない点は "check" に入れる。` : ''}
+${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。ご家族・ケアマネジャーからの連絡や、特記に入りきらない出来事）:\n・${d.spLines.join('\n・')}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n` : ''}
+■ 出力
+各欄の "sel" は、下の選択肢から最も合うものを 1 つ選ぶ（上の決まりで空にする欄は ""）。"text" は 120 字まで。当月に通所が無い場合は①を必ず「実施できなかった」にする。${d.attended === 0 ? `
+【この方は当月の通所がありません】利用が無かった事実と、記録にある理由だけを書く（運動・心身の変化は評価しない。各欄は短くてよい）。②は「評価困難」（text は空でよい）、③は sel も text も空、④は休みの理由や支援経過表にある出来事だけ、⑤は記録にある今後の予定（再開の見込み・連絡の予定）だけを書く。記録に無いことは書かず、分からない点は "check" に入れる。` : ''}
 ${optionsDesc}
 
 出力は次のJSONのみ（前後に説明文やコードブロックを付けない）:
@@ -65951,12 +65942,14 @@ ${optionsDesc}
     const _pr = monAiParse(txt);
     if (!_pr) throw new Error(data?.stop_reason === 'max_tokens' ? 'AIの文が長さの上限で途中で切れました。この方だけ もう一度お試しください' : `AIの出力を解釈できませんでした（応答の先頭: ${txt.slice(0, 60)}）`);
     const obj = _pr.obj;
+    const _exKindWords = EX_KINDS.filter(k => !k.notTraining).map(k => k.mon); const _exNameList = [..._exItems, ..._allInd].map(x => x && x.name).filter(Boolean);
     // 選択肢の検証 (候補外なら空に)
     const out = {};
     MON_ITEMS.forEach(it => {
       const v = obj[it.key] || {};
       const sel = it.options.includes(v.sel) ? v.sel : '';
-      out[it.key] = { sel, text: monMidCount(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), d.asOf) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
+      // ★ trial840: 「下肢の筋力（レッグプレス）」のように かっこで添えた運動の名前は外す
+      out[it.key] = { sel, text: monDropExNames(monMidCount(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), d.asOf), _exKindWords, _exNameList) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
     out._check = monCheckList(obj.check).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
