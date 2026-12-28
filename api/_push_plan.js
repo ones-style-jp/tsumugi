@@ -102,15 +102,15 @@ const minOf = (s) => { const m = String(s || '').match(/^(\d{1,2}):(\d{2})/); re
 const isoAdd = (dstr, n) => { const [y, m, d] = dstr.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`; };
 // 済んでいないタスクの数(画面のホームと同じ: 繰り返しは31日前まで・繰り返しなしはずっと)。today=今日の回、over=期限切れ
 export function openTaskCounts(events, today, ctx) {
-  let nToday = 0, nOver = 0; const from = isoAdd(today, -31); const todayTasks = []; // ★ trial645: 今日の回(中身つきの文に題名を出す)
+  let nToday = 0, nOver = 0, nNoDate = 0; const from = isoAdd(today, -31); const todayTasks = []; // ★ trial645: 今日の回(中身つきの文に題名を出す)
   (Array.isArray(events) ? events : []).filter(isTask).filter(t => t.adminOnly !== true).forEach(t => {
     const t0 = shiftOf(t) === 'before' ? isoAdd(t.date || '', -21) : t.date; // ★ trial680: 前へずらすタスクは最初の回が開始日より前に出ることがある
     if (!t.date || t0 > today) return;
-    if (!t.repeat || t.repeat === 'none') { if (!taskDoneOn(t, t.date)) { if (t.date === today) { nToday++; todayTasks.push(t); } else nOver++; } return; }
+    if (!t.repeat || t.repeat === 'none') { if (!taskDoneOn(t, t.date)) { if (t.noDate === true) nNoDate++; /* ★ trial849: 期日を決めていないタスクは 期限切れに数えない */ else if (t.date === today) { nToday++; todayTasks.push(t); } else nOver++; } return; }
     let d = t0 > from ? t0 : from; let g = 0;
     while (d <= today && g++ < 430) { if (occursOn(t, d, ctx) && !taskDoneOn(t, d)) { if (d === today) { nToday++; todayTasks.push(t); } else nOver++; } d = isoAdd(d, 1); }
   });
-  return { nToday, nOver, todayTasks };
+  return { nToday, nOver, nNoDate, todayTasks };
 }
 
 // 1店舗ぶんの「いま送るもの」を返す。sent = 送った鍵の控え(重ねて送らない)
@@ -182,8 +182,8 @@ export function planStore({ storeId, events, colorLabels, cfg, closedDays, holid
   if (c.taskMorning !== false && tasks.length) {
     const at = minOf(c.taskMorningAt) ?? 9 * 60; const key = `${storeId}|tm|${today}`;
     if (hm >= at && !S[key]) {
-      const { nToday, nOver, todayTasks } = openTaskCounts(tasks, today, ctx);
-      const ttl = `今日のタスク ${nToday}件${nOver ? `・期限切れ ${nOver}件` : ''}`;
+      const { nToday, nOver, nNoDate, todayTasks } = openTaskCounts(tasks, today, ctx);
+      const ttl = `今日のタスク ${nToday}件${nOver ? `・期限切れ ${nOver}件` : ''}${nNoDate ? `・期日なし ${nNoDate}件` : ''}`; // ★ trial849: 期日なしだけのときは 朝の通知を出さない(下の条件は そのまま)
       const tl = (todayTasks || []).slice(0, 3).map(t => String(t.title || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean);
       if (nToday + nOver) out.push(withFull({ key, kind: 'taskMorning', title: ttl, body: '押すとホームの本日の業務を開きます', tag: `tsumugi-tm-${today}`, path: '/?tsugo=dashboard' }, { title: ttl, body: tl.length ? tl.join('・') + (nToday > tl.length ? ` ほか${nToday - tl.length}件` : '') : '押すとホームの本日の業務を開きます' }, []));
       else out.push({ key, kind: 'none', skip: true });

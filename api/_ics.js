@@ -61,7 +61,7 @@ export function calItems({ events, closedDays, holidays, colorLabels }, nowMs, o
   const today = isoOfJst(new Date(nowMs + JST_OFF)); const from = isoAdd(today, -past), to = isoAdd(today, ahead);
   const ctx = { closedDays: Array.isArray(closedDays) ? closedDays : [0], holidays: Array.isArray(holidays) ? holidays : [] };
   const labels = calLabelsOf(colorLabels); const only = o.only || '';
-  const all = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && ISO.test(String(e.date || '')) && e.kind !== 'memo' && (e.adminOnly !== true || o.admin === true) && !e._deleted && onlyOk(e, only, labels));
+  const all = (Array.isArray(events) ? events : []).filter(e => e && e.id != null && ISO.test(String(e.date || '')) && e.kind !== 'memo' && !(isTask(e) && e.noDate === true) /* ★ trial849: 期日を決めていないタスクは 日が無いので出さない */ && (e.adminOnly !== true || o.admin === true) && !e._deleted && onlyOk(e, only, labels));
   const days = []; for (let d = from; d <= to; d = isoAdd(d, 1)) days.push(d);
   const out = [];
   const put = (e, day) => {
