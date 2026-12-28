@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount } from './monAsOf';
+import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount, monNoCount, monHasUseCount, monNoCountRule } from './monAsOf';
 
 describe('monAsOf(対象月が どこまで進んでいるか)', () => {
   it('今月で月末より前 = 月の途中', () => {
@@ -94,5 +94,49 @@ describe('monMidCount(月の途中の文に残った「○回のうち○回」�
   });
   it('月が終わっていれば 触らない', () => {
     const t = '予定4回のうち3回ご利用いただきました。'; expect(monMidCount(t, { mid: false, today: 30, dim: 30, m: 11 })).toBe(t);
+  });
+});
+
+describe('trial843: 当月の予定が残っている方は 回数を書かない', () => {
+  const base = { month: '2026年12月', asOfDay: 20, planned: 8, plannedSoFar: 5, attended: 5, shukseki: 5, furikae: 0, rinji: 0, absent: 0, kyushi: 0, mid: true };
+  it('AI に渡す行: 予定が残っていれば 数字を渡さない', () => {
+    const t = monAiUseLine({ ...base, noCount: true, rest: 3 }, 12);
+    expect(t).toContain('まだ3回残っている'); expect(t).toContain('回数を書かない'); expect(t).not.toMatch(/5回|8回/); expect(t).not.toContain('までに');
+    expect(monAiUseLine({ ...base, noCount: true, rest: 3, attended: 0, shukseki: 0 }, 12)).toContain('まだ通所がない');
+  });
+  it('AI に渡す行: 月の途中でも 予定が全部終わっていれば「予定○回のうち○回」', () => {
+    const t = monAiUseLine({ ...base, planned: 8, plannedSoFar: 8, attended: 8, shukseki: 8, countOk: true }, 12);
+    expect(t).toContain('予定8回（基本利用日の数・休業日を除く）のうち8回ご利用'); expect(t).not.toContain('までに');
+  });
+  it('決まり: 予定が残っていれば 回数を書かせない / 全部終わっていれば 書いてよい', () => {
+    const a = monMidRule({ m: 12, today: 20, dim: 31, mid: true, planned: 8, plannedSoFar: 5, noCount: true });
+    expect(a).toContain('当月の予定がまだ残っています'); expect(a).toContain('利用の回数・お休みの回数を、どの欄にも書かない'); expect(a).toContain('12月21日〜31日は実施日より後'); expect(a).not.toContain('までに○回ご利用');
+    const b = monMidRule({ m: 12, today: 28, dim: 31, mid: true, planned: 8, plannedSoFar: 8, countOk: true });
+    expect(b).toContain('当月の予定は、すべて終わっている'); expect(b).toContain('予定○回のうち○回ご利用'); expect(b).not.toContain('書かない（月が終わる前');
+    // 月の最後の日で きょうの分が まだのとき(mid ではないが 予定が残っている)
+    expect(monMidRule({ m: 12, today: 31, dim: 31, mid: false, noCount: true })).toBe(monNoCountRule());
+    expect(monMidRule({ m: 11, today: 30, dim: 30, mid: false })).toBe('');
+  });
+  it('決まった文: 予定が残っていれば 回数の文を出さない(お休みがあれば その事実だけ)', () => {
+    expect(monUseSentence({ ...base, noCount: true })).toBe('');
+    expect(monUseSentence({ ...base, noCount: true, absent: 1 })).toBe('2026年12月は、お休みされた日もありました。');
+    expect(monUseSentence({ ...base, plannedSoFar: 8, attended: 8, shukseki: 8, countOk: true })).toBe('2026年12月は予定8回のうち8回ご利用いただきました（出席8回）。');
+  });
+  it('網: 通所・お休みの回数を外す', () => {
+    expect(monNoCount('通所時にうかがった体調は、8回とも良いとのことでした。')).toBe('通所時にうかがった体調は、いずれも良いとのことでした。');
+    expect(monNoCount('12月は20日までに5回ご利用されました。持久力の運動に取り組まれました。')).toBe('12月はご利用されました。持久力の運動に取り組まれました。');
+    expect(monNoCount('予定8回のうち5回ご利用されました。下肢の筋力の運動に取り組まれました。')).toBe('ご利用されました。下肢の筋力の運動に取り組まれました。');
+    expect(monNoCount('お休みは3回で、発熱のためでした。')).toBe('お休みされた日があり、発熱のためでした。');
+    expect(monNoCount('発熱のため3回お休みされました。')).toBe('発熱のためお休みされました。');
+    expect(monNoCount('全5回の通所で、歩行の運動に取り組まれました。')).toBe('通所で、歩行の運動に取り組まれました。');
+    expect(monNoCount('今月は4回中3回のご利用でしたが、下肢の筋力の運動を続けられました。')).toBe('今月は下肢の筋力の運動を続けられました。');
+    expect(monNoCount('12月24日までの予定8回のうち7回ご利用いただきました。')).toBe('ご利用いただきました。');
+  });
+  it('網: 体力測定の回数・血圧の高い日の回数は 触らない', () => {
+    const t = '20秒立ち上がりは5回から7回に増えました。血圧が高めの日が2回ありました（158/92、162/94）。'; expect(monNoCount(t)).toBe(t); expect(monHasUseCount(t)).toBe(false);
+  });
+  it('網: 直しきれない文は ほかに文があれば落とす', () => {
+    expect(monNoCount('5回のうち4回が良い、1回がとても良いとのことでした。歩行の運動に取り組まれました。')).toBe('歩行の運動に取り組まれました。');
+    expect(monHasUseCount('5回ご利用されました。')).toBe(true); expect(monHasUseCount('持久力の運動に取り組まれました。')).toBe(false);
   });
 });

@@ -82,9 +82,9 @@ r.no_future_day = !/12月2[5-9]日/.test(day) && !day.includes('検査の先の�
 r.sp_past = day.includes('検査の経過の行（10日）');
 r.no_nashi = !pA.includes('数値の記録なし');
 // ★ trial837: 月の途中は 予定の回数(分母)を渡さない(「○回のうち○回」と書かれるため)
-r.count_sofar = pA.includes('通所実績: 12月24日までに6回ご利用（出席6回・振替0回・臨時0回）。') && pA.includes('お休み（欠席・長期のお休みの記録がある回）は') && !pA.includes('通所実績: 12月24日までの予定') && pA.includes('「○回のうち○回」「○回中○回」とは書かない');
-r.mid_rule = pA.includes('【対象月はまだ途中】きょうは12月24日') && (pA.includes('12月25日〜31日は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない') || pA.includes('12月25日〜31日のことは、まだ起きていないので書かない')) && pA.includes('12月24日までに○回ご利用') && pA.includes('予定の回数と並べて書かない') && pA.includes('「月を通して」') && !pA.includes('12月24日までの予定7回のうち');
-r.order_rule = pA.includes('かならず小さい日から順に書く') && pA.includes('前の通所を「再開後」と書かない') && (pA.includes('「数値の記録はない」とは書かない') || pA.includes('記録があるか無いかそのものは書かない'));
+r.count_sofar = pA.includes('通所実績: 当月に通所あり。この方の当月の予定は、まだ') && pA.includes('文には利用の回数・お休みの回数を書かない') && !/通所実績: [^\n]*[0-9]回ご利用/.test(pA) && !pA.includes('通所実績: 12月24日までの予定'); // trial843: 予定が残っている方には 回数を渡さない
+r.mid_rule = pA.includes('【対象月はまだ途中】きょうは12月24日') && (pA.includes('12月25日〜31日は実施日より後（まだ起きていない）。その日の利用・欠席・体調を書かない') || pA.includes('12月25日〜31日のことは、まだ起きていないので書かない')) && pA.includes('当月の予定がまだ残っています') && pA.includes('「○日までに」「○日時点で」「これまでのところ」とも書かない') && pA.includes('「休まず」「予定どおり」「月を通して」') && !pA.includes('12月24日までの予定7回のうち');
+r.order_rule = pA.includes('かならず起きた順に書く') && pA.includes('前の通所を「再開後」と書かない') && (pA.includes('「数値の記録はない」とは書かない') || pA.includes('記録があるか無いかそのものは書かない'));
 r.no_old_fitness = !pA.includes('体力測定（当月に実施）') && !pA.includes('2026-09-10');
 const sA = await sheetOf(info.ids[0], '2026年12月'); const sB = await sheetOf(info.ids[1], '2026年12月');
 r.future_dropped = !!sA && sA.sheet.s3.text === '12月22日は通所されました。' && sA.sheet.s1.text === '検査の文1。';
@@ -93,7 +93,7 @@ r.not_confirmed = !!sA && !sA.confirmed;
 // C: 何も入れずに確定 = 定型の文(月の途中は きょうまでの予定に対して)
 await confirmRow(info.C);
 const sC = await sheetOf(info.ids[2], '2026年12月');
-r.default_sofar = !!sC && sC.sheet.s1.text.includes('12月は24日までに2回ご利用いただきました（出席2回）。') && !sC.sheet.s1.text.includes('のうち') && sC.sheet.s1.sel === '一部実施できなかった' && !sC.sheet.s3.text.includes('体力測定');
+r.default_sofar = !!sC && !/[0-9]+回ご利用/.test(sC.sheet.s1.text) && !sC.sheet.s1.text.includes('までに') /* trial843: 予定が残っている方の決まった文は 回数を出さない */ && sC.sheet.s1.text.includes('送迎を行いました。') && !sC.sheet.s1.text.includes('のうち') && sC.sheet.s1.sel === '一部実施できなかった' && !sC.sheet.s3.text.includes('体力測定');
 if (ASK) { r.ask_before_default = asked === 2;
   // ★ 2026-12-28 trial840: 指示を 1 本に組み直した(lib/monRules.js の monDraftGuide)。18 項目の番号は 9 つに・字数は「120 字まで」に
   r.hq_rules = pA.includes('■ かならず守ること（本部の指示）') && [...Array(9)].every((_, i) => pA.includes(`\n${i + 1}. `)) && pA.includes('上155以上/下90以上、上100未満') && pA.includes('各欄は 180 字まで') && pA.includes('"check":[]') && !pA.includes('今後も見守っていきます」「継続して支援');

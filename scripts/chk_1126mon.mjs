@@ -37,11 +37,14 @@ await page.locator('button:visible', { hasText: /^✓ 確定$/ }).first().click(
 await page.locator('button:visible', { hasText: /^OK$/ }).last().click({ timeout: 800 }).catch(() => {}); await page.waitForTimeout(1500); // trial817: 何も入れていない方の確定は 先に確かめが出る
 const texts = await page.locator('.tsu-mon-text').allInnerTexts(); const s1 = texts[0] || '', s3 = texts[3] || '';
 // ★ 2026-12-28 trial837: 月の途中は 予定の回数と並べない(「○日までに ○回ご利用」)。月が終わっていれば 今までどおり
-ok('1 確定すると①に自動の文(月の途中は「○日までに○回」・月が終われば「予定○回のうち○回」)が入る', (seed.D < seed.dim ? /\d+日までに\d+回ご利用/ : /予定\d+回のうち/).test(s1), s1.slice(0, 120));
+// ★ 2026-12-28 trial843: その方の当月の予定が残っているあいだは 回数を出さない(全部終わっていれば 月の途中でも「予定○回のうち○回」)
+const noCount = seed.future.length > 0 || (seed.baseDays.includes(seed.D) && seed.baseDays.indexOf(seed.D) > 4 && seed.holiday !== seed.D);
+const monUse = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const t = new Date(); const per = `${t.getFullYear()}年${t.getMonth() + 1}月`; const r = (d.monitoringRecords || []).find(x => x.period === per && x.sheet && x.confirmed); return r ? (r.monUse || null) : null; });
+ok('1 確定すると①に自動の文(予定が残っていれば 回数なし・全部終わっていれば「予定○回のうち○回」)が入る', noCount ? (!/\d+回ご利用/.test(s1) && /お休みされた日もありました。/.test(s1)) : /予定\d+回のうち/.test(s1), s1.slice(0, 120));
 // ★ 2026-12-24 trial817 / 1224c: 月の途中(きょうが月末より前)は「○日までの予定(きょうまでの基本利用日の数)」に対して書く。月末・済んだ月は 月全体の予定
-const expRe = new RegExp(`${seed.D < seed.dim ? `${seed.D}日までに` : `予定${seed.expPlanned}回のうち`}${seed.furi ? 4 : 3}回ご利用いただきました（出席3回${seed.furi ? '・振替1回' : ''}）`);
-ok('2 予定はその月の基本利用日の数(休業日は除く・休止・欠席は数える・月の途中は きょうまで)・利用は 出席3+振替1(基本日でない空の出席・去年は数えない)', expRe.test(s1), { exp: String(expRe), got: s1.slice(0, 140) });
+const expRe = new RegExp(`予定${seed.expPlanned}回のうち${seed.furi ? 4 : 3}回ご利用いただきました（出席3回${seed.furi ? '・振替1回' : ''}）`);
+ok('2 予定はその月の基本利用日の数(休業日は除く・休止・欠席は数える・月の途中は きょうまで)・利用は 出席3+振替1(基本日でない空の出席・去年は数えない)', noCount ? (!!monUse && monUse.n === (seed.furi ? 4 : 3) && monUse.nc === true) /* 回数は文に出ないので、下書きに控えた回数で確かめる */ : expRe.test(s1), { exp: noCount ? { n: seed.furi ? 4 : 3, nc: true } : String(expRe), got: noCount ? monUse : s1.slice(0, 140) });
 ok('3 文は です・ます(「行いました」「できました」)で硬い言い切りがない', /行いました/.test(s1) && /できました/.test(s1) && !/できた。|提供。/.test(s1));
-ok('4 ④の文も です・ます', /見られませんでした|でした。/.test(s3), s3.slice(0, 80));
+ok('4 ④の文も です・ます', /見られませんでした|でした。|されました。/.test(s3), s3.slice(0, 80));
 await b.close();
 const bad = R.filter(x => !x[1]); console.log(bad.length ? `FAIL ${bad.length}: ${bad.map(x => x[0]).join(' / ')}` : 'ALL PASS'); process.exit(bad.length ? 1 : 0);

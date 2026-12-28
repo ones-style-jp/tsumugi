@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish } from './monRules';
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing } from './monRules';
 
 describe('monDraftGuide(モニタリングの AI への指示・trial840 で組み直し)', () => {
   const t = monDraftGuide({ hasGoal: true });
@@ -149,12 +149,49 @@ describe('trial842: 休止の言い方・既往歴・体調の聞き取り', () 
   it('指示: 既往歴を渡したときだけ 使い方の決まりを足す', () => {
     const f = monDraftGuide({ face: true }), n = monDraftGuide({});
     expect(f).toContain('■ 既往歴（フェイスシート）の使い方'); expect(f).toContain('前からある病気を、当月に起きたことのように書かない。'); expect(f).toContain('「当月にフェイスシートへ足された病名」があるときは、④に必ず書く');
-    expect(f).toContain('フェイスシートに書いた日を、診断の日のように書かない。'); expect(n).not.toContain('■ 既往歴（フェイスシート）の使い方');
+    expect(f).toContain('フェイスシートに書いた日は、診断の日ではないので書かない'); expect(n).not.toContain('■ 既往歴（フェイスシート）の使い方');
     expect(f.indexOf('■ 既往歴（フェイスシート）の使い方')).toBeLessThan(f.indexOf('■ お休みが多い月'));
   });
   it('monPolish:「休止」が文に残ったら「お休み」に', () => {
     expect(monPolish('11月1日から入院のため利用を休止しており、当月の通所はありませんでした。')).toBe('11月1日から入院のため利用をお休みしており、当月の通所はありませんでした。');
     expect(monPolish('現在は休止中です。')).toBe('現在は長期のお休み中です。'); expect(monPolish('休止期間が続いています。')).toBe('お休みの期間が続いています。');
     expect(monPolish('入院のため休止となりました。')).toBe('入院のためお休みとなりました。');
+  });
+});
+
+describe('trial843: 自然な文に(日付を並べない・「〜との記録がありました」・無かったことを書かない・回数)', () => {
+  it('指示: 日付を書かない / 記録がありました と書かない / 起きなかったことを並べない', () => {
+    const g = monDraftGuide({ hasGoal: true });
+    expect(g).toContain('日付（「11月2日に」「2日には」）は書かない'); expect(g).toContain('日ごとの記録を順に並べない');
+    expect(g).toContain('「〜との記録がありました」「〜と記録されています」「記録では〜」と書かない'); expect(g).toContain('メロンパンをやめて2kg痩せたそうです');
+    expect(g).toContain('起きなかったことを並べない'); expect(g).toContain('お変わりなく通所されました');
+    expect(g).not.toContain('日付を添えて、起きた順に'); expect(g).not.toContain('その日の日付と数値を添える'); expect(g).not.toContain('回数・日付・数値は');
+    expect(g).toContain('利用の回数、お休みの回数と理由、行った訓練の種類を書く');
+  });
+  it('指示: 予定が残っている方(noCount)は ① に回数を書かせない', () => {
+    const g = monDraftGuide({ hasGoal: true, noCount: true });
+    expect(g).toContain('利用の回数・お休みの回数は書かない'); expect(g).not.toContain('利用の回数、お休みの回数と理由、行った訓練の種類を書く'); expect(g).toContain('休みの理由を、記録にあるとおりに書く（回数は書かない');
+  });
+  it('monPolish:「〜との記録がありました」→「〜とのことでした」', () => {
+    expect(monPolish('メロンパンをやめて2kg痩せたとの記録がありました。')).toBe('メロンパンをやめて2kg痩せたとのことでした。');
+    expect(monPolish('家でも体操をしていると記録されています。')).toBe('家でも体操をしているとのことでした。');
+    expect(monPolish('記録では、歩行器で20m歩けました。')).toBe('歩行器で20m歩けました。');
+    expect(monPolish('ケアマネジャーさんによると、経過は良好とのことです。')).toBe('ケアマネジャーによると、経過は良好とのことです。');
+    expect(monPolish('体力測定の記録では、握力が伸びました。')).toBe('体力測定の記録では、握力が伸びました。');
+  });
+  it('monDropNothing: 無かったことだけの文を落とす', () => {
+    expect(monDropNothing('通所時にうかがった体調は、いずれも良いとのことでした。転倒や痛みはありませんでした。')).toBe('通所時にうかがった体調は、いずれも良いとのことでした。');
+    expect(monDropNothing('当月は、気になる変化は見られませんでした。', 'お変わりなく通所されました。')).toBe('お変わりなく通所されました。');
+    expect(monDropNothing('気になる変化は見られませんでした。')).toBe('気になる変化は見られませんでした。');
+    expect(monDropNothing('体調がすぐれない日はありませんでした。持久力の運動の時間が延びました。')).toBe('持久力の運動の時間が延びました。');
+  });
+  it('monDropNothing: ほかの事実と 1 文になっているもの・お休みの有無は 触らない', () => {
+    const a = '右ひざの痛みは月の半ばには軽くなり、その後は転倒もありませんでした。'; expect(monDropNothing(a)).toBe(a);
+    const b = 'お休みはありませんでした。'; expect(monDropNothing(b)).toBe(b);
+    const c = '受診の結果、骨に異常はありませんでした。'; expect(monDropNothing(c)).toBe(c);
+  });
+  it('monUseStale: 回数を書かずに作った下書き(nc)は 回数が増えても 知らせない', () => {
+    expect(monUseStale({ sheet: { implDate: '2026-12-20' }, monUse: { n: 5, nc: true } }, { attended: 8, attDays: [1, 2, 3, 4, 5, 6, 7, 8] }, 2026, 12).stale).toBe(false);
+    expect(monUseStale({ sheet: { implDate: '2026-12-20' }, monUse: { n: 5 } }, { attended: 8, attDays: [1, 2, 3, 4, 5, 6, 7, 8] }, 2026, 12).stale).toBe(true);
   });
 });

@@ -46,7 +46,7 @@ const PEOPLE = [
   { k: 'F', name: '検査 F', kiou: '脳梗塞後遺症（左片麻痺）', arrOnly: true, care: '要介護1', sch: 'WS', bp: [122, 70], ex: { u1: '5分', heikobo: '4往復' }, prevEx: { u1: '5分', heikobo: '3往復' },
     abs: { 18: '本人・家族の都合（法事）' }, days: { 11: { tokki: '歩行器での歩行。休憩なしで20m歩けた' } } },
   { k: 'G', name: '検査 G', kiou: '骨粗しょう症', care: '要支援2', sch: 'TF', bp: [118, 70], ex: { u2: '15kg', u5: '8kg', fumidai: '10回' }, prevEx: { u2: '15kg', u5: '8kg', fumidai: '10回' },
-    days: { 6: { tokki: '「ここに来ると体が軽くなる」と話された' } },
+    days: { 3: { tokki: '間食のメロンパンをやめて、2kgやせたと話された' }, 6: { tokki: '「ここに来ると体が軽くなる」と話された' } },
     sp: [{ date: '2026-11-20', from: 'ご家族（長男）', content: '来所時に話あり。「家でも自分から体操をするようになった。表情が明るくなった」とのこと' }],
     fit: [{ date: '2026-08-11', values: { grip_r: '17', grip_l: '16', standup: '5', tug: '15.2' } }, { date: '2026-11-10', values: { grip_r: '18', grip_l: '16', standup: '7', tug: '13.5' } }],
     plan: { s: '趣味の園芸を、休憩を入れながら30分続けられる', l: '地域の集まりに月1回参加する' } },
