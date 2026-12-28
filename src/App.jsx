@@ -28,7 +28,7 @@ const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount } from './lib/monAsOf';
 import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料(店舗ごと)
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
 import { evIsRepeat, evDaysOf, evSameContent, evScopeGroup, evScopeOcc, evApplyScope, evSplitOccurrence, evSplitFrom } from './lib/evScope'; // ★ trial667
 import { handoverDecide, adminPwResetApply } from './lib/handover.js';
@@ -1935,7 +1935,8 @@ const monDeadlineOf = (period) => { const m = String(period || '').match(/^(\d{4
 const monSheetHasContent = (sheet) => { if (!sheet || typeof sheet !== 'object') return false; return ['s1','goal','s2','s3','s4'].some(k => { const c = sheet[k]; return c && typeof c === 'object' ? !!(String(c.text || '').trim()) : !!(c && String(c).trim()); }); };
 // ★ 2026-12-12 trial736(12/11 の総点検「前の月の確定を取り消しても、開き直すと自動でまた確定になる」): 人が確定を取り消したもの(monNoAuto)は自動で確定しない。もう一度 確定を押すと印は消える
 // ★ 2026-12-28 trial840: AI が「材料が無い」として空にした欄(③ など)が残り、要確認も消していない下書きは 自動で確定しない(空の欄のまま ケアマネに出さない)
-const monAutoConfirmDue = (recs, now = Date.now()) => (recs || []).filter(r => r && !r.confirmed && !r.monNoAuto && r.sheet && monSheetHasContent(r.sheet) && !(Array.isArray(r.monAiCheck) && r.monAiCheck.length && monSheetBlanks(r.sheet).length) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
+// ★ trial841: 下書きのあとに ご利用の回数が変わった下書き(skip が true を返す)も 自動で確定しない(少ない回数のまま ケアマネに出さない)
+const monAutoConfirmDue = (recs, now = Date.now(), skip) => (recs || []).filter(r => r && !r.confirmed && !r.monNoAuto && r.sheet && monSheetHasContent(r.sheet) && !(Array.isArray(r.monAiCheck) && r.monAiCheck.length && monSheetBlanks(r.sheet).length) && !(typeof skip === 'function' && skip(r)) && (() => { const dl = monDeadlineOf(r.period); return dl != null && now > dl; })());
 // ★ 2026-10-02(ユーザー要望「分析個人・体力測定にBMIをグラフ化」): BMIの推移グラフ(共通)。
 //   points=[{date,bmi}](古い順)。普通体重 18.5〜25 を薄い緑の帯、65歳以上は目標 21.5〜24.9 を少し濃い帯で示し、点は判定の色。
 function BmiTrendChart({ points, age, height = 150 }) {
@@ -65392,7 +65393,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
         const sm = _monSummary(sheet);
         existing.push({ id:(prevRec&&prevRec.id)||`${p.id}_${tY}-${String(tM).padStart(2,'0')}`, patientId:p.id, period:monthLabelStr, createdDate:(prevRec&&prevRec.createdDate)||new Date().toLocaleDateString('ja-JP'), createdAt:(prevRec&&prevRec.createdAt)||Date.now(), summary:sm, sheet, confirmed:false,
           ...(prevRec && prevRec.monNotifiedAt ? { monNotifiedAt: prevRec.monNotifiedAt } : {}), ...(prevRec && prevRec.monNoAuto ? { monNoAuto: true } : {}), // 前に確定してお知らせした印・確定を取り消した印は 作り直しても残す
-          ...((out._check && out._check.length) ? { monAiCheck: out._check } : {}) }); // ★ trial817: AI の「要確認」(確定すると外れる)
+          ...((out._check && out._check.length) ? { monAiCheck: out._check } : {}), // ★ trial817: AI の「要確認」(確定すると外れる)
+          ...(() => { try { return { monUse: { n: tsuMonthAttendance(cur, p, tY, tM, { todayNeedsData: true }).attended } }; } catch { return {}; } })() }); // ★ trial841: 下書きのときの回数
         newResults[p.id] = { text:sm, loading:false, error:null };
         ok++;
     }
@@ -65471,6 +65473,10 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
         existing[_i] = { ..._rec, monAnnId: prev.monAnnId || null, monNotifiedAt: prev.monNotifiedAt || null, monConfirmedAt: prev.monConfirmedAt || null };
       }
       if (!conf && prev && Array.isArray(prev.monAiCheck) && prev.monAiCheck.length && !(opts && opts.dropAiCheck)) existing[_i] = { ...existing[_i], monAiCheck: prev.monAiCheck }; // ★ trial817: AI の「要確認」は 未確定のあいだ残す(確定で外れる)
+      // ★ trial841: 下書きのときの ご利用の回数を控える(① の文が変わった・新しく作った・「確かめました」のとき いまの回数に)。あとで回数が変わったら 知らせる
+      { const _s1c = _monCell(sheet.s1).text !== _monCell(prev && prev.sheet && prev.sheet.s1).text;
+        if (!prev || !prev.sheet || _s1c || (opts && opts.useOk)) { let _un = null; try { _un = tsuMonthAttendance(_b, patient, tY, tM, { todayNeedsData: true }).attended; } catch { _un = null; } if (_un != null) existing[_i] = { ...existing[_i], monUse: { n: _un } }; }
+        else if (prev.monUse) existing[_i] = { ...existing[_i], monUse: prev.monUse }; }
       if (!conf && (_prevConf || (prev && prev.monNoAuto))) existing[_i] = { ...existing[_i], monNoAuto: true }; // ★ trial736: 人が確定を取り消した → 締切を過ぎていても自動では確定しない
     }
     (baseData ? (_tsuBg.save || onSave) : onSave)({..._b, monitoringRecords: existing, ...(extra||{}), ..._annPatch}, opts);
@@ -65487,7 +65493,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const base = (latest && latest.sheet) ? latest.sheet : { implDate: tsuTodayIso(), recorder: getActiveRecorderName() || '' };
     // ★ 12/24 夜: まとめて作成と同じく AI の文で置きかえる(AI が空で返した欄だけ 今の文を残す)・実施日は今日
     const merged = { ...base, implDate: tsuTodayIso() }; MON_ITEMS.forEach(it => { const b=_monCell(base[it.key]); const o=out[it.key]||{}; merged[it.key] = o.text ? { sel: o.sel || '', text: o.text } : { sel: b.sel || o.sel || '', text: b.text || '' }; });
-    upsertSheet(patient, merged, { manual:true, message:'✓ AI の下書きを保存しました（未確定）' }, false, null, cur);
+    upsertSheet(patient, merged, { manual:true, message:'✓ AI の下書きを保存しました（未確定）', useOk:true }, false, null, cur);
     return { ok: true };
   };
   const aiDraftForModal = async (patient, isAlive) => {
@@ -65521,6 +65527,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       if (!await monConfirm(`${patient.name} 様の${monthLabelStr}のモニタリングは、まだ何も入っていません。\n① サービスの実施状況と ④ 心身の状況の変化に、記録から作った決まった文（通所の回数・血圧の平均など）を入れて確定します。\n確定すると担当ケアマネにお知らせします。よろしいですか？\n（ご自分の文で書くときは「キャンセル」を押して、先に入力してください）`)) return;
       const sheet = buildDefaultSheetFor(patient); upsertSheet(patient, sheet, {manual:true, message:'✓ 確定しました（未入力のため既定の文章）。担当ケアマネにお知らせしました'}, true); return; }
     // ★ trial840: AI が「記録が無い」として空にした欄(③ など)が残り、要確認も消していないときは、確定の前に確かめる(手で作った表・決まった文の表は 今までどおり)
+    if (!rec.confirmed) { const _st = _monStaleOf(patient); if (_st && !await monConfirm(`${patient.name} 様の${monthLabelStr}のモニタリングは、下書きを作ったあとに ご利用の回数が変わっています（下書きのとき ${_st.was}回 → いま ${_st.now}回）。\n文の中の回数が 前のままかもしれません。\nこのまま確定しますか？\n（直すときは「キャンセル」を押して、① の文を直すか、AI で作り直してください）`)) return; }
     if (!rec.confirmed) { const _bl = (Array.isArray(rec.monAiCheck) && rec.monAiCheck.length) ? monSheetBlanks(rec.sheet) : []; if (_bl.length && !await monConfirm(`${patient.name} 様の${monthLabelStr}のモニタリングは、${_bl.join('・')} が空のままです（AI が、記録が無いため空にした欄です）。\n空のまま確定すると、担当ケアマネの画面と紙にも 空で出ます。\nこのまま確定しますか？\n（入力するときは「キャンセル」を押して、選ぶ欄か文を入れてください）`)) return; }
     upsertSheet(patient, rec.sheet, {manual:true, message: rec.confirmed ? '確定を解除しました（担当ケアマネの画面からも取り下げました）' : '✓ 確定しました。担当ケアマネにお知らせしました'}, !rec.confirmed);
   };
@@ -65530,7 +65537,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     if (!targets.length) { await monAlert('確定する方がいません（選んだ方はすべて確定済みです）。'); return; }
     const noSheet = targets.filter(p => !getSheetRecord(p.id)?.sheet).length;
     const _blankN = targets.filter(p => { const r0 = getSheetRecord(p.id); return !!(r0 && r0.sheet) && Array.isArray(r0.monAiCheck) && r0.monAiCheck.length > 0 && monSheetBlanks(r0.sheet).length > 0; }).length; // ★ trial840: AI が空にした欄が残っている方(要確認も残っている)
-    if (!await monConfirm(`${targets.length}名のモニタリング（${monthLabelStr}）をまとめて確定します。${noSheet ? `\n（うち${noSheet}名は未入力のため既定の文章で確定）` : ''}${_blankN ? `\n※ うち${_blankN}名は、AI が空にした欄（③ 満足度 など）が残っています。空のまま確定すると、担当ケアマネの画面と紙にも 空で出ます。` : ''}\n確定すると担当ケアマネにお知らせします。よろしいですか？`)) return;
+    const _staleN = targets.filter(p => !!_monStaleOf(p)).length; // ★ trial841: 下書きのあとに ご利用の回数が変わった方
+    if (!await monConfirm(`${targets.length}名のモニタリング（${monthLabelStr}）をまとめて確定します。${noSheet ? `\n（うち${noSheet}名は未入力のため既定の文章で確定）` : ''}${_staleN ? `\n※ うち${_staleN}名は、下書きを作ったあとに ご利用の回数が変わっています。文の中の回数が 前のままかもしれません（一覧の オレンジの知らせの方です）。` : ''}${_blankN ? `\n※ うち${_blankN}名は、AI が空にした欄（③ 満足度 など）が残っています。空のまま確定すると、担当ケアマネの画面と紙にも 空で出ます。` : ''}\n確定すると担当ケアマネにお知らせします。よろしいですか？`)) return;
     const acc = { existing: [...(appData.monitoringRecords || [])], anns: [...(appData.familyPersonalAnnouncements || [])] };
     const sync = syncNow(); let n = 0;
     targets.forEach(p => {
@@ -65548,7 +65556,8 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
   React.useEffect(() => {
     if (_autoConfirmedRef.current) return; _autoConfirmedRef.current = true;
     try {
-      const due = monAutoConfirmDue(appData.monitoringRecords || []);
+      const _skipStale = (r) => { try { const pm = String(r.period || '').match(/^(\d{4})年(\d{1,2})月$/); const pt = pm && (appData.patients || []).find(p => p && p.id === r.patientId); if (!pm || !pt) return false; return monUseStale(r, tsuMonthAttendance(appData, pt, +pm[1], +pm[2], { todayNeedsData: true }), +pm[1], +pm[2]).stale; } catch { return false; } };
+      const due = monAutoConfirmDue(appData.monitoringRecords || [], Date.now(), _skipStale);
       if (!due.length) return;
       const acc = { existing: [...(appData.monitoringRecords || [])], anns: [...(appData.familyPersonalAnnouncements || [])] };
       const sync = syncNow(); let n = 0; due.forEach(r => { if (monConfirmInto(acc, r, { auto: true, sync })) n++; });
@@ -65775,6 +65784,10 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
   // ★ 正式モニタリング表（1人1枚）: 自動下書き / 保管(個人ファイル) / FAX(ケアマネ宛先自動)
   const monthLabelStr = `${tY}年${tM}月`;
   const getSheetRecord = (pid) => (appData.monitoringRecords||[]).find(r => r.patientId===pid && r.period===monthLabelStr);
+  // ★ 2026-12-28 trial841(本部「3 回・4 回 来ている方が 2 回・3 回と少なく書かれていることがある」): 当月分は 15 日から作れるので、
+  //   下書きのあとに来た回が 文に入らないまま確定されていた。下書きのときの回数と いまの回数が違う方を 知らせる(確定の前の確かめ・締切後の自動確定から外す)
+  const _monStaleMap = React.useMemo(() => { const m = new Map(); try { (appData.monitoringRecords || []).forEach(r => { if (!r || r.confirmed || !r.sheet || r.period !== monthLabelStr) return; const pt = (appData.patients || []).find(p => p && p.id === r.patientId); if (!pt) return; const st = monUseStale(r, tsuMonthAttendance(appData, pt, tY, tM, { todayNeedsData: true }), tY, tM); if (st.stale) m.set(r.patientId, st); }); } catch { /* 知らせを出さないだけ */ } return m; }, [appData.monitoringRecords, appData.ticketRecords, appData.patients, appData.monthlyShifts, monthLabelStr, tY, tM]);
+  const _monStaleOf = (patient) => (patient && _monStaleMap.get(patient.id)) || null;
   // ★ 2026-11-12 trial570(ユーザー: 計画書を作っていない方に「計画通りに沿えなかった」と出てケアマネが焦った): つむぎに計画書(通所介護計画書／個別機能訓練計画書)が
   //   ある利用者だけ「計画」の言葉を使う。無い方は、本当にある記録(通所・運動・バイタル)だけで書く。体力測定も記録がある方だけ触れる
   const _monHasPlan = (pid) => monSourcesOf(appData.systemSettings).plan /* ★ trial837: 計画書を材料から外した店舗(アドオンなしも)は 計画の言葉を使わない */ && ((appData.tsushoKeikakuRecords||[]).some(r=>r.patientId===pid) || (appData.kinouKeikakuRecords||[]).some(r=>r.patientId===pid));
@@ -65812,10 +65825,10 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
       if (!d.attended) return `${d.month}は${d.mid ? `${d.asOfDay}日まで` : ''}ご利用がなかったため、通所時のご様子をうかがうことができませんでした。`;
       const parts = [];
       const vit = [];
-      if (d.avgBp!=null) vit.push(`血圧平均${d.avgBp}mmHg${d.prevAvgBp!=null?`（前月${d.prevAvgBp}）`:''}`);
-      if (d.avgTemp!=null) vit.push(`体温平均${d.avgTemp}℃`);
-      if (vit.length) parts.push(`バイタルは${vit.join('、')}でした。`);
-      if (d.avgMoodLabel) parts.push(`通所時の体調はおおむね「${d.avgMoodLabel}」でした。`);
+      // ★ trial841(本部「書くことがない方は 血圧のことが多い」): 決まった文でも 血圧・体温の平均は並べない。基準(上 155 以上 / 下 90 以上)に当たった日があるときだけ 回数を書く
+      if (d.highBpDays) vit.push(`血圧が高め（上${MON_BP_STD.hiSys}以上／下${MON_BP_STD.hiDia}以上）の日が${d.highBpDays}回ありました。`);
+      if (vit.length) parts.push(vit.join(''));
+      if (d.avgMoodLabel) parts.push(`通所時の体調はおおむね「${d.avgMoodLabel === 'イマイチ' ? 'すぐれない' : d.avgMoodLabel === 'とても悪い' ? '悪い' : d.avgMoodLabel}」でした。`);
       if (d.fitMonth && d.fitMonth.length) parts.push('体力測定を行い、経過を確認しました。'); // ★ trial817: 対象月に測ったときだけ
       if (d.tokki) parts.push(`特記事項: ${d.tokki}。`);
       parts.push('心身の状況に大きな変化は見られませんでした。');
@@ -65902,7 +65915,10 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const _lnEx = (d.src.exercise && !_att0) ? `取り組んだ運動メニュー: ${exerciseNowText}
 ${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓練の種類ごとにまとめたもの。かっこの中は その種類に入る運動。文には 種類の言葉を使う）: ${exerciseKindText}\n` : ''}運動メニューの変化: ${exerciseChangeText}
 ` : '';
-    const _lnVital = (d.src.vital && !_att0) ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:'、基準を超えた日はなし'}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
+    // ★ trial841: 基準に当たる日・前月との大きな違い・熱 が無い月は、平均や範囲を渡さない(渡すと どの方の ④ にも「血圧は落ち着いていました」が入る)
+    const _vitNote = !!(d.highBpDays || (d.minBp != null && d.minBp < MON_BP_STD.lowSys) || (d.avgBp != null && d.prevAvgBp != null && Math.abs(d.avgBp - d.prevAvgBp) >= 15) || (d.maxTemp != null && parseFloat(d.maxTemp) >= 37.5));
+    const _lnVital = (d.src.vital && !_att0 && !_vitNote) ? `バイタル: 当月は、事業所の基準（上${MON_BP_STD.hiSys}以上/下${MON_BP_STD.hiDia}以上、上${MON_BP_STD.lowSys}未満）に当たる日も、普段と大きく違う日もありませんでした（血圧・脈拍・体温には、文で触れない）。
+` : (d.src.vital && !_att0) ? `バイタル(参考・月全体の平均): 血圧(開始)平均${d.avgBp||'不明'}/${d.avgBpDn||'?'}mmHg（範囲${d.minBp||'?'}〜${d.maxBp||'?'}、前月平均${d.prevAvgBp||'不明'}）${d.highBpDays?`、血圧が高め(収縮期${MON_BP_STD.hiSys}/拡張期${MON_BP_STD.hiDia}以上)の日 ${d.highBpDays}回`:'、基準を超えた日はなし'}${d.avgBp2!=null?`、${secondBpLabel(appData)}時 収縮期平均${d.avgBp2}`:''}
 脈拍: 平均${d.avgPulse||'不明'}回/分　体温: 平均${d.avgTemp||'不明'}℃（最高${d.maxTemp||'不明'}℃）
 ` : '';
     const _lnKibun = (d.src.kibun && !_att0) ? `通所時の体調: 平均${d.avgMoodLabel||'不明'}${d.moodDistText?`（内訳: ${d.moodDistText}）`:''}
@@ -65912,7 +65928,7 @@ ${d.kibunDetail && d.kibunDetail.length ? '・'+d.kibunDetail.join('\n・') : '�
     const _lnTokki = d.src.tokki ? `特記（当月の記録・日付つき全件。体調・出来事・ご本人やご家族の話・職員の気づき）:
 ${d.tokkiDetail && d.tokkiDetail.length ? '・'+d.tokkiDetail.join('\n・') : '記入なし'}
 ` : '';
-    const prompt = `${monDraftGuide({ hasGoal: !!_goalText })}
+    const prompt = `${monDraftGuide({ hasGoal: !!_goalText, max: MON_TEXT_MAX - 20 })}
 
 ■ 時系列（重要）
 ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar })}` : ''}${d.spLines && d.spLines.length ? `\n${TSU_MON_SP_RULE}` : ''}
@@ -65928,7 +65944,9 @@ ${_lnEx}${_lnVital}${_lnKibun}${_hasFit ? `体力測定（当月に実施）: ${
 ${d.dayLines && d.dayLines.length ? '・'+d.dayLines.join('\n・') : 'なし'}
 ${d.spLines && d.spLines.length ? `支援経過表（当月に職員が残した経過の記録・日付つき。ご家族・ケアマネジャーからの連絡や、特記に入りきらない出来事）:\n・${d.spLines.join('\n・')}\n` : ''}${_goalText ? `計画の目標（通所介護計画・個別機能訓練計画）:\n${_goalText}\n` : ''}
 ■ 出力
-各欄の "sel" は、下の選択肢から最も合うものを 1 つ選ぶ（上の決まりで空にする欄は ""）。"text" は 120 字まで。当月に通所が無い場合は①を必ず「実施できなかった」にする。${d.attended === 0 ? `
+各欄の "sel" は、下の選択肢から最も合うものを 1 つ選ぶ（上の決まりで空にする欄は ""）。"text" は ${MON_TEXT_MAX - 20} 字まで。当月に通所が無い場合は①を必ず「実施できなかった」にする。${d.attended === 1 ? `
+【この方は当月のご利用が 1 回です】②は「評価困難」を選んでよい（text は、ご利用が 1 回だった事実を 1 文で書く）。` : d.attended >= 2 ? `
+【この方は当月に ${d.attended} 回ご利用があります】②で「評価困難」は選ばない。` : ''}${d.attended === 0 ? `
 【この方は当月の通所がありません】利用が無かった事実と、記録にある理由だけを書く（運動・心身の変化は評価しない。各欄は短くてよい）。②は「評価困難」（text は空でよい）、③は sel も text も空、④は休みの理由や支援経過表にある出来事だけ、⑤は記録にある今後の予定（再開の見込み・連絡の予定）だけを書く。記録に無いことは書かず、分からない点は "check" に入れる。` : ''}
 ${optionsDesc}
 
@@ -65944,14 +65962,16 @@ ${optionsDesc}
     const obj = _pr.obj;
     const _exKindWords = EX_KINDS.filter(k => !k.notTraining).map(k => k.mon); const _exNameList = [..._exItems, ..._allInd].map(x => x && x.name).filter(Boolean);
     // 選択肢の検証 (候補外なら空に)
-    const out = {};
+    const out = {}; let _goalDropped = false;
     MON_ITEMS.forEach(it => {
       const v = obj[it.key] || {};
-      const sel = it.options.includes(v.sel) ? v.sel : '';
+      let sel = it.options.includes(v.sel) ? v.sel : '';
+      if (it.key === 'goal') { const _g = monGoalSel(sel, d.attended); if (_g !== sel) { sel = _g; _goalDropped = true; } } // ★ trial841: 「評価困難」は ご利用が 0 回か 1 回のときだけ
+      const _tx = (t0) => { const t = monPolish(t0); return monFitLen(d.src.vital && !_att0 && !_vitNote ? monCalmBp(d.attended >= 2 ? monNoKonnan(t) : t) : (d.attended >= 2 ? monNoKonnan(t) : t), MON_TEXT_MAX); }; // ★ trial841: 断り書き・落ち着いた血圧の文を落とす・表に入る長さに
       // ★ trial840: 「下肢の筋力（レッグプレス）」のように かっこで添えた運動の名前は外す
-      out[it.key] = { sel, text: monDropExNames(monMidCount(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), d.asOf), _exKindWords, _exNameList) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
+      out[it.key] = { sel, text: _tx(monDropExNames(monMidCount(monDropFuture(tsuMonScrub(typeof v.text==='string' ? v.text : '', { hasPlan: !!_goalText || _monHasPlan(patient.id), hasFitness: _hasFit }), d.asOf), d.asOf), _exKindWords, _exNameList)) }; // ★ trial570: 無いもの(計画書・体力測定)に触れた文は落とす
     });
-    out._check = monCheckList(obj.check).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
+    out._check = monCheckList([...(_goalDropped ? ['② の評価（達成・概ね達成・一部達成・未達成）を選んでください。AI が選べませんでした'] : []), ...(Array.isArray(obj.check) ? obj.check : (typeof obj.check === 'string' ? [obj.check] : []))]).map(t => monDropFuture(t, d.asOf)).filter(Boolean); // ★ trial817: AI が判断できなかった点(職員の画面にだけ出す)
     return out;
   };
   const _monCell = (v) => (v && typeof v==='object') ? v : { sel:'', text:(v!=null?String(v):'') };
@@ -66321,6 +66341,17 @@ ${optionsDesc}
                             ))}
                           </div>
                         );})}
+                        {/* ★ trial841: 下書きのあとに ご利用の回数が変わった方。職員の画面にだけ出す */}
+                        {!confirmed && sheetRec && _monStaleOf(patient) && (() => { const _st = _monStaleOf(patient); return (
+                          <div className="no-print" data-testid={`mon-stale-${patient.id}`} style={{margin:'4px 0 6px',padding:'6px 10px',background:'#fff7ed',border:'1px solid #fdba74',borderRadius:8,fontSize:12,color:'#9a3412'}}>
+                            <div style={{display:'flex',alignItems:'center',gap:8,justifyContent:'flex-start',flexWrap:'wrap'}}>
+                              <span style={{fontWeight:'bold'}}>下書きを作ったあとに、ご利用の回数が変わっています（下書きのとき {_st.was}回 → いま {_st.now}回）</span>
+                              <button type="button" className="tsu-tap-s" data-testid={`mon-stale-done-${patient.id}`} onClick={()=>upsertSheet(patient, sheetRec.sheet, { manual:true, message:'回数の知らせを消しました', useOk:true })}
+                                style={{background:'white',border:'1px solid #fdba74',color:'#9a3412',borderRadius:6,padding:'2px 8px',fontSize:11,fontWeight:'bold',cursor:'pointer'}}>直しました（消す）</button>
+                            </div>
+                            <div style={{marginTop:2}}>① などの文の中の回数が 前のままかもしれません。文を直すか、AI で作り直してください。このままでは、締切を過ぎても 自動では確定しません。</div>
+                          </div>
+                        ); })()}
                         {/* ★ trial817(本部のルール 18): AI が判断できなかった点。職員の画面にだけ出す(紙・ケアマネの画面には出ない)。確定すると外れる */}
                         {!confirmed && sheetRec && Array.isArray(sheetRec.monAiCheck) && sheetRec.monAiCheck.length > 0 && (
                           <div className="no-print" data-testid={`mon-aicheck-${patient.id}`} style={{margin:'4px 0 6px',padding:'6px 10px',background:'#fff7ed',border:'1px solid #fdba74',borderRadius:8,fontSize:12,color:'#9a3412'}}>

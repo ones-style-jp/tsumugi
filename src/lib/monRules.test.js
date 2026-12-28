@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks } from './monRules';
+import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish } from './monRules';
 
 describe('monDraftGuide(モニタリングの AI への指示・trial840 で組み直し)', () => {
   const t = monDraftGuide({ hasGoal: true });
@@ -11,18 +11,18 @@ describe('monDraftGuide(モニタリングの AI への指示・trial840 で組�
   });
   it('記録が無いことは 本文に書かせない(③ は空にして check へ・「理由の記録なし」「評価が困難でした」と書かない)', () => {
     expect(t).toContain('「記録がない」ことを本文に書かない。'); expect(t).toContain('sel も text も空 "" にして、"check" に「③ ご本人・ご家族の声の記録がありません。聞き取って記入してください」と入れる。');
-    expect(t).toContain('本文に「理由の記録なし」と書かない。'); expect(t).toContain('本文に「評価が困難でした」とは書かず');
+    expect(t).toContain('本文に「理由の記録なし」と書かない。'); expect(t).toContain('本文にも「評価が困難」「評価できません」「判断できません」と書かない。');
     expect(t).not.toContain('「意向の記録なし」と書き'); expect(t).not.toContain('理由が不明なら「理由の記録なし」とする');
   });
-  it('字数は 120 字まで(うめない)・同じことを繰り返さない・血圧の数字は 基準に当たる日だけ', () => {
-    expect(t).toContain('各欄は 120 字まで。字数をうめるための文を足さない。'); expect(t).not.toContain('80〜120字');
-    expect(t).toContain('同じ出来事・同じ数字を、いくつもの欄に書かない。'); expect(t).toContain('それ以外の日の数字や、月の平均・範囲は書かない。');
+  it('字数は 表に入る長さまで(うめない)・同じことを繰り返さない・血圧の数字は 基準に当たる日だけ', () => {
+    expect(t).toContain('各欄は 200 字まで（表の 1 欄に入る長さ）'); expect(t).toContain('字数をうめるための文は足さない。'); expect(t).not.toContain('80〜120字'); expect(monDraftGuide({ hasGoal: true, max: 150 })).toContain('各欄は 150 字まで');
+    expect(t).toContain('同じ出来事・同じ数字を、いくつもの欄に書かない。'); expect(t).toContain('月の平均・範囲も書かない。');
     expect(t).toContain('材料が無いのに「変化なし」と書かない');
   });
   it('血圧の基準に数字が入っている(空欄のまま渡さない)', () => { expect(t).toContain('上155以上/下90以上、上100未満'); expect(t).not.toContain('__'); expect(MON_BP_STD).toEqual({ hiSys: 155, hiDia: 90, lowSys: 100 }); });
   it('基準は替えられる', () => { expect(monDraftGuide({ bp: { hiSys: 150, lowSys: 90 } })).toContain('上150以上/下90以上、上90未満'); });
   it('要確認は 本文ではなく check に', () => { expect(t).toContain('本文に書かず "check" に短い文で入れる'); });
-  it('目標が材料に無いときは「計画」「目標」を使わない言い方に・目標が無いことで 評価困難としない', () => { const n = monDraftGuide({ hasGoal: false }); expect(n).toContain('「計画」「目標」という言葉は使わない。'); expect(n).toContain('目標が無いことを理由に「評価困難」としない。'); expect(n).not.toContain('計画の目標に対して'); expect(t).toContain('計画の目標に対して、当月どこまで進んだかを書く。'); });
+  it('目標が材料に無いときは「計画」「目標」を使わない言い方に・目標が無いことで 評価困難としない', () => { const n = monDraftGuide({ hasGoal: false }); expect(n).toContain('「計画」「目標」という言葉は使わない。'); expect(n).toContain('目標が無いこと・記録が少ないことを理由に「評価困難」としない。'); expect(n).not.toContain('計画の目標に対して'); expect(t).toContain('計画の目標に対して、当月どこまで進んだかを、記録にある事実から書く。'); });
 });
 
 describe('monCheckList(AI の「要確認」を画面に出せる形に)', () => {
@@ -71,5 +71,62 @@ describe('monSheetBlanks(sel も text も無い欄・trial840)', () => {
   it('空の欄の番号を返す(選んであるだけ・文だけ は 空ではない)', () => {
     expect(monSheetBlanks({ s1: { sel: '実施できた', text: 'あ' }, goal: { sel: '評価困難', text: '' }, s2: { sel: '', text: '' }, s3: { sel: '', text: 'い' }, s4: { sel: '', text: ' ' } })).toEqual(['③', '⑤']);
     expect(monSheetBlanks(null)).toEqual([]); expect(monSheetBlanks({ s1: '前の形の文', goal: 'x', s2: 'x', s3: 'x', s4: 'x' })).toEqual([]);
+  });
+});
+
+// ★ 2026-12-28 trial841(本部「評価困難が多すぎる・書くことがない方は血圧のことが多い・データが無いことを理由にした困難は やめてほしい」)
+describe('trial841: 評価困難は ご利用が 0 回か 1 回のときだけ・落ち着いた血圧は書かない', () => {
+  const g = monDraftGuide({ hasGoal: true });
+  it('指示: 2 回以上なら 4 つから選ぶ・評価困難は 0 回か 1 回だけ・本文にも書かない', () => {
+    expect(g).toContain('当月のご利用が 2 回以上あれば、かならず次の 4 つから選ぶ');
+    expect(g).toContain('「評価困難」を選んでよいのは、当月のご利用が 0 回か 1 回のときだけ。');
+    expect(g).toContain('目標に関わる記録が少ないことを理由に「評価困難」としない。');
+    expect(g).not.toContain('目標に関わる事実が記録に一つも無い');
+    expect(monDraftGuide({ hasGoal: false })).toContain('「評価困難」を選んでよいのは、当月のご利用が 0 回か 1 回のときだけ。');
+  });
+  it('指示: 基準に当たる日が無い月は 血圧に触れない', () => {
+    expect(g).toContain('そうした日が無い月は、血圧・脈拍・体温には触れない。');
+    expect(g).not.toContain('「血圧は落ち着いていました」程度にとどめる');
+  });
+  it('monGoalSel: 2 回以上の「評価困難」は 空に・0 回 / 1 回は そのまま・ほかは そのまま', () => {
+    expect(monGoalSel('評価困難', 2)).toBe(''); expect(monGoalSel('評価困難', 8)).toBe('');
+    expect(monGoalSel('評価困難', 1)).toBe('評価困難'); expect(monGoalSel('評価困難', 0)).toBe('評価困難');
+    expect(monGoalSel('一部達成', 8)).toBe('一部達成'); expect(monGoalSel('', 8)).toBe('');
+  });
+  it('monNoKonnan: 断り書きの文だけ落とす', () => {
+    expect(monNoKonnan('下肢の筋力の運動を続けられました。目標に関わる記録が少なく、評価が困難でした。')).toBe('下肢の筋力の運動を続けられました。');
+    expect(monNoKonnan('記録が少ないため評価できませんでした。')).toBe('');
+    expect(monNoKonnan('歩行の運動を 8 回続けられました。')).toBe('歩行の運動を 8 回続けられました。');
+  });
+  it('monCalmBp: 落ち着いた血圧の文・つなぎを落とす。数字のある文と ほかの話は残す', () => {
+    expect(monCalmBp('通所時の体調は8回とも良い様子でした。血圧は落ち着いていました。')).toBe('通所時の体調は8回とも良い様子でした。');
+    expect(monCalmBp('通所時の体調は全日「普通」で、血圧も落ち着いていました。気になる変化はみられていません。')).toBe('通所時の体調は全日「普通」でした。気になる変化はみられていません。');
+    expect(monCalmBp('体調が良い日が続き、血圧も落ち着いていました。')).toBe('体調が良い日が続きました。');
+    expect(monCalmBp('12日は血圧158/92と高めで、負荷を下げました。')).toBe('12日は血圧158/92と高めで、負荷を下げました。');
+    expect(monCalmBp('血圧は落ち着いていました。')).toBe('血圧は落ち着いていました。'); // 全部落ちるときは 元のまま
+    expect(monCalmBp('立ち上がりが安定してきました。')).toBe('立ち上がりが安定してきました。');
+  });
+  it('monPolish:「良いで、」を「良い様子で、」に', () => { expect(monPolish('体調はいずれも良いで、変化はみられませんでした。')).toBe('体調はいずれも良い様子で、変化はみられませんでした。'); expect(monPolish('体調は良い様子でした。')).toBe('体調は良い様子でした。'); expect(monPolish('趣味の園芸に関わる動作の記録はありませんが、下肢の筋力の運動を続けられました。体力測定では伸びがみられました。')).toBe('下肢の筋力の運動を続けられました。体力測定では伸びがみられました。'); expect(monPolish('歩行の記録を確かめました。')).toBe('歩行の記録を確かめました。'); });
+  it('monFitLen: 表に入る長さをこえたら うしろの文から落とす(文の途中では切らない)', () => {
+    const a = 'あ'.repeat(89) + '。', b = 'い'.repeat(89) + '。', c = 'う'.repeat(39) + '。';
+    expect(monFitLen(a + b + c, 200)).toBe(a + b); expect(monFitLen(a + c, 200)).toBe(a + c);
+    expect(monFitLen('え'.repeat(250) + '。', 200)).toBe('え'.repeat(250) + '。');
+  });
+});
+describe('trial841: 下書きのあとに ご利用の回数が変わったら知らせる(monUseStale)', () => {
+  const att = { attended: 4, attDays: [3, 10, 17, 24] };
+  it('控えた回数(monUse.n)と いまの回数が違えば stale', () => {
+    expect(monUseStale({ sheet: { implDate: '2026-12-20' }, monUse: { n: 3 } }, att, 2026, 12)).toEqual({ stale: true, was: 3, now: 4 });
+    expect(monUseStale({ sheet: { implDate: '2026-12-20' }, monUse: { n: 4 } }, att, 2026, 12).stale).toBe(false);
+  });
+  it('控えが無い前からの下書きは 実施日までの回数で比べる', () => {
+    expect(monUseStale({ sheet: { implDate: '2026-12-20' } }, att, 2026, 12)).toEqual({ stale: true, was: 3, now: 4 });
+    expect(monUseStale({ sheet: { implDate: '2026-12-24' } }, att, 2026, 12).stale).toBe(false);
+    expect(monUseStale({ sheet: { implDate: '2027-01-05' } }, att, 2026, 12).stale).toBe(false); // 月が終わってから作った
+    expect(monUseStale({ sheet: { implDate: '' } }, att, 2026, 12).stale).toBe(false);
+  });
+  it('確定済み・下書きなしは 知らせない', () => {
+    expect(monUseStale({ confirmed: true, sheet: { implDate: '2026-12-20' }, monUse: { n: 3 } }, att, 2026, 12).stale).toBe(false);
+    expect(monUseStale(null, att, 2026, 12).stale).toBe(false); expect(monUseStale({ monUse: { n: 1 } }, att, 2026, 12).stale).toBe(false);
   });
 });

@@ -49,7 +49,8 @@ r.day_vitals = blk.includes(`・${M}月${d1}日 出席: 血圧114/68、脈拍74�
 r.day_absent = blk.includes(`・${M}月${d3}日 欠席（手術のため）`);
 r.day_novitals = blk.includes(`・${M}月${d4}日 出席: 体調 通所時 イマイチ`);
 r.rule = prompt.includes('■ 時系列（重要）') && prompt.includes('【出来事の前】と【出来事の後】を分けて書く') && prompt.includes('月の平均値を1文でつなげない');
-r.avg_label = prompt.includes('バイタル(参考・月全体の平均): 血圧(開始)平均116/70');
+// ★ trial841: 基準に当たる日が無い月は 月の平均を渡さない(平均と 出来事の後の様子が 1 文につながることも無くなる)
+r.avg_label = prompt.includes('バイタル: 当月は、事業所の基準（上155以上/下90以上、上100未満）に当たる日も、普段と大きく違う日もありませんでした') && !prompt.includes('血圧(開始)平均');
 // 特記も日付順(入力は逆の順)
 const tk = prompt.slice(prompt.indexOf('特記（当月の記録')); r.tokki_dated = tk.includes(`・${M}月${d4}日: 術後の痛みが残り`);
 r.saved = await page.evaluate(([nm]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = d.patients.find(x => x.name === nm); const rec = (d.monitoringRecords || []).find(x => x.patientId === p.id && x.sheet); return !!(rec && JSON.stringify(rec.sheet).includes('検査の文')); }, [info.name]);
