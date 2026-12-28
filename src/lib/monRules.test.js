@@ -168,6 +168,10 @@ describe('trial843: 自然な文に(日付を並べない・「〜との記録�
     expect(g).not.toContain('日付を添えて、起きた順に'); expect(g).not.toContain('その日の日付と数値を添える'); expect(g).not.toContain('回数・日付・数値は');
     expect(g).toContain('利用の回数、お休みの回数と理由、行った訓練の種類を書く');
   });
+  it('trial845 指示: 運動の量は 推移のとおりに(1 回だけ・日によって違うときは 増えました と書かない)', () => {
+    const g = monDraftGuide({ hasGoal: true });
+    expect(g).toContain('運動の量は、記録の「量の様子」のとおりに書く'); expect(g).toContain('1 回だけ違う日があったとき・日によって違うときは、「増えました」と書かず'); expect(g).toContain('ふだんは6分で、8分行えた日もありました');
+  });
   it('指示: 予定が残っている方(noCount)は ① に回数を書かせない', () => {
     const g = monDraftGuide({ hasGoal: true, noCount: true });
     expect(g).toContain('利用の回数・お休みの回数は書かない'); expect(g).not.toContain('利用の回数、お休みの回数と理由、行った訓練の種類を書く'); expect(g).toContain('休みの理由を、記録にあるとおりに書く（回数は書かない');

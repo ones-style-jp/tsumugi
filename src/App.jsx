@@ -27,7 +27,8 @@ const TSU_SCH_TOP = 'max(16px, 6vh)'; const TSU_SCH_PHONE_MINH = 'calc(100dvh - 
 const tsuVerParse = (v) => { const m = String(v || '').match(/(\d{4})-(\d{4})(.*)$/); return m ? { d: m[1] + m[2], s: m[3] || '' } : null; };
 const tsuVerBelow = (cur, min) => { const a = tsuVerParse(cur), b = tsuVerParse(min); if (!a || !b) return false; if (a.d !== b.d) return a.d < b.d; if (/trial/.test(a.s)) return false; return a.s < b.s; };
 import { monAsOf, monFitSplit, monMidRule, monDropFuture, monUseSentence, monAiUseLine, monMidCount, monNoCount, monHasUseCount } from './lib/monAsOf';
-import { monKiouText, monKiouAdded, monKiouEnsure } from './lib/monFace'; // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
+import { monKiouText, monKiouAdded, monKiouEnsure } from './lib/monFace';
+import { monExPattern } from './lib/monExTrend'; // ★ trial845: 運動の量が 月の中で どう推移したか(1 回だけか・途中から続いているか・日によって違うか) // ★ trial842: モニタリングの AI に渡す 既往歴と その月に足された病名
 import { MON_SOURCES, monSourceLocks, monSourcesOf, monSourcesSet, monSourcesText } from './lib/monSources'; // ★ 2026-12-28 trial837: モニタリングの AI に渡す材料(店舗ごと)
 import { monDraftGuide, monCheckList, monAiParse, MON_BP_STD, monDropExNames, monSheetBlanks, monNoKonnan, monGoalSel, monFitLen, monCalmBp, monUseStale, monPolish, monDropNothing } from './lib/monRules'; // ★ trial817: 本部の 18 項目のルール(モニタリングの AI 下書き)
 import { cmCardsPreferStored, cmCardsInline, tsuMonScrub, encodeInviteToken, decodeInviteToken, normalizeInviteCode, deepSame, tsuLastSyncOf, backfillFaceSheetText, reconcileRemoteRecords, mergeDraftRows, mergeTpTelDone, mergeTaskDone, pickHolidays, mergeSalesRecords, mergeStoreMembers, mergeFamilyTokkiOverrides, mergeNoticeReads, holidayAmpmOn, fullHolidaySet, holidayClosesSlots, holidayAmpmLabel, dateIsoAny, healPatientDates, healPausedStatus, healInsuranceNo, healStalePauseRecords, healPausedAttendRecords, PAUSE_HEAL_FROM, backfillFaceSheetLevels, tsuNameSpace, tsuSplitName, healNameSpaces, healCareManagerNames, bootCacheKeepable, applyDueInsurance, cmContactPatch } from './lib/logic';
@@ -65908,11 +65909,15 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const _kindOfName = (nm) => { const it = [..._exItems, ..._allInd].find(x => x && x.name === nm); const k = it ? exKindOf(it, _exKindsM) : ''; const d = EX_KINDS.find(x => x.key === k); return d && !d.notTraining ? d.mon : ''; };
     // ★ 量の変化も検出(2026-08-30 店舗要望): 種目の増減だけでなく「バイク: 3分→5分」のような時間・回数の伸びをAIに渡す
     const _exVals = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { let v = r.exercises?.[it.id]; let nm = it.name; if (v && typeof v === 'object') { const sel = _allInd.find(ii => ii.id === v.itemId); if (!sel) return; nm = sel.name; v = v.value; } if (v == null || String(v).trim() === '') return; const sv = String(v).trim(); if (/^[○×◯✕－ー\-]+$/.test(sv)) return; m.set(nm, sv); })); return m; };
-    const _nowV = _exVals(_nowRecs), _prevV = _exVals(_monthAttended(_prevM, _prevY));
-    const _valChanged = [..._nowV.keys()].filter(k => _prevV.has(k) && _prevV.get(k) !== _nowV.get(k)).map(k => { const kn = _kindOfName(k); return `${kn ? `${kn}（${k}）` : k}: ${_prevV.get(k)}→${_nowV.get(k)}`; });
+    // ★ 2026-12-28 trial845(本部「6 分から 8 分に増えました は、1 回だけなのか・そこからずっと 8 分なのかで 意味が変わる」): 最後の値どうしを比べるのをやめ、
+    //   当月の通所ごとの値を 日付順に見て、推移を言葉で渡す(lib/monExTrend.js)。前月と同じで 月の中でも変わらない運動は 渡さない
+    const _exDay = (r) => { const m = String((r && r.date) || '').match(/(\d+)月(\d+)日/); return m ? parseInt(m[2]) : 0; };
+    const _exSeq = (recs) => { const m = new Map(); [...recs].sort((a, b) => _exDay(a) - _exDay(b)).forEach(r => _exVals([r]).forEach((v, k) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); })); return m; };
+    const _nowS = _exSeq(_nowRecs), _prevS = _exSeq(_monthAttended(_prevM, _prevY));
+    const _valChanged = [..._nowS.keys()].map(k => { const t = monExPattern(_nowS.get(k), _prevS.get(k) || []); if (!t) return ''; const kn = _kindOfName(k); return `${kn ? `${kn}（${k}）` : k}: ${t}`; }).filter(Boolean);
     const _kn = (nm) => { const kn = _kindOfName(_baseName(nm)); return kn ? `${kn}（${nm}）` : nm; }; // ★ trial840: 増えた・やめた運動も 種類の言葉を先に(名前だけ渡すと 名前のまま文に出る)
     const exerciseChangeText = (_added.length||_removed.length||_valChanged.length)
-      ? [ _added.length ? '今月から追加/再開: '+_added.map(_kn).join('、') : '', _removed.length ? '今月は実施なし: '+_removed.map(_kn).join('、') : '', _valChanged.length ? '量の変化(前月→今月): '+_valChanged.join('、') : '' ].filter(Boolean).join(' / ')
+      ? [ _added.length ? '今月から追加/再開: '+_added.map(_kn).join('、') : '', _removed.length ? '今月は実施なし: '+_removed.map(_kn).join('、') : '', _valChanged.length ? '量の様子(当月の通所ごとの値を 日付順に見たもの): '+_valChanged.join('；') : '' ].filter(Boolean).join(' / ')
       : '前月から運動メニューに大きな変更なし';
     // ★ 通所介護計画書 / 個別機能訓練計画書(あれば)の目標 → ②目標の達成・進捗の評価に使う
     const _tk = (appData.tsushoKeikakuRecords||[]).filter(r=>r.patientId===patient.id).sort((a,b)=>((Number(b.createdAt)||tsuJpKey(b.createdDate))-(Number(a.createdAt)||tsuJpKey(a.createdDate))));
