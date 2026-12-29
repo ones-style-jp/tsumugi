@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EX_KINDS, exKindGuess, exKindOf, exKindIsSet, exKindGroups, exKindLine, exKindSentence, exKindLabel, exKindPlanOptions } from './exKind.js';
+import { EX_KINDS, exKindGuess, exKindOf, exKindIsSet, exKindGroups, exKindLine, exKindSentence, exKindLabel, exKindPlanOptions, exKindRows } from './exKind.js';
 
 describe('exKindGuess(名前からの当たり)', () => {
   it('つむぎの はじめの運動メニュー(半角カナ・丸数字つき)', () => {
@@ -66,5 +66,21 @@ describe('運動器機能向上計画書の 実施内容の候補', () => {
   it('お店が決めた種類が先・ぜんぶの候補は 12', () => {
     expect(exKindPlanOptions([{ id: 'u2', name: 'レッグプレス' }], { u2: 'trunk' }).top).toEqual(['体幹の筋力訓練']);
     expect(exKindPlanOptions([], {}).all.length).toBe(12); expect(exKindPlanOptions([], {}).all[0]).toBe('下肢の筋力向上訓練');
+  });
+});
+
+// ★ trial852: 要支援の計画書の「個別の運動の実施内容」の行を 種類の言葉で
+describe('exKindRows', () => {
+  const items = [{ id: 'u1', name: '①バイク', value: '10分' }, { id: 'u2', name: '②レッグプレス', value: '3分' }, { id: 'u3', name: '⑤レッグエクステンション', value: '3分' }, { id: 'hp', name: 'ホットパック', value: '10分' }, { id: 'x1', name: 'なぞの運動', value: '5回' }];
+  it('同じ種類は 1 行・量は 1 つのときだけ・温め・ほぐしは入れない・種類なしは 名前のまま', () => {
+    const r = exKindRows(items, {});
+    expect(r.map(x => x.content)).toEqual(['下肢の筋力向上訓練', '持久力をつける訓練', 'なぞの運動']);
+    expect(r[0].amount).toBe(''); expect(r[0].names).toEqual(['②レッグプレス', '⑤レッグエクステンション']);
+    expect(r[1].amount).toBe('10分'); expect(r[2]).toEqual({ key: '', content: 'なぞの運動', amount: '5回', names: ['なぞの運動'] });
+  });
+  it('お店が決めた種類が先・種類なしと決めた運動は 名前のまま・空は []', () => {
+    const r = exKindRows([{ id: 'u1', name: '①バイク', value: '10分' }, { id: 'u2', name: '②レッグプレス', value: '3分' }], { u1: 'leg', u2: 'none' });
+    expect(r.map(x => [x.content, x.amount])).toEqual([['下肢の筋力向上訓練', '10分'], ['②レッグプレス', '3分']]);
+    expect(exKindRows(null, {})).toEqual([]); expect(exKindRows([{ id: 'a', name: ' ' }], {})).toEqual([]);
   });
 });

@@ -23,7 +23,7 @@ await (await _kkNew(page)).click(); await page.waitForTimeout(600);
 r.shienFixed = (await page.getByTestId('tk-type-shien').getAttribute('class')).includes('bg-teal-600') && await page.getByTestId('tk-type-kaigo').isDisabled();
 r.shienFields = (await page.getByTestId('tk-shien-basic').count()) === 1 && (await page.locator('label:visible', { hasText: '通所介護利用までの経緯' }).count()) === 0 && (await page.locator('label:visible', { hasText: '介護予防サービス・支援計画（ケアプラン）の概要' }).count()) === 1; // 見えている欄だけ(印刷の中身は数えない)
 const exN = await page.getByTestId('tk-ex-row').count(); const ex0 = exN ? await page.getByTestId('tk-ex-row').first().locator('input').first().inputValue() : '';
-r.exFromRecord = exN >= 2 && /バイク/.test(ex0);
+r.exFromRecord = exN >= 1 && /訓練|体操/.test(ex0); // ★ trial852: 行は 訓練の種類の言葉(前は 運動の名前)
 await page.locator('button', { hasText: '保存して閉じる' }).first().click(); await page.waitForTimeout(800);
 let ra = await recs(ids.A); let h = await printHtml();
 r.shienSaved = ra.length === 1 && ra[0].planType === 'shien' && ra[0].cpOffice === '見本地域包括支援センター' && (ra[0].exercises || []).length >= 2;

@@ -62,6 +62,17 @@ export const exKindGroups = (items, kinds, { training = false } = {}) => {
 // モニタリングの材料の 1 行(例: 下肢の筋力（②レッグP、⑤レッグE）／持久力（①バイク）)
 export const exKindLine = (items, kinds) => { const { groups } = exKindGroups(items, kinds, { training: true });
   return groups.map((g) => `${g.mon}（${g.names.join('、')}）`).join('／'); };
+// ★ 2026-12-29 trial852(本部の決まり「計画書は 訓練の種類の言葉で・運動の名前は 日々の記録に」): 要支援の計画書の「個別の運動の実施内容」の行を 種類の言葉で作る。
+//   items = [{ id, name, value }](その方が 記録で付けている運動と 量)。同じ種類の運動は 1 行にまとめる(量は その種類の運動が 1 つのときだけ入れる・2 つ以上は 空 = 職員が書く)。
+//   種類の分からない運動は 名前のまま 1 行ずつ。温め・ほぐしは 訓練に数えないので入れない。返り値: [{ key, content, amount, names }](EX_KINDS の順・そのあと 種類なし)
+export const exKindRows = (items, kinds) => {
+  const map = new Map(); const rest = [];
+  (Array.isArray(items) ? items : []).forEach((it) => { if (!it) return; const nm = String(it.name == null ? '' : it.name).trim(); if (!nm) return; const v = String(it.value == null ? '' : it.value).trim();
+    const k = exKindOf(it, kinds); if (k && BY[k].notTraining) return;
+    if (!k) { if (!rest.some((r) => r.content === nm)) rest.push({ key: '', content: nm, amount: v, names: [nm] }); return; }
+    if (!map.has(k)) map.set(k, []); if (!map.get(k).some((x) => x.name === nm)) map.get(k).push({ name: nm, value: v }); });
+  return [...EX_KINDS.filter((k) => map.has(k.key)).map((k) => { const L = map.get(k.key); return { key: k.key, content: k.phrase, amount: L.length === 1 ? L[0].value : '', names: L.map((x) => x.name) }; }), ...rest];
+};
 // 計画書の行の文の候補(選んだ種類から)
 export const exKindSentence = (keys) => { const ps = (Array.isArray(keys) ? keys : []).map(exKindPhrase).filter(Boolean); return ps.length ? `${ps.join('と')}を行う` : ''; };
 // ★ 2026-12-28 trial839(本部「運動器機能向上計画書の実施内容を 種類の言葉に」): 「実施内容」の欄の候補。

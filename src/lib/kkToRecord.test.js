@@ -11,6 +11,15 @@ describe('kkExIdsOf', () => {
     expect(kkExIdsOf(rec, menu)).toEqual(['b', 'a', 'c']);
   });
   it('何も無いとき', () => { expect(kkExIdsOf(null, menu)).toEqual([]); expect(kkExIdsOf({ programs: [{}] }, menu)).toEqual([]); });
+  // ★ trial852: 要支援の方の計画書は 計画書そのものに _exIds を持つ
+  it('計画書そのものの _exIds(運動器機能向上計画書・個別サービス計画書)', () => {
+    expect(kkExIdsOf({ _exIds: ['d', 'zz', 'a', 'd'], months: [{ content: 'x' }] }, menu)).toEqual(['d', 'a']);
+    expect(kkExIdsOf({ _exIds: ['c'], programs: [{ _exIds: ['a', 'c'] }] }, menu)).toEqual(['c', 'a']);
+  });
+  it('_exIds は 署名の照合に入らない(あとから選んでも 署名は外れない)', () => {
+    const rec = { id: 'uk_1', longGoal: '歩く', months: [{ content: '下肢の筋力向上訓練' }] };
+    expect(planSignHash({ ...rec, _exIds: ['a', 'b'] })).toBe(planSignHash(rec)); expect(planSignHashFull({ ...rec, _exIds: ['a'] })).toBe(planSignHashFull(rec));
+  });
 });
 
 describe('kkRecordPlan', () => {

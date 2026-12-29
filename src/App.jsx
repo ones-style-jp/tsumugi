@@ -140,7 +140,7 @@ import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } fr
 import { planDupGroups, planDupMerge, planDupKey } from './lib/planDup.js'; // ★ trial827: 同じ作成日の計画書を 1 つに
 import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシート(3-1・3-2)から定型文の合う候補
 import { kkExIdsOf, kkRecordPlan, kkRecordPlanText } from './lib/kkToRecord.js'; // ★ trial835: 計画書の訓練項目で選んだ運動を 提供記録入力の個別運動へ
-import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence, exKindPlanOptions } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
+import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence, exKindPlanOptions, exKindRows } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
 import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
@@ -58711,9 +58711,9 @@ function TsuBoxCount({ value, box }) {
   return <span data-testid="box-count" data-over={over ? '1' : '0'} title={`印刷の枠: 1行${box.c}字・${box.l}行まで（改行するとその行を使います）`} className={`text-[11px] font-bold whitespace-nowrap ${over ? 'text-orange-700' : left <= 5 ? 'text-amber-700' : 'text-slate-400'}`}>{over ? '印刷に入りきりません' : `あと${Math.max(0, left)}字`}</span>;
 }
 // 1行の入力(要支援の計画書の運動など)。日本語の変換中は切らず、確定したら入る分だけにする
-function TsuBoxInput({ value, onChange, box, className, placeholder, testid }) {
+function TsuBoxInput({ value, onChange, box, className, placeholder, testid, list }) {
   const comp = React.useRef(false);
-  return <input value={value || ''} data-testid={testid} placeholder={placeholder} className={className} maxLength={box ? Math.ceil(box.c * box.l * 1.7) + 4 : undefined}
+  return <input value={value || ''} data-testid={testid} placeholder={placeholder} className={className} list={list} maxLength={box ? Math.ceil(box.c * box.l * 1.7) + 4 : undefined}
     onCompositionStart={() => { comp.current = true; }} onCompositionEnd={e => { comp.current = false; onChange(tsuBoxFit(e.currentTarget.value, box)); }}
     onChange={e => { const v = e.target.value; onChange((comp.current || (e.nativeEvent && e.nativeEvent.isComposing)) ? v : tsuBoxFit(v, box)); }}/>;
 }
@@ -59790,6 +59790,40 @@ function TsuPlanDupBox({ appData, groups, tid, summary, onKeep, onView }) {
         </div>); })}
     </div>);
 }
+// ★ 2026-12-29 trial852(本部「計画書の続き」= 残りの 2: 要支援の方の計画書でも): 運動器機能向上計画書・個別サービス計画書(要支援)で選んだ運動を、その方の提供記録入力の個別運動へ。
+//   3-3(trial835)と同じ決まり: 計画書には _exIds で持つ(紙に出さない・_ で始まる鍵は 署名の照合に入らない)・反映は 押したときだけ・値を入れた日の記録は変わらない・計画書に無い運動は 空いた枠に残す。
+//   お店に 個別運動のメニューか 枠(type individual)が無ければ 何も出さない
+function TsuPlanExToRecord({ tid, appData, patient, rec, onPick, onSave }) {
+  const ss = appData.systemSettings;
+  const menu = React.useMemo(() => ((ss && Array.isArray(ss.individualExerciseItems)) ? ss.individualExerciseItems : []).filter(m => m && m.id && String(m.name || '').trim()), [ss]);
+  const slots = React.useMemo(() => (effExerciseItems(ss) || []).filter(it => it && it.type === 'individual'), [ss]);
+  const [open, setOpen] = React.useState(false);
+  if (!patient || !rec || !menu.length || !slots.length) return null;
+  const ids = (Array.isArray(rec._exIds) ? rec._exIds : []).filter(id => menu.some(m => m.id === id));
+  const tog = (id) => onPick(ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]);
+  const res = kkRecordPlan({ patient, slots, menu, curDefaults: tsuIndSlotDefaults(patient, ss), exIds: kkExIdsOf(rec, menu) });
+  const picked = kkExIdsOf(rec, menu); const nm = (id) => (menu.find(m => m.id === id) || {}).name || '';
+  const apply = () => { if (!res.changed) return;
+    if (!window.confirm(`${patient.name} 様の提供記録入力の個別運動を、次のようにします。\n\n${kkRecordPlanText(res)}\n\nこれからの記録で、はじめから この運動が選ばれます。値を入れた日の記録は変わりません。\nよろしいですか？`)) return;
+    onSave({ ...appData, patients: (appData.patients || []).map(p => p.id === patient.id ? res.patient : p) }, { manual: true, message: '✓ 提供記録入力の個別運動に反映しました' }); };
+  return (<div data-testid={`${tid}-ex-box`} className="mt-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2">
+    <div className="flex items-center gap-2 mb-1" style={{ justifyContent: 'flex-start' }}><span className="text-xs font-bold text-emerald-800">提供記録入力の個別運動</span><TsuHint>計画書の文は「訓練の種類」の言葉（下肢の筋力向上訓練 など）で書き、運動の名前は 日々の記録に残します。「個別運動に入れる運動」を選んで下のボタンを押すと、この方の提供記録入力の個別運動に入ります。選んだ運動は、計画書の紙には出ません。値を入れた日の記録は変わりません。計画書に無い運動は消さずに、空いた枠に残します。</TsuHint></div>
+    <div data-testid={`${tid}-ex-pick`} className="flex flex-wrap items-center gap-1.5 mb-1" style={{ justifyContent: 'flex-start' }}>
+      <span className="text-[11px] font-bold text-slate-600">個別運動に入れる運動:</span>
+      {!open && ids.length === 0 && <span className="text-[11px] text-slate-500">まだ選んでいません</span>}
+      {(open ? menu : menu.filter(m => ids.includes(m.id))).map(m => { const on = ids.includes(m.id);
+        return <button key={m.id} type="button" data-testid={`${tid}-ex-btn`} data-on={on ? '1' : '0'} disabled={!open} onClick={() => tog(m.id)} className={`tsu-tap px-2.5 py-1 rounded-full border text-[12px] font-bold ${on ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-slate-600'}`}>{m.name}</button>; })}
+      <button type="button" data-testid={`${tid}-ex-open`} onClick={() => setOpen(o => !o)} className="tsu-tap px-2.5 py-1 rounded-full border border-emerald-500 bg-white text-emerald-800 text-[12px] font-bold">{open ? '閉じる' : (ids.length ? '選び直す' : '＋ 運動を選ぶ')}</button>
+    </div>
+    <div data-testid={`${tid}-ex-now`} className="text-xs text-slate-700 leading-relaxed">今: {res.rows.map(r => `${r.slotName} ${r.prevName || '—'}`).join(' ／ ')}</div>
+    <div data-testid={`${tid}-ex-picked`} className="text-xs text-slate-700 leading-relaxed">計画書で選んだ運動: {picked.length ? picked.map(nm).join('・') : '—'}</div>
+    <div className="mt-1.5 flex flex-wrap items-center gap-2" style={{ justifyContent: 'flex-start' }}>
+      <button type="button" data-testid={`${tid}-ex-apply`} disabled={!res.changed} onClick={apply} className="tsu-tap px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40">提供記録入力に反映する</button>
+      {picked.length > 0 && !res.changed && <span data-testid={`${tid}-ex-same`} className="text-xs font-bold text-emerald-800">反映済みです</span>}
+      {picked.length === 0 && <span className="text-xs text-slate-600">運動を選ぶと、反映できます</span>}
+    </div>
+  </div>);
+}
 function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPreview, navigateTo, targetPatientId, navFocus, onFocusHandled }) {
   const markDirty = () => { if (dirtyRef) dirtyRef.current = true; };
   // 要支援・事業対象者(介護度が未登録の方も出す)
@@ -60025,6 +60059,8 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                     </div>
                   </div>))}
               </div>
+              {/* ★ trial852: 選んだ運動を 提供記録入力の個別運動へ(3-3 と同じ形) */}
+              <TsuPlanExToRecord tid="uk" appData={appData} patient={patient} rec={editing} onPick={ids => upd({ _exIds: ids })} onSave={onSave}/>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
@@ -61329,14 +61365,18 @@ const TK_LEVELS_SHIEN = ['要支援1','要支援2','事業対象者'];
 // ★ trial802: tkPlanTypeOf は lib/planDues.js へ移した
 const tkIsoToReiwa = (v) => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return String(v || ''); const y = Number(m[1]); return y >= 2019 ? `令和${y - 2018}年${Number(m[2])}月${Number(m[3])}日` : `平成${y - 1988}年${Number(m[2])}月${Number(m[3])}日`; };
 // 提供記録の運動(予定の値)と個別運動(既定)から、要支援の計画書の「個別の運動の実施内容」を作る
-const tkExercisesFromRecord = (patient, ss) => { try {
-  const out = []; const iso = tsuTodayIso(); const planned = getPlannedExercisesForDate(patient, iso) || {};
-  // 半角カナだけ全角に(①などの丸数字はそのまま。NFKC を全体に掛けると ① が 1 になる)
+// ★ 2026-12-29 trial852(本部の決まり「計画書は 訓練の種類の言葉で・運動の名前は 日々の記録に」): 行は 種類の言葉で作る(同じ種類は 1 行・exKindRows)。
+//   tkExerciseItemsOf = その方が 記録で付けている運動 [{ id, name, value }](名前の行を 種類の行に入れ替えるときにも使う)
+const tkExerciseItemsOf = (patient, ss) => { try {
+  const out = []; const planned = getPlannedExercisesForDate(patient, tsuTodayIso()) || {};
   const nm = (x) => String(x || '').replace(/[\uFF61-\uFF9F]+/g, (t) => t.normalize('NFKC')).trim(); const empty = (v) => !String(v ?? '').trim() || /^[ー—\-－―]+$/.test(String(v).trim());
-  (effExerciseItems(ss) || []).filter(it => it && it.type !== 'individual').forEach(it => { const v = planned[it.id]; if (!empty(v)) out.push({ content: nm(it.name), amount: String(v).trim(), freq: '', note: '' }); });
+  (effExerciseItems(ss) || []).filter(it => it && it.type !== 'individual').forEach(it => { const v = planned[it.id]; if (!empty(v)) out.push({ id: it.id, name: nm(it.name), value: String(v).trim() }); });
   const menu = (ss && Array.isArray(ss.individualExerciseItems)) ? ss.individualExerciseItems : []; const ind = Array.isArray(patient?.individualExercises) ? patient.individualExercises : [];
-  Object.values(tsuIndSlotDefaults(patient, ss) || {}).filter(Boolean).forEach(id => { const m = menu.find(x => x && x.id === id); if (!m) return; const d = ind.find(x => x && x.itemId === id); out.push({ content: nm(m.name), amount: String((d && d.defaultValue) || '').trim(), freq: '', note: '' }); });
-  return out.slice(0, 8);
+  Object.values(tsuIndSlotDefaults(patient, ss) || {}).filter(Boolean).forEach(id => { const m = menu.find(x => x && x.id === id); if (!m) return; const d = ind.find(x => x && x.itemId === id); out.push({ id: m.id, name: nm(m.name), value: String((d && d.defaultValue) || '').trim() }); });
+  return out;
+} catch { return []; } };
+const tkExercisesFromRecord = (patient, ss) => { try {
+  return exKindRows(tkExerciseItemsOf(patient, ss), (ss && ss.exerciseKinds) || {}).map(r => ({ content: r.content, amount: r.amount, freq: '', note: '' })).slice(0, 8);
 } catch { return []; } };
 // 各種設定 → 計画書: 要支援の計画書の名前(印刷の題名)。よく使う名前は押して選べる
 const TK_SHIEN_TITLE_PRESETS = [TK_SHIEN_TITLE_DEFAULT, '通所型サービス計画書']; // ★ 2026-11-05 trial521(ユーザー): 江東区の名前は江東区でしか使えないので候補から外した(入れたい店舗は欄に入力)
@@ -62101,7 +62141,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const updEx = (i, patch) => { setEditing(e => ({ ...e, exercises: (e.exercises || []).map((x, k) => k === i ? { ...x, ...patch } : x) })); markDirty(); };
   const addEx = () => { setEditing(e => ({ ...e, exercises: [...(e.exercises || []), { content: '', amount: '', freq: '', note: '' }].slice(0, 8) })); markDirty(); };
   const delEx = (i) => { setEditing(e => ({ ...e, exercises: (e.exercises || []).filter((_, k) => k !== i) })); markDirty(); };
-  const fillEx = () => { const L = tkExercisesFromRecord(patient, appData.systemSettings); if (!L.length) { alert('提供記録に、この方の運動の予定・個別運動の既定がありません'); return; } setEditing(e => { const cur = (e.exercises || []).filter(x => x && String(x.content || '').trim()); const have = new Set(cur.map(x => String(x.content).trim())); return { ...e, exercises: [...cur, ...L.filter(x => !have.has(x.content))].slice(0, 8) }; }); markDirty(); };
+  // ★ trial852: 行は 訓練の種類の言葉で入れる。運動の名前で入っていた行(前の「提供記録の運動から入れる」の行)は 種類の行に入れ替える(手で書いた行は残す・頻度と留意点は 種類の行が空なら引き継ぐ)
+  const fillEx = () => { const ss = appData.systemSettings || {}; const L = tkExercisesFromRecord(patient, ss); if (!L.length) { alert('提供記録に、この方の運動の予定・個別運動の既定がありません'); return; }
+    const toKind = new Map(); exKindRows(tkExerciseItemsOf(patient, ss), ss.exerciseKinds || {}).forEach(r => { if (r.key) r.names.forEach(n => toKind.set(n, r.content)); });
+    setEditing(e => { const all = (e.exercises || []).filter(x => x && String(x.content || '').trim()); const carry = {}; const cur = [];
+      all.forEach(x => { const to = toKind.get(String(x.content).trim()); if (!to) { cur.push(x); return; } const c = carry[to] || (carry[to] = { freq: '', note: '' }); if (!c.freq && x.freq) c.freq = x.freq; if (!c.note && x.note) c.note = x.note; });
+      const have = new Set(cur.map(x => String(x.content).trim()));
+      return { ...e, exercises: [...cur, ...L.filter(x => !have.has(x.content)).map(x => ({ ...x, freq: x.freq || (carry[x.content] || {}).freq || '', note: x.note || (carry[x.content] || {}).note || '' }))].slice(0, 8) }; }); markDirty(); };
   const setType = (t) => { if (!_typeFree) return; upd({ planType: t, ...(t === 'shien' && !(editing.exercises || []).length ? { exercises: tkExercisesFromRecord(patient, appData.systemSettings) } : {}), ...(editing.zanteiLevel && tkLevelType(editing.zanteiLevel) !== t ? { zanteiLevel: '' } : {}) }); };
   // 暫定 → 本計画(認定の結果が出たら)。暫定の計画書は残し、新しい計画書を作る。区分が変わったら別の種類で作る
   const finalizeZantei = (r) => {
@@ -62556,7 +62602,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <div className="space-y-2">
                   {(editing.exercises || []).map((x, i) => (
                     <div key={i} className="grid grid-cols-12 gap-2 items-start bg-slate-50 border border-slate-200 rounded-lg p-2" data-testid="tk-ex-row">
-                      <TsuBoxInput value={x.content} box={TSU_BOXCAP.tkS.exContent} onChange={v => updEx(i, { content: v })} placeholder="運動の内容（例: バイク）" className="col-span-12 md:col-span-4 px-2 py-2 border border-slate-300 rounded text-sm outline-none bg-white" testid="tk-ex-content"/>
+                      <TsuBoxInput value={x.content} box={TSU_BOXCAP.tkS.exContent} onChange={v => updEx(i, { content: v })} list="tk-ex-kinds" placeholder="訓練の種類（例: 下肢の筋力向上訓練）" className="col-span-12 md:col-span-4 px-2 py-2 border border-slate-300 rounded text-sm outline-none bg-white" testid="tk-ex-content"/>
                       <TsuBoxInput value={x.amount} box={TSU_BOXCAP.tkS.exAmount} onChange={v => updEx(i, { amount: v })} placeholder="回数・時間" className="col-span-6 md:col-span-2 px-2 py-2 border border-slate-300 rounded text-sm outline-none bg-white" testid="tk-ex-amount"/>
                       <TsuBoxInput value={x.freq} box={TSU_BOXCAP.tkS.exFreq} onChange={v => updEx(i, { freq: v })} placeholder="頻度" className="col-span-6 md:col-span-2 px-2 py-2 border border-slate-300 rounded text-sm outline-none bg-white" testid="tk-ex-freq"/>
                       <TsuBoxInput value={x.note} box={TSU_BOXCAP.tkS.exNote} onChange={v => updEx(i, { note: v })} placeholder="留意点" className="col-span-10 md:col-span-3 px-2 py-2 border border-slate-300 rounded text-sm outline-none bg-white" testid="tk-ex-note"/>
@@ -62564,6 +62610,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                     </div>))}
                 </div>
                 {(editing.exercises || []).length < 8 && <button type="button" data-testid="tk-ex-add" onClick={addEx} className="mt-2 px-3 py-2 bg-white border border-dashed border-teal-300 text-teal-700 rounded-lg text-xs font-bold">＋ 運動を足す</button>}
+                {/* ★ trial852: 行の言葉は 訓練の種類(▼ で候補)・選んだ運動を 提供記録入力の個別運動へ */}
+                <datalist id="tk-ex-kinds">{EX_KINDS.filter(k => !k.notTraining).map(k => <option key={k.key} value={k.phrase}/>)}</datalist>
+                <div className="tsu-hint-row mt-2"><TsuHint>運動の内容は「訓練の種類」の言葉（下肢の筋力向上訓練 など）で書きます。欄を押すと 候補が出ます。「提供記録の運動から入れる」も、この方が 日々の記録で付けている運動を 種類ごとに 1 行にまとめて入れます（同じ種類の運動が 2 つ以上あるときは、回数・時間の欄は空になります）。運動の名前は 日々の記録に残します。</TsuHint></div>
+                <TsuPlanExToRecord tid="tk" appData={appData} patient={patient} rec={editing} onPick={ids => upd({ _exIds: ids })} onSave={onSave}/>
               </div>)}
             {/* ★ trial756(12/15 本部「利用予定は特記に書かなくて大丈夫・必要かどうか迷っている」): 様式3-4に欄が無く印刷もしないので、入力の欄を外した(前に入れた値は記録に残る) */}
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">

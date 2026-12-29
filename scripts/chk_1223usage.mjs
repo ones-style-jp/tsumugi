@@ -44,7 +44,6 @@ R(s.month.ym === '2026-12' && s.month.calls === 4 && aiUsageSummarize([], RATES,
   const lab = aiUsageSummarize(Array.from({ length: 760 }, (_, i) => aiUsageKey({ ym: '2026-12', stamp: '20261228T1' + String(10000 + i).slice(1) + '0', rand: 'r' + i, fam: 'haiku', input: 5789, output: 2474, sid: 'store_test', use: 'monitoring', ver: 55 })), RT, '2026-12');
   R(lab.month.calls === 760 && lab.month.estJpy > 150 && lab.month.estJpy < 260, '760 回(入力 440 万・出力 188 万トークン)で 約 200 円(前の単価では 約 2,000 円)', lab.month);
 }
-console.log(`\n結果: PASS ${ok} / FAIL ${ng}`); process.exit(ng ? 1 : 0);
 // ★ 2026-12-28 trial851: 管理局の AI の利用料の欄に 料金を確かめる Claude Console へのリンク(画面の文を そのまま確かめる)
 {
   const fs = await import('node:fs'); const url = await import('node:url'); const path = await import('node:path');
@@ -54,3 +53,4 @@ console.log(`\n結果: PASS ${ok} / FAIL ${ng}`); process.exit(ng ? 1 : 0);
   R(seg.includes('target="_blank"') && seg.includes('rel="noopener noreferrer"') && seg.includes('minHeight:44'), 'リンクは 別のタブで開く・押せる高さ 44px');
   R(!/#(000|111|dc2626|ef4444|b91c1c)/i.test(seg), 'リンクの色に 黒の塗りと赤を使っていない');
 }
+console.log(`\n結果: PASS ${ok} / FAIL ${ng}`); process.exit(ng ? 1 : 0);

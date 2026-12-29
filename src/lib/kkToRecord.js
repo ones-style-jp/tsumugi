@@ -9,7 +9,10 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 // 計画書で選んだ運動(行の順・重なりは 1 つ・メニューに無い id は外す)
 export const kkExIdsOf = (rec, menu) => {
   const ok = new Set(arr(menu).map((m) => str(m && m.id)).filter(Boolean)); const out = []; const seen = new Set();
-  arr(rec && rec.programs).forEach((p) => arr(p && p._exIds).forEach((id) => { const k = str(id); if (k && ok.has(k) && !seen.has(k)) { seen.add(k); out.push(k); } }));
+  const take = (ids) => arr(ids).forEach((id) => { const k = str(id); if (k && ok.has(k) && !seen.has(k)) { seen.add(k); out.push(k); } });
+  // ★ trial852: 要支援の方の計画書(運動器機能向上計画書・個別サービス計画書)は 計画書そのものに _exIds を持つ(行ごとに分けない)。行に持つ形(3-3 の programs)も そのまま読む
+  take(rec && rec._exIds);
+  arr(rec && rec.programs).forEach((p) => take(p && p._exIds));
   return out;
 };
 
