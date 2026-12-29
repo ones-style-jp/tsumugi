@@ -71,7 +71,9 @@ R(dialogs.some(m => /まだありません/.test(m)) && await page.getByTestId('
 // ---- C 一括自動生成 ----
 await nav('tsusho_keikaku', seed.C); await page.getByTestId('kk-flow-start').click(); await page.waitForTimeout(1200);
 dialogs.length = 0; await page.getByTestId('tk-import-all').click(); await page.waitForTimeout(900);
-R(dialogs.some(m => /取り込みました/.test(m) && /アセスメントシート/.test(m)), 'C 一括自動生成に アセスメントシートも入る', dialogs);
+// ★ 2026-12-29 trial857: 入れる前に 欄と文を見せる小窓になった(前は 確かめの窓 → すぐ入って「取り込みました」)
+R((await page.locator('[data-testid="tk-fill-row"][data-id="as"]').count()) === 1, 'C 一括自動生成に アセスメントシートも入る(小窓に 1 行)', await page.getByTestId('tk-fill-row').count());
+await page.getByTestId('tk-fill-ok').click(); await page.waitForTimeout(700);
 R(/健康状態：注意が必要（血圧が高め）/.test((await fieldOf('^健康状態')) || ''), 'C 健康状態に 入っている', await fieldOf('^健康状態'));
 
 console.log(`結果: ok ${ok} / NG ${ng}`); await b.close(); process.exit(ng ? 1 : 0);
