@@ -139,6 +139,7 @@ import { tkNeedList, kkNeedList } from './lib/tkNeed.js'; // ★ trial754: 計�
 import { piBuildRequest, piParseResponse, piToRecord, piWarnings, PI_LABELS } from './lib/planImport.js';
 import { planDupGroups, planDupMerge, planDupKey } from './lib/planDup.js'; // ★ trial827: 同じ作成日の計画書を 1 つに
 import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシート(3-1・3-2)から定型文の合う候補
+import { tokkiPrevMap, tokkiGoalMap, tokkiHint, tokkiGapWeeks } from './lib/tokkiPrev.js'; // ★ trial855: 特記の欄に 前回の特記と目標を薄く出す・しばらく特記が無い方の印
 import { kkExIdsOf, kkRecordPlan, kkRecordPlanText } from './lib/kkToRecord.js'; // ★ trial835: 計画書の訓練項目で選んだ運動を 提供記録入力の個別運動へ
 import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence, exKindPlanOptions, exKindRows } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
@@ -25657,16 +25658,19 @@ export default function App() {
   //   オーバーレイが先に消えて「全欄が空の画面」で操作できてしまっていた(誤入力・消えた!誤解の温床)。
   //   正常時はテーブル取得完了(table-initial)で即時消えるため、20秒は異常時の保険でしかない。
   useEffect(() => { const t = setTimeout(() => setOpsLoading(false), 20000); return () => clearTimeout(t); }, []);
+  // ★ trial854 / 855: 未評価の人数は 利用者と計画書が変わったときだけ数え直す(画面のどの変更でも数え直すと 入力が重くなり、離れる直前の保存が間に合わないことがあった = chk_1208from の d_abs_row_from)
+  const _evalCounts = React.useMemo(() => {
+    try { const all = computePlanDues(appData, null, { includeFuture: true }); const n = (kinds) => new Set(all.filter(d => kinds.includes(d.kind) && planEvalOf(appData, d.kind, d.patient.id)).map(d => String(d.patient.id))).size; return { tsusho: n(['tsusho']), kinou: n(['kinou', 'undouki']) }; } catch { return { tsusho: 0, kinou: 0 }; }
+  }, [appData.patients, appData.tsushoKeikakuRecords, appData.kinouKeikakuRecords, appData.undoukiRecords, appData.systemSettings]); // eslint-disable-line
   // ★ サイドバー用: 作成予定(期限内リード+超過)の件数をファミリー別に集計(2026-08-19)
   const _dueCounts = React.useMemo(() => {
     try {
       const dues = computePlanDues(appData).filter(d => d.note !== '未作成' && d.note !== 'ADL評価が未実施');
       // ★ 2026-12-18 trial774: 個別機能訓練 / ADL / 科学的介護 を別の画面にしたので数も分ける(kinou は前と同じ合計も残す)
       // ★ 2026-12-29 trial854(本部「朝のお知らせに未評価の人数は いらない。計画書のところ・サイドバーで 分かるように」): 評価がまだの方の人数(作成予定の「未評価」の札と同じ数え方)
-      const _ev = (kinds) => { try { return new Set(computePlanDues(appData, null, { includeFuture: true }).filter(d => kinds.includes(d.kind) && planEvalOf(appData, d.kind, d.patient.id)).map(d => String(d.patient.id))).size; } catch { return 0; } };
-      return { tsusho: dues.filter(d => d.kind === 'tsusho').length, kinou: dues.filter(d => d.kind !== 'tsusho').length, kinouPlan: dues.filter(d => d.kind === 'kinou' || d.kind === 'undouki').length, adl: dues.filter(d => d.kind === 'adl').length, kagaku: dues.filter(d => d.kind === 'kagaku').length, evalTsusho: _ev(['tsusho']), evalKinou: _ev(['kinou', 'undouki']) };
+      return { tsusho: dues.filter(d => d.kind === 'tsusho').length, kinou: dues.filter(d => d.kind !== 'tsusho').length, kinouPlan: dues.filter(d => d.kind === 'kinou' || d.kind === 'undouki').length, adl: dues.filter(d => d.kind === 'adl').length, kagaku: dues.filter(d => d.kind === 'kagaku').length, evalTsusho: _evalCounts.tsusho, evalKinou: _evalCounts.kinou };
     } catch { return { tsusho: 0, kinou: 0, kinouPlan: 0, adl: 0, kagaku: 0, evalTsusho: 0, evalKinou: 0 }; }
-  }, [appData]);
+  }, [appData, _evalCounts]);
   const [printPreviewContent, _setPrintPreviewContentRaw] = useState(null);
   // ★ 担当者会議フロートメモ(2026-08-28): {patientId, meetingId}。 画面切替でも消えない小窓。
   const [meetingFloat, setMeetingFloat] = useState(null);
@@ -29752,6 +29756,13 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
   const [massageHistModal, setMassageHistModal] = useState(null); // {patientId, name}
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [filterMode, setFilterMode] = useState('single');
+  // ★ 2026-12-29 trial855(本部「特記の欄に その方の目標と前回の特記を 薄く出しておく。入力すれば そちらになる」「しばらく特記がない方に印」): その日の画面(1 日ぶん)だけ。薄い字と印は 画面に出すだけで 記録には入れない
+  const _tkDayIso = React.useMemo(() => { try { return _isoOf(new Date(selectedDate)); } catch { return ''; } }, [selectedDate]);
+  const _tkPrev = React.useMemo(() => { try { return _tkDayIso ? tokkiPrevMap(appData.ticketRecords, _tkDayIso, tsuTodayIso()) : {}; } catch { return {}; } }, [appData.ticketRecords, _tkDayIso]);
+  const _tkGoal = React.useMemo(() => { try { return tokkiGoalMap(appData); } catch { return {}; } }, [appData.tsushoKeikakuRecords, appData.kinouKeikakuRecords, appData.undoukiRecords]); // eslint-disable-line
+  const _tkPidOf = (row) => String((row && row.patientId) != null && row.patientId !== '' ? row.patientId : (row ? row.id : ''));
+  const _tkHintOf = (row) => { if (filterMode !== 'single') return ''; const k = _tkPidOf(row); return tokkiHint({ goal: _tkGoal[k], prev: _tkPrev[k] }); };
+  const _tkGapOf = (row) => { if (filterMode !== 'single' || String((row && row.tokki) || '').trim()) return 0; return tokkiGapWeeks(_tkPrev[_tkPidOf(row)], _tkDayIso); };
   const [isMonthEditMode, setIsMonthEditMode] = useState(false);
   const [monthPatientId, setMonthPatientId] = useState(null);
   const timeFilter = (sharedAmpm === 'all' || !sharedAmpm) ? 'AM' : sharedAmpm;
@@ -32192,8 +32203,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                   {!isReadOnly && !isAbsent && !isPause && !appData.systemSettings?.tokkiVoiceOff && <TsuMicButton testid={`rv-ctokki-mic-${p.id}`} getBase={() => p.tokki || ''} onLive={(t, base) => updateRecord(p.id, 'tokki', tsuTokkiAppend(base, t))} onText={(t, base) => updateRecord(p.id, 'tokki', tsuTokkiAppend(base, t))} className="w-11 h-11" size={20}/>}
                   {!!(p.tokki||'').trim() && _famHideBtn(p, { testid: `rv-ctokki-fam-${p.id}` })}
                   {/* ★ 2026-12-13 trial743(本部「特記は文字数の制限なしに」): 上限を外した。長い文も見えるように、量に合わせて 5 行まで伸びる欄にした */}
-                  <textarea data-testid={`rv-ctokki-${p.id}`} disabled={isReadOnly} value={p.tokki||''} title={TOKKI_PAPER_TIP} rows={Math.min(5, Math.max(1, Math.ceil([...(p.tokki||'')].length / 12) + (String(p.tokki||'').match(/\n/g) || []).length))} onChange={e=>updateRecord(p.id,'tokki',e.target.value)} placeholder={isReadOnly?'':((isPause||p.status==='休止')?'休止中の特記...':(isAbsent?'欠席理由...':'特記（紙は130字まで）'))} className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-50 resize-none" style={{minHeight:44,lineHeight:1.5}}/>
-                </div>{!isReadOnly && <div className="text-right mt-0.5"><TokkiCount value={p.tokki} wide/></div>}
+                  <textarea data-testid={`rv-ctokki-${p.id}`} disabled={isReadOnly} value={p.tokki||''} title={TOKKI_PAPER_TIP} rows={(!(p.tokki||'') && !isReadOnly && !isAbsent && !isPause && _tkHintOf(p)) ? Math.min(4, _tkHintOf(p).split('\n').reduce((a, l) => a + Math.max(1, Math.ceil([...l].length / 16)), 0)) : Math.min(5, Math.max(1, Math.ceil([...(p.tokki||'')].length / 12) + (String(p.tokki||'').match(/\n/g) || []).length))} onChange={e=>updateRecord(p.id,'tokki',e.target.value)} data-hint={(!isReadOnly && !isAbsent && !isPause && _tkHintOf(p)) ? '1' : '0'} placeholder={isReadOnly?'':((isPause||p.status==='休止')?'休止中の特記...':(isAbsent?'欠席理由...':(_tkHintOf(p) || '特記（紙は130字まで）')))} className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none disabled:opacity-50 resize-none" style={{minHeight:44,lineHeight:1.5}}/>
+                </div>{!isReadOnly && <div className="text-right mt-0.5">{(!isAbsent && !isPause && _tkGapOf(p) > 0) ? <span data-testid={`rv-ctokki-gap-${p.id}`} title="この方の特記が しばらく書かれていません。様子や変化を ひとこと残してください（書くと 印は消えます）" style={{ display: 'inline-block', marginRight: 8, fontSize: 12, fontWeight: 'bold', color: '#9a3412', background: '#ffedd5', border: '1px solid #fdba74', borderRadius: 999, padding: '1px 8px', whiteSpace: 'nowrap' }}>特記 {_tkGapOf(p)} 週間なし</span> : null}<TokkiCount value={p.tokki} wide/></div>}
                 {/* ★ trial538: たたむ / 次の方へ(次の人を広げてそこまで送る) */}
                 {recCardMode !== 'all' && <div className="tsu-rv-foot">
                   <button type="button" data-testid={`rv-fold-${p.id}`} onClick={() => setRecOpenId(null)}><ChevronUp size={16}/> たたむ</button>
@@ -32624,7 +32635,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                           <textarea data-testid={`rv-tokki-${p.id}`} disabled={isReadOnly} value={p.tokki || ""} title={TOKKI_PAPER_TIP} onChange={(e) => updateRecord(p.id, 'tokki', e.target.value)} rows={2}
                             className={`flex-1 px-2 border rounded-lg text-xs bg-transparent outline-none disabled:opacity-80 resize-none ${isReadOnly ? 'border-transparent' : 'border-slate-300 shadow-inner bg-white'}`}
                             style={{fontSize:tsuFz(14),lineHeight:1.4,padding:'2px 6px',height:'100%'}}
-                            placeholder={isReadOnly ? "" : (isAbsent ? "欠席理由等..." : "特記事項...（サービス提供記録の紙には 130 字まで入ります）")} />
+                            data-hint={(!isReadOnly && !isAbsent && !isPause && _tkHintOf(p)) ? '1' : '0'} placeholder={isReadOnly ? "" : (isAbsent ? "欠席理由等..." : ((!isPause && _tkHintOf(p)) || "特記事項...（サービス提供記録の紙には 130 字まで入ります）"))} />
+                          {(!isReadOnly && !isAbsent && !isPause && _tkGapOf(p) > 0) ? <span data-testid={`rv-tokki-gap-${p.id}`} title="この方の特記が しばらく書かれていません。様子や変化を ひとこと残してください（書くと 印は消えます）" style={{ alignSelf: 'center', fontSize: tsuFz(10), fontWeight: 'bold', lineHeight: 1.25, textAlign: 'center', color: '#9a3412', background: '#ffedd5', border: '1px solid #fdba74', borderRadius: 8, padding: '2px 5px', whiteSpace: 'nowrap' }}>特記<br/>{_tkGapOf(p)}週なし</span> : null}
                           {!isReadOnly && <TokkiCount value={p.tokki} style={{alignSelf:'flex-end'}}/>}
                         </div>
                       );
