@@ -13944,23 +13944,27 @@ const tsuAbsFromApply = (store, iso, pid, who) => {
   return { ...base, [k]: nx };
 };
 const tsuAbsFromOf = (appData, iso, pid) => { try { const f = ((appData && appData.faxDataStore) || {})[`${iso}_${pid}`]; if (!f) return ''; return String((typeof f.reporter === 'string' && f.reporter.trim()) ? f.reporter : (f.fromPre || '')).trim(); } catch { return ''; } };
-function TsuFromPick({ patient, kind, value, onChange, testid, label }) {
+// ★ trial853(2026-12-29 本部): 欠席・振替の小窓では「誰からの連絡か」を必ず選ぶ(required)。選ぶまで 確定のボタンは押せない。分からないときは「その他」に書ける
+const tsuFromMissing = (v) => !String(v == null ? '' : v).trim();
+function TsuFromPick({ patient, kind, value, onChange, testid, label, required }) {
   const opts = React.useMemo(() => tsuFromOptions(patient, kind), [patient, kind]);
   const v = String(value || '');
   const [other, setOther] = React.useState(() => !!v && !opts.includes(v));
   const isOther = other || (!!v && !opts.includes(v));
+  const need = !!required && tsuFromMissing(v);
   const box = { fontSize: 16, minHeight: 44, border: '1px solid #cbd5e1', borderRadius: 10, padding: '6px 10px', background: 'white', color: '#1e293b', boxSizing: 'border-box', fontWeight: 'bold', maxWidth: '100%' };
   return (
     <div data-testid={`${testid}-wrap`}>
-      {label ? <div style={{ fontSize: 13, fontWeight: 'bold', color: '#475569', marginBottom: 6 }}>{label}</div> : null}
+      {label ? <div style={{ fontSize: 13, fontWeight: 'bold', color: '#475569', marginBottom: 6 }}>{label}{required ? <span data-testid={`${testid}-req`} style={{ marginLeft: 6, fontSize: 11, fontWeight: 'bold', color: '#c2410c', background: '#ffedd5', border: '1px solid #fdba74', borderRadius: 6, padding: '1px 6px', whiteSpace: 'nowrap' }}>必須</span> : null}</div> : null}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-        <select data-testid={testid} value={isOther ? TSU_FROM_OTHER : v} onChange={e => { const x = e.target.value; if (x === TSU_FROM_OTHER) { setOther(true); onChange(''); } else { setOther(false); onChange(x); } }} style={{ ...box, flex: '1 1 200px', minWidth: 0 }}>
-          <option value="">（選ばない）</option>
+        <select data-testid={testid} value={isOther ? TSU_FROM_OTHER : v} onChange={e => { const x = e.target.value; if (x === TSU_FROM_OTHER) { setOther(true); onChange(''); } else { setOther(false); onChange(x); } }} style={{ ...box, flex: '1 1 200px', minWidth: 0, ...(need && !isOther ? { border: '2px solid #f97316' } : {}) }}>
+          <option value="">{required ? '（選んでください）' : '（選ばない）'}</option>
           {opts.map(o => <option key={o} value={o}>{o}</option>)}
           <option value={TSU_FROM_OTHER}>その他（自由に入力）</option>
         </select>
-        {isOther && <input type="text" data-testid={`${testid}-other`} value={v} maxLength={30} autoComplete="off" onChange={e => onChange(e.target.value)} placeholder="例: 近所の方 / 訪問看護の方" style={{ ...box, flex: '1 1 200px', minWidth: 0, fontWeight: 'normal', userSelect: 'text' }} />}
+        {isOther && <input type="text" data-testid={`${testid}-other`} value={v} maxLength={30} autoComplete="off" onChange={e => onChange(e.target.value)} placeholder="例: 近所の方 / 訪問看護の方" style={{ ...box, flex: '1 1 200px', minWidth: 0, fontWeight: 'normal', userSelect: 'text', ...(need ? { border: '2px solid #f97316' } : {}) }} />}
       </div>
+      {need ? <div data-testid={`${testid}-need`} style={{ fontSize: 12, fontWeight: 'bold', color: '#c2410c', marginTop: 4 }}>{isOther ? 'どなたからの連絡かを書いてください。' : '誰からの連絡かを選んでください（当てはまる方がいないときは「その他」に書けます）。'}</div> : null}
     </div>
   );
 }
@@ -33081,7 +33085,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                     <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(statusModal.reasonCat, statusModal.substituteReason)}</b></div>
                   )}
                 </div>
-                <TsuFromPick testid="rv-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={(appData.patients||[]).find(pt => pt.id === ((_absFromKey(statusModal.id) || {}).pid))} value={statusModal.from} onChange={v => setStatusModal(s => ({...s, from: v}))} />
+                <TsuFromPick testid="rv-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={(appData.patients||[]).find(pt => pt.id === ((_absFromKey(statusModal.id) || {}).pid))} required={!!statusModal.furikaeDate} value={statusModal.from} onChange={v => setStatusModal(s => ({...s, from: v}))} />
                 {statusModal.furikaeDate && (()=>{
                   const d = new Date(statusModal.furikaeDate);
                   const dn = ['日','月','火','水','木','金','土'];
@@ -33113,7 +33117,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
                 {(statusModal.reasonCat || statusModal.reason.trim()) && (
                   <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(statusModal.reasonCat, statusModal.reason)}</b></div>
                 )}
-                <div className="mt-3"><TsuFromPick testid="rv-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={(appData.patients||[]).find(pt => pt.id === ((_absFromKey(statusModal.id) || {}).pid))} value={statusModal.from} onChange={v => setStatusModal(s => ({...s, from: v}))} /></div>
+                <div className="mt-3"><TsuFromPick testid="rv-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={(appData.patients||[]).find(pt => pt.id === ((_absFromKey(statusModal.id) || {}).pid))} required value={statusModal.from} onChange={v => setStatusModal(s => ({...s, from: v}))} /></div>
               </div>
               ) : (
               <div>
@@ -33134,8 +33138,8 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
             )}
             <div className="flex gap-3 mt-5">
               <button onClick={() => setStatusModal(s => ({...s, isOpen: false}))} className="whitespace-nowrap flex-1 py-2.5 rounded-xl text-sm font-bold bg-slate-100 text-slate-600 hover:bg-slate-200">キャンセル</button>
-              <button onClick={() => { const _rsn = statusModal.status==='欠席' ? composeAbsReason(statusModal.reasonCat, statusModal.reason) : statusModal.reason; const _sub = statusModal.status==='振替' ? composeAbsReason(statusModal.reasonCat, statusModal.substituteReason) : statusModal.substituteReason; applyStatusChange(statusModal.id, statusModal.status, _rsn, statusModal.furikaeDate, _sub, statusModal.furikaeAmpm||'AM', statusModal.pauseFromDate, statusModal.pauseToDate); if ((statusModal.status==='欠席' || (statusModal.status==='振替' && statusModal.furikaeDate)) && String(statusModal.from||'').trim()) { const _k = _absFromKey(statusModal.id); if (_k) { const _w = String(statusModal.from).trim(); setPendingAbsFrom(prev => [...prev, { iso: _k.iso, pid: _k.pid, who: _w }]); if (dirtyRef) dirtyRef.current = true; } } setStatusModal(s => ({...s, isOpen: false})); }}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-bold text-white ${statusModal.status==='休止'?'bg-orange-600 hover:bg-orange-700':'bg-blue-600 hover:bg-blue-700'}`}>確定</button>
+              <button data-testid="rv-status-ok" disabled={(statusModal.status==='欠席' || (statusModal.status==='振替' && !!statusModal.furikaeDate)) && tsuFromMissing(statusModal.from)} onClick={() => { if ((statusModal.status==='欠席' || (statusModal.status==='振替' && !!statusModal.furikaeDate)) && tsuFromMissing(statusModal.from)) return; const _rsn = statusModal.status==='欠席' ? composeAbsReason(statusModal.reasonCat, statusModal.reason) : statusModal.reason; const _sub = statusModal.status==='振替' ? composeAbsReason(statusModal.reasonCat, statusModal.substituteReason) : statusModal.substituteReason; applyStatusChange(statusModal.id, statusModal.status, _rsn, statusModal.furikaeDate, _sub, statusModal.furikaeAmpm||'AM', statusModal.pauseFromDate, statusModal.pauseToDate); if ((statusModal.status==='欠席' || (statusModal.status==='振替' && statusModal.furikaeDate)) && String(statusModal.from||'').trim()) { const _k = _absFromKey(statusModal.id); if (_k) { const _w = String(statusModal.from).trim(); setPendingAbsFrom(prev => [...prev, { iso: _k.iso, pid: _k.pid, who: _w }]); if (dirtyRef) dirtyRef.current = true; } } setStatusModal(s => ({...s, isOpen: false})); }}
+                className={`flex-1 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed ${statusModal.status==='休止'?'bg-orange-600 hover:bg-orange-700':'bg-blue-600 hover:bg-blue-700'}`}>確定</button>
             </div>
           </div>
         </div>,
@@ -45991,10 +45995,11 @@ function TransportView({ appData, onSave, selectedDate, setSelectedDate, onShowP
               <label className="block text-xs font-bold text-slate-600 mb-1">詳細（任意）</label>
               <input type="text" value={fkMove.detail||''} onChange={e=>setFkMove(m=>({...m, detail:e.target.value}))} placeholder="例: 通院のため" className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-bold outline-none mb-1"/>
               {(fkMove.cat || fkMove.detail) && <div className="text-[11px] text-slate-500 mb-3">記録される理由: {composeAbsReason(fkMove.cat, fkMove.detail) || '（なし）'}</div>}
-              {!(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl) && <div className="mt-2"><TsuFromPick testid="tp-furi-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={pt} value={fkMove.from !== undefined ? fkMove.from : tsuAbsFromOf(appData, fkMove.origIso || fkMove.fromIso, fkMove.pid)} onChange={v => setFkMove(m => ({...m, from: v}))} /></div>}
+              {!(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl) && <div className="mt-2"><TsuFromPick testid="tp-furi-from" required label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={pt} value={fkMove.from !== undefined ? fkMove.from : tsuAbsFromOf(appData, fkMove.origIso || fkMove.fromIso, fkMove.pid)} onChange={v => setFkMove(m => ({...m, from: v}))} /></div>}
               <div className="flex justify-end gap-2 mt-3">
                 <button onClick={()=>setFkMove(null)} className="whitespace-nowrap px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm">キャンセル</button>
-                <button onClick={()=>{ const rs = composeAbsReason(fkMove.cat, fkMove.detail); executeFurikaeMove(fkMove, rs); setFkMove(null); }} className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm">{(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl) ? '取り消す' : '振替を登録'}</button>
+                {(() => { const _back = !!(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl); const _fv = fkMove.from !== undefined ? fkMove.from : tsuAbsFromOf(appData, fkMove.origIso || fkMove.fromIso, fkMove.pid); const _need = !_back && tsuFromMissing(_fv); return (
+                <button data-testid="tp-furi-ok" disabled={_need} onClick={()=>{ if (_need) return; const rs = composeAbsReason(fkMove.cat, fkMove.detail); executeFurikaeMove(_back ? fkMove : { ...fkMove, from: _fv }, rs); setFkMove(null); }} className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm disabled:opacity-40 disabled:cursor-not-allowed">{(fkMove.origIso && fkMove.origIso === fkMove.toIso && (fkMove.origSl || 'AM') === fkMove.toSl) ? '取り消す' : '振替を登録'}</button>); })()}
               </div>
             </div>
           </div>
@@ -49077,7 +49082,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
       return { reasonCat: pr.cat || '', reason: pr.cat ? (pr.detail || '') : absReasonFromTokki(ex.tokki) };
     } catch { return null; }
   };
-  const _pickFuriFrom = (patch) => setFurikaeModal(m => { const nm = { ...m, ...patch }; if ((nm.mode || 'forward') === 'backward') { const r = _furiSrcReason(nm.fromDate); if (r) return { ...nm, ...r }; } return nm; });
+  const _pickFuriFrom = (patch) => setFurikaeModal(m => { let nm = { ...m, ...patch }; if ((nm.mode || 'forward') === 'backward') { /* ★ trial853: 休んだ日の休み連絡に 連絡者が入っていれば、はじめから出す(選び直さなくてよい) */ if (!String(nm.from || '').trim() && nm.fromDate && localPatient) { const _w = tsuAbsFromOf(appData, nm.fromDate, localPatient.id); if (_w) nm = { ...nm, from: _w }; } const r = _furiSrcReason(nm.fromDate); if (r) return { ...nm, ...r }; } return nm; });
   const subFuri = () => {
     // モーダル値をスナップショット (closure経由で参照、setFurikaeModal を最初に呼んでも有効)
     const _fromDate = furikaeModal.fromDate;
@@ -51952,7 +51957,7 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(absenceReasonModal.reasonCat, absenceReasonModal.reason)}</b></div>
                 )}
               </div>
-              {absenceReasonModal.status === '欠席' && <TsuFromPick testid="ms-abs-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={localPatient} value={absenceReasonModal.from} onChange={v => setAbsenceReasonModal(prev => ({...prev, from: v}))} />}
+              {absenceReasonModal.status === '欠席' && <TsuFromPick testid="ms-abs-from" required label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={localPatient} value={absenceReasonModal.from} onChange={v => setAbsenceReasonModal(prev => ({...prev, from: v}))} />}
               <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                 保存ボタンを押すまで反映されません。
               </div>
@@ -51960,8 +51965,8 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
             <div className="px-6 py-3 bg-slate-50 border-t flex justify-end gap-2">
               <button onClick={()=>setAbsenceReasonModal({isOpen:false,status:'',day:null,ap:null,isBase:false,reason:''})}
                 className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-200 text-sm">キャンセル</button>
-              <button onClick={applyAbsenceWithReason}
-                className="px-5 py-2 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 text-sm shadow">保存して反映</button>
+              <button data-testid="ms-abs-ok" disabled={absenceReasonModal.status === '欠席' && tsuFromMissing(absenceReasonModal.from)} onClick={() => { if (absenceReasonModal.status === '欠席' && tsuFromMissing(absenceReasonModal.from)) return; applyAbsenceWithReason(); }}
+                className="px-5 py-2 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 text-sm shadow disabled:opacity-40 disabled:cursor-not-allowed">保存して反映</button>
             </div>
           </div>
         </div>
@@ -52136,10 +52141,10 @@ function MasterView({ appData, onSave, targetPatientId, navigateTo, onPatientCha
                   <div className="text-[11px] text-slate-500 mt-1.5">記録される理由: <b className="text-slate-700">{composeAbsReason(furikaeModal.reasonCat, furikaeModal.reason)}</b></div>
                 )}
               </div>
-              <TsuFromPick testid="ms-furi-from" label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={localPatient} value={furikaeModal.from} onChange={v => setFurikaeModal(prev => ({...prev, from: v}))} />
+              <TsuFromPick testid="ms-furi-from" required label="誰からの連絡ですか（休み連絡の「連絡者」に入ります）" patient={localPatient} value={furikaeModal.from} onChange={v => setFurikaeModal(prev => ({...prev, from: v}))} />
               {furikaeModal.fromDate && (()=>{const d=new Date(furikaeModal.fromDate);const dn=['日','月','火','水','木','金','土'];return <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 text-sm"><div className="font-bold text-emerald-700">{otherLabel}：{d.getMonth()+1}月{d.getDate()}日（{dn[d.getDay()]}）{(furikaeModal.furikaeAmpm||'AM')==='AM'?'午前':'午後'}</div></div>;})()}
             </div>
-            <div className="px-6 py-4 bg-slate-50 border-t flex justify-end gap-3"><button onClick={() => setFurikaeModal({ isOpen: false, day: null, ampm: "", fromDate: "", reason: "", mode: 'forward' })} className="whitespace-nowrap px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-200 text-sm">キャンセル</button><button disabled={!furikaeModal.fromDate} onClick={subFuri} className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-lg active:scale-95 text-sm disabled:opacity-40">確定</button></div>
+            <div className="px-6 py-4 bg-slate-50 border-t flex justify-end gap-3"><button onClick={() => setFurikaeModal({ isOpen: false, day: null, ampm: "", fromDate: "", reason: "", mode: 'forward' })} className="whitespace-nowrap px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-200 text-sm">キャンセル</button><button data-testid="ms-furi-ok" disabled={!furikaeModal.fromDate || tsuFromMissing(furikaeModal.from)} onClick={() => { if (!furikaeModal.fromDate || tsuFromMissing(furikaeModal.from)) return; subFuri(); }} className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-lg active:scale-95 text-sm disabled:opacity-40 disabled:cursor-not-allowed">確定</button></div>
           </div>
         </div>
         );

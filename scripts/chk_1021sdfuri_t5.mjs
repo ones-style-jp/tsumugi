@@ -7,6 +7,8 @@
 import { chromium } from 'playwright';
 const b = await chromium.launch(); const r = {};
 const ctx = await b.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); const page = await ctx.newPage(); page.on('dialog', d => d.accept()); page.on('pageerror', e => console.log('PAGEERROR', e.message.slice(0, 200)));
+// ★ 2026-12-29 trial853: 「誰からの連絡か」が必須になった → 空なら「ご本人」を選んでから確定する
+const pickFrom = async (tid) => { const el = page.getByTestId(tid); if (await el.count() && !(await el.inputValue())) { await el.selectOption('ご本人'); await page.waitForTimeout(150); } };
 await page.goto('http://localhost:4175/', { waitUntil: 'networkidle' }); await page.waitForTimeout(800);
 if (await page.getByText('担当者を選択', { exact: false }).count()) { await page.locator('button', { hasText: /見本|例示|架空/ }).first().click().catch(() => {}); await page.waitForTimeout(800); }
 // 営業日(月〜土)の、今日以降でいちばん近い日
@@ -30,7 +32,7 @@ await cellClick('AM'); await page.locator('button:visible', { hasText: /^振替$
 r.fwdBtn = (await page.getByTestId('ms-furi-sameday').count()) === 1 && /同じ日の午後へ/.test(await page.getByTestId('ms-furi-sameday').innerText());
 await page.getByTestId('ms-furi-sameday').click(); await page.waitForTimeout(200);
 await page.locator('input[placeholder^="例: 発熱"]:visible').first().fill('通院');
-await page.locator('button:visible', { hasText: /^確定$/ }).last().click(); await page.waitForTimeout(1200);
+await pickFrom('ms-furi-from'); await page.locator('button:visible', { hasText: /^確定$/ }).last().click(); await page.waitForTimeout(1200);
 { const rs = await recOf(p1), sh = await shOf(p1); console.log('1 fwd', brief(rs), JSON.stringify(sh)); r.fwdSaved = sdOk(rs, sh, `振(${md})`) && /（通院）$/.test(rs[0].tokki); }
 await go('record', 'PM'); r.recPmShows = (await rowPids()).includes(p1);
 await go('record', 'AM'); r.recAmHides = !(await rowPids()).includes(p1);
@@ -43,7 +45,7 @@ await go('record', 'AM'); r.recBackAm = (await rowPids()).includes(p1);
 const p2 = await pickAm([p1]); r.has2 = !!p2; console.log('p', p1, p2);
 await openMaster(p2); await cellClick('PM'); await page.locator('button:visible', { hasText: /^振替$/ }).first().click(); await page.waitForTimeout(400);
 const opt = page.locator('button:visible', { hasText: new RegExp(`${base.getMonth() + 1}月${dn}日.*午前（同じ日）`) }); r.bwdOption = (await opt.count()) === 1;
-if (r.bwdOption) { await opt.click(); await page.waitForTimeout(200); await page.locator('button:visible', { hasText: /^確定$/ }).last().click(); await page.waitForTimeout(1200);
+if (r.bwdOption) { await opt.click(); await page.waitForTimeout(200); await pickFrom('ms-furi-from'); await page.locator('button:visible', { hasText: /^確定$/ }).last().click(); await page.waitForTimeout(1200);
   { const rs = await recOf(p2), sh = await shOf(p2); console.log('2 bwd', brief(rs), JSON.stringify(sh)); r.bwdSaved = sdOk(rs, sh, `振(${md})`); }
   await cellClick('PM'); await page.locator('button:visible', { hasText: /^取り消し$/ }).first().click(); await page.waitForTimeout(400);
   await page.locator('button:visible', { hasText: /「出席」に戻す/ }).first().click(); await page.waitForTimeout(1200);
@@ -52,7 +54,7 @@ if (r.bwdOption) { await opt.click(); await page.waitForTimeout(200); await page
 // ---- 3) 月間スケジュール: 取り消し「欠席のまま」 ----
 const p3 = await pickAm([p1, p2]); r.has3 = !!p3;
 await openMaster(p3); await cellClick('AM'); await page.locator('button:visible', { hasText: /^振替$/ }).first().click(); await page.waitForTimeout(400);
-await page.getByTestId('ms-furi-sameday').click(); await page.locator('input[placeholder^="例: 発熱"]:visible').first().fill('通院'); await page.locator('button:visible', { hasText: /^確定$/ }).last().click(); await page.waitForTimeout(1200);
+await page.getByTestId('ms-furi-sameday').click(); await page.locator('input[placeholder^="例: 発熱"]:visible').first().fill('通院'); await pickFrom('ms-furi-from'); await page.locator('button:visible', { hasText: /^確定$/ }).last().click(); await page.waitForTimeout(1200);
 await cellClick('PM'); await page.locator('button:visible', { hasText: /^取り消し$/ }).first().click(); await page.waitForTimeout(400);
 await page.locator('button:visible', { hasText: /「欠席」のまま/ }).first().click(); await page.waitForTimeout(1200);
 { const rs = await recOf(p3), sh = await shOf(p3); console.log('3 keepAbsent', brief(rs), JSON.stringify(sh)); r.keepAbsent = rs.length === 1 && rs[0].status === '欠席' && /通院/.test(rs[0].tokki || '') && sh[`${dn}_AM`] === '欠席' && sh[`${dn}_PM`] === undefined; }
@@ -67,7 +69,7 @@ const drag = async (fromSl, toSl) => {
   await row.scrollIntoViewIfNeeded(); const a = await row.boundingBox(); await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await page.mouse.down(); await page.waitForTimeout(700);
   await zone.scrollIntoViewIfNeeded().catch(() => {}); const z = await zone.boundingBox(); await page.mouse.move(z.x + z.width / 2, z.y + Math.min(z.height - 4, 12), { steps: 8 }); await page.waitForTimeout(200); await page.mouse.up(); await page.waitForTimeout(600); return true; };
 r.drag1 = await drag('AM', 'PM');
-if (r.drag1) { r.tpTitle = await page.getByText(/を同じ日の振替として登録/).count() > 0; await page.locator('input[placeholder="例: 通院のため"]:visible').first().fill('通院').catch(() => {}); await page.locator('button:visible', { hasText: /^振替を登録$/ }).first().click(); await page.waitForTimeout(1200);
+if (r.drag1) { r.tpTitle = await page.getByText(/を同じ日の振替として登録/).count() > 0; await page.locator('input[placeholder="例: 通院のため"]:visible').first().fill('通院').catch(() => {}); await pickFrom('tp-furi-from'); await page.locator('button:visible', { hasText: /^振替を登録$/ }).first().click(); await page.waitForTimeout(1200);
   { const rs = await recOf(p4), sh = await shOf(p4); console.log('4 tp fwd', brief(rs), JSON.stringify(sh)); r.tpSaved = sdOk(rs, sh, '振替') && /（通院）$/.test(rs[0].tokki); }
   r.drag2 = await drag('PM', 'AM');
   if (r.drag2) { r.tpBackTitle = await page.getByText(/の振替を取り消し/).count() > 0; await page.locator('button:visible', { hasText: /^取り消す$/ }).first().click(); await page.waitForTimeout(1200);
