@@ -12752,6 +12752,19 @@ function TsuLazyMount({ estHeight = 600, margin = 900, children, testId }) {
   return <div ref={ref} data-testid={testId} data-mounted={vis ? '1' : '0'} style={vis ? undefined : { height: h }}>{vis ? <div>{children}</div> : null}</div>;
 }
 
+// ★ 2026-12-29 trial854: サイドバーの計画書の名前の下に「未評価 N 名」(0 名なら出さない)。押すと 作成予定を「未評価」で絞って開く
+//   作成予定の画面へは 1 回きりの合図(sessionStorage + 画面がもう開いているとき用の event)で渡す
+const TSU_KK_STAGE_KEY = 'tsumugiKkStageAsk';
+const tsuKkStageAsk = (family, stage) => { try { sessionStorage.setItem(TSU_KK_STAGE_KEY, JSON.stringify({ family, stage, t: Date.now() })); window.dispatchEvent(new CustomEvent('tsumugi-kk-stage', { detail: { family, stage } })); } catch {} };
+const tsuKkStageTake = (family) => { try { const j = JSON.parse(sessionStorage.getItem(TSU_KK_STAGE_KEY) || 'null'); if (!j || j.family !== family || Date.now() - (j.t || 0) > 15000) return null; sessionStorage.removeItem(TSU_KK_STAGE_KEY); return j.stage || null; } catch { return null; } };
+function TsuSideEvalLabel({ tid, text, n, onPick }) {
+  if (!(n > 0)) return text;
+  return (<span className="inline-flex flex-col items-start md:items-center" style={{ lineHeight: 1.25 }}>
+    <span>{text}</span>
+    <span role="button" tabIndex={0} data-testid={`side-eval-${tid}`} data-n={n} title="目標の評価（達成度）が まだ入っていない方の人数です。押すと、作成予定を「未評価」で絞って開きます" onClick={(e) => { e.stopPropagation(); onPick(); }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onPick(); } }}
+      style={{ marginTop: 3, fontSize: 11, fontWeight: 'bold', color: '#9a3412', background: '#ffedd5', border: '1px solid #fdba74', borderRadius: 999, padding: '1px 8px', whiteSpace: 'nowrap', cursor: 'pointer' }}>未評価 {n} 名</span>
+  </span>);
+}
 function SidebarItem({ icon, label, active, onClick, badge }) {
   return (
     // ★ 2026-10-07(スマホでサイドバーが大きく見える): スマホ幅は行の高さを少し詰め(44px=押しやすさの目安は確保)、文字は左寄せ。iPad・PCは従来どおり
@@ -25649,8 +25662,10 @@ export default function App() {
     try {
       const dues = computePlanDues(appData).filter(d => d.note !== '未作成' && d.note !== 'ADL評価が未実施');
       // ★ 2026-12-18 trial774: 個別機能訓練 / ADL / 科学的介護 を別の画面にしたので数も分ける(kinou は前と同じ合計も残す)
-      return { tsusho: dues.filter(d => d.kind === 'tsusho').length, kinou: dues.filter(d => d.kind !== 'tsusho').length, kinouPlan: dues.filter(d => d.kind === 'kinou' || d.kind === 'undouki').length, adl: dues.filter(d => d.kind === 'adl').length, kagaku: dues.filter(d => d.kind === 'kagaku').length };
-    } catch { return { tsusho: 0, kinou: 0, kinouPlan: 0, adl: 0, kagaku: 0 }; }
+      // ★ 2026-12-29 trial854(本部「朝のお知らせに未評価の人数は いらない。計画書のところ・サイドバーで 分かるように」): 評価がまだの方の人数(作成予定の「未評価」の札と同じ数え方)
+      const _ev = (kinds) => { try { return new Set(computePlanDues(appData, null, { includeFuture: true }).filter(d => kinds.includes(d.kind) && planEvalOf(appData, d.kind, d.patient.id)).map(d => String(d.patient.id))).size; } catch { return 0; } };
+      return { tsusho: dues.filter(d => d.kind === 'tsusho').length, kinou: dues.filter(d => d.kind !== 'tsusho').length, kinouPlan: dues.filter(d => d.kind === 'kinou' || d.kind === 'undouki').length, adl: dues.filter(d => d.kind === 'adl').length, kagaku: dues.filter(d => d.kind === 'kagaku').length, evalTsusho: _ev(['tsusho']), evalKinou: _ev(['kinou', 'undouki']) };
+    } catch { return { tsusho: 0, kinou: 0, kinouPlan: 0, adl: 0, kagaku: 0, evalTsusho: 0, evalKinou: 0 }; }
   }, [appData]);
   const [printPreviewContent, _setPrintPreviewContentRaw] = useState(null);
   // ★ 担当者会議フロートメモ(2026-08-28): {patientId, meetingId}。 画面切替でも消えない小窓。
@@ -28939,10 +28954,10 @@ export default function App() {
               {(hasAddon(appData,'kinou_keikaku') || hasAddon(appData,'tsusho_keikaku') || hasAnyLifeAddon(appData)) && (
                 <SidebarGroup icon={<FileText size={18} />} label="計画書" activeChild={KK_PLAN_VIEWS.includes(currentView)}>
                   {hasAddon(appData,'tsusho_keikaku') && (
-                    <SidebarItem icon={<FileText size={16} />} label={_dueCounts.tsusho ? `通所介護計画書 (${_dueCounts.tsusho})` : '通所介護計画書'} active={kkFamilyOf(currentView) === 'tsusho'} onClick={() => _sideNav('keikaku_yotei')} />
+                    <SidebarItem icon={<FileText size={16} />} label={<TsuSideEvalLabel tid="tsusho" text={_dueCounts.tsusho ? `通所介護計画書 (${_dueCounts.tsusho})` : '通所介護計画書'} n={_dueCounts.evalTsusho} onPick={() => { tsuKkStageAsk('tsusho', 'eval'); _sideNav('keikaku_yotei'); }} />} active={kkFamilyOf(currentView) === 'tsusho'} onClick={() => _sideNav('keikaku_yotei')} />
                   )}
                   {(hasAddon(appData,'kinou_keikaku') || hasAnyLifeAddon(appData)) && (
-                    <SidebarItem icon={<Activity size={16} />} label={_dueCounts.kinouPlan ? `個別機能訓練計画書 (${_dueCounts.kinouPlan})` : '個別機能訓練計画書'} active={kkFamilyOf(currentView) === 'kinou'} onClick={() => _sideNav('kinou_yotei')} />
+                    <SidebarItem icon={<Activity size={16} />} label={<TsuSideEvalLabel tid="kinou" text={_dueCounts.kinouPlan ? `個別機能訓練計画書 (${_dueCounts.kinouPlan})` : '個別機能訓練計画書'} n={_dueCounts.evalKinou} onPick={() => { tsuKkStageAsk('kinou', 'eval'); _sideNav('kinou_yotei'); }} />} active={kkFamilyOf(currentView) === 'kinou'} onClick={() => _sideNav('kinou_yotei')} />
                   )}
                   {kkHasLife(appData) && <SidebarItem icon={<CloudUpload size={16} />} label="LIFE" active={currentView === 'life_submit'} onClick={() => _sideNav('life_submit')} />}
                   {(hasAddon(appData,'kasan_adl') || hasAddon(appData,'kasan_kagaku')) && <div className="px-3 pt-2 pb-0.5 text-[11px] font-bold text-slate-500 tracking-wide" data-testid="side-kasan-head">加算</div>}
@@ -59100,7 +59115,8 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const _yPatients = sortPatientsByKana((appData.patients||[]).filter(p => (p.status==='利用中' || p.status==='休止') && (isPatientListable(p) && !tsuNotStarted(p, appData))));
   // ★ 月別ブラウズ(2026-09-08 店舗要望): null=直近(従来の「期限1ヶ月前から」) / 1〜12=その月が期日の人を表示
   const [duesMonth, setDuesMonth] = React.useState(null);
-  const [stage, setStage] = React.useState(null); // ★ trial802: 段階で絞る(null = 今までの「直近」= 30 日以内)。over / m1 / m2 / m3
+  const [stage, setStage] = React.useState(() => tsuKkStageTake(family)); // ★ trial802: 段階で絞る(null = 今までの「直近」= 30 日以内)。over / m1 / m2 / m3 ／ trial854: サイドバーの「未評価 N 名」から来たときは eval で開く
+  React.useEffect(() => { const h = (e) => { const d = (e && e.detail) || {}; if (d.family === family && d.stage) { setDuesMonth(null); setStage(d.stage); try { sessionStorage.removeItem(TSU_KK_STAGE_KEY); } catch {} } }; window.addEventListener('tsumugi-kk-stage', h); return () => window.removeEventListener('tsumugi-kk-stage', h); }, [family]);
   const _allDues = React.useMemo(() => computePlanDues(appData, null, { includeFuture: true }), [appData]);
   // ★ ファミリーで絞る: tsusho=通所介護計画書 / kinou=個別機能訓練(3-3)+科学的介護+ADL加算
   // ★ 2026-12-18 trial774: 個別機能訓練(3-3・運動器)/ ADL維持等 / 科学的介護 は別の画面に分けた
@@ -59798,6 +59814,19 @@ function TsuPlanDupBox({ appData, groups, tid, summary, onKeep, onView }) {
 // ★ 2026-12-29 trial852(本部「計画書の続き」= 残りの 2: 要支援の方の計画書でも): 運動器機能向上計画書・個別サービス計画書(要支援)で選んだ運動を、その方の提供記録入力の個別運動へ。
 //   3-3(trial835)と同じ決まり: 計画書には _exIds で持つ(紙に出さない・_ で始まる鍵は 署名の照合に入らない)・反映は 押したときだけ・値を入れた日の記録は変わらない・計画書に無い運動は 空いた枠に残す。
 //   お店に 個別運動のメニューか 枠(type individual)が無ければ 何も出さない
+// ★ 2026-12-29 trial854: 保存済みの計画書の行に「運動が未反映」の印。その方の いちばん新しい計画書(一時保存でない)で、選んだ運動が 提供記録入力の個別運動と ちがうときだけ。押すと 編集の画面を開く(下の「提供記録入力の個別運動」の枠で反映する)
+function TsuPlanExPendingChip({ tid, appData, patient, kind, rec, onOpen }) {
+  const ss = appData.systemSettings;
+  if (!patient || !rec || rec.draft) return null;
+  const latest = planLatestOf(appData, kind, patient.id); if (!latest || latest.id !== rec.id) return null;
+  const menu = ((ss && Array.isArray(ss.individualExerciseItems)) ? ss.individualExerciseItems : []).filter(m => m && m.id && String(m.name || '').trim());
+  const slots = (effExerciseItems(ss) || []).filter(it => it && it.type === 'individual');
+  if (!menu.length || !slots.length) return null;
+  const exIds = kkExIdsOf(rec, menu); if (!exIds.length) return null;
+  let res = null; try { res = kkRecordPlan({ patient, slots, menu, curDefaults: tsuIndSlotDefaults(patient, ss), exIds }); } catch { return null; }
+  if (!res || !res.changed) return null;
+  return (<button type="button" data-testid={`${tid}-row-expend`} onClick={onOpen} title="この計画書で選んだ運動が、提供記録入力の個別運動に まだ入っていません。押すと 編集の画面を開きます（下の「提供記録入力の個別運動」の枠で反映できます）" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>運動が未反映</button>);
+}
 function TsuPlanExToRecord({ tid, appData, patient, rec, onPick, onSave }) {
   const ss = appData.systemSettings;
   const menu = React.useMemo(() => ((ss && Array.isArray(ss.individualExerciseItems)) ? ss.individualExerciseItems : []).filter(m => m && m.id && String(m.name || '').trim()), [ss]);
@@ -60150,6 +60179,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                     <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>長期目標: {r.longGoal || '（未入力）'}</div>
                   </div>
                   <div className="flex gap-2 shrink-0 flex-wrap items-center justify-end" style={{ marginLeft: 'auto' }}>
+                    <TsuPlanExPendingChip tid="uk" appData={appData} patient={patient} kind="undouki" rec={r} onOpen={() => setEditing({ ...r })} />
                     <TsuPlanSignRow appData={appData} kind="undouki" rec={r} onAsk={askSign}/>
                     <button onClick={()=>setEditing({ ...r })} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                     <button type="button" data-testid="uk-row-dl" onClick={()=>{ if (_ukAiGate(r)) return; setPrintPickId(r.id); }} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>
@@ -60830,6 +60860,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                       <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>短期目標(機能): {r.shortKinou||'（未入力）'}</div>
                     </div>
                     <div className="flex gap-2 shrink-0 flex-wrap items-center justify-end" style={{ marginLeft: 'auto' }}>
+                      <TsuPlanExPendingChip tid="kk" appData={appData} patient={patient} kind="kinou" rec={r} onOpen={() => setEditing(r)} />
                       {_evalNeed && _evalRec && _evalRec.id === r.id ? <button type="button" data-testid="kk-row-eval" onClick={()=>openEval(r)} title="押すと、編集の画面で 達成度の所を開きます" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>未評価（{_evalNeed.need.map(n => n.label).join('・')}）</button> : null}
                       <TsuPlanSignRow appData={appData} kind="kinou" rec={r} onAsk={askSign}/>
                       <button onClick={()=>setEditing(r)} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
@@ -62688,6 +62719,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                       <div className="text-xs text-slate-500 mt-0.5 truncate" style={{maxWidth:420}}>短期目標: {r.shortGoal||'（未入力）'}</div>
                     </div>
                     <div className="flex gap-2 shrink-0 flex-wrap items-center justify-end" style={{ marginLeft: 'auto' }}>
+                      <TsuPlanExPendingChip tid="tk" appData={appData} patient={patient} kind="tsusho" rec={r} onOpen={() => setEditing(_migrate(r))} />
                       {_evalNeed && _evalRec && _evalRec.id === r.id ? <button type="button" data-testid="tk-row-eval" onClick={()=>openEval(r)} title="押すと、編集の画面で 達成度の所を開きます" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>未評価（{_evalNeed.need.map(n => n.label).join('・')}）</button> : null}
                       <TsuPlanSignRow appData={appData} kind="tsusho" rec={r} onAsk={askSign}/>
                       <button onClick={()=>setEditing(_migrate(r))} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
