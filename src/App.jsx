@@ -59,6 +59,7 @@ import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, planSignHashFull, strokesToPath
 import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSnap, FS_PLAN_LABEL } from './lib/fsPlanLink.js'; // ★ trial803: 通所介護計画書 ⇄ フェイスシート
 import { asmtReasonCands } from './lib/asmtReason.js'; // ★ trial813
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
+import { prGoalRows, prRowsSame, prSvcEvalCopied, prSvcEvalClear, prPeriod, prSvcPeriod } from './lib/planReview.js'; // ★ trial856: 見直しのときの 前回との違い・期間の案
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, tokkiFuriRefersTo, shiftFuriFromCells } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { tkFlowFit, TK_FLOW_AVAIL } from './lib/tkFlowFit.js'; // ★ 2026-12-24 trial815: 紙の「1日の流れ」を 枠に入れる(行が多いと下の欄が紙からはみ出した)
 import { bgJobStart, bgJobList, bgJobSubscribe, bgJobProgress, bgJobCancel, bgJobCanceled, bgJobFinish, bgJobTake, bgJobDismiss, bgJobAnyRunning, bgJobLine } from './lib/bgJobs.js'; // ★ 2026-12-24 trial816: AI の下書き・読み取りを 画面の外で続ける(別の画面へ行っても止まらない)
@@ -60585,6 +60586,16 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   </div>) : null}
                 <div className="flex flex-wrap gap-2">{[['dz', _kkLifeOn ? '病名・傷病名コード' : '病名'], ['goal', _kkLifeOn ? '新しい目標・ICF コード' : '新しい目標'], ['prog', '訓練の内容（行動）'], ['after', '実施後の対応（Ⅲ）']].map(([k, l]) => (
                   <button key={k} type="button" data-testid={`kk-review-go-${k}`} onClick={() => kkGoSec(k)} className="tsu-tap px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm font-bold hover:bg-emerald-100">{l}</button>))}</div>
+                {/* ★ trial856: 目標と訓練の内容(行動)が 前回と同じか。前回の短期目標が「達成」なのに 同じ文のままなら知らせる */}
+                {(() => { const pv = { ..._prevRec, ...(prevEvalPatch || {}) };
+                  const mk = (pre, ach) => prGoalRows(editing, pv, [['Kinou', '機能'], ['Katsudo', '活動'], ['Sanka', '参加']].map(([x, l]) => ({ key: pre + x, label: l, achKey: ach }))).filter(g => g.prevText);
+                  const sh = mk('short', 'shortAchieve'), lo = mk('long', 'longAchieve'); const pr = prRowsSame(editing.programs, _prevRec.programs, 'content');
+                  const tx = (L) => L.length ? `${L.length} つのうち ${L.filter(g => g.same).length} つが 前回と同じ` : '前回の記載なし';
+                  const w = sh.filter(g => g.warn);
+                  return (<div data-testid="kk-review-same" className="mt-2.5 text-xs text-slate-600 leading-relaxed">
+                    <div><span className="font-bold">短期目標</span>：<span data-testid="kk-review-same-short">{tx(sh)}</span>　<span className="font-bold">長期目標</span>：<span data-testid="kk-review-same-long">{tx(lo)}</span>　<span className="font-bold">訓練の内容（行動）</span>：<span data-testid="kk-review-same-prog">{pr.total ? `${pr.total} 行のうち ${pr.same} 行が 前回と同じ` : '未入力'}</span></div>
+                    {w.length ? <div data-testid="kk-review-warn" className="font-bold text-orange-700 mt-1">前回の短期目標は「達成」です。同じままの目標があります（{w.map(g => g.label).join('・')}）。新しい目標を入れてください。</div> : null}
+                  </div>); })()}
               </div>
             )}
             <div className="bg-white rounded-xl border border-slate-200 p-4">
@@ -62186,6 +62197,73 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _cap = _shien ? TSU_BOXCAP.tkS : TSU_BOXCAP.tk;
   const _tokkiBox = _cap.tokki; // ★ trial756: 利用予定を特記事項に印刷しなくなったので、特記事項は枠いっぱい使える
   const _docTitle = (r) => tkPlanTypeOf(r, patient) === 'shien' ? _shienTitle : '通所介護計画書';
+  // ★ 2026-12-29 trial856(本部 12/18「計画書の見直しだと 新しい目標と行動も入力しないといけない。欄を増やして」): 見直し(前回の計画書がある)のとき、上に「見直しで直すところ」。
+  //   前回の評価(達成度・総括 = 前回の計画書に保存)・目標とサービス提供内容(行動)が 前回と同じか・目標の期間が 前回のままなら 今回の期間に直す(lib/planReview.js)
+  const tkGoSec = (k) => { const el = document.querySelector(`[data-tk-sec="${k}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const _tkBase = (e) => parseJpDate(e && e.createdDate) || new Date();
+  const _tkLongOf = (e, p) => [p.next.longSetDate || (e && e.longSetDate) || '', p.next.longDueDate || (e && e.longDueDate) || ''];
+  const tkFixPeriod = () => { if (!_prevRec) return; setEditing(e => { const p = prPeriod(e, _prevRec, _tkBase(e)); const [lf, lt] = _tkLongOf(e, p); const sp = prSvcPeriod(e.services, _prevRec.services, lf, lt); if (!p.stale && !sp.changed) return e; return { ...e, ...p.next, services: sp.rows }; }); markDirty(); };
+  const _tkReview = () => { if (!editing || !_prevRec) return null;
+    const pv = { ..._prevRec, ...(prevEvalPatch || {}) }; const nSvc = _shien ? 4 : 5;
+    const G = prGoalRows(editing, pv, [{ key: 'longGoal', label: '長期目標', achKey: 'longAchieve' }, { key: 'shortGoal', label: '短期目標', achKey: 'shortAchieve' }]);
+    const S = prRowsSame((editing.services || []).slice(0, nSvc), _prevRec.services, 'content');
+    const P = prPeriod(editing, _prevRec, _tkBase(editing)); const [lf, lt] = _tkLongOf(editing, P); const SP = prSvcPeriod(editing.services, _prevRec.services, lf, lt);
+    const EC = (!editing._savedAt || editing.draft) ? prSvcEvalCopied(editing.services, _prevRec.services) : 0;
+    const pvCap = (tkPlanTypeOf(_prevRec, patient) === 'shien' ? TSU_BOXCAP.tkS : TSU_BOXCAP.tk).soukatsu;
+    const setPv = (patch) => { setPrevEvalPatch(q => ({ ...(q || {}), ...patch })); markDirty(); };
+    const chip = (g) => g.empty ? ['未入力', 'border-orange-300 bg-orange-50 text-orange-800'] : g.warn ? ['前回と同じ', 'border-orange-300 bg-orange-50 text-orange-800'] : g.same ? ['前回と同じ', 'border-slate-300 bg-slate-50 text-slate-600'] : ['変えました', 'border-emerald-300 bg-emerald-50 text-emerald-800'];
+    const hasDates = P.items.some(it => it.curSet || it.curDue);
+    return (
+      <div data-testid="tk-review-guide" className="bg-white rounded-xl border-2 border-emerald-300 p-4 space-y-3">
+        <div className="flex items-center gap-2"><span className="text-sm font-bold text-emerald-700">見直しで直すところ</span><TsuHint>前回の計画書を写しています。前回の評価を入れてから、目標・サービス提供内容（行動）・目標の期間を、今回の内容に直してください。</TsuHint></div>
+        <div data-testid="tk-prev-eval" className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+          <div className="flex items-center gap-2 mb-2"><span className="text-xs font-bold text-amber-800">前回の計画書の評価（作成日：{_prevRec.createdDate || '—'}）</span><TsuHint>達成度と総括は、この計画書を保存したときに、前回の計画書へ入ります。①〜⑤ の評価は、前回の計画書を開いて「評価の欄を出す」から入れます。</TsuHint></div>
+          <div className="grid md:grid-cols-2 gap-2">
+            {G.map(g => { const k = g.key === 'longGoal' ? 'longAchieve' : 'shortAchieve'; return (
+              <div key={g.key} className="bg-white rounded-lg border border-amber-200 p-2.5">
+                <div className="text-xs font-bold text-slate-600">{g.label}</div>
+                <div data-testid={`tk-prev-text-${g.key}`} className="text-[12px] text-slate-600 my-1 whitespace-pre-wrap break-words">{String(_prevRec[g.key] || '').trim().slice(0, 160) || '（目標の記載なし）'}</div>
+                <div className="flex items-center gap-1.5 flex-wrap" style={{justifyContent:'flex-start'}}><span className="text-[11px] text-slate-500">達成度</span>
+                  {TK_ACHIEVE.map(o => <button key={o} type="button" data-testid={`tk-prev-${k}`} data-v={o} aria-pressed={g.ach === o} onClick={() => setPv({ [k]: g.ach === o ? '' : o })} className={`tsu-tap-h40 px-3 py-1 rounded border text-xs font-bold ${g.ach === o ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>)}
+                  {!g.ach ? <span data-testid={`tk-prev-none-${k}`} className="text-[11px] font-bold text-orange-700">未評価</span> : null}
+                </div>
+              </div>); })}
+          </div>
+          <div className="mt-2" data-testid="tk-prev-soukatsu"><KKField label="総括（前回の計画書の評価のまとめ）" box={pvCap} value={pv.soukatsu || ''} onChange={v => setPv({ soukatsu: v })} rows={2}/></div>
+        </div>
+        <div data-testid="tk-review-now" className="rounded-lg border border-slate-200 p-3 space-y-2">
+          <div className="text-xs font-bold text-slate-700">今回の目標と行動</div>
+          {G.map(g => { const [t, c] = chip(g); return (
+            <div key={g.key} data-testid={`tk-review-${g.key}`} data-same={g.same ? '1' : '0'} className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+              <span className="text-xs font-bold text-slate-600" style={{minWidth:'4.5em'}}>{g.label}</span>
+              <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${c}`}>{t}</span>
+              {g.warn ? <span data-testid={`tk-review-warn-${g.key}`} className="text-xs font-bold text-orange-700">前回は「達成」です。新しい目標を入れてください。</span> : null}
+            </div>); })}
+          <div data-testid="tk-review-svc" data-same={String(S.same)} data-total={String(S.total)} className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+            <span className="text-xs font-bold text-slate-600" style={{minWidth:'4.5em'}}>行動（①〜{_shien ? '④' : '⑤'}）</span>
+            <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${S.total && S.same < S.total ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-slate-50 text-slate-600'}`}>{S.total ? `${S.total} 行のうち ${S.same} 行が 前回と同じ` : '未入力'}</span>
+          </div>
+          {EC > 0 ? <div data-testid="tk-review-evalleft" className="flex items-center gap-2 flex-wrap bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-2" style={{justifyContent:'flex-start'}}>
+            <span className="text-xs font-bold text-orange-800">①〜{_shien ? '④' : '⑤'} に、前回の評価の印（実施・達成・効果）が写っています（{EC} 行）。</span>
+            <button type="button" data-testid="tk-review-evalclear" onClick={() => { setEditing(e => ({ ...e, services: prSvcEvalClear(e.services) })); markDirty(); }} className="tsu-tap-h40 px-3 py-1 rounded-lg border border-orange-400 bg-white text-orange-800 text-xs font-bold hover:bg-orange-100">評価の印を消す</button>
+          </div> : null}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button type="button" data-testid="tk-review-go-goal" onClick={() => tkGoSec('goal')} className="tsu-tap px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm font-bold hover:bg-emerald-100">新しい目標</button>
+            <button type="button" data-testid="tk-review-go-svc" onClick={() => tkGoSec('svc')} className="tsu-tap px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm font-bold hover:bg-emerald-100">サービス提供内容（行動）</button>
+          </div>
+        </div>
+        {(P.stale || SP.changed > 0) ? (
+          <div data-testid="tk-review-period" data-stale="1" className="rounded-lg border border-orange-200 bg-orange-50 p-3">
+            <div className="text-xs font-bold text-orange-800 mb-1">{P.stale ? '目標の期間が、前回のままです' : `①〜${_shien ? '④' : '⑤'} の期間が、前回のままです`}</div>
+            {P.items.filter(it => it.stale).map(it => <div key={it.k} data-testid={`tk-review-period-${it.k}`} className="text-[12px] text-slate-700 leading-relaxed">{it.label}：{it.curSet || '（なし）'} 〜 {it.curDue || '（なし）'}　→　<b>{it.nextSet} 〜 {it.nextDue}</b></div>)}
+            {SP.changed > 0 ? <div data-testid="tk-review-period-svc" className="text-[12px] text-slate-700 leading-relaxed">①〜{_shien ? '④' : '⑤'} の期間（{SP.changed} 行）：<b>{lf || '（なし）'} 〜 {lt || '（なし）'}</b> にします</div> : null}
+            <div className="flex items-center gap-2 flex-wrap mt-2" style={{justifyContent:'flex-start'}}>
+              <button type="button" data-testid="tk-review-period-fix" onClick={tkFixPeriod} className="tsu-tap px-3 py-2 rounded-lg border border-orange-400 bg-white text-orange-800 text-sm font-bold hover:bg-orange-100">今回の期間に直す</button>
+              <TsuHint>設定日は この計画書の作成日、長さは 前回と同じにします。直したあと、目標の欄で 日付を変えられます。</TsuHint>
+            </div>
+          </div>
+        ) : hasDates ? <div data-testid="tk-review-period" data-stale="0" className="text-xs font-bold text-emerald-700">目標の期間は、今回の期間になっています。</div> : null}
+      </div>); };
   const updEx = (i, patch) => { setEditing(e => ({ ...e, exercises: (e.exercises || []).map((x, k) => k === i ? { ...x, ...patch } : x) })); markDirty(); };
   const addEx = () => { setEditing(e => ({ ...e, exercises: [...(e.exercises || []), { content: '', amount: '', freq: '', note: '' }].slice(0, 8) })); markDirty(); };
   const delEx = (i) => { setEditing(e => ({ ...e, exercises: (e.exercises || []).filter((_, k) => k !== i) })); markDirty(); };
@@ -62271,7 +62349,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   const _tkIso = (r) => dateIsoAny(r && r.setsumeiDate) || dateIsoAny(r && r.createdDate) || '';
   const _tkMgrAuto = (r) => tsuMgrOn(appData, _tkIso(r));
   const _tkDupAuthor = (r) => { const nm = tsuDupPerson(appData, r.author, _tkIso(r), tsuMgrNow(appData)); if (tsuPersonKey(nm) === tsuPersonKey(r.author)) return {}; const st = tsuStaffAsOf((appData.diarySettings && appData.diarySettings.staff) || [], tsuTodayIso()).find(x => x && tsuPersonKey(x.name) === tsuPersonKey(nm)); return { author: nm, authorJob: (st && st.role) || (nm ? '管理者' : '') }; };
-  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_withFsNews(_tkTypeFix(_migrate({...r, _fsNew: undefined, _fsTouched: undefined, _fsSnap: undefined, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})), r)); };
+  const dupRecord=(r)=>{ const _lv=_fsAuto(patient); setEditing(_withFsNews(_tkTypeFix(_migrate({...r, _fsNew: undefined, _fsTouched: undefined, _fsSnap: undefined, ..._tkDupAuthor(r), mgrName:'', id:`tk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate:r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762: 初回作成日が空なら いちばん古い計画書の作成日 */, createdDate:toReiwa(tsuTodayIso()), longAchieve:'', shortAchieve:'', soukatsu:'', saihyokaDate:'', ...(Array.isArray(r.services) ? { services: prSvcEvalClear(r.services) } : {}) /* ★ trial856: ①〜⑤ の評価の印(実施・達成・効果)は 前回の計画書のもの = 写さない */, setsumeiDate:'', setsumeisha:'', doui:'', aiDraft: undefined, cpRead: undefined, imported: undefined /* ★ 12/17: 取り込みの印も写さない */ /* ★ trial721: AI の下書きの印とケアプランの控えは写さない(前回の控えは前回の計画書に残る) */, adlLevel: _lv.adlLevel || r.adlLevel || '', demLevel: _lv.demLevel || r.demLevel || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */})), r)); };
   // ★ trial828: 作る・見直すとき、いちばん新しい計画書が 今日の作成日なら 新しく作らずに それを開く(一時保存は前から続きを開く)
   const _tkStartFromLatest = () => { const r0 = records[0]; if (r0 && r0.draft) setEditing(_withFsNews(_tkTypeFix(_migrate({ ...r0 })), null, true)); else if (r0 && planDupKey(r0, dateIsoAny) === tsuTodayIso()) setEditing(_withFsNews(_tkTypeFix(_migrate({ ...r0 })), null, true)); /* 保存のあとに フェイスシートで変わった欄は 知らせる */ else if (r0) dupRecord(r0); else setEditing(newRecord()); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
@@ -62443,6 +62521,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                   <div className="md:col-span-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">印刷に「暫定」と出ます。認定の結果が出たら、一覧の「本計画にする」で本計画を作り、もう一度説明・同意をもらってください。</div>
                 </div>)}
             </div>
+            {_tkReview()}
             <div className="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
               <div className="text-sm font-bold text-emerald-800 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
               <div className="text-[11px] text-emerald-900 opacity-70 mb-3">最新の各様式から空欄へ取り込みます（入力済みの欄はそのまま）。アセスメントシートは、入っている文の下に 1 行ずつ足します。</div>
@@ -62532,7 +62611,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
               </div>
               {!_shien && <div className="text-[10px] text-slate-400 mt-2">★ = 入浴介助加算（Ⅱ）を算定する場合に記入が必要な欄</div>}
             </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div data-tk-sec="goal" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               <div className="text-sm font-bold text-blue-700 mb-3">Ⅱ　利用目標</div>
               {[['long','長期目標'],['short','短期目標']].map(([k,t])=>(
                 <div key={k} className="mb-3 last:mb-0">
@@ -62562,7 +62641,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 </div>
               ))}
             </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div data-tk-sec="svc" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               {(() => { const _hasEv = (editing.services||[]).some(x => x && (x.jisshi || x.tassei || String(x.effect||'').trim())); const _evOn = tkEvalShow[editing.id || '_new'] ?? _hasEv; return (
               <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
                 <div className="text-sm font-bold text-blue-700">{_shien ? 'Ⅲ　サービス提供内容（①〜④）' : 'Ⅱ　サービス提供内容（①〜⑤）'}</div>
