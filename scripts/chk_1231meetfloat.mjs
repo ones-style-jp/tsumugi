@@ -1,0 +1,197 @@
+// 2026-12-31 担当者会議記録の小窓(trial860 / 安定版 1231a) と 分析(個人)の 日々の詳細記録(trial860)
+//   F: 小窓は「置き場」(いま見えている範囲)の中に出る・iPad は ページの中の位置(absolute)・キーボードが出ているあいだは その上に収まる・上の 保存 / 終了 が見切れない
+//   S(試験版だけ): 右下のつまみで 横・縦の大きさ(文字の大きさは変わらない)・「分割」= 本体を左に寄せて 記録を右に・境目で幅を変える・たたむ / 全画面 / 終了で 本体が戻る・この端末に覚える
+//   D(試験版だけ): 日々の詳細記録 = 下に動かしても 見出しの行が残る・血圧を測った時刻・再検の行
+//   実行: node chk/chk_1231meetfloat.mjs --port 4175   (安定版の組み立て: --port 4173 --stable)
+import { chromium, devices } from 'playwright';
+const PORT = (() => { const i = process.argv.indexOf('--port'); return i >= 0 ? process.argv[i + 1] : '4175'; })();
+const STABLE = process.argv.includes('--stable');
+const b = await chromium.launch(); const r = {}; const errs = [];
+const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const fakeVv = (h, top) => `(() => { const f = { get width() { return window.innerWidth; }, height: ${h}, offsetTop: ${top}, offsetLeft: 0, pageTop: ${top}, pageLeft: 0, scale: 1, addEventListener() {}, removeEventListener() {} }; try { Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => f }); } catch {} })();`;
+async function open(label, dev, init) {
+  const ctx = await b.newContext({ ...dev, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); if (init) await ctx.addInitScript(init); const page = await ctx.newPage();
+  page.on('dialog', d => d.accept().catch(() => {})); page.on('pageerror', e => { errs.push(`${label}: ${e.message.slice(0, 160)}`); });
+  await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(700);
+  if (await page.getByText('担当者を選択', { exact: false }).count()) { await page.locator('button', { hasText: /見本|例示|架空/ }).first().click().catch(() => {}); await page.waitForTimeout(700); }
+  await page.evaluate(() => { localStorage.removeItem('tsumugi_meet_float_ui'); });
+  const pid = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3')); const p = d.patients.find(x => x.status === '利用中');
+    p.personalFile = { ...(p.personalFile || {}), meetings: [] }; p.docBurden = [{ id: 'b1', name: 'image.jpg', type: 'image/jpeg', data: 'data:image/jpeg;base64,AAAA', uploadedAt: '2026年8月4日' }];
+    p.startDate = '2025-01-27'; p.cmOffice = p.cmOffice || '見本ケアプラン'; p.cmName = p.cmName || '見本 花子';
+    localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); Object.keys(localStorage).filter(k => k.startsWith('tsumugi_meet_draft')).forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('tsumugi_resume_meeting_float'); return p.id; });
+  const openPF = async (tab) => { await page.evaluate(([pid, tab]) => { sessionStorage.setItem('tsumugiReopenPF', JSON.stringify(tab ? { patientId: pid, tab } : { patientId: pid })); sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'master', pid, t: Date.now() })); }, [pid, tab]); await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2200); await page.locator('button', { hasText: 'あとで' }).click({ timeout: 300 }).catch(() => {}); };
+  const M = page.locator('[data-testid="personal-file-modal"]');
+  const nMeet = () => page.evaluate((pid) => (JSON.parse(localStorage.getItem('daycareAppData_v3')).patients.find(p => p.id === pid).personalFile.meetings || []).length, pid);
+  const fl = page.getByTestId('meeting-float');
+  const openCM = async () => { if (!(await M.count())) await openPF('cat_3'); await page.locator('[data-testid="personal-file-modal"] button:visible', { hasText: /ケアプラン・担当者会議/ }).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(300); };
+  await openPF('cat_3'); await openCM(); await page.getByTestId('meet-new-float').click(); await page.waitForTimeout(700);
+  return { ctx, page, fl, pid, openPF, openCM };
+}
+const geo = (page) => page.evaluate(() => { const q = (s) => document.querySelector(s); const f = q('[data-testid="meeting-float"]'), st = q('[data-testid="meeting-float-stage"]'), ar = q('.tsu-app-root'); if (!f || !st) return null;
+  const a = f.getBoundingClientRect(), s = st.getBoundingClientRect(), ap = ar ? ar.getBoundingClientRect() : null; const ta = q('[data-testid="meet-content"]');
+  return { l: a.left, t: a.top, r: a.right, b: a.bottom, w: a.width, h: a.height, sl: s.left, st: s.top, sw: s.width, sh: s.height, abs: st.dataset.abs, spos: getComputedStyle(st).position, fpos: getComputedStyle(f).position, mode: f.dataset.mode || '', iw: window.innerWidth, ih: window.innerHeight,
+    appW: ap ? ap.width : 0, appR: ap ? ap.right : 0, dockCls: document.documentElement.classList.contains('tsu-meet-dock'), fs: ta ? parseFloat(getComputedStyle(ta).fontSize) : 0, docScroll: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    head: (() => { const x = q('[data-testid="meeting-float-close"]'); if (!x) return null; const c = x.getBoundingClientRect(); return { t: c.top, b: c.bottom }; })() }; });
+const drag = async (page, x0, y0, dx, dy) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x0 + dx / 2, y0 + dy / 2, { steps: 4 }); await page.mouse.move(x0 + dx, y0 + dy, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(250); };
+const near = (a, b2, t = 2) => Math.abs(a - b2) <= t;
+
+// ── F: PC ──
+{
+  const { ctx, page, fl } = await open('pc', { viewport: { width: 1366, height: 900 } });
+  let g = await geo(page);
+  r.F1_pc_stage = !!g && g.abs === '0' && g.spos === 'fixed' && g.fpos === 'absolute' && near(g.sw, g.iw) && near(g.sh, g.ih);
+  r.F2_pc_right_bottom = !!g && near(g.iw - g.r, 16) && near(g.ih - g.b, 16) && g.t >= 0 && g.l >= 0;
+  r.F3_pc_head_visible = !!g && !!g.head && g.head.t >= 0 && g.head.b <= g.ih;
+  // つかんで動かす(帯の 題名のあたり)
+  await drag(page, g.l + 60, g.t + 18, -300, -120); let g2 = await geo(page);
+  r.F4_pc_drag = near(g2.l, g.l - 300, 3) && near(g2.t, g.t - 120, 3);
+  await drag(page, g2.l + 60, g2.t + 18, -3000, -3000); g2 = await geo(page);
+  r.F5_pc_clamp = g2.l >= 3 && g2.t >= 3 && g2.l <= 6 && g2.t <= 6;
+  // 入力して 保存できる
+  await page.getByTestId('meet-content').fill('検査の記録'); await page.waitForTimeout(200);
+  r.F6_pc_type = (await page.getByTestId('meet-content').inputValue()) === '検査の記録';
+  if (!STABLE) {
+    // ── S: 大きさ(右下のつまみ) ──
+    g = await geo(page); const fs0 = g.fs;
+    await drag(page, g.r - 8, g.b - 8, 220, 160); g2 = await geo(page);
+    r.S1_resize_w = near(g2.w, g.w + 220, 4); r.S2_resize_h = g2.h >= g.h + 100 || near(g2.h, g.h + 160, 4); r.S3_resize_font_same = g2.fs === fs0;
+    r.S4_resize_lefttop_stay = near(g2.l, g.l, 2) && near(g2.t, g.t, 2);
+    await page.getByTestId('meeting-float-zoomin').click(); await page.waitForTimeout(200); const g3 = await geo(page);
+    r.S5_zoom_font_only = g3.fs > fs0 && near(g3.w, g2.w, 2);
+    await page.getByTestId('meeting-float-zoomout').click(); await page.waitForTimeout(200);
+    // ── S: 分割 ──
+    await page.getByTestId('meeting-float-dock').click(); await page.waitForTimeout(400); let d = await geo(page);
+    r.S6_dock_mode = d.mode === 'dock' && d.dockCls && near(d.r, d.iw) && near(d.t, 0) && near(d.h, d.ih);
+    r.S7_dock_third = near(d.w, Math.round(d.iw / 3), 3);
+    r.S8_dock_no_overlap = d.appR <= d.l + 1 && near(d.appW, d.iw - d.w, 2);
+    r.S9_dock_head = !!d.head && d.head.t >= 0;
+    await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/meet_dock_pc.png` }).catch(() => {});
+    // 境目をつかんで 幅を変える
+    await drag(page, d.l + 6, 450, -150, 0); let d2 = await geo(page);
+    r.S10_divider = near(d2.w, d.w + 150, 6) && near(d2.appW, d2.iw - d2.w, 2);
+    // たたむ → 本体が戻る → 開く → また分割
+    await page.getByTestId('meeting-float-min').click(); await page.waitForTimeout(400);
+    r.S11_fold_restores = await page.evaluate(() => { const ap = document.querySelector('.tsu-app-root').getBoundingClientRect(); return Math.abs(ap.width - window.innerWidth) <= 1 && !document.documentElement.classList.contains('tsu-meet-dock') && !!document.querySelector('[data-testid="meeting-float-pill"]'); });
+    await page.locator('button', { hasText: /（タップで開く）/ }).click(); await page.waitForTimeout(400); d = await geo(page);
+    r.S12_unfold_dock = d.mode === 'dock' && d.dockCls && near(d.w, d2.w, 2);
+    // 全画面 → 戻すと分割
+    await page.getByTestId('meeting-float-size').click(); await page.waitForTimeout(400); d = await geo(page);
+    r.S13_full = d.mode === 'full' && !d.dockCls && near(d.w, d.iw) && near(d.appW, d.iw, 1);
+    await page.getByTestId('meeting-float-size').click(); await page.waitForTimeout(400); d = await geo(page);
+    r.S14_back_to_dock = d.mode === 'dock' && d.dockCls;
+    // 入力した文は そのまま
+    r.S15_text_kept = (await page.getByTestId('meet-content').inputValue()) === '検査の記録';
+    // 終了(保存せず) → 本体が戻る
+    await page.getByTestId('meeting-float-close').click(); await page.waitForTimeout(300);
+    await page.locator('button:visible', { hasText: /保存せずに終了/ }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(500);
+    r.S16_close_restores = await page.evaluate(() => { const ap = document.querySelector('.tsu-app-root').getBoundingClientRect(); return Math.abs(ap.width - window.innerWidth) <= 1 && !document.documentElement.classList.contains('tsu-meet-dock') && !document.querySelector('[data-testid="meeting-float-stage"]'); });
+    // この端末に覚える → もう一度 小窓で開くと 分割のまま
+    r.S17_pref_saved = await page.evaluate(() => { try { const o = JSON.parse(localStorage.getItem('tsumugi_meet_float_ui')); return o.mode === 'dock' && o.ratio > 0.4 && o.w > 500; } catch { return false; } });
+  }
+  await ctx.close();
+}
+if (!STABLE) {
+  // 覚えた形で開く(分割) → 重ねるに戻す
+  const { ctx, page } = await open('pc2', { viewport: { width: 1366, height: 900 } }, `try { localStorage.setItem('tsumugi_meet_float_ui', JSON.stringify({ scale: 1, w: 0, h: 0, mode: 'dock', ratio: 0.4 })); } catch {}`);
+  await page.waitForTimeout(100); let d = await geo(page);
+  r.S18_pref_used = !!d && (d.mode === 'dock' ? near(d.w, Math.round(1366 * 0.4), 3) : false);
+  await page.getByTestId('meeting-float-dock').click(); await page.waitForTimeout(400); d = await geo(page);
+  r.S19_undock = d.mode === 'float' && !d.dockCls && near(d.appW, d.iw, 1) && d.w < 400;
+  await ctx.close();
+}
+// ── F: iPad(横・ページの中の位置) ──
+{
+  const { ctx, page } = await open('ipad', { viewport: { width: 1180, height: 820 }, userAgent: IPAD_UA, hasTouch: true, isMobile: false });
+  const g = await geo(page);
+  r.F7_ipad_abs = !!g && g.abs === '1' && g.spos === 'absolute' && g.fpos === 'absolute';
+  r.F8_ipad_in_view = !!g && g.l >= 0 && g.t >= 0 && g.r <= g.iw && g.b <= g.ih && near(g.iw - g.r, 16) && near(g.ih - g.b, 16);
+  r.F9_ipad_doc_not_scroll = !!g && g.docScroll <= 0;
+  await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/meet_float_ipad.png` }).catch(() => {});
+  await ctx.close();
+}
+// ── F: iPad でキーボードが出ている形(見えている範囲 = 上の 420px) ──
+{
+  const { ctx, page } = await open('ipad-kb', { viewport: { width: 1180, height: 820 }, userAgent: IPAD_UA, hasTouch: true, isMobile: false }, fakeVv(420, 0));
+  const g = await geo(page);
+  r.F10_kb_fit = !!g && near(g.sh, 420) && g.b <= 420 + 1 && g.h <= 412 + 1 && g.t >= 0;
+  r.F11_kb_head = !!g && !!g.head && g.head.t >= 0 && g.head.b <= 420;
+  await ctx.close();
+}
+// ── F: iPad が ページを下へずらしている形(ずれ 200・見えている範囲 420) ──
+{
+  const { ctx, page } = await open('ipad-shift', { viewport: { width: 1180, height: 820 }, userAgent: IPAD_UA, hasTouch: true, isMobile: false }, fakeVv(420, 200));
+  const g = await geo(page);
+  r.F12_shift_follow = !!g && near(g.st, 200) && g.t >= 200 - 1 && g.b <= 620 + 1;
+  r.F13_shift_head = !!g && !!g.head && g.head.t >= 200 - 1;
+  r.F14_shift_doc_not_scroll = !!g && g.docScroll <= 0;
+  await ctx.close();
+}
+// ── F: スマホ(今までどおり 画面に固定) ──
+{
+  const { ctx, page } = await open('phone', devices['iPhone 13']);
+  const g = await geo(page);
+  r.F15_phone_fixed = !!g && g.abs === '0' && g.spos === 'fixed' && g.r <= g.iw + 1 && g.l >= 0;
+  r.F16_phone_no_dock = (await page.getByTestId('meeting-float-dock').count()) === 0;
+  await ctx.close();
+}
+// ── D: 分析(個人)の 日々の詳細記録(試験版だけ) ──
+if (!STABLE) {
+  const base = new Date(); const now = new Date(base.getFullYear(), base.getMonth(), 27, 10, 0, 0); if (now.getDay() === 0) now.setDate(26);
+  const ctx = await b.newContext({ viewport: { width: 1180, height: 820 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); await ctx.clock.install({ time: now });
+  const page = await ctx.newPage(); page.on('dialog', d => d.accept().catch(() => {})); page.on('pageerror', e => { errs.push(`det: ${e.message.slice(0, 160)}`); });
+  await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(700);
+  await page.evaluate(([y, m]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3'));
+    const p = (d.patients || []).filter(x => x.status === '利用中' && x.address)[0]; p.scheduleAmPm = ['', 'AM', 'AM', 'AM', 'AM', 'AM', 'AM']; p.scheduleHistory = []; p.scheduleChangeHistory = []; p.pauseHistory = []; p.startDate = '2025-01-01'; delete p.endDate;
+    d.holidays = []; d.ticketRecords = (d.ticketRecords || []).filter(x => x.patientId !== p.id);
+    const wd = ['日', '月', '火', '水', '木', '金', '土'];
+    for (let dd = 1; dd <= 25; dd++) { const dt = new Date(y, m - 1, dd); if (dt.getDay() === 0) continue;
+      const rec = { id: `tr_${p.id}_${y}_${m}_${dd}`, patientId: p.id, name: p.name, kana: p.kana || '', date: `${m}月${dd}日`, year: y, dayOfWeek: wd[dt.getDay()], status: '出席', tokki: `検査の特記 ${dd}`, temp: '36.4', bpUpSt: '124', bpDnSt: '74', plSt: '66', bpUpEn: '120', bpDnEn: '70', plEn: '64', massage: '', exercises: {}, kibunArrival: 'good', _savedAt: Date.now() };
+      if (dd === 5 || dd === 6 && dt.getDay() === 0) { /* 下で */ }
+      d.ticketRecords.push(rec); }
+    const recs = d.ticketRecords.filter(x => x.patientId === p.id);
+    // 2 件目: 測った時刻だけ ／ 3 件目: 再検あり(1 回目 150/92 脈70 9:05 → 2 回目 138/84 脈72 9:20)・終了は 1 回だけ(15:40)
+    Object.assign(recs[1], { bpTSt_AM: '9:10' });
+    Object.assign(recs[2], { bpUpSt: '138', bpDnSt: '84', plSt: '72', bpUpSt_AM: '138', bpDnSt_AM: '84', plSt_AM: '72', bpTSt_AM: '9:20', bpTEn_AM: '15:40', bpRe: [{ phase: 'St', ampm: 'AM', n: 1, up: '150', dn: '92', pl: '70', time: '9:05', at: 1 }] });
+    localStorage.setItem('daycareAppData_v3', JSON.stringify(d)); localStorage.setItem('tsumugiSidebarOpen', '0');
+    sessionStorage.setItem('tsumugi_resume_view', JSON.stringify({ view: 'dash_personal', pid: p.id, t: Date.now() }));
+  }, [now.getFullYear(), now.getMonth() + 1]);
+  await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(2500); await page.locator('button:visible', { hasText: /^あとで$/ }).first().click({ timeout: 500 }).catch(() => {});
+  const tb = page.getByTestId('det-table');
+  if (!(await tb.count())) { await page.locator('#sec-detail').click().catch(() => {}); await page.waitForTimeout(400); }
+  r.D0_table = (await tb.count()) === 1 && (await tb.locator('tbody tr').count()) >= 18;
+  if (r.D0_table) {
+    await page.getByTestId('det-scroll').scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+    const m = await page.evaluate(async () => { const sc = document.querySelector('[data-testid="det-scroll"]'); const ths = [...sc.querySelectorAll('thead th')]; const wait = (ms) => new Promise(z => setTimeout(z, ms));
+      const can = sc.scrollHeight > sc.clientHeight + 40; sc.scrollTop = 500; sc.scrollLeft = 300; await wait(200);
+      const c = sc.getBoundingClientRect(); const t0 = ths[0].getBoundingClientRect(), t5 = ths[5].getBoundingClientRect(); const lastRow = sc.querySelector('tbody tr:last-child td').getBoundingClientRect();
+      const td0 = sc.querySelector('tbody tr:nth-child(15) td').getBoundingClientRect();
+      const pin = document.querySelector('[data-det-pin]'); const pinB = pin ? pin.getBoundingClientRect().bottom : 0;
+      // ページを いちばん下まで動かしたとき、見出しの行が 上の帯に隠れず 画面の中に見えている
+      let sp = sc.parentElement; while (sp && sp !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sp).overflowY) && sp.scrollHeight > sp.clientHeight + 1)) sp = sp.parentElement;
+      if (sp && sp !== document.body) sp.scrollTop = sp.scrollHeight; else window.scrollTo(0, 1e6); await wait(250);
+      const c9 = sc.getBoundingClientRect(); const h9 = ths[5].getBoundingClientRect(); const pin9 = pin ? pin.getBoundingClientRect().bottom : 0;
+      const headSeen = h9.top >= pin9 - 1 && h9.bottom <= window.innerHeight && c9.bottom <= window.innerHeight + 1;
+      const out = { can, headSeen, dbg: [Math.round(h9.top), Math.round(pin9), Math.round(c9.top), Math.round(c9.bottom), window.innerHeight, pinB | 0], st: sc.scrollTop, headTop: Math.abs(t0.top - c.top) <= 1.5 && Math.abs(t5.top - c.top) <= 1.5, leftHead: Math.abs(t0.left - c.left) <= 1.5, leftCell: Math.abs(td0.left - c.left) <= 1.5, fits: c.height <= window.innerHeight, bg: getComputedStyle(ths[5]).backgroundColor, lastRowTop: lastRow.top };
+      sc.scrollTop = 0; sc.scrollLeft = 0; return out; });
+    r.D1_inner_scroll = m.can && m.st > 100 && m.fits;
+    r.D2_head_sticky = m.headTop && m.bg !== 'rgba(0, 0, 0, 0)';
+    r.D2b_head_seen_under_bar = m.headSeen === true; if (!m.headSeen) console.log('headSeen dbg', JSON.stringify(m.dbg));
+    r.D3_left_sticky = m.leftHead && m.leftCell;
+    const rows = tb.locator('tbody tr');
+    const cell = async (i, id) => (await rows.nth(i).getByTestId(id).innerText()).replace(/\s+/g, ' ').trim();
+    const c0 = await cell(0, 'det-bp-st'), c1 = await cell(1, 'det-bp-st'), c2 = await cell(2, 'det-bp-st'), e2 = await cell(2, 'det-bp-en');
+    r.D4_no_time_plain = /^124\/74 ?\(66\)$/.test(c0);
+    r.D5_time_shown = /124\/74/.test(c1) && /9:10/.test(c1) && !/再検/.test(c1);
+    r.D6_recheck = /150\/92/.test(c2) && /9:05/.test(c2) && /再検/.test(c2) && /9:20/.test(c2) && /138\/84/.test(c2) && /脈72/.test(c2);
+    r.D7_end_time = /120\/70/.test(e2) && /15:40/.test(e2) && !/再検/.test(e2);
+    if (!r.D6_recheck || !r.D5_time_shown) console.log('cells', JSON.stringify({ c0, c1, c2, e2 }));
+    await page.evaluate(() => { const sc = document.querySelector('[data-testid="det-scroll"]'); sc.scrollTop = 120; }); await page.waitForTimeout(200);
+    await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/det_sticky.png` }).catch(() => {});
+  }
+  await ctx.close();
+}
+r.no_page_error = errs.length === 0; if (errs.length) console.log('ERR', errs.slice(0, 5));
+await b.close();
+const ks = Object.keys(r); const ng = ks.filter(k => r[k] !== true);
+console.log(JSON.stringify(r, null, 1)); console.log(`RESULT ${ng.length ? 'FAIL' : 'PASS'} ${ks.length - ng.length}/${ks.length}${ng.length ? ' NG: ' + ng.join(',') : ''}`);
+process.exit(ng.length ? 1 : 0);

@@ -984,3 +984,9 @@ body:has([data-testid="sign-full"]) [data-testid="save-toast"] { display: none !
    赤枠を 2px の線にすると、欄の中が 2px せまくなって 太い字(Windows など)で左の数字が欠けた。
    線は 1px のまま、内側に 1px の影を重ねて 太く見せる(欄の中の広さは ふつうの欄と同じ) */
 .tsu-tp-redbox { box-shadow: inset 0 0 0 1px #dc2626; }
+
+/* ★ trial860(2026-12-31 本部「担当者会議記録を 画面を分けて置きたい。3 分の 2 はデータ・3 分の 1 は書くところ」):
+   記録を右に置いているあいだ、本体(.tsu-app-root・画面に固定)は その左に収める。幅は 小窓の側が --tsu-meet-dock-w に入れる。iPad・PC の幅だけ */
+@media (min-width: 768px) {
+  html.tsu-meet-dock .tsu-app-root { width: calc(100vw - var(--tsu-meet-dock-w, 33vw)) !important; }
+}

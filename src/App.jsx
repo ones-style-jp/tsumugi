@@ -8,7 +8,7 @@ import {
   ArrowRight, Menu, BookOpen, Lock, Unlock, QrCode, MoveUp, MoveDown, GripVertical, AlertTriangle,
   ChevronLeft, ChevronRight, Save, UserPlus, Clock, CalendarOff, CalendarRange, PenTool, History,
   ChevronDown, ChevronUp, Thermometer, Heart, Copy, Edit3, Edit2, MessageSquare, Briefcase, Car,
-  ArrowUpDown, Maximize2, Minimize2, Minus, ZoomIn, ZoomOut, Undo2, CheckCheck, // ★ 2026-10-22: 上の帯のアイコン(試し) // ★ 2026-11-05 trial524: 担当者会議記録の帯(全画面・小窓・折りたたむ)
+  ArrowUpDown, Maximize2, Minimize2, PanelRight, Minus, ZoomIn, ZoomOut, Undo2, CheckCheck, // ★ 2026-10-22: 上の帯のアイコン(試し) // ★ 2026-11-05 trial524: 担当者会議記録の帯(全画面・小窓・折りたたむ)
   SquareUser, Dumbbell, ScrollText, CalendarDays, Info, // ★ 2026-12-28 trial837(本部「ナビの言葉と印は どちらかだけに」): Navigation の印は外した(言葉だけ) // ★ 2026-11-04 trial513: 説明のマーク(TsuHint) // ★ 2026-10-29: 提供記録の名前から開く行き先(基本情報・運動メニュー・支援経過表・月間スケジュール)
 } from 'lucide-react';
 import { ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -33416,6 +33416,25 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   const detTblRef = React.useCallback((t) => { try { _detRo.current && _detRo.current.disconnect(); } catch {} _detRo.current = null; if (!t) return; const th = t.querySelector('thead th'); if (!th) return;
     const upd = () => { try { t.style.setProperty('--det-c1', `${th.offsetWidth}px`); } catch {} }; upd();
     try { const ro = new ResizeObserver(upd); ro.observe(th); _detRo.current = ro; } catch {} }, []);
+  // ★ trial860(2026-12-31 本部「日々の詳細記録を 下にスクロールすると 見出しが見えなくなる。上も固定に」): 表の枠の高さ = 上に固定されている帯(利用者・期間・タブ)の下から 画面の下まで。
+  //   いちばん下まで動かしたときに、表の枠が ちょうど 帯の下に収まる高さにする(枠の中で動かす → 見出しの行が残る)。帯の高さ・画面の大きさが変わったら 測り直す
+  const _detScRo = useRef(null);
+  const detScRef = React.useCallback((el) => { try { _detScRo.current && _detScRo.current(); } catch {} _detScRo.current = null; if (!el) return;
+    const upd = () => { try {
+      let sp = el.parentElement; while (sp && sp !== document.body) { const cs = getComputedStyle(sp); if (/(auto|scroll)/.test(cs.overflowY) && (sp.scrollHeight > sp.clientHeight + 1 || sp.id === 'tsuContentScroller')) break; sp = sp.parentElement; }
+      const er = el.getBoundingClientRect(); const vh = window.innerHeight; let bottom = vh, gap = 24, top = 0;
+      if (sp && sp !== document.body) { const sr = sp.getBoundingClientRect(); bottom = Math.min(vh, sr.bottom); top = sr.top; gap = Math.max(0, (sp.scrollHeight - sp.scrollTop - sp.clientHeight) + (sr.bottom - er.bottom)); }
+      else { const de = document.documentElement; gap = Math.max(0, (de.scrollHeight - window.scrollY - vh) + (vh - er.bottom)); }
+      const bar = document.querySelector('.tsu-tabbar'); if (bar && bar.offsetParent) bottom = Math.min(bottom, bar.getBoundingClientRect().top);
+      const pin = document.querySelector('[data-det-pin]'); const pinB = pin ? Math.max(top, pin.getBoundingClientRect().bottom) : top;
+      const h = Math.max(240, Math.min(vh - 60, Math.round(bottom - Math.min(gap, 80) - pinB - 4)));
+      el.style.setProperty('--det-maxh', `${h}px`);
+    } catch {} };
+    upd(); const t1 = setTimeout(upd, 400), t2 = setTimeout(upd, 1500);
+    let ro = null; try { ro = new ResizeObserver(upd); const pin = document.querySelector('[data-det-pin]'); if (pin) ro.observe(pin); ro.observe(document.documentElement); } catch {}
+    window.addEventListener('resize', upd);
+    _detScRo.current = () => { clearTimeout(t1); clearTimeout(t2); window.removeEventListener('resize', upd); try { ro && ro.disconnect(); } catch {} };
+  }, []);
   const [monPick, setMonPick] = useState('recent'); // ★ 2026-10-03: モニタリングは既定で「当月・前月」の2件、他の月は選択して1件表示(全部並べない)
   // ★ 親 (FamilyPatientView) から externalPeriod が来たら同期
   React.useEffect(() => {
@@ -33956,7 +33975,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   return (
     <div className="w-full" style={{backgroundColor:'#f0f4f9', ...(familyMode ? {minHeight:'100%'} : {height:'100%', overflowY:'auto'})}}>
       {/* ヘッダーバー（固定） — scroll container 内で sticky */}
-      {/* ★ 2026-10-08(ユーザー要望): スマホは上部(利用者・期間・ジャンプ)を画面に固定。事業所の画面だけ(ご家族・ケアマネ画面は別の固定) */}<TsuPhonePin testId="pin-dash-personal" on={!familyMode && !compactMode}><div style={{position:'sticky',top: stickyTop, zIndex:familyMode?40:30,background: familyMode ? '#f4f8ed' : '#f0f4f9'}}>
+      {/* ★ 2026-10-08(ユーザー要望): スマホは上部(利用者・期間・ジャンプ)を画面に固定。事業所の画面だけ(ご家族・ケアマネ画面は別の固定) */}<TsuPhonePin testId="pin-dash-personal" on={!familyMode && !compactMode}><div data-det-pin="1" style={{position:'sticky',top: stickyTop, zIndex:familyMode?40:30,background: familyMode ? '#f4f8ed' : '#f0f4f9'}}>
       {/* ★ 分析個人ヘッダ: 淡い青グラデーション、 文字は黒で読みやすく */}
       {/* ★ 2026-10-08(ユーザー報告: スマホで上部が広すぎ・大きさがばらばら): 事業所の画面だけ、スマホは部品の高さをそろえて詰める(CSS tsu-dash-hdr) */}
       <div className={(!compactMode && !familyMode) ? `tsu-dash-hdr tsu-pd-hdr ${pdOpsOpen ? 'tsu-pd-open' : ''}${_stOnly ? ' tsu-pd-only' : ''}` : undefined} style={{background: compactMode ? '#d4e7a5' : 'linear-gradient(135deg,#dbeafe 0%,#93c5fd 100%)',color: compactMode ? '#3d5021' : '#1e293b',padding:'12px 24px',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8}}>
@@ -36463,13 +36482,15 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               <span style={{fontSize:13,color:'#334155',fontWeight:'bold'}}>{detailRecs.length}件</span>
             </div>
           </div>
-          <div style={{overflowX:'auto'}}>
+          {/* ★ trial860(2026-12-31 本部「下にスクロールすると 見出し(日付・状態・血圧・運動の名前)が見えなくなる。左の日付のように 上も固定に」):
+              表の枠を 画面の高さまでにして 枠の中で動かす → 見出しの行が 上に残る(記録が少なく 枠に収まるときは 今までどおり)。ダウンロードの紙には付けない */}
+          <div data-testid="det-scroll" ref={anaNarrow ? undefined : detScRef} style={{overflowX:'auto', ...(anaNarrow ? null : { overflowY:'auto', maxHeight:'var(--det-maxh, calc(100dvh - 260px))' })}}>
             <table ref={detTblRef} data-testid="det-table" style={{minWidth:900,borderCollapse:'collapse',fontSize:13}}>
               <thead>
                 <tr style={{backgroundColor:'#f8fafc',borderBottom:'1px solid #94a3b8'}}>
                   {/* ★ 項目名を中央配置 (左寄せ → center) */}
                   {['日付','状態',...(_kibunOn2 ? ['体調(通)','体調(帰)'] : []),'体温','開始 血圧/脈',...(_showEn2 ? [`${secondBpLabel(appData)} 血圧/脈`] : []),...(effExerciseItems(appData.systemSettings)).map(e=>e.name),'介護整体','特記'].map((h,hi)=>(
-                    <th key={h} data-det-stick={hi < 2 ? hi : undefined} style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',fontSize:14,...(hi < 2 ? _detStick(hi, '#f8fafc', 3) : null)}}>{h}</th>
+                    <th key={h} data-det-stick={hi < 2 ? hi : undefined} style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',fontSize:14,...(anaNarrow ? null : { position:'sticky', top:0, zIndex:3, backgroundColor:'#f8fafc', boxShadow:'inset 0 -1px 0 #94a3b8' }),...(hi < 2 ? _detStick(hi, '#f8fafc', 4) : null),...((hi === 1 && !anaNarrow) ? { boxShadow:'1px 0 0 #cbd5e1, inset 0 -1px 0 #94a3b8' } : null)}}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -36480,6 +36501,9 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                   const tempW=tempN&&tempN>=37.1; const bpW=bpN&&bpN>=140;
                   // ★ 2026-11-21 trial606(ユーザー要望「詳細記録の血圧を上/下で色分け(終了時も)」): 上は140以上、下は90以上をそれぞれ別の色で。脈はそのまま
                   const _bpCell=(up,dn,pl)=>{ if(!up) return '-'; const u=Number(up), d=(dn!==''&&dn!=null)?Number(dn):null; const uw=u>=140, dw=d!=null&&d>=90; return <><span data-bp="up" style={{color:uw?'#dc2626':'#475569'}}>{up}</span><span style={{color:'#94a3b8'}}>/</span><span data-bp="dn" style={{color:dw?'#ea580c':'#475569'}}>{dn}</span>{pl&&<span style={{color:'#334155',marginLeft:3,fontSize:14}}>({pl})</span>}{(uw||dw)&&<span title={uw&&dw?'上も下も高め':uw?'上が高め':'下が高め'}>⚠</span>}</>; };
+                  // ★ trial860(2026-12-31 本部「血圧を測った時間も出す。再検の記録も ここに」): 上 = 1 回目の値・その下に 測った時刻・再検(測り直した方だけ)。提供票と同じ読み方(tsuBpTicketCells)。ダウンロードの紙は 今までどおり
+                  const _bt = anaNarrow ? null : tsuBpTicketCells(r);
+                  const _bpSub = (t, lines) => ((t || lines.length) ? <div data-testid="det-bp-sub" style={{fontSize:12,fontWeight:'normal',color:'#64748b',lineHeight:1.35,marginTop:2}}>{t ? <div data-testid="det-bp-time">{t}</div> : null}{lines.map((l, li) => <div key={li} data-testid="det-bp-re" style={{color:'#c2410c',fontWeight:'bold'}}>再検 {l}</div>)}</div> : null);
                   return (
                     <tr key={r.id} style={{borderBottom:'1px solid #eef2f6',backgroundColor:ri%2===0?'white':'#eef2f6'}}>
                       {/* ★ データセルも中央配置で項目名と揃える */}
@@ -36501,10 +36525,10 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
                         {r.temp?`${r.temp}℃`:'-'}{tempW&&'⚠'}
                       </td>
                       <td data-testid="det-bp-st" style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>
-                        {_bpCell(r.bpUpSt,r.bpDnSt,r.plSt)}
+                        {_bt ? <>{_bpCell(_bt.upSt,_bt.dnSt,_bt.plSt)}{_bpSub(_bt.tSt, _bt.lines.filter(l => !l.startsWith('終了')))}</> : _bpCell(r.bpUpSt,r.bpDnSt,r.plSt)}
                       </td>
                       {_showEn2 && <td data-testid="det-bp-en" style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#475569',whiteSpace:'nowrap'}}>
-                        {_bpCell(r.bpUpEn,r.bpDnEn,r.plEn)}
+                        {_bt ? <>{_bpCell(_bt.upEn,_bt.dnEn,_bt.plEn)}{_bpSub(_bt.tEn, _bt.lines.filter(l => l.startsWith('終了')).map(l => l.slice(2)))}</> : _bpCell(r.bpUpEn,r.bpDnEn,r.plEn)}
                       </td>}
                       {(effExerciseItems(appData.systemSettings)).map(ex=>{
                         let rawV = r.exercises?.[ex.id];
@@ -72196,6 +72220,23 @@ function TsuMeetPackViewer({ onClose }) {
       {cur && float && <MeetingFloatWidget key={`${float.meetingId}_${float.nonce}`} appData={cur.data} onSave={saveMeet} float={float} onClose={() => setFloat(null)} />}
     </div>);
 }
+// ★ 2026-12-31(本部「iPad で 小窓の文字を範囲選択すると 画面が上下に激しく動く・ふだん行けない所までスクロールできる・上の 保存 / 終了 が見切れる」):
+//   小窓は「画面に固定」(position:fixed)で出していた。iPad は 固定の枠の中の入力欄で 文字を選ぶと、選んだ所を見せようとして ページごと動かす(固定の枠は一緒に動くので いつまでも止まらない)。
+//   対策: ① iPad・PC の幅(本体が画面に固定で ページそのものは動かない)の iPad では、小窓を「ページの中の位置」(absolute)で置く ② 小窓は「いま見えている範囲」(キーボードの上)の中に収める
+//   ③ 欄を離れたときに ページがずれたままなら 元に戻す
+// ★ trial860(2026-12-31 本部「小窓を 横にも広げたい(広げると 文字が大きくなるだけ)・画面を分けて 3 分の 2 はデータ・3 分の 1 は書くところ、あとで調整できると 重ならなくて見やすい」):
+//   大きさ(横・縦)は 右下のつまみで自由に。文字の大きさは 虫めがねのボタンだけ。「分割」= 本体を左に寄せて 記録を右に置く(境目をつかんで 幅を変える)。この端末に覚える
+const TSU_MEET_UI_KEY = 'tsumugi_meet_float_ui';
+const tsuMeetUiLoad = () => { try { const o = JSON.parse(localStorage.getItem(TSU_MEET_UI_KEY) || '{}'); return (o && typeof o === 'object') ? o : {}; } catch { return {}; } };
+const tsuMeetUiSave = (o) => { try { localStorage.setItem(TSU_MEET_UI_KEY, JSON.stringify(o)); } catch {} };
+const tsuMeetStageRect = () => {
+  try {
+    const de = document.documentElement; const lw = de.clientWidth || window.innerWidth, lh = de.clientHeight || window.innerHeight;
+    const vv = tsuVv(); if (!vv || Math.abs((Number(vv.scale) || 1) - 1) > 0.01) return { left: 0, top: 0, w: lw, h: lh };
+    const w = Math.min(lw, Math.round(vv.width)), h = Math.min(lh, Math.round(vv.height)); if (h < 200 || w < 200) return { left: 0, top: 0, w: lw, h: lh };
+    return { left: Math.max(0, Math.min(Math.round(Number(vv.offsetLeft) || 0), lw - w)), top: Math.max(0, Math.min(Math.round(Number(vv.offsetTop) || 0), lh - h)), w, h };
+  } catch { return { left: 0, top: 0, w: (typeof window !== 'undefined' && window.innerWidth) || 1024, h: (typeof window !== 'undefined' && window.innerHeight) || 768 }; }
+};
 function MeetingFloatWidget({ appData, onSave, float, onClose }) {
   const patient = (appData.patients||[]).find(p => p.id === float.patientId);
   const meeting = (patient?.personalFile?.meetings||[]).find(m => m.id === float.meetingId);
@@ -72289,45 +72330,104 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
   };
   // ★ 2026-10-16(ユーザー報告「場合によって画面の外に行って見えなくなる」): 小窓は必ず画面の中に収める(動かした後・大きさを変えた後・画面の回転や大きさの変化)
   const clampPos = React.useCallback(() => { try { const el = boxRef.current; if (!el) return; const r = el.getBoundingClientRect();
-    setPos(p => { if (!p) return p; const nx = Math.max(4, Math.min(window.innerWidth - r.width - 4, p.x)), ny = Math.max(4, Math.min(window.innerHeight - r.height - 4, p.y)); return (nx === p.x && ny === p.y) ? p : { x: nx, y: ny }; }); } catch {} }, []);
-  React.useEffect(() => { clampPos(); window.addEventListener('resize', clampPos); return () => window.removeEventListener('resize', clampPos); }, [clampPos, min, full]);
+    const sg = stageRef.current || { w: window.innerWidth, h: window.innerHeight };
+    setPos(p => { if (!p) return p; const nx = Math.max(4, Math.min(sg.w - r.width - 4, p.x)), ny = Math.max(4, Math.min(sg.h - r.height - 4, p.y)); return (nx === p.x && ny === p.y) ? p : { x: nx, y: ny }; }); } catch {} }, []);
+  // ★ 2026-12-31: 小窓の置き場 = いま見えている範囲(キーボードが出ていれば その上)。位置(pos)は この置き場の左上から数える
+  const [stage, setStage] = React.useState(tsuMeetStageRect);
+  const stageRef = React.useRef(stage); stageRef.current = stage;
+  const stageElRef = React.useRef(null);
+  const dockRef = React.useRef(false);
+  React.useEffect(() => {
+    let raf = 0;
+    const up = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; const n = tsuMeetStageRect(); setStage(p => (p.left === n.left && p.top === n.top && p.w === n.w && p.h === n.h) ? p : n); }); };
+    const vv = window.visualViewport;
+    window.addEventListener('resize', up); window.addEventListener('orientationchange', up);
+    if (vv) { vv.addEventListener('resize', up); vv.addEventListener('scroll', up); }
+    return () => { window.removeEventListener('resize', up); window.removeEventListener('orientationchange', up); if (vv) { vv.removeEventListener('resize', up); vv.removeEventListener('scroll', up); } if (raf) cancelAnimationFrame(raf); };
+  }, []);
+  React.useEffect(() => { clampPos(); }, [clampPos, min, full, stage]);
+  // iPad・PC の幅の iPad だけ「ページの中の位置」で置く(スマホの幅は ページそのものが動くので 今までどおり 画面に固定)
+  const _absStage = tsumugiIsIOS() && stage.w >= 768;
+  // 欄を離れたとき、ページがずれたまま(iPad が動かしたまま)なら 元に戻す。iPad・PC の幅では ページそのものは動かない作りなので、ずれていたら 戻してよい
+  React.useEffect(() => {
+    if (!tsumugiIsIOS()) return;
+    const fix = () => setTimeout(() => { try {
+      if (window.innerWidth < 768) return; const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '')) return;
+      const vv = window.visualViewport; const off = vv ? Math.round(Number(vv.offsetTop) || 0) : 0; const kb = vv ? (document.documentElement.clientHeight - Number(vv.height || 0)) > 120 : false;
+      if (Math.abs((vv && Number(vv.scale)) || 1) > 1.01) return; // 指で拡大しているあいだは さわらない
+      if (window.scrollY > 0 || (off > 1 && !kb)) { window.scrollTo(0, 1); requestAnimationFrame(() => { try { window.scrollTo(0, 0); } catch {} }); }
+    } catch {} }, 250);
+    document.addEventListener('focusout', fix, true);
+    return () => { document.removeEventListener('focusout', fix, true); };
+  }, []);
   const boxRef = React.useRef(null);
   const onDragStart = (e) => {
     const el = boxRef.current; if (!el) return;
     if (e.target.closest('button,input,textarea,select')) return;
+    if (dockRef.current) return; // 分けているあいだは 動かさない
     const rect = el.getBoundingClientRect();
     const dx = e.clientX - rect.left, dy = e.clientY - rect.top;
-    const move = (ev) => setPos({ x: Math.max(4, Math.min(window.innerWidth - rect.width - 4, ev.clientX - dx)), y: Math.max(4, Math.min(window.innerHeight - rect.height - 4, ev.clientY - dy)) });
+    const sr = stageElRef.current ? stageElRef.current.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const move = (ev) => setPos({ x: Math.max(4, Math.min(sr.width - rect.width - 4, ev.clientX - sr.left - dx)), y: Math.max(4, Math.min(sr.height - rect.height - 4, ev.clientY - sr.top - dy)) });
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); clampPos(); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     e.preventDefault();
   };
   // ★ 拡大縮小(2026-08-28): ヘッダのＡ−/Ａ＋ボタンと右下のリサイズつまみで0.7〜1.5倍。 CSSの幅/文字サイズ変更のみで軽量。
   //   (ピンチはOS側の画面全体ズームと競合して小窓だけを拡大できないため、つまみ方式に変更)
-  const [scale, setScale] = React.useState(1);
+  const _uiPref = React.useMemo(() => tsuMeetUiLoad(), []);
+  const [scale, setScale] = React.useState(() => { const v = Number(_uiPref.scale); return v >= 0.7 && v <= 1.5 ? v : 1; });
+  // ★ trial860: 大きさ(横・縦)。null = 既定(横は 340 × 文字の倍率・縦は 中身のぶん)
+  const [sz, setSz] = React.useState(() => (Number(_uiPref.w) >= 260 ? { w: Number(_uiPref.w), h: Number(_uiPref.h) >= 200 ? Number(_uiPref.h) : null } : null));
+  const [dock, setDock] = React.useState(() => _uiPref.mode === 'dock' && !float.full); // 画面を分けて 右に置く
+  const [ratio, setRatio] = React.useState(() => { const v = Number(_uiPref.ratio); return v >= 0.2 && v <= 0.6 ? v : 1 / 3; });
+  React.useEffect(() => { tsuMeetUiSave({ scale, w: sz ? sz.w : 0, h: sz && sz.h ? sz.h : 0, mode: dock ? 'dock' : 'float', ratio }); }, [scale, sz, dock, ratio]);
+  const _dockOn = dock && !full && !min && stage.w >= 768;
+  const _dockW = Math.max(280, Math.min(Math.max(280, stage.w - 380), Math.round(stage.w * ratio)));
+  // 分けているあいだは、本体を 左に収める(index.css の html.tsu-meet-dock)。幅が変わったことを 画面に知らせる
+  React.useEffect(() => {
+    const root = document.documentElement;
+    if (_dockOn) { root.classList.add('tsu-meet-dock'); root.style.setProperty('--tsu-meet-dock-w', `${_dockW}px`); } else { root.classList.remove('tsu-meet-dock'); root.style.removeProperty('--tsu-meet-dock-w'); }
+    const t = setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch {} }, 80);
+    return () => clearTimeout(t);
+  }, [_dockOn, _dockW]);
+  React.useEffect(() => () => { try { const root = document.documentElement; root.classList.remove('tsu-meet-dock'); root.style.removeProperty('--tsu-meet-dock-w'); setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch {} }, 80); } catch {} }, []);
   const onResizeStart = (e) => {
-    const s0 = scale, x0 = e.clientX, y0 = e.clientY;
-    const move = (ev) => {
-      const d = ((ev.clientX - x0) + (ev.clientY - y0)) / 2;
-      setScale(Math.max(0.7, Math.min(1.5, Number((s0 + d / 220).toFixed(2)))));
-    };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); clampPos(); };
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    const el = boxRef.current; if (!el) return; const r0 = el.getBoundingClientRect(); const x0 = e.clientX, y0 = e.clientY; const sg = stageRef.current;
+    const sr = stageElRef.current ? stageElRef.current.getBoundingClientRect() : { left: 0, top: 0 };
+    const px = Math.round(r0.left - sr.left), py = Math.round(r0.top - sr.top);
+    setPos({ x: px, y: py }); // 右下に寄せたままだと 左上へ広がるので、いまの左上を位置にする
+    const move = (ev) => { setSz({ w: Math.max(280, Math.min(sg.w - px - 4, Math.round(r0.width + ev.clientX - x0))), h: Math.max(240, Math.min(sg.h - py - 4, Math.round(r0.height + ev.clientY - y0))) }); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); clampPos(); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    e.preventDefault(); e.stopPropagation();
+  };
+  // 境目をつかんで 記録の幅を変える(画面の 20〜60%)
+  const onDockDrag = (e) => {
+    const sr = stageElRef.current ? stageElRef.current.getBoundingClientRect() : { left: 0, width: window.innerWidth };
+    const move = (ev) => { const w = sr.left + sr.width - ev.clientX; setRatio(Math.max(0.2, Math.min(0.6, Number((w / sr.width).toFixed(3))))); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     e.preventDefault(); e.stopPropagation();
   };
   if (!patient || !draft || (!meeting && !float.isNew && !float.init)) return null;
-  const _posStyle = pos ? { left: pos.x, top: pos.y } : { right: 16, bottom: 16 };
-  const _node = min ? (
-    <div style={{ position:'fixed', zIndex:55, ..._posStyle }}>
+  const _lhFull = (typeof document !== 'undefined' && document.documentElement.clientHeight) || stage.h;
+  const _tight = stage.h - 8 < Math.round(_lhFull * 0.8); // キーボードが出ているなど 見えている範囲が狭い → 下の隙間を詰めて 上の 保存 / 終了 が切れないように
+  const _posStyle = pos ? { left: pos.x, top: pos.y } : { right: 16, bottom: _tight ? 4 : 16 };
+  dockRef.current = _dockOn;
+  const _fillH = full || _dockOn || !!(sz && sz.h); // 高さが決まっている(中身を いっぱいに広げる)
+  const _maxH = Math.max(160, Math.min(Math.round(_lhFull * 0.8), stage.h - 8)); // 小窓の高さの上限(キーボードが出ているあいだは その上に収まる高さ)
+  const _inner = min ? (
+    <div data-testid="meeting-float-pill" style={{ position:'absolute', pointerEvents:'auto', ..._posStyle }}>
       <button type="button" onClick={()=>setMin(false)}
         style={{ background:'#1d4ed8', color:'white', border:'none', borderRadius:20, padding:'8px 16px', fontSize:12, fontWeight:'bold', boxShadow:'0 4px 16px rgba(0,0,0,0.3)', cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
         担当者会議記録: {patient.name} 様（タップで開く）
       </button>
     </div>
   ) : (
-    <div ref={boxRef} data-testid="meeting-float" style={{ position:'fixed', zIndex:55, ...(full ? { left: 0, top: 0, right: 0, bottom: 0, width: 'auto', maxWidth: 'none', maxHeight: 'none', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } : { ..._posStyle, width:Math.round(340*scale), maxWidth:'calc(100vw - 16px)', maxHeight:'80vh' }), display:'flex', flexDirection:'column', background: full ? '#1e3a8a' : 'white', border: full ? 'none' : '1px solid #cbd5e1', borderRadius: full ? 0 : 14, boxShadow: full ? 'none' : '0 12px 40px rgba(0,0,0,0.28)', overflow:'hidden', fontSize:Math.round(12*scale), '--tsu-meet-scale': String(scale) }}>
+    <div ref={boxRef} data-testid="meeting-float" data-mode={full ? 'full' : _dockOn ? 'dock' : 'float'} style={{ position: full ? 'fixed' : 'absolute', pointerEvents:'auto', zIndex:55, ...(full ? { left: 0, top: 0, right: 0, bottom: 0, width: 'auto', maxWidth: 'none', maxHeight: 'none', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', boxSizing: 'border-box' } : _dockOn ? { right: 0, top: 0, height: '100%', width: _dockW, maxWidth: 'none', maxHeight: 'none', boxSizing: 'border-box', paddingLeft: 14 } : { ..._posStyle, width: sz ? sz.w : Math.round(340*scale), maxWidth:'calc(100% - 8px)', ...(sz && sz.h ? { height: Math.min(sz.h, stage.h - 8), maxHeight: stage.h - 8 } : { maxHeight:_maxH }) }), display:'flex', flexDirection:'column', background: full ? '#1e3a8a' : 'white', border: full ? 'none' : _dockOn ? 'none' : '1px solid #cbd5e1', borderLeft: _dockOn ? '1px solid #94a3b8' : undefined, borderRadius: (full || _dockOn) ? 0 : 14, boxShadow: full ? 'none' : _dockOn ? '-6px 0 18px rgba(15,23,42,0.12)' : '0 12px 40px rgba(0,0,0,0.28)', overflow:'hidden', fontSize:Math.round(12*scale), '--tsu-meet-scale': String(scale) }}>
       {/* ★ 2026-11-05(ユーザー「全画面は新規作成と同じ余白のない画面に」): 全画面は画面いっぱい(角丸・まわりの隙間なし) */}
-      <div onPointerDown={onDragStart} style={{ background:'#1e3a8a', color:'white', padding:'8px 12px', display:'flex', alignItems:'center', gap:6, cursor:'move', touchAction:'none', userSelect:'none', flexShrink:0 }}>
+      <div onPointerDown={onDragStart} style={{ background:'#1e3a8a', color:'white', padding:'8px 12px', display:'flex', alignItems:'center', gap:6, cursor: (full || _dockOn) ? 'default' : 'move', touchAction:'none', userSelect:'none', flexShrink:0 }}>
         {/* ★ 2026-10-16(ユーザー要望「A−/A+/−は分かりにくい。日本語で。題名は開催日の上へ」): ボタンだけの帯(つかんで動かせる)。題名は下の本文の先頭 */}
         {/* ★ 2026-11-05(ユーザー「担会は地域で言わないこともある。担当者会議記録に」「全画面・小窓・折りたたむはパソコンの窓のようなマークに」): 窓の操作はマーク(拡大・縮小も trial525 でマーク) */}
         <span data-testid="meeting-float-title" style={{ fontSize: full ? 15 : 12, fontWeight:'bold', color:'white', flex:1, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>担当者会議記録</span>
@@ -72338,8 +72438,8 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
           </button>
         ))}
         <span style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.35)', margin: '0 2px' }} aria-hidden="true" />
-        {[[Minus, '折りたたむ', () => setMin(true), '折りたたむ（たたむだけで消えません）', 'meeting-float-min'], [full ? Minimize2 : Maximize2, full ? '小窓' : '全画面', () => setFull(f => !f), full ? '小窓にする' : '全画面にする', 'meeting-float-size']].map(([Ic, lbl, fn, tt, tid]) => (
-          <button key={tid} type="button" onClick={fn} title={tt} aria-label={tt} data-testid={tid} style={{ background:'rgba(255,255,255,0.2)', border:'none', color:'white', borderRadius:8, width:38, height:34, display:'inline-flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}>
+        {[[Minus, '折りたたむ', () => setMin(true), '折りたたむ（たたむだけで消えません）', 'meeting-float-min'], ...((!full && stage.w >= 768) ? [[PanelRight, dock ? '重ねる' : '分割', () => setDock(d => !d), dock ? '画面の上に重ねる小窓に戻す' : '画面を分けて右に置く（データと重なりません）', 'meeting-float-dock']] : []), [full ? Minimize2 : Maximize2, full ? '小窓' : '全画面', () => setFull(f => !f), full ? (dock ? '分けた画面に戻す' : '小窓にする') : '全画面にする', 'meeting-float-size']].map(([Ic, lbl, fn, tt, tid]) => (
+          <button key={tid} type="button" onClick={fn} title={tt} aria-label={tt} data-testid={tid} aria-pressed={tid === 'meeting-float-dock' ? !!dock : undefined} style={{ background: (tid === 'meeting-float-dock' && dock) ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.2)', border:'none', color:'white', borderRadius:8, width:38, height:34, display:'inline-flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}>
             <Ic size={18} strokeWidth={2.5} aria-hidden="true" /><span className="sr-only">{lbl}</span>
           </button>
         ))}
@@ -72351,10 +72451,10 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
         <button type="button" onClick={doSave}
           style={{ flex:1, background:'#2563eb', color:'white', border:'none', borderRadius:10, padding:'8px 0', fontSize:Math.round(13*scale), fontWeight:'bold', cursor:'pointer' }}>保存</button>
       </div>
-      <div style={{ padding:10, overflowY:'auto', display:'flex', flexDirection:'column', gap:8, flex: full ? 1 : undefined, minHeight: 0, background:'white' }} className="tsu-meet-body">
+      <div style={{ padding:10, overflowY:'auto', display:'flex', flexDirection:'column', gap:8, flex: _fillH ? 1 : undefined, minHeight: 0, background:'white' }} className="tsu-meet-body">
         <style>{`.tsu-meet-body > div{flex:0 0 auto;} .tsu-meet-body > div[data-grow="1"]{flex:1 1 0;}`}</style>
         {/* ★ 2026-11-05(ユーザー「小窓と新規の画面が違う」): 入力欄は入力画面と同じもの。全画面のときは同じ大きさ */}
-        <TsuMeetFields form={draft} onChange={upd} patient={patient} fs={Math.round((full ? 14 : 12) * scale)} fill={full} />
+        <TsuMeetFields form={draft} onChange={upd} patient={patient} fs={Math.round((full ? 14 : 12) * scale)} fill={_fillH} />
         <div style={{ fontSize:10, color:'#64748b', display:'flex', justifyContent:'space-between', alignItems:'center', minHeight:14 }}>
           <span>{dirty ? '未保存の変更があります' : ''}</span>
           {savedAt && <span style={{ color:'#059669', fontWeight:'bold' }}>✓ 保存済 {savedAt.toLocaleTimeString('ja-JP')}</span>}
@@ -72362,10 +72462,23 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
       </div>
       {askClose && <TsuMeetCloseAsk onBack={() => setAskClose(false)} onDiscard={() => { setAskClose(false); discardClose(); }} onSaveClose={(ev) => { if (doSave(ev) === false) { setAskClose(false); return; } setAskClose(false); onClose(); }} />}
       {/* ★ 右下のリサイズつまみ(2026-08-28): 指/マウスでドラッグして小窓だけを拡大縮小(画面全体はズームしない) */}
-      {!full && <div onPointerDown={onResizeStart} title="ドラッグで拡大縮小"
+      {_dockOn && <div aria-hidden="true" style={{ position:'absolute', left:0, top:0, bottom:0, width:14, background:'#e2e8f0', borderRight:'1px solid #cbd5e1', display:'flex', alignItems:'center', justifyContent:'center' }}>
+        <span style={{ width:5, height:56, borderRadius:3, background:'#64748b' }} />
+      </div>}
+      {!full && !_dockOn && <div onPointerDown={onResizeStart} data-testid="meeting-float-resize" title="つかんで動かすと、小窓の大きさ（横・縦）が変わります"
         style={{ position:'absolute', right:0, bottom:0, width:34, height:34, cursor:'nwse-resize', touchAction:'none', display:'flex', alignItems:'flex-end', justifyContent:'flex-end', padding:4 }}>
         <svg width="16" height="16" viewBox="0 0 16 16"><path d="M15 1 L1 15 M15 7 L7 15 M15 12 L12 15" stroke="#94a3b8" strokeWidth="2" fill="none" strokeLinecap="round"/></svg>
       </div>}
+    </div>
+  );
+  // 置き場(押しても何も起きない透明の枠)。中の小窓だけが押せる。全画面のときの中身は 今までどおり 画面に固定
+  const _node = (
+    <div ref={stageElRef} data-testid="meeting-float-stage" data-abs={_absStage ? '1' : '0'} style={{ position: _absStage ? 'absolute' : 'fixed', left: stage.left, top: stage.top, width: stage.w, height: stage.h, pointerEvents:'none', zIndex:55 }}>
+      {_inner}
+      {/* ★ trial860: 境目のつかむ所(指の端末は 少し外側まで広く) */}
+      {_dockOn && (() => { const out = (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 16 : 0; return (
+        <div onPointerDown={onDockDrag} data-testid="meeting-float-divider" role="separator" aria-orientation="vertical" title="つかんで左右に動かすと、記録の幅が変わります" aria-label="記録の幅を変える"
+          style={{ position:'absolute', top:0, height:'100%', left: stage.w - _dockW - out, width: out + 20, cursor:'col-resize', touchAction:'none', pointerEvents:'auto', zIndex:56 }} />); })()}
     </div>
   );
   return (typeof document !== 'undefined' && document.body) ? ReactDOM.createPortal(_node, document.body) : _node;

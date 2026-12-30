@@ -1,7 +1,8 @@
 // 2026-12-28 モニタリングの AI 下書きの実験台(本部「5〜10 人で、チェックの組み合わせを変えて、どんな文が出るか確かめたい」)
 //   架空の 10 名(検査 A〜J)の 2026 年 11 月の記録を見本データに入れ、材料のチェックの組み合わせごとに「AIで下書き」を押す。
 //   /api/ai-draft は 試験版のサーバーへ そのまま回す(本物の AI)。渡した文・AI の返事・保存された文を JSON に残す。
-//   実行: node chk/mon_lab.mjs 4175 --out <dir> --tag base [--combos all,noplan] [--model claude-sonnet-5-5] [--dry]
+//   実行: node chk/mon_lab.mjs 4175 --out <dir> --tag base [--combos all,noplan] [--people A,D,E,H] [--model claude-sonnet-5-5] [--dry]
+//   ★ 2026-12-31(本部「10 名じゃなくて 4 名とかに」): 既定は 4 名(A = ふつう / D = 記録が少ない / E = 月の途中で終了 / H = 既往歴なし)。10 名ぜんぶは --people all
 import { chromium } from 'playwright';
 import fs from 'fs';
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : d; };
@@ -24,7 +25,7 @@ const want = (arg('--combos', '') || Object.keys(COMBOS).join(',')).split(',').f
 const TF = [3, 6, 10, 13, 17, 20, 24, 27], MT = [2, 5, 9, 12, 16, 19, 23, 26, 30], WS = [4, 7, 11, 14, 18, 21, 25, 28];
 const TFo = [6, 13, 20, 27], MTo = [5, 12, 19, 26], WSo = [7, 14, 21, 28];
 // 架空の 10 名。days = 11 月の記録(日 → 上書き)。abs = 欠席(日 → 理由)。prevEx = 10 月の運動
-const PEOPLE = [
+const PEOPLE_ALL = [
   { k: 'A', name: '検査 A', kiou: '変形性膝関節症', care: '要介護1', sch: 'TF', bp: [124, 74], ex: { u1: '5分', u2: '20kg', u5: '10kg' }, prevEx: { u1: '5分', u2: '20kg', u5: '10kg' },
     days: { 10: { ex: { u1: '6分', u2: '20kg', u5: '10kg' } }, 13: { ex: { u1: '6分', u2: '20kg', u5: '10kg' }, tokki: '階段昇降の練習。手すりを持てば、ふらつきなく10段を上り下りできた' }, 17: { ex: { u1: '8分', u2: '25kg', u5: '10kg' } }, 20: { ex: { u1: '8分', u2: '25kg', u5: '10kg' } }, 24: { ex: { u1: '8分', u2: '25kg', u5: '10kg' } }, 27: { ex: { u1: '8分', u2: '25kg', u5: '10kg' }, tokki: '「先週、娘とスーパーまで歩いて行けた」と笑顔で話された', ka: 'excellent', kar: '買い物に行けてうれしい' } },
     plan: { s: '自宅の階段（13段）を、手すりを使って一人で上り下りできる', l: '近所のスーパーまで歩いて買い物に行く' } },
@@ -59,6 +60,8 @@ const PEOPLE = [
   { k: 'J', name: '検査 J', kiou: '高血圧、脊柱管狭窄症', kiouLog: [{ date: '2026-11-05', field: 'kiou', label: '既往歴', oldValue: '高血圧', newValue: '高血圧、脊柱管狭窄症', note: '' }], arrOnly: true, care: '要支援1', sch: 'TF', bp: [120, 72], ex: { u1: '7分', heikobo: '3往復', fumidai: '10回' }, prevEx: { u1: '10分', u2: '20kg', fumidai: '10回' },
     plan: { s: '買い物袋を持って10分歩ける', l: '' } },
 ];
+const _pk = String(arg('--people', 'A,D,E,H'));
+const PEOPLE = _pk === 'all' ? PEOPLE_ALL : PEOPLE_ALL.filter(P => _pk.split(',').includes(P.k));
 const SCH = { TF: { nov: TF, oct: TFo, arr: ['', '', 'AM', '', '', 'AM', ''] }, MT: { nov: MT, oct: MTo, arr: ['', 'AM', '', '', 'AM', '', ''] }, WS: { nov: WS, oct: WSo, arr: ['', '', '', 'AM', '', '', 'AM'] } };
 
 const b = await chromium.launch();
