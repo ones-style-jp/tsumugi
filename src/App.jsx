@@ -144,6 +144,7 @@ import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシ
 import { tokkiPrevMap, tokkiGoalMap, tokkiHint, tokkiGapWeeks } from './lib/tokkiPrev.js'; // ★ trial855: 特記の欄に 前回の特記と目標を薄く出す・しばらく特記が無い方の印
 import { kkExIdsOf, kkRecordPlan, kkRecordPlanText } from './lib/kkToRecord.js'; // ★ trial835: 計画書の訓練項目で選んだ運動を 提供記録入力の個別運動へ
 import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence, exKindPlanOptions, exKindRows } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
+import { exKindCount, exKindCountTop, exKindCountLine, exKindsInText, exKindCountFor, planCountRange } from './lib/exKindCount.js'; // ★ trial858: 訓練の種類ごとの実施回数(計画書の評価・モニタリングの AI)
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
 import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
@@ -24793,6 +24794,7 @@ export default function App() {
         });
         opsReadyRef.current = true;
         _recsOkAtRef.current = { sid: storeId, at: Date.now() }; // ★ 1127d
+        _tsuRecsFullSid = String(storeId); // ★ trial858: 提供記録を クラウドから全部読めた印(端末の控えは 直近 35 日ぶんだけ → 読めていないあいだは 長い期間の回数を出さない)
         setOpsLoading(false);
         setTimeout(() => { _spFlush(); _raFlush(); }, 1500);
         syncLog('table-initial', { n: rows.length, v: 10 });  // v:10 = deviceName未定義エラー修正(復元の根本原因)入りビルド
@@ -60278,6 +60280,10 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   //   達成度は「前回の計画書」側に記入・保存される(送付セット印刷でも評価入りで出力)。
   const [prevEvalPatch, setPrevEvalPatch] = React.useState(null);
   const _prevRec = editing ? (records.filter(r => r.id !== editing.id && ((r.createdAt||0) < (editing.createdAt||Number.MAX_SAFE_INTEGER)))[0] || null) : null;
+  // ★ trial858: 訓練の種類ごとの実施回数(前回の計画書の期間 / この計画書の期間)
+  const _kkCntNext = editing ? (records.filter(r => r.id !== editing.id && ((r.createdAt||0) > (editing.createdAt||Number.MAX_SAFE_INTEGER))).sort((x, y) => (x.createdAt||0) - (y.createdAt||0))[0] || null) : null;
+  const _kkCnt = React.useMemo(() => tsuPlanKindCounts(appData, patient, editing, _prevRec, _kkCntNext),
+    [patient, editing && editing.id, editing && editing.createdDate, editing && editing._savedAt, editing && editing.draft, _prevRec && _prevRec.id, _prevRec && _prevRec.createdDate, _kkCntNext && _kkCntNext.createdDate, appData.ticketRecords, appData.monthlyShifts, appData.systemSettings]);
   React.useEffect(() => { setPrevEvalPatch(null); }, [editing?.id]);
 
   const _age = (bd) => { const a0 = calcAge(bd); if (a0 === null) return ''; return a0; };
@@ -60619,6 +60625,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                     </div>
                   ))}
                 </div>
+                <TsuKindCountLine tid="kk-prev-count" res={_kkCnt.prev} lead="前回の計画書の期間の記録" cls="bg-white rounded-lg border border-amber-200 p-3 mb-3"/>
                 <div className="bg-white rounded-lg border border-amber-200 p-3">
                   <div className="text-xs font-bold text-slate-600 mb-1">総括（前回計画の評価まとめ）</div>
                   <textarea value={(prevEvalPatch && prevEvalPatch.soukatsu !== undefined) ? prevEvalPatch.soukatsu : (_prevRec.soukatsu||'')} onChange={e=>{ setPrevEvalPatch(p=>({ ...(p||{}), soukatsu: e.target.value })); markDirty(); }} rows={2} placeholder="例: 短期目標はおおむね達成。歩行の安定が見られたため、次期は屋外歩行を目標に加える。" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none resize-none"/>
@@ -60748,6 +60755,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   <button onClick={addProg} className="px-3 py-1 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-bold">＋ 行追加</button>
                 </div>
               </div>
+              <TsuKindCountLine tid="kk-own-count" res={_kkCnt.own} lead="この計画書の期間の記録" cls="bg-slate-50 rounded-lg border border-slate-200 p-2.5 mb-2"/>
               <div className="grid grid-cols-12 gap-2 text-[10px] font-bold text-slate-400 px-1 mb-1">
                 <div className="col-span-4">プログラム内容（何を目的に〜する）</div><div className="col-span-3">留意点</div><div className="col-span-2">頻度(週○回)</div><div className="col-span-2">時間</div><div className="col-span-1"></div>
               </div>
@@ -60778,6 +60786,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                         <button type="button" data-testid="kk-prog-kind-open" onClick={() => setKindOpenRow(open ? -1 : i)} className="tsu-tap px-2.5 py-1 rounded-full border border-emerald-500 bg-white text-emerald-800 text-[12px] font-bold">{open ? '閉じる' : (ks.length ? '選び直す' : '＋ 種類を選ぶ')}</button>
                         {ks.length > 0 && !String(pr.content || '').trim() && <button type="button" data-testid="kk-prog-kind-sen" onClick={() => updProg(i, { content: sen })} className="tsu-tap px-2.5 py-1 rounded-full border border-orange-400 bg-orange-50 text-orange-800 text-[12px] font-bold">「{sen}」を文に入れる</button>}
                         {ks.length > 0 && <span data-testid="kk-prog-kind-mine" className="basis-full text-[11px] text-slate-600">この方の この種類の運動（日々の記録）: {mine.length ? mine.map(x => x.name).join('・') : 'まだ入っていません'}</span>}
+                        {ks.length > 0 && <TsuKindCountLine tid="kk-prog-kind-count" res={_kkCnt.own} keys={ks} lead="この計画書の期間に行った回数" cls="basis-full"/>}
                       </div>); })()}
                     {_exMenu.length > 0 && _exSlots.length > 0 && (() => { const ids = (pr._exIds || []).filter(id => _exMenu.some(m => m.id === id)); const open = exOpenRow === i;
                       const tog = (id) => updProg(i, { _exIds: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] });
@@ -60818,6 +60827,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
             <div data-kk-sec="after" className="bg-white rounded-xl border border-slate-200 p-4" style={{scrollMarginTop:8}}>
               <div className="text-sm font-bold text-blue-700 mb-1">Ⅲ 個別機能訓練実施後の対応</div>
               <div className="tsu-hint-row mb-3"><TsuHint>※ 初回作成時は記載不要</TsuHint></div>
+              <TsuKindCountLine tid="kk-after-count" res={_kkCnt.prev} lead="前回の計画書の期間の記録" cls="bg-slate-50 rounded-lg border border-slate-200 p-2.5 mb-3"/>
               <div className="grid md:grid-cols-2 gap-3">
                 <KKField label="個別機能訓練の実施による変化" box={TSU_BOXCAP.kk.henka} value={editing.henka} onChange={v=>upd({henka:v})} rows={2} presets={_kkP.henka}/>
                 <KKField label="個別機能訓練実施における課題とその要因" box={TSU_BOXCAP.kk.kadai} value={editing.kadai} onChange={v=>upd({kadai:v})} rows={2} presets={_kkP.kadai}/>
@@ -61475,6 +61485,55 @@ const TK_LEVELS_SHIEN = ['要支援1','要支援2','事業対象者'];
 // ★ trial802: tkPlanTypeOf は lib/planDues.js へ移した
 const tkIsoToReiwa = (v) => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return String(v || ''); const y = Number(m[1]); return y >= 2019 ? `令和${y - 2018}年${Number(m[2])}月${Number(m[3])}日` : `平成${y - 1988}年${Number(m[2])}月${Number(m[3])}日`; };
 // 提供記録の運動(予定の値)と個別運動(既定)から、要支援の計画書の「個別の運動の実施内容」を作る
+// ★ 2026-12-30 trial858(計画書の残り「訓練の種類ごとの実施回数を 評価とモニタリングに」): 提供記録入力に入れた運動を 訓練の種類ごとに数える(lib/exKindCount.js)。
+//   tsuExAllSlots = いまの運動項目 + 前の運動項目(控え)= 過去の記録の id も引ける ／ tsuExKindAvail = お店の運動にある種類
+const tsuExAllSlots = (ss) => { const m = new Map(); const add = (L) => (Array.isArray(L) ? L : []).forEach(it => { if (it && it.id != null && !m.has(it.id)) m.set(it.id, it); });
+  add(effExerciseItemsLatest(ss)); ((ss && ss.exerciseItemsHistory) || []).forEach(h => add(h && h.items)); return [...m.values()]; };
+const tsuExKindAvail = (ss) => { const out = new Set(); const kinds = (ss && ss.exerciseKinds) || {};
+  [...tsuExAllSlots(ss).filter(it => it.type !== 'individual'), ...((ss && Array.isArray(ss.individualExerciseItems)) ? ss.individualExerciseItems : [])].forEach(it => { const k = it ? exKindOf(it, kinds) : ''; if (k) out.add(k); }); return out; };
+//   その方の 期間の中の通所の記録(利用者実績と同じ数え方 = tsuMonthAttendance が利用に数えた日・きょうの分は 記録が入ってから)
+const tsuVisitRecsInRange = (appData, patient, fromIso, toIso) => { try {
+  if (!patient || !/^\d{4}-\d{2}-\d{2}$/.test(String(fromIso)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(toIso)) || fromIso > toIso) return [];
+  const mine = (appData.ticketRecords || []).filter(r => r && r.patientId === patient.id && (r.status === '出席' || r.status === '振替' || r.status === '臨時'));
+  const rank = (x) => x.status === '出席' ? 0 : x.status === '振替' ? 1 : 2; const out = [];
+  let y = Number(toIso.slice(0, 4)), m = Number(toIso.slice(5, 7));
+  for (let i = 0; i < 13; i++) { const mk = `${y}-${String(m).padStart(2, '0')}`; if (mk < fromIso.slice(0, 7)) break;
+    const days = tsuMonthAttendance(appData, patient, y, m, { todayNeedsData: true }).attDays || [];
+    days.forEach(d => { const iso = `${mk}-${String(d).padStart(2, '0')}`; if (iso < fromIso || iso > toIso) return; let best = null;
+      mine.forEach(r => { const mm = String(r.date || '').match(/^(\d+)月(\d+)日$/); if (!mm || Number(mm[1]) !== m || Number(mm[2]) !== d) return; if (r.year != null && String(r.year) !== '' && Number(r.year) !== y) return; if (!best || rank(r) < rank(best)) best = r; });
+      if (best) out.push({ iso, r: best }); });
+    m--; if (m < 1) { m = 12; y--; } }
+  return out.sort((a, b) => a.iso.localeCompare(b.iso)).map(x => x.r);
+} catch { return []; } };
+//   端末の控えにある提供記録は 直近 35 日ぶんだけ(_slimTickets)。クラウドから全部読めていないあいだ(電波が無い など)は、それより長い期間の回数を出さない(少なく出るため)
+let _tsuRecsFullSid = '';
+const tsuRecsFullFor = (appData, fromIso) => { if (!isSupabaseEnabled || !TABLE_ENABLED) return true; const sid = appData && appData._sbStoreId; if (!sid || _tsuRecsFullSid === String(sid)) return true;
+  const d = new Date(); d.setDate(d.getDate() - 30); return String(fromIso) >= `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const tsuKindCountIn = (appData, patient, fromIso, toIso) => { try {
+  if (!tsuRecsFullFor(appData, fromIso)) return null;
+  const ss = appData.systemSettings || {}; const recs = tsuVisitRecsInRange(appData, patient, fromIso, toIso); if (!recs.length) return null;
+  const res = exKindCount(recs, { slots: tsuExAllSlots(ss), menu: Array.isArray(ss.individualExerciseItems) ? ss.individualExerciseItems : [], kinds: ss.exerciseKinds || {}, effId: (cur, slotId) => tsuIndEffId(cur, patient, slotId, ss) });
+  return { ...res, from: fromIso, to: toIso, avail: tsuExKindAvail(ss) };
+} catch { return null; } };
+//   計画書の期間(作成日から 次の計画書の前の日 / 今日まで)の回数。prev = 前回の計画書の期間 ／ own = この計画書の期間(保存済みの計画書だけ)
+const tsuPlanKindCounts = (appData, patient, editing, prevRec, nextRec) => { const none = { prev: null, own: null }; if (!editing || !patient) return none;
+  const mk = (rec, nx) => { const rg = planCountRange(dateIsoAny(rec && rec.createdDate) || '', dateIsoAny(nx && nx.createdDate) || '', tsuTodayIso()); if (!rg) return null; const c = tsuKindCountIn(appData, patient, rg.from, rg.to); return c ? { ...c, clipped: rg.clipped } : null; };
+  try { return { prev: prevRec ? mk(prevRec, editing) : null, own: (editing._savedAt && !editing.draft) ? mk(editing, nextRec) : null }; } catch { return none; } };
+const tsuRangeLabel = (f, t) => { const dt = (x) => new Date(Number(x.slice(0, 4)), Number(x.slice(5, 7)) - 1, Number(x.slice(8, 10))); const b = dt(t);
+  return `${tsuJpEraDate(dt(f))}〜${f.slice(0, 4) === t.slice(0, 4) ? `${b.getMonth() + 1}月${b.getDate()}日` : tsuJpEraDate(b)}`; };
+//   「記録では：通所 26 回のうち 下肢筋力 24 回・…」の 1 行。keys = その行の種類だけ(無ければ 回数の多い順に ぜんぶ)。運動の記録が 1 回も無い期間は 出さない
+const TsuKindCountLine = ({ tid, res, lead, keys, cls }) => {
+  if (!res || !res.visits || !res.withEx) return null;
+  const rows = keys ? exKindCountFor(res, keys, res.avail) : exKindCountTop(res).map(r => ({ key: r.key, label: r.label, n: r.n }));
+  if (!rows.length) return null;
+  return (<div data-testid={tid} data-visits={res.visits} data-withex={res.withEx} data-from={res.from} data-to={res.to} className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-slate-700 leading-relaxed ${cls || ''}`} style={{ justifyContent: 'flex-start' }}>
+    <span className="font-bold text-slate-600">{lead || '記録では'}</span>
+    {!keys ? <span data-testid={`${tid}-range`}>（{tsuRangeLabel(res.from, res.to)}{res.clipped ? '・直近の 12 か月' : ''}）</span> : null}
+    <span>通所 {res.visits} 回{res.withEx < res.visits ? `（運動の記録がある回は ${res.withEx} 回）` : ''}のうち</span>
+    {rows.map(r => <span key={r.key} data-testid={`${tid}-k`} data-k={r.key} data-n={r.n} className={`px-2 py-0.5 rounded-full border font-bold ${r.n ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-orange-300 bg-orange-50 text-orange-800'}`} style={{ whiteSpace: 'nowrap' }}>{r.label} {r.n} 回</span>)}
+    <TsuHint>提供記録入力に入れた運動（○ や数値を入れた回）を、訓練の種類ごとに数えています。記録に入れていない運動（集団体操 など）は数えていません。</TsuHint>
+  </div>);
+};
 // ★ 2026-12-29 trial852(本部の決まり「計画書は 訓練の種類の言葉で・運動の名前は 日々の記録に」): 行は 種類の言葉で作る(同じ種類は 1 行・exKindRows)。
 //   tkExerciseItemsOf = その方が 記録で付けている運動 [{ id, name, value }](名前の行を 種類の行に入れ替えるときにも使う)
 const tkExerciseItemsOf = (patient, ss) => { try {
@@ -62055,6 +62114,10 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   // ★ 前回計画書の評価を新しい計画書の編集中に一緒に入力(2026-08-13)。 保存先は前回レコード側。
   const [prevEvalPatch, setPrevEvalPatch] = React.useState(null);
   const _prevRec = editing ? (records.filter(r => r.id !== editing.id && ((r.createdAt||0) < (editing.createdAt||Number.MAX_SAFE_INTEGER)))[0] || null) : null;
+  // ★ trial858: 訓練の種類ごとの実施回数(前回の計画書の期間 / この計画書の期間)
+  const _tkCntNext = editing ? (records.filter(r => r.id !== editing.id && ((r.createdAt||0) > (editing.createdAt||Number.MAX_SAFE_INTEGER))).sort((x, y) => (x.createdAt||0) - (y.createdAt||0))[0] || null) : null;
+  const _tkCnt = React.useMemo(() => tsuPlanKindCounts(appData, patient, editing, _prevRec, _tkCntNext),
+    [patient, editing && editing.id, editing && editing.createdDate, editing && editing._savedAt, editing && editing.draft, _prevRec && _prevRec.id, _prevRec && _prevRec.createdDate, _tkCntNext && _tkCntNext.createdDate, appData.ticketRecords, appData.monthlyShifts, appData.systemSettings]);
   React.useEffect(() => { setPrevEvalPatch(null); }, [editing?.id]);
   const _age = (bd)=>{ const a0 = calcAge(bd); if (a0 === null) return ''; return a0; };
   const toReiwa = tsuJpEraDate; // ★ 1129a/trial660: 2018 年より前は平成・昭和で書く
@@ -62291,6 +62354,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 </div>
               </div>); })}
           </div>
+          <TsuKindCountLine tid="tk-prev-count" res={_tkCnt.prev} lead="前回の計画書の期間の記録" cls="mt-2 bg-white rounded-lg border border-amber-200 p-2.5"/>
           <div className="mt-2" data-testid="tk-prev-soukatsu"><KKField label="総括（前回の計画書の評価のまとめ）" box={pvCap} value={pv.soukatsu || ''} onChange={v => setPv({ soukatsu: v })} rows={2}/></div>
         </div>
         <div data-testid="tk-review-now" className="rounded-lg border border-slate-200 p-3 space-y-2">
@@ -62729,6 +62793,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 </div>
               </div>); })()}
               <div className="tsu-hint-row mb-3"><TsuHint>長期・短期目標を達成するために必要なプログラムを、デイサービスの中で行うこととして具体的に設定してください。「目標から案を入れる」で、① 体調の確認 ② 集団体操 と、目標に合う運動（歩く → 下肢、物を持つ・買い物 → 上肢も、歩行の安定 → 体幹とバランス など）が入ります。</TsuHint></div>
+              {(tkEvalShow[editing.id || '_new'] ?? (editing.services||[]).some(x => x && (x.jisshi || x.tassei || String(x.effect||'').trim()))) ? <TsuKindCountLine tid="tk-eval-count-all" res={_tkCnt.own} lead="この計画書の期間の記録" cls="bg-slate-50 rounded-lg border border-slate-200 p-2.5 mb-3"/> : null}
               <div className="space-y-3">
                 {(editing.services||[]).slice(0, _shien ? 4 : 5).map((sv,i)=>(
                   <div key={i} className="bg-slate-50 rounded-lg p-3 border border-slate-200">
@@ -62743,6 +62808,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                     </div>
                     <KKField presets={_tsSvcPresets} presetTop={_tsSvcTop} label="目的とケアの提供方針・内容" need={i === 0 && _nd('services.0')} box={_cap.svcContent} value={sv.content} onChange={v=>updSvc(i,{content:v})} rows={2}/>
                     {(tkEvalShow[editing.id || '_new'] ?? (editing.services||[]).some(x => x && (x.jisshi || x.tassei || String(x.effect||'').trim()))) && <div data-testid="tk-eval-fields" className="grid md:grid-cols-3 gap-3 mt-2">
+                      <TsuKindCountLine tid="tk-eval-count" res={_tkCnt.own} keys={exKindsInText(sv.content)} lead="記録では" cls="md:col-span-3"/>
                       <div>
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">評価：実施</label>
                         <div className="flex gap-1">{TK_JISSHI.map(o=>(
@@ -65456,7 +65522,7 @@ function MonitoringView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPrevi
       careLevel: patient.careLevel,
       month: `${tY}年${tM}月`,
       prevMonth: `${prevY}年${prevM}月`,
-      attended: _att.attended,
+      attended: _att.attended, attRecs: attended, /* ★ trial858: 通所した日の記録(種類ごとの回数に使う) */
       planned: _att.planned,
       shukseki: _att.shukseki, furikae: _att.furikae, rinji: _att.rinji,
       absent: _att.absent, kyushi: _att.kyushi,
@@ -66179,6 +66245,9 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     const _exKindsM = (appData.systemSettings && appData.systemSettings.exerciseKinds) || {};
     const _exDoneItems = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { const v = r.exercises?.[it.id]; if (v && typeof v === 'object') { const sel = _allInd.find(x => x.id === v.itemId); const _v = String(v.value ?? '').trim(); const has = (_v && !['×','✕','x','ー','-'].includes(_v)) || !!v.itemId; if (has && sel) m.set(sel.id, { id: sel.id, name: sel.name }); } else { const _v = String(v ?? '').trim(); if (_v && !['×','✕','x','ー','-'].includes(_v)) m.set(it.id, { id: it.id, name: it.name }); } })); return [...m.values()]; };
     const exerciseKindText = exKindLine(_exDoneItems(_nowRecs), _exKindsM);
+    // ★ 2026-12-30 trial858: 訓練の種類ごとの回数(どの種類を中心に取り組んだかの材料)。通所の数え方は 通所実績と同じ(d.attRecs)。当月の予定が残っている方は 数字でなく「毎回」「ときどき」の言葉で渡す
+    const _kindCnt = exKindCount(d.attRecs || [], { slots: tsuExAllSlots(appData.systemSettings), menu: _allInd, kinds: _exKindsM, effId: (cur, slotId) => tsuIndEffId(cur, patient, slotId, appData.systemSettings) });
+    const exerciseKindCountText = exKindCountLine(_kindCnt, { noCount: d.noCount });
     const _kindOfName = (nm) => { const it = [..._exItems, ..._allInd].find(x => x && x.name === nm); const k = it ? exKindOf(it, _exKindsM) : ''; const d = EX_KINDS.find(x => x.key === k); return d && !d.notTraining ? d.mon : ''; };
     // ★ 量の変化も検出(2026-08-30 店舗要望): 種目の増減だけでなく「バイク: 3分→5分」のような時間・回数の伸びをAIに渡す
     const _exVals = (recs) => { const m = new Map(); recs.forEach(r => _exItems.forEach(it => { let v = r.exercises?.[it.id]; let nm = it.name; if (v && typeof v === 'object') { const sel = _allInd.find(ii => ii.id === v.itemId); if (!sel) return; nm = sel.name; v = v.value; } if (v == null || String(v).trim() === '') return; const sv = String(v).trim(); if (/^[○×◯✕－ー\-]+$/.test(sv)) return; m.set(nm, sv); })); return m; };
@@ -66211,7 +66280,7 @@ ${TSU_MON_TIME_RULE}${d.mid ? `\n${monMidRule({ ...d.asOf, planned: d.planned, p
     //   その月に 記録が 1 つも無い材料は、行ごと渡さない — 運動(『取り組んだ運動メニュー: 記録なし』)・血圧 など(数値が無いのに『基準に当たる日は ありませんでした』)・特記(『記入なし』)・体調の理由(『記入なし』)・日ごとの記録(『なし』)
     const _hasVit = d.avgBp != null || d.avgPulse != null || d.avgTemp != null;
     const _lnEx = (d.src.exercise && !_att0 && _nowSet.size > 0) ? `取り組んだ運動メニュー: ${exerciseNowText}
-${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓練の種類ごとにまとめたもの。かっこの中は その種類に入る運動。文には 種類の言葉を使う）: ${exerciseKindText}\n` : ''}運動メニューの変化: ${exerciseChangeText}
+${exerciseKindText ? `運動の種類（当月に取り組んだ運動を、訓練の種類ごとにまとめたもの。かっこの中は その種類に入る運動。文には 種類の言葉を使う）: ${exerciseKindText}\n` : ''}${exerciseKindCountText ? `訓練の種類ごとの${d.noCount ? '頻度' : '回数'}（その種類の運動を行った通所の${d.noCount ? '多さ' : '回数'}。多い順）: ${exerciseKindCountText}\n` : ''}運動メニューの変化: ${exerciseChangeText}
 ` : '';
     // ★ trial841: 基準に当たる日・前月との大きな違い・熱 が無い月は、平均や範囲を渡さない(渡すと どの方の ④ にも「血圧は落ち着いていました」が入る)
     const _vitNote = !!(d.highBpDays || (d.minBp != null && d.minBp < MON_BP_STD.lowSys) || (d.avgBp != null && d.prevAvgBp != null && Math.abs(d.avgBp - d.prevAvgBp) >= 15) || (d.maxTemp != null && parseFloat(d.maxTemp) >= 37.5));
@@ -66235,7 +66304,7 @@ ${_kiouAdd.length ? `当月にフェイスシートへ足された病名（い�
     const _lnTokki = (d.src.tokki && d.tokkiDetail && d.tokkiDetail.length) ? `特記（当月の記録・日付つき全件。体調・出来事・ご本人やご家族の話・職員の気づき）:
 ・${d.tokkiDetail.join('\n・')}
 ` : '';
-    const prompt = `${monDraftGuide({ hasGoal: !!_goalText, max: MON_TEXT_MAX - 20, face: !!_kiou, kibun: d.src.kibun ? d.kibunMode : '', noCount: d.noCount })}
+    const prompt = `${monDraftGuide({ hasGoal: !!_goalText, max: MON_TEXT_MAX - 20, face: !!_kiou, kibun: d.src.kibun ? d.kibunMode : '', noCount: d.noCount, kindCount: !!(_lnEx && exerciseKindCountText) })}
 
 ■ 時系列（重要）
 ${TSU_MON_TIME_RULE}${(d.mid || d.noCount) ? `\n${monMidRule({ ...d.asOf, planned: d.planned, plannedSoFar: d.plannedSoFar, noCount: d.noCount, countOk: d.countOk })}` : ''}${d.spLines && d.spLines.length ? `\n${TSU_MON_SP_RULE}` : ''}

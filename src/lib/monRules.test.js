@@ -20,6 +20,11 @@ describe('monDraftGuide(モニタリングの AI への指示・trial840 で組�
     expect(t).toContain('材料が無いのに「変化なし」と書かない');
   });
   it('血圧の基準に数字が入っている(空欄のまま渡さない)', () => { expect(t).toContain('上155以上/下90以上、上100未満'); expect(t).not.toContain('__'); expect(MON_BP_STD).toEqual({ hiSys: 155, hiDia: 90, lowSys: 100 }); });
+  it('trial858: 種類ごとの回数の行を渡したときだけ「〜を中心に」の決まりが入る(予定が残っている方は 数字を書かせない)', () => {
+    expect(t).not.toContain('訓練の種類ごとの回数'); expect(t).not.toContain('訓練の種類ごとの頻度');
+    const a = monDraftGuide({ hasGoal: true, kindCount: true }); expect(a).toContain('記録の「訓練の種類ごとの回数」は'); expect(a).toContain('種類ごとの数字を並べない'); expect(a).toContain('表の中で 1 回だけ');
+    const b = monDraftGuide({ hasGoal: true, kindCount: true, noCount: true }); expect(b).toContain('記録の「訓練の種類ごとの頻度」は'); expect(b).toContain('回数の数字は書かない。'); expect(b).toContain('表の中で 1 回だけ'); expect(b).not.toContain('訓練の種類ごとの回数');
+  });
   it('基準は替えられる', () => { expect(monDraftGuide({ bp: { hiSys: 150, lowSys: 90 } })).toContain('上150以上/下90以上、上90未満'); });
   it('要確認は 本文ではなく check に', () => { expect(t).toContain('本文に書かず "check" に短い文で入れる'); });
   it('目標が材料に無いときは「計画」「目標」を使わない言い方に・目標が無いことで 評価困難としない', () => { const n = monDraftGuide({ hasGoal: false }); expect(n).toContain('「計画」「目標」という言葉は使わない。'); expect(n).toContain('目標が無いこと・記録が少ないことを理由に「評価困難」としない。'); expect(n).not.toContain('計画の目標に対して'); expect(t).toContain('計画の目標に対して、当月どこまで進んだかを、記録にある事実から書く。'); });
