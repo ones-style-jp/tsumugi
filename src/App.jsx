@@ -144,7 +144,7 @@ import { kkSuggest } from './lib/kkSuggest.js'; // ★ trial826: チェックシ
 import { tokkiPrevMap, tokkiGoalMap, tokkiHint, tokkiGapWeeks } from './lib/tokkiPrev.js'; // ★ trial855: 特記の欄に 前回の特記と目標を薄く出す・しばらく特記が無い方の印
 import { kkExIdsOf, kkRecordPlan, kkRecordPlanText } from './lib/kkToRecord.js'; // ★ trial835: 計画書の訓練項目で選んだ運動を 提供記録入力の個別運動へ
 import { EX_KINDS, EX_KIND_NONE, exKindOf, exKindLabel, exKindGuess, exKindLine, exKindSentence, exKindPlanOptions, exKindRows } from './lib/exKind.js'; // ★ trial836: 運動に「訓練の種類」(下肢筋力 など)
-import { exKindCount, exKindCountTop, exKindCountLine, exKindsInText, exKindCountFor, planCountRange } from './lib/exKindCount.js'; // ★ trial858: 訓練の種類ごとの実施回数(計画書の評価・モニタリングの AI)
+import { exKindCount, exKindCountTop, exKindCountLine, exKindsInText, exKindCountFor, planCountRange, planMonthRange } from './lib/exKindCount.js'; // ★ trial858: 訓練の種類ごとの実施回数(計画書の評価・モニタリングの AI)
 import { kpBuildRequest, kpParseResponse, kpRows, kpApply } from './lib/kkPlanAi.js'; // ★ trial826: チェックシートから個別機能訓練の案(AI)
 import { kiBuildRequest, kiParseResponse, kiToRecord, kiWarnings, KI_LABELS } from './lib/kkImport.js'; // ★ trial824: 前の個別機能訓練計画書の取り込み // ★ 2026-12-17: 前の計画書(Excel・PDF・写真)を AI で取り込む
 import { xlsxToText, isXlsxName, isXlsName } from './lib/xlsxText.js'; // ★ 2026-12-17: Excel の中の文字を読む
@@ -59941,6 +59941,10 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
       (effExerciseItems(ss) || []).filter(it => it && it.type !== 'individual').forEach(it => { const v = planned[it.id]; if (v != null && String(v).trim() !== '' && !/^[ー—\-－―×✕]+$/.test(String(v).trim())) out.push({ id: it.id, name: it.name }); });
       Object.values(tsuIndSlotDefaults(patient, ss) || {}).filter(Boolean).forEach(id => { const m = menu.find(x => x && x.id === id); if (m && String(m.name || '').trim()) out.push({ id: m.id, name: m.name }); }); }
     return exKindPlanOptions(out, ss.exerciseKinds || {}); }, [patient, appData.systemSettings]);
+  // ★ 2026-12-30 trial859: 月ごとの「月末の評価」のそばに、その月の 訓練の種類ごとの実施回数(保存済みの計画書だけ・その月が来てから)
+  const _ukCnt = React.useMemo(() => { if (!editing || !patient || !editing._savedAt || editing.draft) return [];
+    return (editing.months || []).map((m, i) => { const rg = planMonthRange(dateIsoAny(editing.periodFrom) || '', dateIsoAny(editing.periodTo) || '', i, m && m.month, tsuTodayIso()); return rg ? tsuKindCountIn(appData, patient, rg.from, rg.to) : null; }); },
+    [patient, editing && editing.id, editing && editing._savedAt, editing && editing.draft, editing && editing.periodFrom, editing && editing.periodTo, (editing && editing.months || []).map(m => (m && m.month) || '').join('|'), appData.ticketRecords, appData.monthlyShifts, appData.systemSettings]);
   const _menuDefault = () => { const saved = appData.systemSettings?.undoukiMenu; if (Array.isArray(saved) && saved.length) return saved.slice(0, 20); const ex = effExerciseItems(appData.systemSettings || {}).map(i => String(i.name || '').trim()).filter(Boolean); return ex.length >= 5 ? ex.slice(0, 20) : UK_MENU_DEFAULT; };
   const _monthsFrom = (iso) => { const d = iso ? new Date(iso + 'T00:00:00') : new Date(); return [0,1,2].map(k => { const m = new Date(d.getFullYear(), d.getMonth() + k, 1); return `${m.getMonth() + 1}月`; }); };
   const _plusMonths = (iso, n) => { const d = new Date(iso + 'T00:00:00'); const e = new Date(d.getFullYear(), d.getMonth() + n, d.getDate() - 1); return `${e.getFullYear()}-${String(e.getMonth()+1).padStart(2,'0')}-${String(e.getDate()).padStart(2,'0')}`; };
@@ -60144,6 +60148,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                     <div>{_lbl('実施時間（分/回・3つまで）')}<div className="flex gap-1">{[0,1,2].map(k => <input key={k} {...TSU_NOFILL} inputMode="numeric" value={(m.times || ['','',''])[k] || ''} onChange={e => { const t = [...(m.times || ['','',''])]; t[k] = e.target.value; updMonth(i, { times: t }); }} className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm text-center outline-none"/>)}</div></div>
                     <div className="flex flex-wrap items-center gap-2 text-sm">形態 {_sel(m.form, v => updMonth(i, { form: v }), ['個別','集団'], false)}</div>
                     <div className="border-t border-slate-200 pt-2 space-y-2">
+                      {(() => { const ks = exKindsInText(m.content); return <TsuKindCountLine tid="uk-month-count" res={_ukCnt[i]} keys={ks.length ? ks : null} lead="記録では"/>; })()}
                       <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-[11px] font-bold text-slate-500">月末の評価</span> {_sel(m.achieve, v => updMonth(i, { achieve: v }), ['達成','一部','未達'])}</div>
                       <KKField label="評価" value={m.evalText || ''} onChange={v => updMonth(i, { evalText: v })} rows={2} max={90} presets={_kkP.ukEval}/>
                     </div>

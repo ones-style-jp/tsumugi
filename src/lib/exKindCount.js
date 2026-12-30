@@ -87,3 +87,16 @@ export const planCountRange = (createdIso, nextIso, todayIso) => {
   const lim = new Date(Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 13, Number(t.slice(8, 10)) + 1); const limIso = isoOf(lim);
   return f < limIso ? { from: limIso, to: t, clipped: true } : { from: f, to: t, clipped: false };
 };
+
+// ★ trial859: 運動器機能向上計画書の「i か月目」の数える期間。期間の始まり(periodFrom)の月から数えて、欄の月(label = 「11月」)に合う月。
+//   期間の始まり・終わり・今日で切る。返り値: { from, to } / null(まだ来ていない月・期間が無い)
+export const planMonthRange = (periodFromIso, periodToIso, i, label, todayIso) => {
+  const pf = String(periodFromIso || ''), today = String(todayIso || ''); if (!ISO.test(pf) || !ISO.test(today)) return null;
+  const pt = ISO.test(String(periodToIso || '')) ? String(periodToIso) : '';
+  const ym = (k) => { const d = new Date(Number(pf.slice(0, 4)), Number(pf.slice(5, 7)) - 1 + k, 1); return { y: d.getFullYear(), m: d.getMonth() + 1 }; };
+  const want = Number((String(label == null ? '' : label).normalize('NFKC').match(/(\d{1,2})\s*月/) || [])[1] || 0);
+  let pick = ym(Number(i) || 0); if (want) { for (let k = 0; k <= 3; k++) { const c = ym(k); if (c.m === want) { pick = c; break; } } }
+  const mk = `${pick.y}-${String(pick.m).padStart(2, '0')}`; let f = `${mk}-01`, t = `${mk}-${String(new Date(pick.y, pick.m, 0).getDate()).padStart(2, '0')}`;
+  if (f < pf) f = pf; if (pt && t > pt) t = pt; if (t > today) t = today;
+  return t < f ? null : { from: f, to: t };
+};

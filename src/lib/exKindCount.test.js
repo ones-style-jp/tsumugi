@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { exValDone, exDoneOn, exKindCount, exKindFreqWord, exKindCountTop, exKindCountLine, exKindsInText, exKindCountFor, planCountRange } from './exKindCount.js';
+import { exValDone, exDoneOn, exKindCount, exKindFreqWord, exKindCountTop, exKindCountLine, exKindsInText, exKindCountFor, planCountRange, planMonthRange } from './exKindCount.js';
 
 const slots = [
   { id: 'm1', name: '①バイク' }, { id: 'm2', name: '②レッグプレス' }, { id: 'm3', name: '③ホットパック' },
@@ -103,5 +103,20 @@ describe('planCountRange', () => {
     expect(planCountRange('2027-01-05', '', '2026-12-30')).toBe(null); expect(planCountRange('', '', '2026-12-30')).toBe(null);
     expect(planCountRange('2025-04-01', '', '2026-12-30')).toEqual({ from: '2025-12-31', to: '2026-12-30', clipped: true });
     expect(planCountRange('2026-01-01', '2026-01-01', '2026-01-01')).toEqual({ from: '2026-01-01', to: '2026-01-01', clipped: false });
+  });
+});
+
+describe('planMonthRange(運動器機能向上計画書の i か月目)', () => {
+  it('期間の始まりの月から数える・始まりと終わりと今日で切る', () => {
+    expect(planMonthRange('2026-10-15', '2027-01-14', 0, '10月', '2026-12-30')).toEqual({ from: '2026-10-15', to: '2026-10-31' });
+    expect(planMonthRange('2026-10-15', '2027-01-14', 1, '11月', '2026-12-30')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(planMonthRange('2026-10-15', '2027-01-14', 2, '12月', '2026-12-30')).toEqual({ from: '2026-12-01', to: '2026-12-30' });
+  });
+  it('年をまたぐ・欄の月を書きかえたら その月・まだ来ていない月は null', () => {
+    expect(planMonthRange('2026-12-01', '2027-02-28', 1, '1月', '2027-01-20')).toEqual({ from: '2027-01-01', to: '2027-01-20' });
+    expect(planMonthRange('2026-12-01', '2027-02-28', 2, '2月', '2027-01-20')).toBe(null);
+    expect(planMonthRange('2026-10-01', '2026-12-31', 0, '11月', '2026-12-30')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(planMonthRange('2026-10-01', '', 1, '', '2026-12-30')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(planMonthRange('', '', 0, '10月', '2026-12-30')).toBe(null);
   });
 });
