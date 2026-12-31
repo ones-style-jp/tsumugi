@@ -53,3 +53,26 @@ export const pfFitAll = (src, caps, ok, cut, rules) => {
   });
   return { vals, notes };
 };
+
+// ★ 2026-12-31 trial861: 入っている文の下に 書き足す(生活機能チェック・興味関心から)。入っている文は変えない。
+//   入りきらなければ 足す文の後ろから 1 つずつ外す(区切り = 改行・「／」・「、」)。何も足せないときは nofit
+// 戻り値 { text(欄に入る全文), added(足した分), how: 'none' | 'same' | 'full' | 'drop' | 'cut' | 'nofit', dropped }
+export const pfAppend = (cur, add, ok, opts = {}) => {
+  const c = norm(cur), a0 = norm(add); if (!a0) return { text: c, added: '', how: 'none', dropped: [] };
+  const flat = (t) => String(t).replace(/[\s／]+/g, '');
+  if (c && flat(c).includes(flat(a0))) return { text: c, added: '', how: 'same', dropped: [] };
+  const sep = opts.oneLine ? '／' : '\n';
+  const a1 = opts.oneLine ? a0.split('\n').map(x => x.trim()).filter(Boolean).join('／') : a0;
+  const fits = (t) => !ok || !!ok(t); const join = (x) => (c ? c + sep + x : x);
+  if (fits(join(a1))) return { text: join(a1), added: a1, how: 'full', dropped: [] };
+  let a = a1; const dropped = [];
+  for (let g = 0; g < 200; g++) {
+    const m = /^([\s\S]*)[\n／、]([^\n／、]*)$/.exec(a); if (!m || !m[1].trim()) break;
+    if (m[2].trim()) dropped.unshift(m[2].trim()); a = m[1].trim();
+    if (c && flat(c).includes(flat(a))) return { text: c, added: '', how: 'same', dropped: [] }; // 前に 入るところまで入れた分(もう一度押したとき 同じ文を重ねない)
+    if (fits(join(a))) return { text: join(a), added: a, how: 'drop', dropped };
+  }
+  if (c) return { text: c, added: '', how: 'nofit', dropped: [a0] };
+  const cut = opts.cut ? norm(opts.cut(a)) : a;
+  return cut ? { text: cut, added: cut, how: 'cut', dropped: cut === a ? dropped : [...dropped, '（文の途中まで）'] } : { text: '', added: '', how: 'nofit', dropped: [a0] };
+};

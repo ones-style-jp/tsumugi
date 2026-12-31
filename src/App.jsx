@@ -59,7 +59,7 @@ import { PLAN_SIGN_W, PLAN_SIGN_H, planSignHash, planSignHashFull, strokesToPath
 import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSnap, FS_PLAN_LABEL } from './lib/fsPlanLink.js'; // ★ trial803: 通所介護計画書 ⇄ フェイスシート
 import { asmtReasonCands } from './lib/asmtReason.js'; // ★ trial813
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
-import { pfDzNames, pfFit, pfFitAll } from './lib/planFill.js'; // ★ trial857: ほかの様式から入れる文を 欄に入る形に
+import { pfDzNames, pfFit, pfFitAll, pfAppend } from './lib/planFill.js'; // ★ trial857: ほかの様式から入れる文を 欄に入る形に
 import { prGoalRows, prRowsSame, prSvcEvalCopied, prSvcEvalClear, prPeriod, prSvcPeriod } from './lib/planReview.js'; // ★ trial856: 見直しのときの 前回との違い・期間の案
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, tokkiFuriRefersTo, shiftFuriFromCells } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { tkFlowFit, TK_FLOW_AVAIL } from './lib/tkFlowFit.js'; // ★ 2026-12-24 trial815: 紙の「1日の流れ」を 枠に入れる(行が多いと下の欄が紙からはみ出した)
@@ -58951,7 +58951,7 @@ function KeikakuTabs({ current, navigateTo, family, pid, appData }) {
 // ★ trial774: ③ 計画書の画面の上に出す「作成の流れ」。①② の済み / まだ と、③ を作る・続きを書く・見直すボタンを 1 か所にまとめる
 // ★ 2026-12-29 trial857(本部 12/18「フェイスシートから引っ張ると 病名の『令和8年から発症』などが そのまま載って、個別は文字数の制限を超える。一括反映の仕様を変えたい」):
 //   ほかの様式から 計画書へ入れる前に、入れる欄と文を見せる小窓(前は 確かめの窓だけで 何が入るか見えなかった)。欄に入る形に整えた文を出し、短くした欄は 入らなかった分を知らせる
-function TsuPlanFillPick({ tid, title, items, kept, onApply, onClose }) {
+function TsuPlanFillPick({ tid, title, items, kept, onApply, onClose, lead, none, extra }) { // ★ trial861: lead / none / extra・行の tag / pre(入っている文)
   const L = items || [];
   const [sel, setSel] = React.useState(() => Object.fromEntries(L.map(it => [it.id, it.on !== false])));
   const n = L.filter(it => sel[it.id]).length;
@@ -58963,17 +58963,19 @@ function TsuPlanFillPick({ tid, title, items, kept, onApply, onClose }) {
           <button type="button" data-testid={`${tid}-fill-x`} onClick={onClose} aria-label="閉じる" className="tsu-tap text-slate-500 font-bold text-xl px-2">×</button>
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
-          {L.length ? <div className="text-[13px] text-slate-600">チェックした欄に入れます。入力済みの欄は 変えません。</div> : <div data-testid={`${tid}-fill-none`} className="text-sm font-bold text-slate-600 py-6 text-center">入れられる空欄は ありませんでした（入力済みの欄は そのままです）。</div>}
+          {L.length ? <div data-testid={`${tid}-fill-lead`} className="text-[13px] text-slate-600">{lead || 'チェックした欄に入れます。入力済みの欄は 変えません。'}</div> : <div data-testid={`${tid}-fill-none`} className="text-sm font-bold text-slate-600 py-6 text-center">{none || '入れられる空欄は ありませんでした（入力済みの欄は そのままです）。'}</div>}
           {L.map(it => (
             <label key={it.id} data-testid={`${tid}-fill-row`} data-id={it.id} className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer ${sel[it.id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
               <input type="checkbox" checked={!!sel[it.id]} onChange={e => setSel(x => ({ ...x, [it.id]: e.target.checked }))} className="w-5 h-5 mt-0.5 flex-shrink-0"/>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}><span className="text-sm font-bold text-slate-800">{it.label}</span><span className="text-[11px] text-slate-500">{it.from}</span></div>
-                <div data-testid={`${tid}-fill-text`} className="text-[13px] text-slate-700 whitespace-pre-wrap break-words mt-1" style={{ maxHeight: 96, overflowY: 'auto' }}>{it.text}</div>
+                <div className="flex items-center gap-2 flex-wrap" style={{ justifyContent: 'flex-start' }}><span className="text-sm font-bold text-slate-800">{it.label}</span><span className="text-[11px] text-slate-500">{it.from}</span>{it.tag ? <span data-testid={`${tid}-fill-tag`} className="text-[11px] font-bold text-orange-700 border border-orange-300 bg-orange-50 rounded px-1.5 py-0.5">{it.tag}</span> : null}</div>
+                {it.pre ? <div data-testid={`${tid}-fill-pre`} className="text-[12px] text-slate-500 whitespace-pre-wrap break-words mt-1" style={{ maxHeight: 64, overflowY: 'auto' }}><span className="font-bold">{it.preLabel || '入力済みの文'}：</span>{it.pre}</div> : null}
+                <div data-testid={`${tid}-fill-text`} className="text-[13px] text-slate-700 whitespace-pre-wrap break-words mt-1" style={{ maxHeight: 96, overflowY: 'auto' }}>{it.textLabel ? <span className="font-bold">{it.textLabel}：</span> : null}{it.text}</div>
                 {it.dropped && it.dropped.length ? <div data-testid={`${tid}-fill-cut`} className="text-[12px] font-bold text-orange-700 mt-1">{it.cutMsg || '欄に入りきらないので、短くして入れます。入らなかった分：'}{it.dropped.join('／')}</div> : null}
               </div>
             </label>))}
           {kept && kept.length ? <div data-testid={`${tid}-fill-kept`} className="text-[12px] text-slate-500 pt-1">入力済みなので そのままの欄：{kept.join('・')}</div> : null}
+          {extra && extra.length ? <div data-testid={`${tid}-fill-extra`} className="text-[12px] font-bold text-slate-600 pt-1">{extra.map((x, i) => <div key={i}>{x}</div>)}</div> : null}
         </div>
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2 flex-shrink-0">
           <button type="button" data-testid={`${tid}-fill-cancel`} onClick={onClose} className="px-4 rounded-lg bg-white border border-slate-300 text-slate-700 text-sm font-bold" style={{ minHeight: 44 }}>{L.length ? 'やめる' : '閉じる'}</button>
@@ -60350,6 +60352,18 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
       const nt = F.notes.find(x => x.key === k); items.push({ id: k, key: k, label: KK_FILL_LABEL[k] || k, from: 'フェイスシート', text: v, dropped: nt ? nt.dropped : null }); });
     setKkFill({ items, kept });
   };
+  // ★ trial861(12/30 の残り): 「生活機能チェックから」「興味・関心から」「通所介護計画書から」も 入れる前に 欄と文を見せる(前は 確かめの窓だけ・追記で欄からあふれた)
+  const [kkSrc, setKkSrc] = React.useState(null);
+  const _kkAppendRow = (key, add, from) => { const box = TSU_BOXCAP.kk[key]; const cur = String((editing && editing[key]) || '').trim();
+    return { key, label: KK_FILL_LABEL[key] || key, from, cur, r: pfAppend(cur, add, box ? (x) => tsuBoxOk(x, box) : null, { oneLine: !!box && box.l === 1, cut: box ? (x) => tsuBoxFit(x, box) : undefined }) }; };
+  const _kkSrcOpen = (title, rows) => { const items = [], extra = [];
+    rows.filter(Boolean).forEach(({ key, label, from, cur, r }) => {
+      if (r.how === 'none') return;
+      if (r.how === 'same') { extra.push(`${label}：もう入っています`); return; }
+      if (r.how === 'nofit') { extra.push(`${label}：欄がいっぱいで 書き足せません（文を短くしてから、もう一度 押してください）`); return; }
+      items.push({ id: key, key, label, from, text: r.added, value: r.text, pre: cur || null, preLabel: '入力済みの文（そのまま残ります）', tag: cur ? '下に書き足します' : null, dropped: r.dropped.length ? r.dropped : null }); });
+    setKkSrc({ title, items, extra, lead: 'チェックした欄に入れます。入力済みの文は 消えません。', none: '入れられるものは ありませんでした。' }); };
+  const kkSrcApply = (sel) => { setEditing(e => { const ne = { ...e }; sel.forEach(it => { ne[it.key] = it.value; }); return ne; }); markDirty(); setKkSrc(null); };
   const kkFillApply = (sel) => { setEditing(e => { const ne = { ...e }; sel.forEach(it => { if (!String(ne[it.key] || '').trim()) ne[it.key] = it.text; }); return ne; }); markDirty(); setKkFill(null); };
   const blankProgram = () => ({ content:'', point:'', freqWeek:'', time:'', person:'機能訓練指導員' });
   const programsFromPlanned = () => {
@@ -60395,8 +60409,9 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     const a = _kkTkAuto(); const ks = Object.keys(a).filter(k => String(a[k]) !== String((editing && editing[k]) || '').trim());
     if (!ks.length) { alert('通所介護計画書と同じ内容です（入れるものはありません）。'); return; }
     const lb = (k) => (KK_FROM_TK.find(x => x[0] === k) || [])[2] || k; const filled = ks.filter(k => String((editing && editing[k]) || '').trim());
-    if (!window.confirm(`通所介護計画書（${_tkLatest.createdDate || '作成日なし'}）から、次の欄を入れます。\n\n${ks.map(lb).join('・')}${filled.length ? `\n\n入力済みの ${filled.map(lb).join('・')} は、通所介護計画書の内容に置きかわります。` : ''}\n\nよろしいですか？`)) return;
-    upd(Object.fromEntries(ks.map(k => [k, a[k]])));
+    const from = `通所介護計画書（${_tkLatest.createdDate || '作成日なし'}）`;
+    setKkSrc({ title: '通所介護計画書から取り込む', lead: filled.length ? 'チェックした欄に入れます。入力済みの欄は、チェックを付けたときだけ 置きかわります。' : 'チェックした欄に入れます。',
+      items: ks.map(k => { const cur = String((editing && editing[k]) || '').trim(); return { id: k, key: k, label: lb(k), from, text: a[k], value: a[k], pre: cur || null, preLabel: 'いまの文（チェックすると 置きかわります）', textLabel: cur ? '入れる文' : null, tag: cur ? '入力済み' : null, on: !cur }; }) });
   };
   const newRecord = () => { const _F = _kkFsFit(patient); const o = _kkFromUk(_kkWithTk({
     id: `kk_${pid}_${Date.now()}`, patientId: pid, createdAt: Date.now(),
@@ -60513,9 +60528,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     if(shin.length) parts.push(`【心身機能】${shin.join('／')}`);
     if(adl.length) parts.push(`【生活動作で介助・見守りが必要】${adl.join('／')}`);
     if(!parts.length){ alert('生活機能チェックに介助が必要な項目がありませんでした（すべて自立／なし）。'); return; }
-    const summary = parts.join(' ');
-    if(!window.confirm(`生活機能チェック（${s.recordDate||'日付なし'}）から、次を「機能訓練実施上の留意事項」に取り込みます。\n\n${summary}\n\nよろしいですか？（既存の内容の下に追記します）`)) return;
-    _appendField('ryuiPoint', summary);
+    _kkSrcOpen('生活機能チェックから取り込む', [_kkAppendRow('ryuiPoint', parts.join('\n'), `生活機能チェック（${s.recordDate||'日付なし'}）`)]);
   };
   // 興味・関心チェック → 「本人の希望」「社会参加の状況」へ取り込む
   const importFromKyomi = () => {
@@ -60526,11 +60539,9 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     const shiteiru = flagItems('shiteiru');
     const bikou = (k.bikou||'').trim();
     if(!shitemitai.length && !shiteiru.length && !bikou){ alert('興味・関心チェックに取り込める項目がありませんでした。'); return; }
-    const msg = [ shitemitai.length?`「してみたい」→ 本人の希望：${shitemitai.join('、')}`:'', shiteiru.length?`「している」→ 社会参加の状況：${shiteiru.join('、')}`:'', bikou?'備考 → 本人の希望に追記':'' ].filter(Boolean).join('\n');
-    if(!window.confirm(`興味・関心チェック（${k.recordDate||'日付なし'}）から取り込みます。\n\n${msg}\n\nよろしいですか？（既存の内容の下に追記します）`)) return;
     const kibou = [ shitemitai.length?`してみたい：${shitemitai.join('、')}`:'', bikou ].filter(Boolean).join('\n');
-    if(kibou) _appendField('honninKibou', kibou);
-    if(shiteiru.length) _appendField('shakaiSanka', `関心・実施中：${shiteiru.join('、')}`);
+    const _from = `興味・関心チェック（${k.recordDate||'日付なし'}）`;
+    _kkSrcOpen('興味・関心から取り込む', [kibou ? _kkAppendRow('honninKibou', kibou, _from) : null, shiteiru.length ? _kkAppendRow('shakaiSanka', `関心・実施中：${shiteiru.join('、')}`, _from) : null]);
   };
 
   // 印刷対象 (編集中 or 最新)
@@ -60607,6 +60618,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
               </div>))}
             <TsuPlanFitNote tid="kk" notes={editing._fitNotes} labels={KK_FILL_LABEL} onClose={() => setEditing(e => { const o = { ...e }; delete o._fitNotes; return o; })}/>
             {kkFill && <TsuPlanFillPick tid="kk" title="フェイスシートから空欄を補完" items={kkFill.items} kept={kkFill.kept} onApply={kkFillApply} onClose={() => setKkFill(null)}/>}
+            {kkSrc && <TsuPlanFillPick tid="kk" title={kkSrc.title} items={kkSrc.items} lead={kkSrc.lead} none={kkSrc.none} extra={kkSrc.extra} onApply={kkSrcApply} onClose={() => setKkSrc(null)}/>}
             {/* 計画書連携: 他様式から取り込む */}
             <div className="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
               <div className="text-sm font-bold text-emerald-800 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
@@ -60616,11 +60628,11 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
                   className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
                   フェイスシートから空欄を補完
                 </button>
-                <button onClick={importFromSeikatsu} title="介助が必要な項目を『機能訓練実施上の留意事項』へ取り込みます"
+                <button data-testid="kk-from-sk" onClick={importFromSeikatsu} title="介助が必要な項目を『機能訓練実施上の留意事項』へ取り込みます"
                   className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
                   生活機能チェックから取り込む <span className="font-normal opacity-70">{latestSeikatsu?`（${latestSeikatsu.recordDate||'日付なし'}）`:'（未作成）'}</span>
                 </button>
-                <button onClick={importFromKyomi} title="『してみたい/している』を『本人の希望/社会参加の状況』へ取り込みます"
+                <button data-testid="kk-from-ky" onClick={importFromKyomi} title="『してみたい/している』を『本人の希望/社会参加の状況』へ取り込みます"
                   className="px-3 py-2 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100">
                   興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||'日付なし'}）`:'（未作成）'}</span>
                 </button>
@@ -62542,7 +62554,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     const k=latestKinou;
     const sg=[k.shortKinou,k.shortKatsudo,k.shortSanka].filter(Boolean).join('／');
     const lg=[k.longKinou,k.longKatsudo,k.longSanka].filter(Boolean).join('／');
-    if(!quiet && !window.confirm(`個別機能訓練計画書（${k.createdDate||''}）から、意向・目標・プログラムを空欄に取り込みます。よろしいですか？`)) return false;
+    if (!quiet) { const items = [], kept = []; _tkKinouItems(items, kept); setTkFill({ title: '個別機能訓練計画書から取り込む', items, kept }); return !!items.length; } // ★ trial861: 入れる前に 欄と文を見せる(欄に入る形で)
     setEditing(e=>{
       const ne={...e};
       if((k.honninKibou||'').trim() && !(e.honninKibou||'').trim()) ne.honninKibou=k.honninKibou;
@@ -62564,7 +62576,13 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
     // ★ 一括時や既に取り込み済みの場合の重複追記を防ぐ: 同じ内容が既に含まれていたらスキップ
     const kibou=[ st.length?`してみたい：${st.join('、')}`:'', si.length?`している：${si.join('、')}`:'', bikou ].filter(Boolean).join('\n');
     if(kibou && String(editing?.honninKibou||'').includes(kibou)) { if(!quiet) alert('興味・関心の内容は既に取り込み済みです。'); return false; }
-    if(!quiet && !window.confirm('興味・関心チェックから「ご本人の希望・意向」に取り込みます。よろしいですか？（既存の下に追記）')) return false;
+    if (!quiet) { const box = _cap.honninKibou; const cur = String(editing?.honninKibou || '').trim(); // ★ trial861: 入れる前に 欄と文を見せる(入りきらない分は 後ろから外す)
+      const r = pfAppend(cur, kibou, box ? (x) => tsuBoxOk(x, box) : null, { oneLine: !!box && box.l === 1, cut: box ? (x) => tsuBoxFit(x, box) : undefined });
+      if (r.how === 'same' || r.how === 'none') { alert('興味・関心の内容は既に取り込み済みです。'); return false; }
+      if (r.how === 'nofit') { alert('「本人の希望」の欄がいっぱいで、書き足せません。\n文を短くしてから、もう一度 押してください。'); return false; }
+      setTkFill({ title: '興味・関心から取り込む', lead: 'チェックした欄に入れます。入力済みの文は 消えません。', kept: [],
+        items: [{ id: 'ky:honninKibou', key: 'honninKibou', append: true, label: TK_FILL_LABEL.honninKibou, from: `興味・関心チェック（${k.recordDate || '日付なし'}）`, text: r.added, value: r.text, pre: cur || null, preLabel: '入力済みの文（そのまま残ります）', tag: cur ? '下に書き足します' : null, dropped: r.dropped.length ? r.dropped : null }] });
+      return true; }
     if(kibou) _appendField('honninKibou', kibou);
     return true;
   };
@@ -62584,21 +62602,22 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
   // ★ 一括自動生成(2026-09-08 店舗要望): フェイスシート補完+個別機能訓練+アセスメントシートを一度に取り込む(空欄のみ・上書きなし)
   // ★ 2026-10-27(店舗要望「一括自動生成で本人の希望に興味・関心が入ってしまう」): 一括では興味・関心を入れない(必要なら右の「興味・関心」ボタンで)
   // ★ trial857: 入れる前に、どの欄に 何が入るかを見せて 選べるように(前は 確かめの窓のあと すぐ入って、結果は様式の名前だけ)
-  const importAll=()=>{
-    const { items, kept } = _tkFsItems(editing);
-    if (latestKinou) { const k = latestKinou; const from = `個別機能訓練計画書（${k.createdDate || '作成日なし'}）`;
+  const _tkKinouItems = (items, kept) => { if (!latestKinou) return; const k = latestKinou; const from = `個別機能訓練計画書（${k.createdDate || '作成日なし'}）`;
       const put = (key, text) => { const t = String(text || '').trim(); if (!t || items.some(it => it.key === key)) return; const cur = String(editing[key] || '').trim(); if (cur) { if (cur !== t && !kept.includes(TK_FILL_LABEL[key])) kept.push(TK_FILL_LABEL[key]); return; }
         const box = _cap[key]; const r = box ? pfFit(t, (x) => tsuBoxOk(x, box), { oneLine: box.l === 1, cut: (x) => tsuBoxFit(x, box) }) : { text: t, how: 'full', dropped: [] };
         items.push({ id: 'kk:' + key, key, label: TK_FILL_LABEL[key] || key, from, text: r.text, dropped: (r.how === 'drop' || r.how === 'cut') ? r.dropped : null }); };
       put('honninKibou', k.honninKibou); put('kazokuKibou', k.kazokuKibou);
       put('longGoal', [k.longKinou, k.longKatsudo, k.longSanka].filter(Boolean).join('／')); put('shortGoal', [k.shortKinou, k.shortKatsudo, k.shortSanka].filter(Boolean).join('／'));
-      const q = _tkKinouSvc(editing); if (q.take.length) items.push({ id: 'kk:svc', svc: q.take, label: `サービス提供内容（①〜${_shien ? '④' : '⑤'} の空いている行）`, from, text: q.take.join('\n'), dropped: q.rest.length ? q.rest : null, cutMsg: '空いている行が足りないので、入らなかった分：' }); }
+      const q = _tkKinouSvc(editing); if (q.take.length) items.push({ id: 'kk:svc', svc: q.take, label: `サービス提供内容（①〜${_shien ? '④' : '⑤'} の空いている行）`, from, text: q.take.join('\n'), dropped: q.rest.length ? q.rest : null, cutMsg: '空いている行が足りないので、入らなかった分：' }); }; // ★ trial861: 一括と「個別機能訓練計画書から取り込む」で 同じ並び
+  const importAll=()=>{
+    const { items, kept } = _tkFsItems(editing);
+    _tkKinouItems(items, kept);
     if (latestAsmt) { const r = asmtPlanApply(editing, tsuAsmtItemsOf(latestAsmt), _cap, tsuBoxOk);
       if (r.put.length) items.push({ id: 'as', asmt: true, label: 'アセスメントシートから 1 行ずつ', from: `アセスメントシート${_asmtDay ? `（${_asmtDay}）` : ''}`, text: `入れる欄：${r.put.join('・')}（入っている文の下に足します）`, dropped: r.full.length ? r.full : null, cutMsg: '欄がいっぱいで 入れられない欄：' }); }
     setTkFill({ title: '一括自動生成（まとめて取り込む）', items, kept });
   };
   const tkFillApply = (sel) => { setEditing(e0 => { let e = { ...e0 };
-      sel.forEach(it => { if (it.key && !String(e[it.key] || '').trim()) e[it.key] = it.text; });
+      sel.forEach(it => { if (it.key && it.append) e[it.key] = it.value; else if (it.key && !String(e[it.key] || '').trim()) e[it.key] = it.text; });
       const sv = sel.find(it => it.svc); if (sv) { const qq = [...sv.svc]; const n = tkPlanTypeOf(e, patient) === 'shien' ? 4 : 5; e.services = (e.services || []).map((x, i) => (i < n && x && !String(x.content || '').trim() && qq.length) ? { ...x, content: qq.shift() } : x); }
       if (sel.some(it => it.asmt) && latestAsmt) e = { ...e, ...asmtPlanApply(e, tsuAsmtItemsOf(latestAsmt), _cap, tsuBoxOk).patch };
       return e; }); markDirty(); setTkFill(null); };
@@ -62691,7 +62710,7 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 </div>)}
             </div>
             <TsuPlanFitNote tid="tk" notes={editing._fitNotes} labels={TK_FILL_LABEL} onClose={() => setEditing(e => { const o = { ...e }; delete o._fitNotes; return o; })}/>
-            {tkFill && <TsuPlanFillPick tid="tk" title={tkFill.title} items={tkFill.items} kept={tkFill.kept} onApply={tkFillApply} onClose={() => setTkFill(null)}/>}
+            {tkFill && <TsuPlanFillPick tid="tk" title={tkFill.title} items={tkFill.items} kept={tkFill.kept} lead={tkFill.lead} onApply={tkFillApply} onClose={() => setTkFill(null)}/>}
             {_tkReview()}
             <div className="bg-emerald-50 rounded-xl border border-emerald-300 p-4">
               <div className="text-sm font-bold text-emerald-800 mb-1 flex items-center gap-2">他の様式から取り込む（計画書連携）</div>
@@ -62701,8 +62720,8 @@ function TsushoKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPr
                 <button data-testid="tk-import-all" onClick={importAll} className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 shadow">一括自動生成（全部まとめて取り込む）</button>
                 <button data-testid="tk-import-fs" onClick={()=>importFromFaceSheet()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">フェイスシートから空欄を補完<br/><span className="font-normal opacity-70 text-[10px]">→ 経緯・生活状況・健康状態・自立度など</span></button>
                 <button data-testid="tk-import-asmt" onClick={()=>importFromAsmt()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">アセスメントシートから取り込む <span className="font-normal opacity-70">{latestAsmt ? `（${_asmtDay}）` : '（未入力）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ 健康状態／社会参加の状況／居宅の環境／医学的リスク・留意事項</span></button>
-                <button onClick={()=>importFromKinou()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">個別機能訓練計画書から取り込む <span className="font-normal opacity-70">{latestKinou?`（${latestKinou.createdDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ 本人・家族の希望／長期・短期目標／サービス提供内容(機能訓練)</span></button>
-                <button onClick={()=>importFromKyomi()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ ご本人の希望・意向（してみたい／している）</span></button>
+                <button data-testid="tk-from-kk" onClick={()=>importFromKinou()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">個別機能訓練計画書から取り込む <span className="font-normal opacity-70">{latestKinou?`（${latestKinou.createdDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ 本人・家族の希望／長期・短期目標／サービス提供内容(機能訓練)</span></button>
+                <button data-testid="tk-from-ky" onClick={()=>importFromKyomi()} className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-800 rounded-lg text-xs font-bold hover:bg-emerald-100 text-left">興味・関心から取り込む <span className="font-normal opacity-70">{latestKyomi?`（${latestKyomi.recordDate||''}）`:'（未作成）'}</span><br/><span className="font-normal opacity-70 text-[10px]">→ ご本人の希望・意向（してみたい／している）</span></button>
               </div>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-4">

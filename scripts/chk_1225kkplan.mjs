@@ -54,7 +54,11 @@ const openNew = async (page) => { const bl = (await page.getByTestId('kk-flow-bl
   await page.waitForTimeout(300);
   R((await vals(page)).includes('書きかえた'), 'A 家族の希望を手で書きかえ');
   dialogs.length = 0; await page.getByTestId('kk-from-tk').click(); await page.waitForTimeout(400);
-  R(dialogs.some(m => /通所介護計画書（令和8年12月2日）/.test(m) && /家族の希望/.test(m) && /置きかわります/.test(m)) && (await vals(page)).includes('検査 家族の希望'), '「通所介護計画書から取り込む」で 確かめてから置きかわる', dialogs.slice(-1));
+  // ★ trial861: 確かめの窓ではなく 小窓(入力済みの欄は チェックしたときだけ置きかわる)
+  { const row = page.locator('[data-testid="kk-fill-row"][data-id="kazokuKibou"]'); const t = await page.getByTestId('kk-fill').innerText().catch(() => '');
+    const pre = /通所介護計画書（令和8年12月2日）/.test(t) && /家族の希望/.test(t) && /置きかわります/.test(t) && (await row.locator('input').isChecked()) === false;
+    await row.locator('input').check(); await page.waitForTimeout(200); await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(400);
+    R(pre && dialogs.length === 0 && (await vals(page)).includes('検査 家族の希望'), '「通所介護計画書から取り込む」で 確かめてから置きかわる', [pre, t.replace(/\s+/g, ' ').slice(0, 120)]); }
   // B
   const why = await page.getByTestId('kk-suggest').innerText().catch(() => '');
   R(/歩行（見守り）/.test(why) && /買い物（一部介助）/.test(why) && /してみたい）: 買い物/.test(why) && /している）: 庭いじり・園芸/.test(why), 'B チェックシートに合う候補の理由が出る', why.replace(/\s+/g, ' ').slice(0, 160));

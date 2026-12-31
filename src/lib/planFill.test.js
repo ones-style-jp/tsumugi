@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pfDzNames, pfFit, pfFitAll } from './planFill.js';
+import { pfDzNames, pfFit, pfFitAll, pfAppend } from './planFill.js';
 
 // 欄の大きさ(全角 1 字 = 1・c 字 × l 行)。App.jsx の tsuBoxOk / tsuBoxFit と同じ考え方の かんたんな形
 const lines = (t, box) => String(t).split('\n').reduce((n, ln) => n + Math.max(1, Math.ceil([...ln].length / box.c)), 0);
@@ -66,4 +66,19 @@ describe('pfFitAll', () => {
     expect(r.vals.byomei).toBe('高血圧'); expect(r.vals.honninKibou).toBe('歩きたい'); expect(r.vals.jiritsuBody).toBe('J2');
     expect(ok(r.vals.gappei, caps.gappei)).toBe(true); expect(r.notes.map(n => n.key)).toEqual(['gappei']); expect(r.notes[0].dropped.length).toBeGreaterThan(0);
   });
+});
+
+// ★ trial861: 入っている文の下に 書き足す
+describe('pfAppend', () => {
+  const okN = (n) => (t) => Array.from(t).length <= n;
+  it('空の欄には そのまま入る', () => { expect(pfAppend('', 'してみたい：買い物、散歩', okN(40))).toMatchObject({ text: 'してみたい：買い物、散歩', added: 'してみたい：買い物、散歩', how: 'full', dropped: [] }); });
+  it('入っている文は残して 下に足す', () => { const r = pfAppend('歩いて買い物に行きたい', 'してみたい：散歩', okN(40)); expect(r.text).toBe('歩いて買い物に行きたい\nしてみたい：散歩'); expect(r.how).toBe('full'); });
+  it('1 行の欄は「／」でつなぐ', () => { const r = pfAppend('転倒に注意', '【心身機能】筋力低下:あり\n【生活動作】入浴:一部介助', okN(60), { oneLine: true }); expect(r.text).toBe('転倒に注意／【心身機能】筋力低下:あり／【生活動作】入浴:一部介助'); });
+  it('同じ文が もう入っていれば 足さない', () => { expect(pfAppend('転倒に注意／【心身機能】筋力低下:あり', '【心身機能】筋力低下:あり', okN(60), { oneLine: true }).how).toBe('same'); expect(pfAppend('A\nしてみたい：散歩', 'してみたい：散歩', okN(60)).how).toBe('same'); });
+  it('入りきらない分は 後ろから外して 知らせる', () => { const r = pfAppend('', 'してみたい：買い物、散歩、園芸、旅行', okN(14)); expect(r.how).toBe('drop'); expect(r.text).toBe('してみたい：買い物、散歩'); expect(r.dropped).toEqual(['園芸', '旅行']); });
+  it('入っている文は 削らない(足す方だけ外す)', () => { const r = pfAppend('歩いて買い物に行きたい', 'してみたい：買い物、散歩、園芸', okN(26)); expect(r.text.startsWith('歩いて買い物に行きたい\n')).toBe(true); expect(r.dropped).toEqual(['園芸']); });
+  it('欄がいっぱいなら 何も足さない', () => { const r = pfAppend('あいうえおかきくけこ', 'してみたい：買い物', okN(12)); expect(r).toMatchObject({ text: 'あいうえおかきくけこ', added: '', how: 'nofit' }); });
+  it('空の欄に 長い 1 文は 字で切る', () => { const r = pfAppend('', 'あいうえおかきくけこさしすせそ', okN(10), { cut: (t) => Array.from(t).slice(0, 10).join('') }); expect(r.how).toBe('cut'); expect(r.text).toBe('あいうえおかきくけこ'); expect(r.dropped).toContain('（文の途中まで）'); });
+  it('入るところまで入れたあと もう一度押しても 重ねない', () => { const one = pfAppend('', 'してみたい：買い物、散歩、園芸、旅行', okN(14)); expect(pfAppend(one.text, 'してみたい：買い物、散歩、園芸、旅行', okN(14)).how).toBe('same'); const two = pfAppend('歩きたい', 'してみたい：買い物、散歩、園芸', okN(18)); expect(two.how).toBe('drop'); expect(pfAppend(two.text, 'してみたい：買い物、散歩、園芸', okN(18)).how).toBe('same'); });
+  it('足す文が無ければ 何もしない', () => { expect(pfAppend('A', '  ', okN(10)).how).toBe('none'); });
 });
