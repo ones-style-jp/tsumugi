@@ -12,12 +12,16 @@ const _empty = (v) => v == null || v === '' || v === false || (Array.isArray(v) 
 //   入れただけで「署名のあとに内容が変わりました」になっていた → 評価の欄は 中身の印に入れない。前の決まり(評価も入れた印)で付けた署名も そのまま通す(planSignValid)
 const HASH_EVAL = new Set(['shortAchieve', 'longAchieve', 'soukatsu', 'saihyokaDate', 'evaluator', 'henka', 'kadai']);
 const HASH_EVAL_SVC = new Set(['jisshi', 'tassei', 'effect']);
-function _stable(v, top, ev, svc) {
-  if (Array.isArray(v)) return '[' + v.map(x => _stable(x, false, false, svc)).join(',') + ']';
+// ★ 2027-01-01 trial867: 運動器機能向上計画書の 月ごとの「月末の評価」(months[].achieve / evalText)も 署名のあとに入れるもの → 中身の印に入れない。
+//   署名のときに空だった評価は もともと印に入っていない(空の項目は見ない)ので、前に付けた署名も そのまま通る(評価が入っていた署名は planSignHashFull で通る)
+const HASH_EVAL_MONTH = new Set(['achieve', 'evalText']);
+const _subSkip = (k) => (k === 'services' ? HASH_EVAL_SVC : k === 'months' ? HASH_EVAL_MONTH : null);
+function _stable(v, top, ev, skip) {
+  if (Array.isArray(v)) return '[' + v.map(x => _stable(x, false, false, skip)).join(',') + ']';
   if (v && typeof v === 'object') {
-    const ks = Object.keys(v).filter(k => !k.startsWith('_') && !(top && HASH_SKIP.has(k)) && !(top && ev && HASH_EVAL.has(k)) && !(svc && HASH_EVAL_SVC.has(k))).sort();
+    const ks = Object.keys(v).filter(k => !k.startsWith('_') && !(top && HASH_SKIP.has(k)) && !(top && ev && HASH_EVAL.has(k)) && !(skip && skip.has(k))).sort();
     const parts = [];
-    ks.forEach(k => { const s = _stable(v[k], false, false, !!(top && ev && k === 'services')); if (s !== '' && s !== '[]' && s !== '{}') parts.push(JSON.stringify(k) + ':' + s); });
+    ks.forEach(k => { const s = _stable(v[k], false, false, (top && ev) ? _subSkip(k) : null); if (s !== '' && s !== '[]' && s !== '{}') parts.push(JSON.stringify(k) + ':' + s); });
     return '{' + parts.join(',') + '}';
   }
   if (_empty(v)) return '';
@@ -31,12 +35,12 @@ const _hashOf = (s) => {
 // 計画書の中身の印(鍵の並び順・空の項目・_ で始まる時刻の項目・評価の欄は見ない)
 export function planSignHash(rec) {
   if (!rec || typeof rec !== 'object') return '';
-  return _hashOf(_stable(rec, true, true, false));
+  return _hashOf(_stable(rec, true, true, null));
 }
 // 前の決まりの印(評価の欄も入れる)。trial803 までに付けた署名を そのまま通すため
 export function planSignHashFull(rec) {
   if (!rec || typeof rec !== 'object') return '';
-  return _hashOf(_stable(rec, true, false, false));
+  return _hashOf(_stable(rec, true, false, null));
 }
 // 書いた線(画面の点)→ 400×130 のます目の道すじ。近すぎる点は間引く
 export function strokesToPath(strokes, srcW, srcH) {

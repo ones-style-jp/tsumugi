@@ -5,6 +5,7 @@ import { addMonthsClamp } from './mdYear.js';
 import { dateIsoAny } from './logic.js';
 import { planSignOf, planSignValid } from './planSign.js';
 import { TSU_ESIGN } from './releaseFlags.js';
+import { planMonthRange } from './exKindCount.js'; // ★ trial867: 運動器機能向上計画書の「i か月目」の期間
 
 const addMonths = (d, n) => addMonthsClamp(d, n);
 const ymKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -218,13 +219,21 @@ export const planEvalNeed = (kind, rec, baseDate) => {
   } else if (kind === 'kinou') {
     const c = parseJpDate(rec.createdDate); const due = c ? addMonths(c, 3) : null;
     if (due && !has('shortAchieve') && left(due) <= PLAN_EVAL_LEAD_DAYS) need.push({ key: 'shortAchieve', label: '短期目標', due });
+  } else if (kind === 'undouki') {
+    // ★ 2027-01-01 trial867: 運動器機能向上計画書 = 月ごとの「月末の評価」。その月の終わりの日(期間の終わりで切る)が来たのに 達成度が空の月。目標も実施内容も空の月は 数えない
+    const pf = dateIsoAny(rec.periodFrom) || dateIsoAny(rec.createdDate) || ''; const pt = dateIsoAny(rec.periodTo) || '';
+    if (!pf) return null;
+    (rec.months || []).forEach((m, i) => { if (!m || String(m.achieve || '').trim()) return; if (!String(m.shortGoal || '').trim() && !String(m.content || '').trim()) return;
+      const rg = planMonthRange(pf, pt, i, m.month, '9999-12-31'); if (!rg) return;
+      const due = new Date(Number(rg.to.slice(0, 4)), Number(rg.to.slice(5, 7)) - 1, Number(rg.to.slice(8, 10)));
+      if (left(due) <= 0) need.push({ key: `m${i}`, label: `${i + 1}か月目`, due, i }); });
   } else return null;
   if (!need.length) return null;
   const due = need.map(x => x.due).sort((a, b) => a - b)[0];
   return { need, due, daysLeft: left(due) };
 };
 // その方の いちばん新しい計画書の 評価がまだか(kind = tsusho / kinou)
-export const planEvalOf = (appData, kind, pid, baseDate) => { if (kind !== 'tsusho' && kind !== 'kinou') return null; const r = planLatestOf(appData, kind, pid); return r ? planEvalNeed(kind, r, baseDate) : null; };
+export const planEvalOf = (appData, kind, pid, baseDate) => { if (kind !== 'tsusho' && kind !== 'kinou' && kind !== 'undouki') return null; const r = planLatestOf(appData, kind, pid); return r ? planEvalNeed(kind, r, baseDate) : null; };
 // 評価がまだの方の 利用者番号(作成予定の並びから)
 export const planEvalIds = (appData, dues, baseDate) => { const ids = new Set();
   (dues || []).forEach(d => { if (!d || !d.patient) return; if (planEvalOf(appData, d.kind, d.patient.id, baseDate)) ids.add(String(d.patient.id)); });

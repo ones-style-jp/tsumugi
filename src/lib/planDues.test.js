@@ -188,3 +188,33 @@ describe('parseGoalEnd / 通所介護計画書は 短期目標の終わりの月
     expect(mk({}).ym).toBe('2027-04');
   });
 });
+
+// ★ trial867: 運動器機能向上計画書の 月ごとの「月末の評価」
+describe('planEvalNeed(運動器機能向上計画書)', () => {
+  const uk = (o) => ({ id: 'uk1', patientId: 1, createdDate: '令和8年10月1日', periodFrom: '2026-10-01', periodTo: '2026-12-31',
+    months: [{ month: '10月', shortGoal: '立つ', content: '下肢' }, { month: '11月', shortGoal: '歩く', content: '歩行' }, { month: '12月', shortGoal: '上る', content: '段差' }], ...(o || {}) });
+  it('月の終わりが来るまでは 出ない・来たら その月が出る', () => {
+    expect(planEvalNeed('undouki', uk(), new Date(2026, 9, 30))).toBe(null);
+    const a = planEvalNeed('undouki', uk(), new Date(2026, 9, 31)); expect(a.need.map(n => n.label)).toEqual(['1か月目']); expect(a.need[0].i).toBe(0);
+    const b = planEvalNeed('undouki', uk(), new Date(2026, 11, 5)); expect(b.need.map(n => n.label)).toEqual(['1か月目', '2か月目']);
+    const c = planEvalNeed('undouki', uk(), new Date(2027, 0, 1)); expect(c.need.map(n => n.key)).toEqual(['m0', 'm1', 'm2']);
+  });
+  it('達成度を入れた月は 消える・目標も実施内容も空の月は 数えない・一時保存は 出ない', () => {
+    const r = uk(); r.months[0].achieve = '達成'; r.months[1] = { month: '11月', shortGoal: '', content: '' };
+    expect(planEvalNeed('undouki', r, new Date(2026, 11, 5))).toBe(null);
+    expect(planEvalNeed('undouki', uk({ draft: true }), new Date(2027, 0, 1))).toBe(null);
+  });
+  it('期間の終わりが 月の途中なら その日・年をまたぐ月も', () => {
+    const r = uk({ createdDate: '令和8年11月16日', periodFrom: '2026-11-16', periodTo: '2027-02-15', months: [{ month: '11月', shortGoal: 'a' }, { month: '12月', shortGoal: 'b' }, { month: '1月', shortGoal: 'c' }] });
+    expect(planEvalNeed('undouki', r, new Date(2026, 10, 29))).toBe(null);
+    expect(planEvalNeed('undouki', r, new Date(2026, 10, 30)).need.map(n => n.label)).toEqual(['1か月目']);
+    expect(planEvalNeed('undouki', r, new Date(2027, 0, 30)).need.map(n => n.label)).toEqual(['1か月目', '2か月目']);
+    expect(planEvalNeed('undouki', r, new Date(2027, 0, 31)).need.map(n => n.label)).toEqual(['1か月目', '2か月目', '3か月目']);
+  });
+  it('planEvalOf: いちばん新しい 運動器機能向上計画書を見る', () => {
+    const appData = { undoukiRecords: [uk()] };
+    expect(planEvalOf(appData, 'undouki', 1, new Date(2026, 10, 2)).need.length).toBe(1);
+    expect(planEvalOf(appData, 'undouki', 2, new Date(2026, 10, 2))).toBe(null);
+  });
+});
+

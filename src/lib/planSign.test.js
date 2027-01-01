@@ -73,4 +73,18 @@ describe('planSignHash: 評価の欄', () => {
     const k = { id: 'k1', patientId: 1, shortKinou: '立つ' };
     expect(planSignHash({ ...k, henka: '立ち上がりが楽に', kadai: '膝の痛み' })).toBe(planSignHash(k));
   });
+  // ★ trial867: 運動器機能向上計画書の 月ごとの「月末の評価」
+  it('運動器機能向上計画書の 月ごとの 達成度・評価の文 を入れても 署名は通る・短期目標や実施内容を変えたら外れる', () => {
+    const u = { id: 'uk_1', patientId: 1, longGoal: '階段を上る', months: [{ month: '1月', shortGoal: '立つ', content: '下肢の筋力向上訓練', times: ['10', '', ''], form: '個別', achieve: '', evalText: '' }, { month: '2月', shortGoal: '歩く', content: '歩行訓練', form: '集団' }] };
+    const sign = { planId: 'uk_1', hash: planSignHash(u) };
+    const ev = { ...u, months: [{ ...u.months[0], achieve: '達成', evalText: '立ち上がりが安定' }, { ...u.months[1], achieve: '一部' }] };
+    expect(planSignValid(sign, ev)).toBe(true);
+    expect(planSignHash(ev)).toBe(planSignHash(u));
+    expect(planSignValid(sign, { ...u, months: [{ ...u.months[0], shortGoal: '座る' }, u.months[1]] })).toBe(false);
+    expect(planSignValid(sign, { ...u, months: [{ ...u.months[0], content: '上肢の筋力向上訓練' }, u.months[1]] })).toBe(false);
+    // 評価が入ったあとに もらった 前の署名(評価も入れた印)も そのまま通る
+    const old = { planId: 'uk_1', hash: planSignHashFull(ev) };
+    expect(planSignValid(old, ev)).toBe(true);
+    expect(planSignValid(old, { ...ev, longGoal: '散歩' })).toBe(false);
+  });
 });

@@ -62,7 +62,7 @@ import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPa
 import { pfDzNames, pfFit, pfFitAll, pfAppend } from './lib/planFill.js'; // ★ trial857: ほかの様式から入れる文を 欄に入る形に
 import { dockAvail, dockRecW, dockLayoutW, dockMediaOn, dockMediaOff, TSU_DOCK_RATIO_MAX } from './lib/dockMedia.js'; /* ★ trial864 */
 import { srcPend, srcSeenAdd, srcSeenAfter, srcSeenReset, srcSeenBase, srcBtn, srcLabelLine } from './lib/planSrc.js'; // ★ trial862: 取り込むボタンは 入れるものがあるときだけ
-import { prGoalRows, prRowsSame, prSvcEvalCopied, prSvcEvalClear, prPeriod, prSvcPeriod } from './lib/planReview.js'; // ★ trial856: 見直しのときの 前回との違い・期間の案
+import { prGoalRows, prRowsSame, prSvcEvalCopied, prSvcEvalClear, prPeriod, prSvcPeriod, prSame } from './lib/planReview.js'; // ★ trial856: 見直しのときの 前回との違い・期間の案
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, tokkiFuriRefersTo, shiftFuriFromCells } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
 import { tkFlowFit, TK_FLOW_AVAIL } from './lib/tkFlowFit.js'; // ★ 2026-12-24 trial815: 紙の「1日の流れ」を 枠に入れる(行が多いと下の欄が紙からはみ出した)
 import { bgJobStart, bgJobList, bgJobSubscribe, bgJobProgress, bgJobCancel, bgJobCanceled, bgJobFinish, bgJobTake, bgJobDismiss, bgJobAnyRunning, bgJobLine } from './lib/bgJobs.js'; // ★ 2026-12-24 trial816: AI の下書き・読み取りを 画面の外で続ける(別の画面へ行っても止まらない)
@@ -35851,6 +35851,11 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
         })()}
         {!familyMode && <div id="sec-exercise" style={{scrollMarginTop:170,marginBottom:16}}>
 <div style={{fontSize:14,fontWeight:'bold',color:'#475569',marginBottom:10,paddingBottom:6,borderBottom:'2px solid #e2e8f0'}}>運動トレンド</div>
+          {/* ★ 2027-01-01 trial867(計画書の残り「訓練の種類ごとの実施回数を 分析(個人)にも」): 選んでいる期間の 通所の記録から、訓練の種類ごとの回数(計画書の評価・モニタリングと同じ数え方 lib/exKindCount.js)。
+              職員の画面だけ(ケアマネの画面には 運動の設定が届かないので 出さない)・ダウンロードの紙には 出さない */}
+          {(() => { if (cmViewerMode || anaNarrow || !selectedPatient) return null; const ss = appData.systemSettings || {}; let res = null;
+            try { const c = exKindCount(validRecs, { slots: tsuExAllSlots(ss), menu: Array.isArray(ss.individualExerciseItems) ? ss.individualExerciseItems : [], kinds: ss.exerciseKinds || {}, effId: (cur, slotId) => tsuIndEffId(cur, selectedPatient, slotId, ss) }); res = { ...c, avail: tsuExKindAvail(ss) }; } catch { res = null; }
+            return <TsuKindCountLine tid="pd-kind-count" res={res} noRange lead="この期間の記録では" cls="mb-3 bg-white rounded-lg border border-slate-200 p-2.5"/>; })()}
           {(() => {
             const allExItems = effExerciseItems(appData.systemSettings);
             const _showSummary = selExId === '__all';
@@ -59281,7 +59286,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   const _unsigned = React.useMemo(() => _famDues.filter(d => { const st = _signStOf(d); return st === 'none' || st === 'stale'; }), [_famDues, appData.planSigns]); // eslint-disable-line react-hooks/exhaustive-deps
   const _hasSignKind = _famKinds.some(k => _signKinds[k]); // ★ trial813(本部「期限切れ・1 か月以内 の並びに 署名がまだ も。言い方は 未署名 / 未評価」): 画面での署名を出さない版でも 出す(その版は 説明・同意日が入っているかで数える)
   // ★ 2026-12-23 trial804(本部「評価がまだの人も。目標の期間が切れる 1 か月前ぐらいに『評価 未入力』と」): いちばん新しい計画書の 目標の達成度が 入っていない方(通所介護計画書 / 個別機能訓練計画書)
-  const _hasEvalKind = _famKinds.some(k => k === 'tsusho' || k === 'kinou');
+  const _hasEvalKind = _famKinds.some(k => k === 'tsusho' || k === 'kinou' || k === 'undouki'); /* ★ trial867: 運動器機能向上計画書の 月末の評価も */
   const _evalOf = (d) => planEvalOf(appData, d.kind, d.patient.id);
   const _evalDues = React.useMemo(() => _famDues.filter(d => !!_evalOf(d)), [_famDues, appData]); // eslint-disable-line react-hooks/exhaustive-deps
   const all = React.useMemo(() => _selYm == null ? (stage === 'unsigned' ? _unsigned : stage === 'eval' ? _evalDues : stage ? _famDues.filter(d => planDueStage(d) === stage) : _famDues.filter(d => d.daysLeft <= PLAN_DUE_LEAD_DAYS)) : _famDues.filter(d => d.ym === _selYm), [_famDues, _selYm, stage, _unsigned, _evalDues]);
@@ -59306,7 +59311,7 @@ function KeikakuYoteiView({ appData, navigateTo, family = 'tsusho' }) {
   // ★ trial802(本部「フェイスシート・アセスメントや 計画書が まだ終わっていなかったら、作成予定で分かるように」): 行に ① ② と 署名の 済み具合
   const _chip = (ok, text, tid, st) => <span key={tid} data-testid={tid} data-st={st} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: ok ? '#1f5c2b' : '#9a3412', background: ok ? '#eaf5ec' : '#fff7ed', border: `1px solid ${ok ? '#86c08f' : '#fdba74'}` }}>{text}</span>;
   const _signChip = (d) => { const st = _signStOf(d); if (!st || st === 'draft') return null; return st === 'signed' ? _chip(true, '署名 済み', 'kk-yotei-sign', st) : st === 'paper' ? _chip(true, TSU_ESIGN ? '紙で同意' : '同意 済み', 'kk-yotei-sign', st) : st === 'stale' ? _chip(false, '署名 もう一度', 'kk-yotei-sign', st) : _chip(false, '未署名', 'kk-yotei-sign', st); };
-  const _evalChip = (d) => { const e = _evalOf(d); if (!e) return null; const x = new Date(e.due); return <span key="kk-yotei-eval" data-testid="kk-yotei-eval" title={`${e.need.map(n => n.label).join('・')}の達成度が まだ入っていません（達成予定 ${x.getFullYear()}年${x.getMonth() + 1}月）`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74' }}>未評価</span>; };
+  const _evalChip = (d) => { const e = _evalOf(d); if (!e) return null; const x = new Date(e.due); return <span key="kk-yotei-eval" data-testid="kk-yotei-eval" title={d.kind === 'undouki' ? `${e.need.map(n => n.label).join('・')}の「月末の評価」が まだ入っていません` : `${e.need.map(n => n.label).join('・')}の達成度が まだ入っていません（達成予定 ${x.getFullYear()}年${x.getMonth() + 1}月）`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" style={{ color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74' }}>未評価</span>; };
   const _stepChips = (d) => { const p = d.patient; const a = kkStepDone(appData, p, 'tsusho_assess'); const stg = planDueStage(d);
     const plan = stg === 'new' ? [false, '② 計画書 未作成', 'new'] : stg === 'draft' ? [false, '② 計画書 一時保存中', 'draft'] : stg === 'redo' ? [false, '② 計画書 作り直し', 'redo'] : [true, '② 計画書 済み', 'done'];
     return (<span className="inline-flex items-center gap-1 flex-wrap">{_chip(!!a, a ? '① アセスメント 済み' : '① アセスメント まだ', 'kk-yotei-asmt', a ? 'done' : 'none')}{_chip(plan[0], plan[1], 'kk-yotei-plan', plan[2])}{_signChip(d)}{_evalChip(d)}</span>); };
@@ -60035,6 +60040,14 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
   const _ukCnt = React.useMemo(() => { if (!editing || !patient || !editing._savedAt || editing.draft) return [];
     return (editing.months || []).map((m, i) => { const rg = planMonthRange(dateIsoAny(editing.periodFrom) || '', dateIsoAny(editing.periodTo) || '', i, m && m.month, tsuTodayIso()); return rg ? tsuKindCountIn(appData, patient, rg.from, rg.to) : null; }); },
     [patient, editing && editing.id, editing && editing._savedAt, editing && editing.draft, editing && editing.periodFrom, editing && editing.periodTo, (editing && editing.months || []).map(m => (m && m.month) || '').join('|'), appData.ticketRecords, appData.monthlyShifts, appData.systemSettings]);
+  // ★ 2027-01-01 trial867(本部「計画書の続きを作ろう」= 残りの「運動器機能向上計画書の 見直しで直すところ」): 通所介護計画書・個別機能訓練計画書と同じ枠。
+//   前回の計画書(この計画書より前の いちばん新しいもの)の 月ごとの評価(達成度・評価の文)を ここで入れる → 保存したときに 前回の計画書へ入る。
+//   今回の 長期目標・月ごとの短期目標・実施内容が 前回と同じかを 札で見せる(前回が「達成」なのに 同じ文のままなら 知らせる)
+  const [prevEvalPatch, setPrevEvalPatch] = React.useState(null); // { 月の番号: { achieve, evalText } }
+  const _prevRec = editing ? (records.filter(r => r.id !== editing.id && !r.draft && ((r.createdAt||0) < (editing.createdAt||Number.MAX_SAFE_INTEGER)))[0] || null) : null;
+  React.useEffect(() => { setPrevEvalPatch(null); }, [editing?.id]);
+  const _ukPrevCnt = React.useMemo(() => { if (!_prevRec || !patient) return null; const f = dateIsoAny(_prevRec.periodFrom) || dateIsoAny(_prevRec.createdDate) || '', t0 = dateIsoAny(_prevRec.periodTo) || ''; const td = tsuTodayIso(); const t = t0 && t0 < td ? t0 : td; return (f && t && f <= t) ? tsuKindCountIn(appData, patient, f, t) : null; },
+    [patient, _prevRec && _prevRec.id, _prevRec && _prevRec.periodFrom, _prevRec && _prevRec.periodTo, appData.ticketRecords, appData.monthlyShifts, appData.systemSettings]);
   const _menuDefault = () => { const saved = appData.systemSettings?.undoukiMenu; if (Array.isArray(saved) && saved.length) return saved.slice(0, 20); const ex = effExerciseItems(appData.systemSettings || {}).map(i => String(i.name || '').trim()).filter(Boolean); return ex.length >= 5 ? ex.slice(0, 20) : UK_MENU_DEFAULT; };
   const _monthsFrom = (iso) => { const d = iso ? new Date(iso + 'T00:00:00') : new Date(); return [0,1,2].map(k => { const m = new Date(d.getFullYear(), d.getMonth() + k, 1); return `${m.getMonth() + 1}月`; }); };
   const _plusMonths = (iso, n) => { const d = new Date(iso + 'T00:00:00'); const e = new Date(d.getFullYear(), d.getMonth() + n, d.getDate() - 1); return `${e.getFullYear()}-${String(e.getMonth()+1).padStart(2,'0')}-${String(e.getDate()).padStart(2,'0')}`; };
@@ -60069,7 +60082,12 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
     const idx = list.findIndex(r => r.id === editing.id);
     const rec = { ...(_dupM ? _dupM.rec : editing), draft: !close, _savedAt: syncNow() };
     if (idx >= 0) list[idx] = rec; else list.push(rec);
-    onSave({ ...appData, undoukiRecords: list, ...(_dupM ? { deletedIds: tsuPlanDupTomb(appData, 'undoukiRecords', _dupM.removeIds) } : {}) }, { manual:true, message: close ? (_dupM ? '✓ 同じ作成日の計画書を 1 つにまとめて保存しました' : '✓ 運動器機能向上計画書を保存しました') : '✓ 一時保存しました' });
+    /* ★ trial867: 見直しの枠で入れた 前回の計画書の 月ごとの評価を、前回の計画書へ */
+    let _pvN = 0;
+    if (prevEvalPatch && _prevRec && !_rm.has(String(_prevRec.id))) { const pi = list.findIndex(r => r.id === _prevRec.id);
+      if (pi >= 0) { _pvN = Object.keys(prevEvalPatch).length; list[pi] = { ...list[pi], months: (list[pi].months || []).map((m, i) => prevEvalPatch[i] ? { ...(m || {}), ...prevEvalPatch[i] } : m), _savedAt: syncNow() }; } }
+    onSave({ ...appData, undoukiRecords: list, ...(_dupM ? { deletedIds: tsuPlanDupTomb(appData, 'undoukiRecords', _dupM.removeIds) } : {}) }, { manual:true, message: close ? (_dupM ? '✓ 同じ作成日の計画書を 1 つにまとめて保存しました' : _pvN ? '✓ 運動器機能向上計画書を保存しました（前回の計画書の評価も入れました）' : '✓ 運動器機能向上計画書を保存しました') : '✓ 一時保存しました' });
+    setPrevEvalPatch(null);
     if (dirtyRef) dirtyRef.current = false;
     if (close) setEditing(null); else setEditing(rec);
   };
@@ -60090,6 +60108,63 @@ function UndoukiKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintP
     const seals = {}; Object.keys({ ...def, ...s0 }).forEach(k => { seals[k] = s0[k] ? tsuDupPerson(appData, s0[k], src, def[k] || '', k === 'manager') : (s0[k] || ''); });
     return { seals, author: tsuDupPerson(appData, r.author, src, _recorderName()) }; }; // ★ trial697: 前の管理者・名簿にいない方の印は、今の名簿の方に
   const dupRecord = (r) => { const today = tsuTodayIso(); setEditing({ ...r, ..._ukDupPeople(r), id:`uk_${pid}_${Date.now()}`, createdAt: Date.now(), createdDate: toReiwa(today), planDate: '', draft: false, aiDraft: undefined /* ★ trial824 */, periodFrom: today, periodTo: _plusMonths(today, 3), fit: ukFitAuto(appData, pid), months: _monthsFrom(today).map((lb, i) => ({ ...blankMonth(lb), shortGoal: (r.months?.[i]?.shortGoal) || '', content: (r.months?.[i]?.content) || '', times: (r.months?.[i]?.times) || ['', '', ''], form: (r.months?.[i]?.form) || '個別' })), consentDate: '', reportDate: '', _savedAt: undefined }); markDirty(); };
+  // ★ trial867: いちばん新しい計画書で、月の終わりが来たのに「月末の評価」が空の月(一覧の行の「未評価」→ 押すと その月の評価へ)
+  const _evalRec = planLatestOf(appData, 'undouki', pid); const _evalNeed = _evalRec ? planEvalNeed('undouki', _evalRec) : null;
+  const openEval = (r, i) => { setEditing({ ...r });
+    setTimeout(() => { try { const el = document.querySelector(`[data-testid="uk-month-eval-${Number(i) || 0}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid #f59e0b'; el.style.outlineOffset = '4px'; el.style.borderRadius = '8px'; setTimeout(() => { try { el.style.outline = ''; } catch {} }, 2600); } } catch {} }, 400); };
+  const _ukReview = () => { if (!editing || !_prevRec) return null;
+    const pm = (_prevRec.months || []).map((m, i) => ({ ...(m || {}), ...((prevEvalPatch || {})[i] || {}) }));
+    const setPv = (i, patch) => { setPrevEvalPatch(q => ({ ...(q || {}), [i]: { ...((q || {})[i] || {}), ...patch } })); markDirty(); };
+    const L = prGoalRows(editing, _prevRec, [{ key: 'longGoal', label: '長期目標', achKey: '_none' }])[0];
+    const lastAch = pm.length ? String(pm[pm.length - 1].achieve || '') : '';
+    const Lw = L.same && lastAch === '達成';
+    const M = (editing.months || []).map((m, i) => { const p = pm[i] || {}; const same = prSame(m && m.shortGoal, p.shortGoal); return { i, same, empty: !String((m && m.shortGoal) || '').trim(), warn: same && p.achieve === '達成' }; });
+    const C = prRowsSame(editing.months, _prevRec.months, 'content');
+    const chip = (g) => g.empty ? ['未入力', 'border-orange-300 bg-orange-50 text-orange-800'] : g.warn ? ['前回と同じ', 'border-orange-300 bg-orange-50 text-orange-800'] : g.same ? ['前回と同じ', 'border-slate-300 bg-slate-50 text-slate-600'] : ['変えました', 'border-emerald-300 bg-emerald-50 text-emerald-800'];
+    const period = [_prevRec.periodFrom, _prevRec.periodTo].map(x => { const iso = dateIsoAny(x); return iso ? tsuJpEraDate(new Date(iso + 'T00:00:00')) : ''; });
+    const goGoal = () => { const el = document.querySelector('[data-testid="uk-goal"]'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    return (
+      <div data-testid="uk-review-guide" className="bg-white rounded-xl border-2 border-emerald-300 p-4 space-y-3">
+        <div className="flex items-center gap-2" style={{justifyContent:'flex-start'}}><span className="text-sm font-bold text-emerald-700">見直しで直すところ</span><TsuHint>前回の計画書を写しています。前回の 月ごとの評価を入れてから、長期目標・短期目標・実施内容を、今回の内容に直してください。</TsuHint></div>
+        <div data-testid="uk-prev-eval" className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+          <div className="flex items-center gap-2 mb-2 flex-wrap" style={{justifyContent:'flex-start'}}><span className="text-xs font-bold text-amber-800">前回の計画書の評価（作成日：{_prevRec.createdDate || '—'}{period[0] && period[1] ? `・期間：${period[0]}〜${period[1]}` : ''}）</span><TsuHint>ここで入れた達成度と評価の文は、この計画書を保存したときに、前回の計画書の「月末の評価」へ入ります。</TsuHint></div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            {pm.map((m, i) => (
+              <div key={i} data-testid={`uk-prev-m${i}`} className="bg-white rounded-lg border border-amber-200 p-2.5 space-y-1.5">
+                <div className="text-xs font-bold text-slate-600">{i + 1}か月目{m.month ? `（${m.month}）` : ''}</div>
+                <div data-testid={`uk-prev-goal-${i}`} className="text-[12px] text-slate-600 whitespace-pre-wrap break-words">{String(m.shortGoal || '').trim().slice(0, 120) || '（短期目標の記載なし）'}</div>
+                <div className="flex items-center gap-1.5 flex-wrap" style={{justifyContent:'flex-start'}}><span className="text-[11px] text-slate-500">達成度</span>
+                  {['達成', '一部', '未達'].map(o => <button key={o} type="button" data-testid={`uk-prev-ach-${i}`} data-v={o} aria-pressed={m.achieve === o} onClick={() => setPv(i, { achieve: m.achieve === o ? '' : o })} className={`tsu-tap-h40 px-3 py-1 rounded border text-xs font-bold ${m.achieve === o ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>{o}</button>)}
+                  {!m.achieve ? <span data-testid={`uk-prev-none-${i}`} className="text-[11px] font-bold text-orange-700">未評価</span> : null}
+                </div>
+                <div data-testid={`uk-prev-eval-${i}`}><KKField label="評価" value={m.evalText || ''} onChange={v => setPv(i, { evalText: v })} rows={2} max={90} presets={_kkP.ukEval}/></div>
+              </div>))}
+          </div>
+          <TsuKindCountLine tid="uk-prev-count" res={_ukPrevCnt} lead="前回の計画書の期間の記録" cls="mt-2 bg-white rounded-lg border border-amber-200 p-2.5"/>
+        </div>
+        <div data-testid="uk-review-now" className="rounded-lg border border-slate-200 p-3 space-y-2">
+          <div className="text-xs font-bold text-slate-700">今回の目標と実施内容</div>
+          {(() => { const [t, c] = chip({ ...L, warn: Lw }); return (
+            <div data-testid="uk-review-longGoal" data-same={L.same ? '1' : '0'} className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+              <span className="text-xs font-bold text-slate-600" style={{minWidth:'5.5em'}}>長期目標</span>
+              <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${c}`}>{t}</span>
+              {Lw ? <span data-testid="uk-review-warn-longGoal" className="text-xs font-bold text-orange-700">前回の最後の月は「達成」です。新しい目標を入れてください。</span> : null}
+            </div>); })()}
+          {M.map(g => { const [t, c] = chip(g); return (
+            <div key={g.i} data-testid={`uk-review-short-${g.i}`} data-same={g.same ? '1' : '0'} className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+              <span className="text-xs font-bold text-slate-600" style={{minWidth:'5.5em'}}>短期目標 {g.i + 1}か月目</span>
+              <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${c}`}>{t}</span>
+              {g.warn ? <span data-testid={`uk-review-warn-short-${g.i}`} className="text-xs font-bold text-orange-700">前回は「達成」です。新しい目標を入れてください。</span> : null}
+            </div>); })}
+          <div data-testid="uk-review-content" data-same={String(C.same)} data-total={String(C.total)} className="flex items-center gap-2 flex-wrap" style={{justifyContent:'flex-start'}}>
+            <span className="text-xs font-bold text-slate-600" style={{minWidth:'5.5em'}}>実施内容</span>
+            <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${C.total && C.same < C.total ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-slate-50 text-slate-600'}`}>{C.total ? `${C.total} か月のうち ${C.same} か月が 前回と同じ` : '未入力'}</span>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button type="button" data-testid="uk-review-go-goal" onClick={goGoal} className="tsu-tap px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-sm font-bold hover:bg-emerald-100">新しい目標と 3ヵ月の計画</button>
+          </div>
+        </div>
+      </div>); };
   const saveMenuDefault = () => { if (!editing) return; onSave({ ...appData, systemSettings: { ...(appData.systemSettings || {}), undoukiMenu: (editing.menu || []).map(x => String(x || '').trim()).filter(Boolean), undoukiTitle: editing.title || UK_TITLE_DEFAULT } }, { manual: true, message: '✓ 題名と運動メニューを店舗の既定にしました' }); };
   const _retRef = useKkReturn(!!editing, navigateTo, pid);
   React.useEffect(() => {
@@ -60226,6 +60301,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
               </div>))}
             {editing.fromOther && !editing._savedAt ? <div data-testid="uk-from-other" className="text-sm font-bold text-orange-800 bg-orange-50 border border-orange-200 rounded-xl px-4 py-3">要支援になったので、運動器機能向上計画書で作ります。{editing.fromOther}から、目標・本人の意向・留意事項を写しました。中身を確かめて直してください。</div> : null}
             <div className="tsu-hint-row"><TsuHint>書くのは「目標・3ヵ月の計画・運動器の状況・同意」だけです。体力測定・既往歴・利用回数・要支援度・職員名・運動メニューは利用者マスタ・体力測定・職員名簿から自動で入っています（下の「自動で入った内容を見る・直す」で直せます）。印刷は店舗の紙の様式と同じ A4 1 枚です。</TsuHint></div>
+            {_ukReview()}
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3" data-testid="uk-goal">
               <div className="text-sm font-bold text-slate-700">目標と 3ヵ月の計画<span className="ml-2 text-[11px] font-normal text-slate-500">定型文はプルダウンから選べます（下に追記）</span></div>
               <KKField label="長期目標（3か月）" value={editing.longGoal || ''} onChange={v => upd({ longGoal: v })} rows={2} max={120} presets={_kkP.ukLong}/>
@@ -60237,7 +60313,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                     <div data-testid="uk-content"><KKField label="実施内容（訓練の種類の言葉で）" value={m.content || ''} onChange={v => updMonth(i, { content: v })} rows={3} max={90} presets={_ukKindOpts.all} presetTop={_ukKindOpts.top} presetTopLabel="この方の運動から"/></div>
                     <div>{_lbl('実施時間（分/回・3つまで）')}<div className="flex gap-1">{[0,1,2].map(k => <input key={k} {...TSU_NOFILL} inputMode="numeric" value={(m.times || ['','',''])[k] || ''} onChange={e => { const t = [...(m.times || ['','',''])]; t[k] = e.target.value; updMonth(i, { times: t }); }} className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm text-center outline-none"/>)}</div></div>
                     <div className="flex flex-wrap items-center gap-2 text-sm">形態 {_sel(m.form, v => updMonth(i, { form: v }), ['個別','集団'], false)}</div>
-                    <div className="border-t border-slate-200 pt-2 space-y-2">
+                    <div data-testid={`uk-month-eval-${i}`} className="border-t border-slate-200 pt-2 space-y-2">
                       {(() => { const ks = exKindsInText(m.content); return <TsuKindCountLine tid="uk-month-count" res={_ukCnt[i]} keys={ks.length ? ks : null} lead="記録では"/>; })()}
                       <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-[11px] font-bold text-slate-500">月末の評価</span> {_sel(m.achieve, v => updMonth(i, { achieve: v }), ['達成','一部','未達'])}</div>
                       <KKField label="評価" value={m.evalText || ''} onChange={v => updMonth(i, { evalText: v })} rows={2} max={90} presets={_kkP.ukEval}/>
@@ -60331,6 +60407,7 @@ ${/個別サービス計画書/.test(String(rec.title || UK_TITLE_DEFAULT)) ? `<
                   </div>
                   <div className="flex gap-2 shrink-0 flex-wrap items-center justify-end" style={{ marginLeft: 'auto' }}>
                     <TsuPlanExPendingChip tid="uk" appData={appData} patient={patient} kind="undouki" rec={r} onOpen={() => setEditing({ ...r })} />
+                    {_evalNeed && _evalRec && _evalRec.id === r.id ? <button type="button" data-testid="uk-row-eval" onClick={()=>openEval(r, _evalNeed.need[0].i)} title="押すと、編集の画面で 月末の評価の所を開きます" className="tsu-tap whitespace-nowrap rounded-full text-xs font-bold" style={{ padding: '4px 10px', color: '#9a3412', background: '#fff7ed', border: '1px solid #fdba74', cursor: 'pointer' }}>未評価（{_evalNeed.need.map(n => n.label).join('・')}）</button> : null}
                     <TsuPlanSignRow appData={appData} kind="undouki" rec={r} onAsk={askSign}/>
                     <button onClick={()=>setEditing({ ...r })} className="whitespace-nowrap px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs font-bold">編集</button>
                     <button type="button" data-testid="uk-row-dl" onClick={()=>{ if (_ukAiGate(r)) return; setPrintPickId(r.id); }} title="この計画書を PDF でダウンロードします" className="whitespace-nowrap px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-400 rounded-lg text-xs font-bold">ダウンロード</button>
@@ -61634,13 +61711,13 @@ const tsuPlanKindCounts = (appData, patient, editing, prevRec, nextRec) => { con
 const tsuRangeLabel = (f, t) => { const dt = (x) => new Date(Number(x.slice(0, 4)), Number(x.slice(5, 7)) - 1, Number(x.slice(8, 10))); const b = dt(t);
   return `${tsuJpEraDate(dt(f))}〜${f.slice(0, 4) === t.slice(0, 4) ? `${b.getMonth() + 1}月${b.getDate()}日` : tsuJpEraDate(b)}`; };
 //   「記録では：通所 26 回のうち 下肢筋力 24 回・…」の 1 行。keys = その行の種類だけ(無ければ 回数の多い順に ぜんぶ)。運動の記録が 1 回も無い期間は 出さない
-const TsuKindCountLine = ({ tid, res, lead, keys, cls }) => {
+const TsuKindCountLine = ({ tid, res, lead, keys, cls, noRange }) => {
   if (!res || !res.visits || !res.withEx) return null;
   const rows = keys ? exKindCountFor(res, keys, res.avail) : exKindCountTop(res).map(r => ({ key: r.key, label: r.label, n: r.n }));
   if (!rows.length) return null;
   return (<div data-testid={tid} data-visits={res.visits} data-withex={res.withEx} data-from={res.from} data-to={res.to} className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-slate-700 leading-relaxed ${cls || ''}`} style={{ justifyContent: 'flex-start' }}>
     <span className="font-bold text-slate-600">{lead || '記録では'}</span>
-    {!keys ? <span data-testid={`${tid}-range`}>（{tsuRangeLabel(res.from, res.to)}{res.clipped ? '・直近の 12 か月' : ''}）</span> : null}
+    {(!keys && !noRange) ? <span data-testid={`${tid}-range`}>（{tsuRangeLabel(res.from, res.to)}{res.clipped ? '・直近の 12 か月' : ''}）</span> : null}
     <span>通所 {res.visits} 回{res.withEx < res.visits ? `（運動の記録がある回は ${res.withEx} 回）` : ''}のうち</span>
     {rows.map(r => <span key={r.key} data-testid={`${tid}-k`} data-k={r.key} data-n={r.n} className={`px-2 py-0.5 rounded-full border font-bold ${r.n ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-orange-300 bg-orange-50 text-orange-800'}`} style={{ whiteSpace: 'nowrap' }}>{r.label} {r.n} 回</span>)}
     <TsuHint>提供記録入力に入れた運動（○ や数値を入れた回）を、訓練の種類ごとに数えています。記録に入れていない運動（集団体操 など）は数えていません。</TsuHint>
