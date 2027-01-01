@@ -60,6 +60,7 @@ import { fsNeedsSplit, planToFaceSheetPatch, fsPlanSyncOf, fsPlanNews, fsPlanSna
 import { asmtReasonCands } from './lib/asmtReason.js'; // ★ trial813
 import { parseJpDate, parseJpMonth, kpCareGroup, tkLevelType, tkPlanTypeOf, isPatientResigned, isPatientListable, tsuUkSeparate, PLAN_DUE_LEAD_DAYS, computePlanDues as planDuesCompute, PLAN_STAGES, planPaperIso, planSignStateOf, planDueStage, planDueStageCounts, planLatestOf, planEvalNeed, planEvalOf } from './lib/planDues.js'; // ★ trial802
 import { pfDzNames, pfFit, pfFitAll, pfAppend } from './lib/planFill.js'; // ★ trial857: ほかの様式から入れる文を 欄に入る形に
+import { dockAvail, dockRecW, dockLayoutW, dockMediaOn, dockMediaOff, TSU_DOCK_RATIO_MAX } from './lib/dockMedia.js'; /* ★ trial864 */
 import { srcPend, srcSeenAdd, srcSeenAfter, srcSeenReset, srcSeenBase, srcBtn, srcLabelLine } from './lib/planSrc.js'; // ★ trial862: 取り込むボタンは 入れるものがあるときだけ
 import { prGoalRows, prRowsSame, prSvcEvalCopied, prSvcEvalClear, prPeriod, prSvcPeriod } from './lib/planReview.js'; // ★ trial856: 見直しのときの 前回との違い・期間の案
 import { mdNearYear, mdNearIso, recYearOf, recOnDay, recYearGuess, recYmd, recYmKey, recDayNum, addMonthsClamp, famTokkiOvOf, tokkiFuriRefersTo, shiftFuriFromCells } from './lib/mdYear.js'; // ★ 2026-12-21: 年の無い月日(振替の特記・月間表の印)と 記録の年 // ★ 2026-12-21: 連絡帳の次回(M月D日)の年(12 月 → 1 月)
@@ -2298,7 +2299,7 @@ const tsumugiIsIOS = () => typeof navigator !== 'undefined' && (/iPad|iPhone|iPo
 // ★ 2026-10-16(ユーザー要望「タブレットでもピンチイン・ピンチアウトできるように」): iPad/iPhone は指で拡大している間、window.innerWidth が
 //   「いま見えている幅」に縮む(1080px の iPad を1.5倍にすると 720px)。スマホ用の画面への切り替え(768px 未満)などの判定が拡大で変わらないよう、
 //   拡大中はページ本来の幅(documentElement.clientWidth)を使う。拡大していないとき・PC は window.innerWidth のまま(従来どおり)
-const tsuViewW = () => { try { const iw = window.innerWidth; const vv = window.visualViewport; if (vv && vv.scale > 1.01) { const cw = document.documentElement.clientWidth; if (cw > iw) return cw; } return iw; } catch { return 1024; } };
+const tsuViewW = () => { try { const dk = window.__tsuDockW; if (dk > 0) return dk; /* ★ trial864: 担当者会議記録を 分割で右に置いているあいだは 本体(左)の並びの幅(lib/dockMedia.js) */ const iw = window.innerWidth; const vv = window.visualViewport; if (vv && vv.scale > 1.01) { const cw = document.documentElement.clientWidth; if (cw > iw) return cw; } return iw; } catch { return 1024; } };
 // ★ 2026-10-16(ユーザー要望「PCでも Ctrl+スクロールで拡大・表示できるように」): PC のブラウザの拡大率(Ctrl+ホイール・Ctrl+＋)。
 //   画面を 1100px 基準で幅に合わせて縮める仕組み(contentScale)が、拡大で狭くなった幅に合わせて縮め直すため、拡大しても大きさが変わらなかった。
 //   拡大率は ウィンドウの外の幅÷中の幅 で求め、ブラウザの拡大の段階(110%・125%…)と画面の倍率(devicePixelRatio)の両方に合うときだけ使う
@@ -26038,8 +26039,10 @@ export default function App() {
   // ★ 2026-12-08 trial709(本部「PC でログインして全画面になるとサイドバーが消える。消えないように」): 窓の幅が 1024px 未満のときに開いた／全画面を Esc で抜けて一度せまくなった PC は、
   //   そのあと全画面で広がってもサイドバーが閉じたままだった(閉じるだけで、広がったときに戻していなかった)。PC では、せまい → 広い になったら覚えている開閉に戻す(「閉じる」を覚えていなければ開く)。
   //   提供記録の全画面(サイドバーを閉じておく画面)のあいだは開かない。iPad・iPhone は今までどおり(回しても自動では開かない)
-  React.useEffect(() => { let wide = tsuViewW() >= 1024; const on = () => { const w = tsuViewW() >= 1024; if (wide && !w) setIsSidebarOpen(false);
-      else if (!wide && w && tsuSidebarReopenOk()) setIsSidebarOpen(true);
+  React.useEffect(() => { let wide = tsuViewW() >= 1024; let dockOpenWas = false; /* ★ trial864: 担当者会議記録の分割で 本体が狭くなって閉じたとき、その前に開いていたか(分割をやめたら iPad でも 開いた形に戻す) */
+    const on = () => { const w = tsuViewW() >= 1024; if (wide && !w) { if (window.__tsuDockW > 0) setIsSidebarOpen(pv => { dockOpenWas = !!pv; return false; }); else setIsSidebarOpen(false); }
+      else if (!wide && w && (tsuSidebarReopenOk() || (dockOpenWas && !window.__tsuRecFs))) setIsSidebarOpen(true);
+      if (w) dockOpenWas = false;
       wide = w; }; window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, []);
   // ★ iOS Safari 対策: サイドバー開閉で flex レイアウトが変わると position:sticky が再計算されず、
   //   上部バー(期間/利用者選択/ジャンプ等)が固定されなくなる。 開閉のたびにメイン領域を一瞬だけ
@@ -29015,10 +29018,10 @@ export default function App() {
 
       <div id="appMainArea" data-tsu-guard="view" className="flex-1 flex flex-col overflow-hidden bg-slate-50 relative min-w-0">
           <header key={`hdr${_hdrKey}`} className="tsu-app-header h-12 bg-white border-b border-slate-200 flex items-center justify-between px-3 md:px-6 z-10 shadow-sm flex-shrink-0" data-tsu-noswipe={_gestOn ? '1' : undefined}>{/* ★ trial560: スマホは上の帯を下へ引くと今日の予定(trial563: 判定は画面の上端 56px で document が受ける=見出しの無い画面でも効く) */}
-            <div className="flex items-center min-w-0 flex-1">
+            <div data-testid="hdr-left" className="flex items-center min-w-0 flex-1" style={{ flex: '1 1 auto', overflow: 'hidden' }}>{/* ★ 2027-01-01 trial864(本部「文字が消える(かぶる)」): 帯が狭いとき、右の項目に押されて ここの幅が 0 になり、題名と「戻る」が 右の「ログイン中」「最終更新」の上に重なった → 狭いときは まず「最終更新」、次に 名前、最後に 題名 の順に縮める(重ねない) */}
               {/* ★ 2026-11-10 trial536: スマホで下のバーを使っている間は左上の3本線を出さない(メニューは下の「メニュー」から) */}
               {!_tabBarOn && <button data-testid="hdr-side-toggle" onClick={() => { const nv = !isSidebarOpen; try { if (tsuViewW() >= 1024) localStorage.setItem('tsumugiSidebarOpen', nv ? '1' : '0'); } catch {} /* ★ trial709: 開閉を覚えるのは並べて出す幅(1024px 以上)のときだけ。せまい幅で重ねて出したメニューを閉じても「閉じる」を覚えない(広い画面で出なくなるため) */ setIsSidebarOpen(nv); }} className="p-2 mr-2 md:mr-4 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors outline-none flex-shrink-0"><Menu size={22} /></button>}
-              <h1 className="text-base md:text-lg font-bold text-slate-700 truncate whitespace-nowrap">
+              <h1 className="text-base md:text-lg font-bold text-slate-700 truncate whitespace-nowrap min-w-0">
                 {currentView === 'dashboard' ? <span data-testid="hdr-home-title">ホーム<span className="ml-2 text-sm font-bold text-slate-500">{(() => { const d = new Date(); return `${d.getMonth() + 1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`; })()}</span></span> : /* ★ trial567(ユーザー「日付はホームの横に」) */
                  currentView === 'record' ? <span data-testid="hdr-record-title">{/* ★ 2026-10-28(ユーザー要望「スマホは『2026年10月…』と切れる。画面を見ればサービス提供記録と分かるので日付だけで」) */}<span className="hidden sm:inline">サービス提供記録 入力　</span>{formatDateDisplay(selectedDate)}</span> :
                  currentView === 'ticket' ? 'サービス提供記録' :
@@ -29076,10 +29079,10 @@ export default function App() {
             )}
             {/* ★ 2026-12-10 trial715(本部「上部の最終更新の所に スタッフ：〇〇 / ログイン中：〇〇 のように」「交代で PIN はあり」): いま入っている方の名前。店舗の ID で入っているときは「交代」も(押すと PIN の画面へ)。スマホは名字だけ */}
             {activeRecorder && (() => { const _nm = String(activeRecorder.name || '').trim(); const _sur = _nm.split(/[\s\u3000]+/)[0] || _nm;
-              const chip = <span data-testid="hdr-recorder" title={`いま ${_nm} さんとして入っています（記録に この名前が残ります）`} className="text-[12px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-full px-2.5 py-1 truncate" style={{maxWidth:'18em'}}><span className="md:hidden">{_sur}</span><span className="hidden md:inline">ログイン中：{_nm}</span></span>;
-              if (!_canHandover) return <div className="flex items-center shrink-0 mr-2 whitespace-nowrap min-w-0">{chip}</div>;
-              return (<button type="button" data-testid="hdr-handover" onClick={handoverRecorder} title="ほかの方に交代します。押すと「どなたですか」（PIN）の画面に戻ります。開いている入力は保存されます" className="flex items-center gap-1.5 shrink-0 mr-2 whitespace-nowrap active:scale-95" style={{minHeight:44,background:'transparent',border:'none',padding:0,cursor:'pointer'}}>
-                {chip}<span className="text-[12px] font-bold text-white bg-emerald-700 rounded-full px-3 py-1">交代</span></button>); })()}
+              const chip = <span data-testid="hdr-recorder" title={`いま ${_nm} さんとして入っています（記録に この名前が残ります）`} className="text-[12px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-full px-2.5 py-1 truncate min-w-0" style={{maxWidth:'18em'}}><span className="md:hidden">{_sur}</span><span className="hidden md:inline">ログイン中：{_nm}</span></span>;
+              if (!_canHandover) return <div className="flex items-center mr-2 whitespace-nowrap min-w-0" style={{ flexShrink: 50 }}>{chip}</div>;
+              return (<button type="button" data-testid="hdr-handover" onClick={handoverRecorder} title="ほかの方に交代します。押すと「どなたですか」（PIN）の画面に戻ります。開いている入力は保存されます" className="flex items-center gap-1.5 mr-2 whitespace-nowrap active:scale-95 min-w-0" style={{minHeight:44,background:'transparent',border:'none',padding:0,cursor:'pointer',flexShrink:50}}>
+                {chip}<span className="text-[12px] font-bold text-white bg-emerald-700 rounded-full px-3 py-1 shrink-0">交代</span></button>); })()}
             {/* ★ 最終更新した端末・時刻 (全端末で共有・表示用)。 狭い画面では非表示。 */}
             {(() => {
               const ls = tsuLastSyncOf(appData);
@@ -29091,12 +29094,13 @@ export default function App() {
               const isSelf = ls.device === thisName;
               return (
                 <div
-                  className="hidden lg:flex items-center gap-1.5 shrink-0 mr-3 text-[11px] text-slate-400 whitespace-nowrap cursor-pointer hover:text-slate-600"
+                  className="hidden lg:flex items-center gap-1.5 mr-3 text-[11px] text-slate-400 whitespace-nowrap cursor-pointer hover:text-slate-600 min-w-0"
+                  style={{ flexShrink: 1000, overflow: 'hidden' }}
                   data-testid="hdr-last-sync"
                   title={(isSelf ? 'この端末で最後に更新しました（最新です）' : `最新の更新は「${ls.device || '名称未設定の端末'}」（この端末にも反映済み）`) + '。押すと変更ログが開きます。端末名は 設定→システム で変えられます。'}
                   onClick={() => setAuditLogOpen(true)}>{/* ★ 2026-12-04 trial687(本部「最終更新を押したら変更ログが開くように」): 前は端末名の設定へ移っていた */}
-                  <span className={`inline-block w-1.5 h-1.5 rounded-full ${isSelf ? 'bg-emerald-400' : 'bg-blue-400'}`}></span>
-                  <span data-testid="hdr-last-sync-text">最終更新: {ls.staff ? `${ls.staff}・` : ''}{ls.device || '名称未設定の端末'} · {atStr}</span>{/* ★ trial801: 職員の名前・端末 */}
+                  <span className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${isSelf ? 'bg-emerald-400' : 'bg-blue-400'}`}></span>
+                  <span data-testid="hdr-last-sync-text" className="truncate min-w-0">最終更新: {ls.staff ? `${ls.staff}・` : ''}{ls.device || '名称未設定の端末'} · {atStr}</span>{/* ★ trial801: 職員の名前・端末 */}
                 </div>
               );
             })()}
@@ -72421,18 +72425,22 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
   // ★ trial860: 大きさ(横・縦)。null = 既定(横は 340 × 文字の倍率・縦は 中身のぶん)
   const [sz, setSz] = React.useState(() => (Number(_uiPref.w) >= 260 ? { w: Number(_uiPref.w), h: Number(_uiPref.h) >= 200 ? Number(_uiPref.h) : null } : null));
   const [dock, setDock] = React.useState(() => _uiPref.mode === 'dock' && !float.full); // 画面を分けて 右に置く
-  const [ratio, setRatio] = React.useState(() => { const v = Number(_uiPref.ratio); return v >= 0.2 && v <= 0.6 ? v : 1 / 3; });
+  const [ratio, setRatio] = React.useState(() => { const v = Number(_uiPref.ratio); return v >= 0.2 && v <= 0.6 ? Math.min(TSU_DOCK_RATIO_MAX, v) : 1 / 3; }); /* ★ trial864: 記録は 窓の半分まで */
   React.useEffect(() => { tsuMeetUiSave({ scale, w: sz ? sz.w : 0, h: sz && sz.h ? sz.h : 0, mode: dock ? 'dock' : 'float', ratio }); }, [scale, sz, dock, ratio]);
-  const _dockOn = dock && !full && !min && stage.w >= 768;
-  const _dockW = Math.max(280, Math.min(Math.max(280, stage.w - 380), Math.round(stage.w * ratio)));
+  const _dockOk = dockAvail(stage.w); // ★ trial864: 本体が 720px より狭くなる窓(iPad の縦向き など)では 分割しない(重ねる小窓のまま)
+  const _dockOn = dock && !full && !min && _dockOk;
+  const _dockW = dockRecW(stage.w, ratio); // 記録の幅 = 窓の半分まで・本体は 720px より狭くしない
+  const _dockLayW = dockLayoutW(stage.w, _dockW); // 本体の 並びの幅
   // 分けているあいだは、本体を 左に収める(index.css の html.tsu-meet-dock)。幅が変わったことを 画面に知らせる
   React.useEffect(() => {
     const root = document.documentElement;
     if (_dockOn) { root.classList.add('tsu-meet-dock'); root.style.setProperty('--tsu-meet-dock-w', `${_dockW}px`); } else { root.classList.remove('tsu-meet-dock'); root.style.removeProperty('--tsu-meet-dock-w'); }
+    /* ★ trial864: 本体を「その幅の端末」として並べる(画面の幅の答え tsuViewW と、幅で決まる CSS の両方) */
+    try { if (_dockOn) { window.__tsuDockW = _dockLayW; dockMediaOn(_dockLayW); } else { window.__tsuDockW = 0; dockMediaOff(); } } catch {}
     const t = setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch {} }, 80);
     return () => clearTimeout(t);
-  }, [_dockOn, _dockW]);
-  React.useEffect(() => () => { try { const root = document.documentElement; root.classList.remove('tsu-meet-dock'); root.style.removeProperty('--tsu-meet-dock-w'); setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch {} }, 80); } catch {} }, []);
+  }, [_dockOn, _dockW, _dockLayW]);
+  React.useEffect(() => () => { try { const root = document.documentElement; root.classList.remove('tsu-meet-dock'); root.style.removeProperty('--tsu-meet-dock-w'); window.__tsuDockW = 0; dockMediaOff(); setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch {} }, 80); } catch {} }, []);
   const onResizeStart = (e) => {
     const el = boxRef.current; if (!el) return; const r0 = el.getBoundingClientRect(); const x0 = e.clientX, y0 = e.clientY; const sg = stageRef.current;
     const sr = stageElRef.current ? stageElRef.current.getBoundingClientRect() : { left: 0, top: 0 };
@@ -72446,7 +72454,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
   // 境目をつかんで 記録の幅を変える(画面の 20〜60%)
   const onDockDrag = (e) => {
     const sr = stageElRef.current ? stageElRef.current.getBoundingClientRect() : { left: 0, width: window.innerWidth };
-    const move = (ev) => { const w = sr.left + sr.width - ev.clientX; setRatio(Math.max(0.2, Math.min(0.6, Number((w / sr.width).toFixed(3))))); };
+    const move = (ev) => { const w = sr.left + sr.width - ev.clientX; setRatio(Math.max(0.2, Math.min(TSU_DOCK_RATIO_MAX, Number((w / sr.width).toFixed(3))))); };
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     e.preventDefault(); e.stopPropagation();
@@ -72479,7 +72487,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
           </button>
         ))}
         <span style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.35)', margin: '0 2px' }} aria-hidden="true" />
-        {[[Minus, '折りたたむ', () => setMin(true), '折りたたむ（たたむだけで消えません）', 'meeting-float-min'], ...((!full && stage.w >= 768) ? [[PanelRight, dock ? '重ねる' : '分割', () => setDock(d => !d), dock ? '画面の上に重ねる小窓に戻す' : '画面を分けて右に置く（データと重なりません）', 'meeting-float-dock']] : []), [full ? Minimize2 : Maximize2, full ? '小窓' : '全画面', () => setFull(f => !f), full ? (dock ? '分けた画面に戻す' : '小窓にする') : '全画面にする', 'meeting-float-size']].map(([Ic, lbl, fn, tt, tid]) => (
+        {[[Minus, '折りたたむ', () => setMin(true), '折りたたむ（たたむだけで消えません）', 'meeting-float-min'], ...((!full && _dockOk) ? [[PanelRight, dock ? '重ねる' : '分割', () => setDock(d => !d), dock ? '画面の上に重ねる小窓に戻す' : '画面を分けて右に置く（データと重なりません）', 'meeting-float-dock']] : []), [full ? Minimize2 : Maximize2, full ? '小窓' : '全画面', () => setFull(f => !f), full ? (dock ? '分けた画面に戻す' : '小窓にする') : '全画面にする', 'meeting-float-size']].map(([Ic, lbl, fn, tt, tid]) => (
           <button key={tid} type="button" onClick={fn} title={tt} aria-label={tt} data-testid={tid} aria-pressed={tid === 'meeting-float-dock' ? !!dock : undefined} style={{ background: (tid === 'meeting-float-dock' && dock) ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.2)', border:'none', color:'white', borderRadius:8, width:38, height:34, display:'inline-flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}>
             <Ic size={18} strokeWidth={2.5} aria-hidden="true" /><span className="sr-only">{lbl}</span>
           </button>
