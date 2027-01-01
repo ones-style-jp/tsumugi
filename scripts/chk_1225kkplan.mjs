@@ -53,12 +53,15 @@ const openNew = async (page) => { const bl = (await page.getByTestId('kk-flow-bl
   await page.evaluate(() => { const t = [...document.querySelectorAll('[data-kk-edit] textarea')].find(e => e.value === '検査 家族の希望'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, '書きかえた'); t.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.waitForTimeout(300);
   R((await vals(page)).includes('書きかえた'), 'A 家族の希望を手で書きかえ');
+  // ★ trial862: 書き直しただけでは ボタンは出ない(通所介護計画書が変わったとき・欄が空のときだけ)。空にすると 出る
+  R((await page.getByTestId('kk-from-tk').count()) === 0, 'A 書き直しただけでは「通所介護計画書から」は出ない');
+  await page.evaluate(() => { const t = [...document.querySelectorAll('[data-kk-edit] textarea')].find(e => e.value === '書きかえた'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForTimeout(300);
   dialogs.length = 0; await page.getByTestId('kk-from-tk').click(); await page.waitForTimeout(400);
-  // ★ trial861: 確かめの窓ではなく 小窓(入力済みの欄は チェックしたときだけ置きかわる)
   { const row = page.locator('[data-testid="kk-fill-row"][data-id="kazokuKibou"]'); const t = await page.getByTestId('kk-fill').innerText().catch(() => '');
-    const pre = /通所介護計画書（令和8年12月2日）/.test(t) && /家族の希望/.test(t) && /置きかわります/.test(t) && (await row.locator('input').isChecked()) === false;
-    await row.locator('input').check(); await page.waitForTimeout(200); await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(400);
-    R(pre && dialogs.length === 0 && (await vals(page)).includes('検査 家族の希望'), '「通所介護計画書から取り込む」で 確かめてから置きかわる', [pre, t.replace(/\s+/g, ' ').slice(0, 120)]); }
+    const pre = /通所介護計画書（令和8年12月2日）/.test(t) && /家族の希望/.test(t) && (await row.locator('input').isChecked()) === true;
+    await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(400);
+    R(pre && dialogs.length === 0 && (await vals(page)).includes('検査 家族の希望'), '空にした欄は「通所介護計画書から」で 小窓で確かめてから入る', [pre, t.replace(/\s+/g, ' ').slice(0, 120)]); }
   // B
   const why = await page.getByTestId('kk-suggest').innerText().catch(() => '');
   R(/歩行（見守り）/.test(why) && /買い物（一部介助）/.test(why) && /してみたい）: 買い物/.test(why) && /している）: 庭いじり・園芸/.test(why), 'B チェックシートに合う候補の理由が出る', why.replace(/\s+/g, ' ').slice(0, 160));

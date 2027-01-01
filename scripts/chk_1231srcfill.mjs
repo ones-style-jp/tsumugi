@@ -51,17 +51,16 @@ const rowIds = (page, tid) => page.getByTestId(`${tid}-fill-row`).evaluateAll(el
   await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(500);
   const ry1 = await fieldOf(page, '^機能訓練実施上の留意事項');
   R(ry1 === skText && (await page.getByTestId('kk-fill').count()) === 0, 'K 見せた文が そのまま入る(欄からあふれない)', ry1);
-  await page.getByTestId('kk-from-sk').click(); await page.waitForTimeout(400);
-  R((await page.getByTestId('kk-fill-none').count()) === 1 && /もう入っています/.test(await tx(page, 'kk-fill-extra')), 'K もう一度押しても 同じ文を重ねない', await tx(page, 'kk-fill-extra'));
-  await page.getByTestId('kk-fill-cancel').click(); await page.waitForTimeout(300);
-  R((await fieldOf(page, '^機能訓練実施上の留意事項')) === ry1, 'K 閉じても 欄は変わらない');
+  // ★ trial862: 入れるものが無くなったら ボタンは出ない(前は 押すと「もう入っています」)
+  R((await page.getByTestId('kk-from-sk').count()) === 0, 'K 入れたあとは ボタンが出ない(同じ文を重ねない)');
+  R((await fieldOf(page, '^機能訓練実施上の留意事項')) === ry1, 'K 欄は変わらない');
   // 欄がいっぱいのとき
   await setField(page, '^機能訓練実施上の留意事項', 'あ'.repeat(50));
-  await page.getByTestId('kk-from-sk').click(); await page.waitForTimeout(400);
-  R((await page.getByTestId('kk-fill-row').count()) === 0 && /書き足せません/.test(await tx(page, 'kk-fill-extra')), 'K 欄がいっぱいなら 入れずに知らせる(入っている文は削らない)', await tx(page, 'kk-fill-extra'));
-  await page.getByTestId('kk-fill-x').click(); await page.waitForTimeout(300);
-  // 入っている文の下に書き足す
+  R((await page.getByTestId('kk-from-sk').count()) === 0 && (await fieldOf(page, '^機能訓練実施上の留意事項')) === 'あ'.repeat(50), 'K 欄がいっぱいのときも ボタンは出ない(入っている文は削らない)');
+  // 入っている文の下に書き足す(入れたあと 文を直しても 同じ知らせは出ない → 「もう一度出す」で出す)
   await setField(page, '^機能訓練実施上の留意事項', '膝の痛みに注意');
+  R((await page.getByTestId('kk-from-sk').count()) === 0 && /もう一度出す/.test(await tx(page, 'kk-src-reset')), 'K 入れたあと 文を直しても 同じ知らせは出ない(「もう一度出す」が出る)', await tx(page, 'kk-src-reset'));
+  await page.getByTestId('kk-src-reset').click(); await page.waitForTimeout(400);
   await page.getByTestId('kk-from-sk').click(); await page.waitForTimeout(400);
   R(/下に書き足します/.test(await tx(page, 'kk-fill-tag')) && /膝の痛みに注意/.test(await tx(page, 'kk-fill-pre')), 'K 入っている欄は「下に書き足します」と 入っている文を見せる', [await tx(page, 'kk-fill-tag'), await tx(page, 'kk-fill-pre')]);
   await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(400);
@@ -77,17 +76,23 @@ const rowIds = (page, tid) => page.getByTestId(`${tid}-fill-row`).evaluateAll(el
   const hk = await fieldOf(page, '^利用者本人の希望');
   R(/^検査 本人の希望\nしてみたい：/.test(hk) && linesOf(hk, 22) <= 3 && (await fieldOf(page, '社会参加の状況')) === '', 'K チェックした欄だけ・3 行の欄に収まる形で入る', [hk, linesOf(hk, 22), await fieldOf(page, '社会参加の状況')]);
   // 通所介護計画書から(入力済みは チェックしたときだけ)
+  // ★ trial862: 職員が書き直しただけでは ボタンは出ない。通所介護計画書の方が あとで変わったときに出る(保存のときに 今の文を控える)
   await setField(page, '^家族の希望', '書きかえた');
+  R((await page.getByTestId('kk-from-tk').count()) === 0, 'K 書き直しただけでは「通所介護計画書から」は出ない');
+  await page.locator('button', { hasText: /^一時保存$/ }).first().click(); await page.waitForTimeout(1200);
+  await page.evaluate(([K, pid]) => { const d = JSON.parse(localStorage.getItem(K)); const t = d.tsushoKeikakuRecords.find(x => x.patientId === pid); t.kazokuKibou = '検査 家族の希望 改'; t.honninKibou = '検査 本人の希望 改'; localStorage.setItem(K, JSON.stringify(d)); }, [K, pid]);
+  await go(page, 'kinou_keikaku', pid); { const ed = page.locator('button:visible', { hasText: /^(続きを入力|編集|編集する)$/ }).first(); if ((await page.getByTestId('kk-src-box').count()) === 0 && (await page.locator('[data-kk-edit]').count()) === 0) { await ed.click().catch(() => {}); await page.waitForTimeout(1200); } }
   dialogs.length = 0; await page.getByTestId('kk-from-tk').click(); await page.waitForTimeout(500);
   const tkIds = await rowIds(page, 'kk');
-  R(dialogs.length === 0 && tkIds.includes('kazokuKibou') && tkIds.includes('honninKibou') && /令和8年12月2日/.test(await page.getByTestId('kk-fill').innerText()), 'K 通所介護計画書から: 違う欄を 小窓で見せる', tkIds);
+  R(dialogs.length === 0 && tkIds.includes('kazokuKibou') && tkIds.includes('honninKibou') && /令和8年12月2日/.test(await page.getByTestId('kk-fill').innerText()), 'K 通所介護計画書が変わると: 違う欄を 小窓で見せる', tkIds);
   R(await page.locator('[data-testid="kk-fill-row"][data-id="kazokuKibou"] input').isChecked() === false && /入力済み/.test(await page.locator('[data-testid="kk-fill-row"][data-id="kazokuKibou"]').innerText()) && await page.getByTestId('kk-fill-ok').isDisabled(), 'K 入力済みの欄は はじめは チェックなし(勝手に置きかえない)');
   await page.locator('[data-testid="kk-fill-row"][data-id="kazokuKibou"] input').check(); await page.waitForTimeout(200);
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/kk_src_tk.png` });
   await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(400);
-  R((await fieldOf(page, '^家族の希望')) === '検査 家族の希望' && (await fieldOf(page, '^利用者本人の希望')) === hk, 'K チェックした欄だけ 置きかわる', [await fieldOf(page, '^家族の希望')]);
+  R((await fieldOf(page, '^家族の希望')) === '検査 家族の希望 改' && (await fieldOf(page, '^利用者本人の希望')) === hk, 'K チェックした欄だけ 置きかわる', [await fieldOf(page, '^家族の希望')]);
+  R((await page.getByTestId('kk-from-tk').count()) === 0, 'K 入れたあとは ボタンが消える(入れなかった欄も 見たことになる)');
   await page.locator('button', { hasText: /^一時保存$/ }).first().click(); await page.waitForTimeout(1200);
-  { const d = await ld(page); const r = (d.kinouKeikakuRecords || []).find(x => x.patientId === pid); R(!!r && r.honninKibou === hk && r.kazokuKibou === '検査 家族の希望' && /^膝の痛みに注意／/.test(r.ryuiPoint || ''), 'K 保存: 入れたとおりに残る', r && [r.kazokuKibou, r.ryuiPoint]); }
+  { const d = await ld(page); const r = (d.kinouKeikakuRecords || []).find(x => x.patientId === pid); R(!!r && r.honninKibou === hk && r.kazokuKibou === '検査 家族の希望 改' && /^膝の痛みに注意／/.test(r.ryuiPoint || ''), 'K 保存: 入れたとおりに残る', r && [r.kazokuKibou, r.ryuiPoint]); }
   await ctx.close(); }
 // ───── T 通所介護計画書
 { const { ctx, page } = await newPage(); const ids = await prep(page); const pid = ids[1];
@@ -105,8 +110,7 @@ const rowIds = (page, tid) => page.getByTestId(`${tid}-fill-row`).evaluateAll(el
   await page.getByTestId('tk-fill-ok').click(); await page.waitForTimeout(500);
   { const d0 = await page.evaluate(() => [...document.querySelectorAll('textarea')].map(t => t.value).find(v => /してみたい：/.test(v)) || '');
     R(!!d0 && (h0 ? d0.startsWith(h0 + '\n') : true) && linesOf(d0, 39) <= 4, 'T 本人の希望に 欄に収まる形で 足される(入っている文は残る)', [d0, linesOf(d0, 39)]); }
-  dialogs.length = 0; await page.getByTestId('tk-from-ky').click(); await page.waitForTimeout(400);
-  R(dialogs.some(m => /取り込み済み|書き足せません/.test(m)) && (await page.getByTestId('tk-fill').count()) === 0, 'T もう一度押しても 重ねない', dialogs.slice(-1));
+  R((await page.getByTestId('tk-from-ky').count()) === 0 && (await page.getByTestId('tk-fill').count()) === 0, 'T 入れたあとは ボタンが出ない(重ねない)'); // ★ trial862
   await ctx.close(); }
 // ───── S スマホの幅
 { const { ctx, page } = await newPage({ width: 390, height: 844 }); const ids = await prep(page); await go(page, 'kinou_keikaku', ids[0]); await start(page);

@@ -57,6 +57,9 @@ const setField = async (page, re, v) => { const h = await page.evaluateHandle((s
   R(/1欄に入れる/.test(await tx(page, 'kk-fill-ok')), 'K チェックを外すと 数が減る', await tx(page, 'kk-fill-ok'));
   await page.getByTestId('kk-fill-ok').click(); await page.waitForTimeout(500);
   R((await fieldOf(page, '^病名$')) === '' && (await fieldOf(page, '^合併疾患')) === gp && (await fieldOf(page, '^利用者本人の希望')) === '検査で直した希望', 'K チェックした欄だけ入る・入力済みは 変わらない', [await fieldOf(page, '^病名$'), await fieldOf(page, '^利用者本人の希望')]);
+  // ★ trial862: チェックを外して入れた欄は「入れない」と決めたもの → ボタンは消える。「もう一度出す」で戻る
+  R((await page.getByTestId('kk-import-fs').count()) === 0 && /もう一度出す（1件）/.test(await tx(page, 'kk-src-reset')), 'K チェックを外した欄は 見たことになり ボタンが消える(「もう一度出す（1 件）」)', await tx(page, 'kk-src-reset'));
+  await page.getByTestId('kk-src-reset').click(); await page.waitForTimeout(400);
   await page.getByTestId('kk-import-fs').click(); await page.waitForTimeout(400);
   R((await page.getByTestId('kk-fill-row').count()) === 1, 'K もう一度押すと 残りの 1 欄');
   await page.getByTestId('kk-fill-cancel').click(); await page.waitForTimeout(300);
@@ -88,9 +91,7 @@ const setField = async (page, re, v) => { const h = await page.evaluateHandle((s
   { const g = await page.locator('[data-tk-sec="goal"] textarea').evaluateAll(els => els.map(e => e.value)); R(g[0] === '' && g[1] === '検査の機能／検査の活動', 'T 短期目標だけ入る(長期は チェックを外した)', g); }
   { const sv = await page.locator('[data-tk-sec="svc"] textarea').evaluateAll(els => els.map(e => e.value)); R(sv[0] === '検査の立ち上がり練習' && sv[1] === '検査の歩行練習' && sv[2] === '', 'T ①② に 訓練の内容が入る(前は 入らなかった)', sv.slice(0, 3)); }
   // もう 1 つの「フェイスシートから空欄を補完」も 小窓
-  await page.getByTestId('tk-import-fs').click(); await page.waitForTimeout(400);
-  R((await page.getByTestId('tk-fill').count()) === 1 && (await page.getByTestId('tk-fill-none').count()) === 1, 'T 入れる空欄が無いときは その旨を出す');
-  await page.getByTestId('tk-fill-cancel').click(); await page.waitForTimeout(300);
+  R((await page.getByTestId('tk-import-fs').count()) === 0 && (await page.getByTestId('tk-import-fs2').count()) === 0, 'T 入れる空欄が無いときは フェイスシートのボタンは 出ない'); // ★ trial862
   await setField(page, '^健康状態', ''); await page.getByTestId('tk-import-fs2').click(); await page.waitForTimeout(400);
   R((await page.locator('[data-testid="tk-fill-row"][data-id="fs:kenkoJotai"]').count()) === 1, 'T 基本情報の横の「フェイスシートから空欄を補完」も 同じ小窓');
   await page.getByTestId('tk-fill-x').click(); await page.waitForTimeout(300);

@@ -45,17 +45,17 @@ await nav('tsusho_keikaku', seed.A);
 R((await odd()).length === 0, 'D 一覧の画面に 黒っぽい塗り・赤・紫のボタンが無い', await odd());
 await page.getByTestId('kk-flow-start').click(); await page.waitForTimeout(1200);
 const btn = page.getByTestId('tk-import-asmt');
-R(await btn.count() === 1 && /令和8年12月20日/.test(await btn.innerText()), 'A 「アセスメントシートから取り込む」に いちばん新しい回の実施日が出る', await btn.innerText().catch(() => ''));
+R(await btn.count() === 1 && /アセスメントシート（令和8年12月20日）から/.test(await btn.innerText()) && /健康状態/.test(await btn.innerText()), 'A アセスメントシートのボタンに いちばん新しい回の実施日と 入れる欄が出る', await btn.innerText().catch(() => '')); // ★ trial862: 入れるものがあるときだけ出る
 R((await odd()).length === 0, 'D 入力の画面に 黒っぽい塗り・赤・紫のボタンが無い', (await odd()).slice(0, 6));
 dialogs.length = 0; await btn.click(); await page.waitForTimeout(600);
-R(dialogs.some(m => /アセスメントシート（令和8年12月20日）から/.test(m) && /健康状態/.test(m) && /居宅の環境/.test(m)), 'A 押すと 入れる欄を並べて聞く', dialogs);
+{ const t = await page.locator('[data-testid="tk-fill-row"][data-id="as"]').innerText().catch(() => ''); R(dialogs.length === 0 && /令和8年12月20日/.test(t) && /健康状態/.test(t) && /居宅の環境/.test(t), 'A 押すと 小窓に 入れる欄を並べる(確かめの窓ではない)', [t, dialogs]); }
+await page.getByTestId('tk-fill-ok').click(); await page.waitForTimeout(600);
 const kenko = await fieldOf('^健康状態'); const shakai = await fieldOf('社会参加の状況'); const kyotaku = await fieldOf('居宅の環境'); const risk = await fieldOf('医学的リスク');
 R(kenko === '病名：高血圧\n健康状態：注意が必要（血圧が高め）', 'A 健康状態: 入っていた文の下に 1 行足す', kenko);
 R(/社会との関わり：少ない/.test(shakai || ''), 'A 社会参加の状況に 入る', shakai);
 R(/居住環境：一部に課題（玄関に段差）/.test(kyotaku || '') && /家族等の状況：日中独居/.test(kyotaku || ''), 'A 居宅の環境に 2 行入る', kyotaku);
 R(/留意事項：左の耳が遠い/.test(risk || '') && !/口腔/.test(risk || ''), 'A 留意事項が入る・口腔「問題なし」は入れない', risk);
-dialogs.length = 0; await btn.click(); await page.waitForTimeout(500);
-R(dialogs.some(m => /もう入っています/.test(m)) && (await fieldOf('^健康状態')) === kenko, 'A もう一度押しても 増えない(「もう入っています」)', dialogs);
+R((await btn.count()) === 0 && (await fieldOf('^健康状態')) === kenko, 'A 入れたあとは ボタンが出ない(増えない)');
 await page.locator('button:visible', { hasText: /^一時保存$/ }).first().click(); await page.waitForTimeout(1200);
 const saved = (await data()).tsushoKeikakuRecords.filter(r => r.patientId === seed.A && r.id !== 't814a');
 R(saved.length === 1 && saved[0].kenkoJotai === kenko && /家族等の状況：日中独居/.test(saved[0].kyotakuKankyo || ''), 'A 一時保存に 残る', saved.map(r => [r.id, r.kenkoJotai]));
@@ -64,13 +64,11 @@ R(prev && prev.kenkoJotai === '病名：高血圧', 'A 前回の計画書は 変
 
 // ---- B アセスメントの無い方 ----
 await nav('tsusho_keikaku', seed.B); await page.getByTestId('kk-flow-start').click(); await page.waitForTimeout(1200);
-R(/未入力/.test(await page.getByTestId('tk-import-asmt').innerText()), 'B アセスメントの無い方は「（未入力）」', await page.getByTestId('tk-import-asmt').innerText().catch(() => ''));
-accept = false; dialogs.length = 0; await page.getByTestId('tk-import-asmt').click(); await page.waitForTimeout(500); accept = true;
-R(dialogs.some(m => /まだありません/.test(m)) && await page.getByTestId('tk-import-asmt').count() === 1, 'B 押すと「まだありません」と聞く(いいえ なら そのまま)', dialogs);
+R((await page.getByTestId('tk-import-asmt').count()) === 0, 'B アセスメントの無い方には ボタンが出ない'); // ★ trial862
 
 // ---- C 一括自動生成 ----
 await nav('tsusho_keikaku', seed.C); await page.getByTestId('kk-flow-start').click(); await page.waitForTimeout(1200);
-dialogs.length = 0; await page.getByTestId('tk-import-all').click(); await page.waitForTimeout(900);
+dialogs.length = 0; { const all = page.getByTestId('tk-import-all'); await ((await all.count()) ? all : page.getByTestId('tk-import-asmt')).click(); } await page.waitForTimeout(900); // ★ trial862: 一括は 入れられる様式が 2 つ以上のときだけ
 // ★ 2026-12-29 trial857: 入れる前に 欄と文を見せる小窓になった(前は 確かめの窓 → すぐ入って「取り込みました」)
 R((await page.locator('[data-testid="tk-fill-row"][data-id="as"]').count()) === 1, 'C 一括自動生成に アセスメントシートも入る(小窓に 1 行)', await page.getByTestId('tk-fill-row').count());
 await page.getByTestId('tk-fill-ok').click(); await page.waitForTimeout(700);
