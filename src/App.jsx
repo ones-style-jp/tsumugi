@@ -33417,29 +33417,46 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
   // ★ 2026-12-08 trial708(本部「分析(個人)のモニタリングの表は、基本 閉じておいてほしい」): 表は押したときだけ開く(月ごと)。ケアマネの画面は今までどおり開いたまま(表を見に来る画面・見た印が付く)。ダウンロード(印刷)には今までどおり載せる
   const [monOpen, setMonOpen] = useState({});
   // ★ 2026-12-08 trial708(本部「詳細記録を横に動かしたとき、日付と状態は固定しておいてほしい」): 2 列めの左の位置 = 1 列めの幅(測って表に渡す)
-  const _detRo = useRef(null);
-  const detTblRef = React.useCallback((t) => { try { _detRo.current && _detRo.current.disconnect(); } catch {} _detRo.current = null; if (!t) return; const th = t.querySelector('thead th'); if (!th) return;
-    const upd = () => { try { t.style.setProperty('--det-c1', `${th.offsetWidth}px`); } catch {} }; upd();
-    try { const ro = new ResizeObserver(upd); ro.observe(th); _detRo.current = ro; } catch {} }, []);
-  // ★ trial860(2026-12-31 本部「日々の詳細記録を 下にスクロールすると 見出しが見えなくなる。上も固定に」): 表の枠の高さ = 上に固定されている帯(利用者・期間・タブ)の下から 画面の下まで。
-  //   いちばん下まで動かしたときに、表の枠が ちょうど 帯の下に収まる高さにする(枠の中で動かす → 見出しの行が残る)。帯の高さ・画面の大きさが変わったら 測り直す
-  const _detScRo = useRef(null);
-  const detScRef = React.useCallback((el) => { try { _detScRo.current && _detScRo.current(); } catch {} _detScRo.current = null; if (!el) return;
-    const upd = () => { try {
-      let sp = el.parentElement; while (sp && sp !== document.body) { const cs = getComputedStyle(sp); if (/(auto|scroll)/.test(cs.overflowY) && (sp.scrollHeight > sp.clientHeight + 1 || sp.id === 'tsuContentScroller')) break; sp = sp.parentElement; }
-      const er = el.getBoundingClientRect(); const vh = window.innerHeight; let bottom = vh, gap = 24, top = 0;
-      if (sp && sp !== document.body) { const sr = sp.getBoundingClientRect(); bottom = Math.min(vh, sr.bottom); top = sr.top; gap = Math.max(0, (sp.scrollHeight - sp.scrollTop - sp.clientHeight) + (sr.bottom - er.bottom)); }
-      else { const de = document.documentElement; gap = Math.max(0, (de.scrollHeight - window.scrollY - vh) + (vh - er.bottom)); }
-      const bar = document.querySelector('.tsu-tabbar'); if (bar && bar.offsetParent) bottom = Math.min(bottom, bar.getBoundingClientRect().top);
-      const pin = document.querySelector('[data-det-pin]'); const pinB = pin ? Math.max(top, pin.getBoundingClientRect().bottom) : top;
-      const h = Math.max(240, Math.min(vh - 60, Math.round(bottom - Math.min(gap, 80) - pinB - 4)));
-      el.style.setProperty('--det-maxh', `${h}px`);
-    } catch {} };
-    upd(); const t1 = setTimeout(upd, 400), t2 = setTimeout(upd, 1500);
-    let ro = null; try { ro = new ResizeObserver(upd); const pin = document.querySelector('[data-det-pin]'); if (pin) ro.observe(pin); ro.observe(document.documentElement); } catch {}
-    window.addEventListener('resize', upd);
-    _detScRo.current = () => { clearTimeout(t1); clearTimeout(t2); window.removeEventListener('resize', upd); try { ro && ro.disconnect(); } catch {} };
-  }, []);
+  // ★ 2027-01-01 trial865(本部・iPad「日々の詳細記録の 左と上が固定されていなくて、長押ししながらドラッグすると 表が動いてしまう。下まで行って上に戻すと 表の中で止まって、固まったように感じる。上にやったら そのまま 休止一覧などへ行くように」):
+  //   trial860 は 表の枠に高さを決めて 枠の中で上下に動かしていた(見出しを残すため)。iPad では 枠の端で 表ごと ゴムのように動き、端まで行くと ページに移らず 止まって見えた。
+  //   → 枠の中の 上下の動きをやめる(上下は ページと一緒に動く)。見出しは 表の外の 別の帯にして ページの上(利用者・期間の帯の下)に留める。横に動かしたら 見出しの帯も 同じだけ動かす。列の幅は 下の表から写す。
+  const detBoxRef = useRef(null); const _detOff = useRef(null);
+  // スマホ(ページ全体が動く作り)は 途中の枠のせいで CSS の sticky が効かない → 表が 帯の下を通っているあいだだけ 見出しを 画面に固定する(位置は 境目を越えたときだけ変える)
+  const detFixUpd = React.useCallback(() => { try {
+    const box = detBoxRef.current; if (!box) return; const hd = box.querySelector('[data-det-head]'), sc = box.querySelector('[data-testid="det-scroll"]'); if (!hd || !sc) return;
+    const off = () => { if (hd.style.position === 'fixed') { hd.style.position = 'sticky'; hd.style.top = 'var(--det-top, 0px)'; hd.style.left = ''; hd.style.width = ''; sc.style.marginTop = ''; } };
+    if (box.dataset.detFix !== '1') { off(); return; }
+    const top = parseFloat(box.style.getPropertyValue('--det-top')) || 0; const br = sc.getBoundingClientRect(); const hh = hd.offsetHeight;
+    const natTop = br.top - (hd.style.position === 'fixed' ? hh : hh); // 見出しの もとの位置 = 表のすぐ上(固定中は 表の上に 同じ高さの すき間を置く)
+    if (natTop < top && br.bottom > top + hh + 24) { const l = `${br.left}px`, w = `${br.width}px`, t = `${top}px`; if (hd.style.position !== 'fixed') { hd.style.position = 'fixed'; sc.style.marginTop = `${hh}px`; } if (hd.style.top !== t) hd.style.top = t; if (hd.style.left !== l) hd.style.left = l; if (hd.style.width !== w) hd.style.width = w; }
+    else off();
+  } catch {} }, []);
+  const detSync = React.useCallback(() => { try {
+    const box = detBoxRef.current; if (!box) return;
+    const hd = box.querySelector('[data-det-head]'), sc = box.querySelector('[data-testid="det-scroll"]'), tb = box.querySelector('[data-testid="det-table"]'); if (!hd || !sc || !tb) return;
+    const src = tb.querySelectorAll('thead th'), dst = hd.querySelectorAll('th'), ht = hd.querySelector('table');
+    const tw = `${tb.getBoundingClientRect().width.toFixed(2)}px`; if (ht && ht.style.width !== tw) ht.style.width = tw;
+    for (let i = 0; i < dst.length; i++) { const v = `${(src[i] ? src[i].getBoundingClientRect().width : 0).toFixed(2)}px`; if (dst[i].style.width !== v) { dst[i].style.width = v; dst[i].style.minWidth = v; dst[i].style.maxWidth = v; } }
+    if (src[0]) box.style.setProperty('--det-c1', `${src[0].getBoundingClientRect().width.toFixed(2)}px`);
+    // 見出しを留める高さ = 上に留まっている帯(利用者・期間・タブ)の下。スマホは 帯が 画面に固定(.tsu-pin)
+    let top = 0; const pin = document.querySelector('[data-det-pin]');
+    if (pin) { const fx = pin.closest('.tsu-pin'); if (fx) top = Math.round(fx.getBoundingClientRect().bottom); else { const cs = getComputedStyle(pin); if (cs.position === 'sticky') top = Math.round((parseFloat(cs.top) || 0) + pin.offsetHeight); } }
+    box.style.setProperty('--det-top', `${Math.max(0, top - 1)}px`);
+    // いちばん近い「はみ出しを切る枠」が 実際には動かない枠(スマホ)なら sticky は効かない → 画面に固定する方へ
+    let fix = false; { let e = box.parentElement; while (e && e !== document.body && e !== document.documentElement) { const oy = getComputedStyle(e).overflowY; if (/(auto|scroll|hidden)/.test(oy)) { fix = !(e.scrollHeight > e.clientHeight + 1); break; } e = e.parentElement; } }
+    box.dataset.detFix = fix ? '1' : '0';
+    if (hd.scrollLeft !== sc.scrollLeft) hd.scrollLeft = sc.scrollLeft;
+    detFixUpd();
+  } catch {} }, [detFixUpd]);
+  const detBoxSet = React.useCallback((el) => { try { _detOff.current && _detOff.current(); } catch {} _detOff.current = null; detBoxRef.current = el; if (!el) return;
+    const sc = el.querySelector('[data-testid="det-scroll"]'), hd = el.querySelector('[data-det-head]'), tb = el.querySelector('[data-testid="det-table"]'); if (!sc || !hd) return;
+    const onSc = () => { if (hd.scrollLeft !== sc.scrollLeft) hd.scrollLeft = sc.scrollLeft; };
+    sc.addEventListener('scroll', onSc, { passive: true });
+    let ro = null; try { ro = new ResizeObserver(detSync); if (tb) ro.observe(tb); const pin = document.querySelector('[data-det-pin]'); if (pin) ro.observe(pin); } catch {}
+    window.addEventListener('resize', detSync); window.addEventListener('scroll', detFixUpd, { passive: true }); detSync(); const t1 = setTimeout(detSync, 400), t2 = setTimeout(detSync, 1500);
+    _detOff.current = () => { sc.removeEventListener('scroll', onSc); window.removeEventListener('resize', detSync); window.removeEventListener('scroll', detFixUpd); clearTimeout(t1); clearTimeout(t2); try { ro && ro.disconnect(); } catch {} };
+  }, [detSync, detFixUpd]);
+  React.useEffect(() => { detSync(); }); // 列が増減したとき(運動の項目・体調の入切)にも 幅を写し直す
   const [monPick, setMonPick] = useState('recent'); // ★ 2026-10-03: モニタリングは既定で「当月・前月」の2件、他の月は選択して1件表示(全部並べない)
   // ★ 親 (FamilyPatientView) から externalPeriod が来たら同期
   React.useEffect(() => {
@@ -36477,8 +36494,9 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
           })();
           // ★ 2026-12-08 trial708: 横に動かしても日付と状態は左に残す(ダウンロードの紙には付けない)
           const _detStick = (n, bg, z) => anaNarrow ? null : ({ position:'sticky', left: n === 0 ? 0 : 'var(--det-c1, 96px)', zIndex: z, backgroundColor: bg, ...(n === 1 ? { boxShadow:'1px 0 0 #cbd5e1' } : null) });
+          const _detHeads = ['日付','状態',...(_kibunOn2 ? ['体調(通)','体調(帰)'] : []),'体温','開始 血圧/脈',...(_showEn2 ? [`${secondBpLabel(appData)} 血圧/脈`] : []),...(effExerciseItems(appData.systemSettings)).map(e=>e.name),'介護整体','特記'];
           return (
-        <div style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #94a3b8',overflow:'hidden'}}>
+        <div data-testid="det-box" ref={anaNarrow ? undefined : detBoxSet} style={{background:'white',borderRadius:14,boxShadow:'0 1px 4px rgba(0,0,0,0.06)',border:'1px solid #94a3b8',overflow: anaNarrow ? 'hidden' : 'clip' /* ★ trial865: hidden だと この枠が 動きの基準になり、見出しが ページの上に留まらない */}}>
           {moodTip && <div style={{position:'fixed',left:moodTip.x,top:moodTip.y-10,transform:'translate(-50%,-100%)',background:'#1e293b',color:'#fff',padding:'6px 12px',borderRadius:8,fontSize:13,fontWeight:'bold',maxWidth:280,zIndex:999999,pointerEvents:'none',boxShadow:'0 6px 18px rgba(0,0,0,0.45)',whiteSpace:'normal',lineHeight:1.4,textAlign:'left'}}>{moodTip.text}</div>}
           <div style={{padding:'12px 20px',borderBottom:'1px solid #94a3b8',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8}}>
             <div style={{fontSize:13,fontWeight:'bold',color:'#475569',display:'flex',alignItems:'center',gap:6}}><ClipboardList size={15}/>日々の詳細記録</div>
@@ -36487,18 +36505,34 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               <span style={{fontSize:13,color:'#334155',fontWeight:'bold'}}>{detailRecs.length}件</span>
             </div>
           </div>
-          {/* ★ trial860(2026-12-31 本部「下にスクロールすると 見出し(日付・状態・血圧・運動の名前)が見えなくなる。左の日付のように 上も固定に」):
-              表の枠を 画面の高さまでにして 枠の中で動かす → 見出しの行が 上に残る(記録が少なく 枠に収まるときは 今までどおり)。ダウンロードの紙には付けない */}
-          <div data-testid="det-scroll" ref={anaNarrow ? undefined : detScRef} style={{overflowX:'auto', ...(anaNarrow ? null : { overflowY:'auto', maxHeight:'var(--det-maxh, calc(100dvh - 260px))' })}}>
-            <table ref={detTblRef} data-testid="det-table" style={{minWidth:900,borderCollapse:'collapse',fontSize:13}}>
+          {/* ★ trial860 → trial865(2027-01-01): 見出しの行は 表の外の帯にして ページの上に留める(上下は ページと一緒に動く・枠の中だけの上下の動きは やめた)。ダウンロードの紙には付けない */}
+          {!anaNarrow && <div data-det-head="1" data-testid="det-head" style={{position:'sticky',top:'var(--det-top, 0px)',zIndex:5,overflow:'hidden',backgroundColor:'#f8fafc',boxShadow:'0 1px 0 #94a3b8'}}>
+            <table data-testid="det-head-table" style={{minWidth:900,borderCollapse:'collapse',fontSize:13,tableLayout:'fixed'}}>
               <thead>
-                <tr style={{backgroundColor:'#f8fafc',borderBottom:'1px solid #94a3b8'}}>
-                  {/* ★ 項目名を中央配置 (左寄せ → center) */}
-                  {['日付','状態',...(_kibunOn2 ? ['体調(通)','体調(帰)'] : []),'体温','開始 血圧/脈',...(_showEn2 ? [`${secondBpLabel(appData)} 血圧/脈`] : []),...(effExerciseItems(appData.systemSettings)).map(e=>e.name),'介護整体','特記'].map((h,hi)=>(
-                    <th key={h} data-det-stick={hi < 2 ? hi : undefined} style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',fontSize:14,...(anaNarrow ? null : { position:'sticky', top:0, zIndex:3, backgroundColor:'#f8fafc', boxShadow:'inset 0 -1px 0 #94a3b8' }),...(hi < 2 ? _detStick(hi, '#f8fafc', 4) : null),...((hi === 1 && !anaNarrow) ? { boxShadow:'1px 0 0 #cbd5e1, inset 0 -1px 0 #94a3b8' } : null)}}>{h}</th>
+                <tr style={{backgroundColor:'#f8fafc'}}>
+                  {_detHeads.map((h,hi)=>(
+                    <th key={h} data-det-stick={hi < 2 ? hi : undefined} style={{boxSizing:'border-box',padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',overflow:'hidden',fontSize:14,backgroundColor:'#f8fafc',...(hi < 2 ? _detStick(hi, '#f8fafc', 4) : null)}}>{h}</th>
                   ))}
                 </tr>
               </thead>
+            </table>
+          </div>}
+          <div data-testid="det-scroll" style={{overflowX:'auto', ...(anaNarrow ? null : { overflowY:'hidden', overscrollBehaviorX:'none' /* 横の端で 表ごと ゴムのように動かさない */ })}}>
+            <table data-testid="det-table" style={{minWidth:900,borderCollapse:'collapse',fontSize:13}}>
+              {anaNarrow ? <thead>
+                <tr style={{backgroundColor:'#f8fafc',borderBottom:'1px solid #94a3b8'}}>
+                  {/* ★ 項目名を中央配置 (左寄せ → center) */}
+                  {_detHeads.map((h)=>(
+                    <th key={h} style={{padding:'8px 10px',textAlign:'center',fontWeight:'bold',color:'#1e293b',whiteSpace:'nowrap',fontSize:14}}>{h}</th>
+                  ))}
+                </tr>
+              </thead> : <thead aria-hidden="true" data-det-ghost="1">{/* 列の幅を決めるためだけの 見えない見出し(高さ 0)。見える見出しは 上の帯 */}
+                <tr>
+                  {_detHeads.map((h)=>(
+                    <th key={h} style={{padding:'0 10px',height:0,lineHeight:0,fontWeight:'bold',whiteSpace:'nowrap',fontSize:14,visibility:'hidden',overflow:'hidden',border:'none'}}>{h}</th>
+                  ))}
+                </tr>
+              </thead>}
               <tbody>
                 {detailRecs.map((r,ri) => {
                   const tempN=r.temp?Number(r.temp):null;

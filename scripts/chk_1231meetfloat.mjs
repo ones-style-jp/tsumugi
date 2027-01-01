@@ -195,10 +195,12 @@ if (!STABLE) {
   r.F16_phone_no_dock = (await page.getByTestId('meeting-float-dock').count()) === 0;
   await ctx.close();
 }
-// ── D: 分析(個人)の 日々の詳細記録(試験版だけ) ──
-if (!STABLE) {
+// ── D: 分析(個人)の 日々の詳細記録(試験版だけ)。iPad の大きさ と スマホの大きさ(_phone)で ──
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+for (const dv of [{ tag: '', opt: { viewport: { width: 1180, height: 820 } } }, { tag: '_phone', opt: { viewport: { width: 390, height: 844 }, userAgent: IPHONE_UA, hasTouch: true, isMobile: true } }]) {
+  if (STABLE) break; const rr = r; { const r = {};
   const base = new Date(); const now = new Date(base.getFullYear(), base.getMonth(), 27, 10, 0, 0); if (now.getDay() === 0) now.setDate(26);
-  const ctx = await b.newContext({ viewport: { width: 1180, height: 820 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); await ctx.clock.install({ time: now });
+  const ctx = await b.newContext({ ...dv.opt, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); await ctx.clock.install({ time: now });
   const page = await ctx.newPage(); page.on('dialog', d => d.accept().catch(() => {})); page.on('pageerror', e => { errs.push(`det: ${e.message.slice(0, 160)}`); });
   await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' }); await page.waitForTimeout(700);
   await page.evaluate(([y, m]) => { const d = JSON.parse(localStorage.getItem('daycareAppData_v3'));
@@ -222,22 +224,31 @@ if (!STABLE) {
   r.D0_table = (await tb.count()) === 1 && (await tb.locator('tbody tr').count()) >= 18;
   if (r.D0_table) {
     await page.getByTestId('det-scroll').scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
-    const m = await page.evaluate(async () => { const sc = document.querySelector('[data-testid="det-scroll"]'); const ths = [...sc.querySelectorAll('thead th')]; const wait = (ms) => new Promise(z => setTimeout(z, ms));
-      const can = sc.scrollHeight > sc.clientHeight + 40; sc.scrollTop = 500; sc.scrollLeft = 300; await wait(200);
-      const c = sc.getBoundingClientRect(); const t0 = ths[0].getBoundingClientRect(), t5 = ths[5].getBoundingClientRect(); const lastRow = sc.querySelector('tbody tr:last-child td').getBoundingClientRect();
-      const td0 = sc.querySelector('tbody tr:nth-child(15) td').getBoundingClientRect();
-      const pin = document.querySelector('[data-det-pin]'); const pinB = pin ? pin.getBoundingClientRect().bottom : 0;
-      // ページを いちばん下まで動かしたとき、見出しの行が 上の帯に隠れず 画面の中に見えている
+    // ★ 2027-01-01 trial865: 上下は ページと一緒に動く(表の枠の中だけの 上下の動きは無い)・見出しは 帯の下に留まる・横に動かすと 見出しも同じだけ動き 日付と状態は 左に残る
+    const m = await page.evaluate(async () => { const q = (s) => document.querySelector(s); const sc = q('[data-testid="det-scroll"]'), hd = q('[data-testid="det-head"]'), tb = q('[data-testid="det-table"]'); const wait = (ms) => new Promise(z => setTimeout(z, ms));
+      if (!sc || !hd || !tb) return { none: true };
       let sp = sc.parentElement; while (sp && sp !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sp).overflowY) && sp.scrollHeight > sp.clientHeight + 1)) sp = sp.parentElement;
-      if (sp && sp !== document.body) sp.scrollTop = sp.scrollHeight; else window.scrollTo(0, 1e6); await wait(250);
-      const c9 = sc.getBoundingClientRect(); const h9 = ths[5].getBoundingClientRect(); const pin9 = pin ? pin.getBoundingClientRect().bottom : 0;
-      const headSeen = h9.top >= pin9 - 1 && h9.bottom <= window.innerHeight && c9.bottom <= window.innerHeight + 1;
-      const out = { can, headSeen, dbg: [Math.round(h9.top), Math.round(pin9), Math.round(c9.top), Math.round(c9.bottom), window.innerHeight, pinB | 0], st: sc.scrollTop, headTop: Math.abs(t0.top - c.top) <= 1.5 && Math.abs(t5.top - c.top) <= 1.5, leftHead: Math.abs(t0.left - c.left) <= 1.5, leftCell: Math.abs(td0.left - c.left) <= 1.5, fits: c.height <= window.innerHeight, bg: getComputedStyle(ths[5]).backgroundColor, lastRowTop: lastRow.top };
-      sc.scrollTop = 0; sc.scrollLeft = 0; return out; });
-    r.D1_inner_scroll = m.can && m.st > 100 && m.fits;
-    r.D2_head_sticky = m.headTop && m.bg !== 'rgba(0, 0, 0, 0)';
-    r.D2b_head_seen_under_bar = m.headSeen === true; if (!m.headSeen) console.log('headSeen dbg', JSON.stringify(m.dbg));
-    r.D3_left_sticky = m.leftHead && m.leftCell;
+      const inEl = sp && sp !== document.body; const setTop = (v) => { if (inEl) sp.scrollTop = v; else window.scrollTo(0, v); }; const getTop = () => (inEl ? sp.scrollTop : window.scrollY);
+      const noInner = sc.scrollHeight <= sc.clientHeight + 1 && getComputedStyle(sc).overflowY === 'hidden';
+      const row15 = tb.querySelector('tbody tr:nth-child(15)'); const pin = q('[data-det-pin]');
+      setTop(getTop() + row15.getBoundingClientRect().top - 300); await wait(300);
+      const pinB = pin ? pin.getBoundingClientRect().bottom : 0; const h = hd.getBoundingClientRect(); const r15 = row15.getBoundingClientRect();
+      const stuck = Math.abs(h.top - pinB) <= 2 && r15.top > h.bottom - 1; const firstRowGone = tb.querySelector('tbody tr').getBoundingClientRect().bottom < h.bottom;
+      const hth = [...hd.querySelectorAll('th')], tds = [...row15.querySelectorAll('td')]; let worst = 0; for (let i = 0; i < Math.min(hth.length, tds.length); i++) { const a = hth[i].getBoundingClientRect(), b2 = tds[i].getBoundingClientRect(); worst = Math.max(worst, Math.abs(a.left - b2.left), Math.abs(a.width - b2.width)); }
+      sc.scrollLeft = 300; await wait(250); const c = sc.getBoundingClientRect(); const a0 = hth[0].getBoundingClientRect(), a5 = hth[5].getBoundingClientRect(), b0 = tds[0].getBoundingClientRect(), b5 = tds[5].getBoundingClientRect();
+      const out = { noInner, stuck, firstRowGone, worst, nCol: hth.length, nTd: tds.length, sl: sc.scrollLeft, hsl: hd.scrollLeft, leftHead: Math.abs(a0.left - c.left) <= 1.5, leftCell: Math.abs(b0.left - c.left) <= 1.5, colSync: Math.abs(a5.left - b5.left) <= 1.5, bg: getComputedStyle(hth[5]).backgroundColor, dbg: [Math.round(h.top), Math.round(pinB), Math.round(r15.top), Math.round(h.bottom)] };
+      sc.scrollLeft = 0; setTop(1e6); await wait(300); const h9 = hd.getBoundingClientRect(); const pin9 = pin ? pin.getBoundingClientRect().bottom : 0; out.headSeen = h9.top >= pin9 - 2 && h9.bottom <= window.innerHeight; out.dbg9 = [Math.round(h9.top), Math.round(pin9)];
+      setTop(0); await wait(200); out.box = (() => { const x = tb.getBoundingClientRect(); return { x: x.left + 200, y: Math.min(window.innerHeight - 60, Math.max(x.top + 40, 200)) }; })(); out.top0 = getTop(); return out; });
+    r.D1_no_inner_scroll = m.noInner === true;
+    // 表の上で 上下に動かすと ページが動く(表の中で止まらない)
+    { await page.mouse.move(m.box.x, m.box.y); await page.mouse.wheel(0, 400); await page.waitForTimeout(400);
+      const t1 = await page.evaluate(() => { const sc = document.querySelector('[data-testid="det-scroll"]'); let sp = sc.parentElement; while (sp && sp !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sp).overflowY) && sp.scrollHeight > sp.clientHeight + 1)) sp = sp.parentElement; return (sp && sp !== document.body) ? sp.scrollTop : window.scrollY; });
+      r.D1b_wheel_moves_page = t1 > m.top0 + 100; if (!r.D1b_wheel_moves_page) console.log('wheel', m.top0, t1, JSON.stringify(m.box)); }
+    r.D2_head_sticky = m.stuck === true && m.firstRowGone === true && m.bg !== 'rgba(0, 0, 0, 0)';
+    r.D2b_head_seen_under_bar = m.headSeen === true;
+    r.D2c_cols_aligned = m.worst <= 1.5 && m.nCol === m.nTd;
+    r.D3_left_sticky = m.leftHead && m.leftCell && m.colSync && Math.abs(m.sl - m.hsl) <= 1;
+    if (!r.D2_head_sticky || !r.D2b_head_seen_under_bar || !r.D2c_cols_aligned || !r.D3_left_sticky || !r.D1_no_inner_scroll) console.log('det', JSON.stringify(m));
     const rows = tb.locator('tbody tr');
     const cell = async (i, id) => (await rows.nth(i).getByTestId(id).innerText()).replace(/\s+/g, ' ').trim();
     const c0 = await cell(0, 'det-bp-st'), c1 = await cell(1, 'det-bp-st'), c2 = await cell(2, 'det-bp-st'), e2 = await cell(2, 'det-bp-en');
@@ -246,11 +257,11 @@ if (!STABLE) {
     r.D6_recheck = /150\/92/.test(c2) && /9:05/.test(c2) && /再検/.test(c2) && /9:20/.test(c2) && /138\/84/.test(c2) && /脈72/.test(c2);
     r.D7_end_time = /120\/70/.test(e2) && /15:40/.test(e2) && !/再検/.test(e2);
     if (!r.D6_recheck || !r.D5_time_shown) console.log('cells', JSON.stringify({ c0, c1, c2, e2 }));
-    await page.evaluate(() => { const sc = document.querySelector('[data-testid="det-scroll"]'); sc.scrollTop = 120; }); await page.waitForTimeout(200);
-    await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/det_sticky.png` }).catch(() => {});
+    await page.evaluate(() => { const sc = document.querySelector('[data-testid="det-scroll"]'); let sp = sc.parentElement; while (sp && sp !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sp).overflowY) && sp.scrollHeight > sp.clientHeight + 1)) sp = sp.parentElement; const row = sc.querySelector('tbody tr:nth-child(8)'); const d = row.getBoundingClientRect().top - 260; if (sp && sp !== document.body) sp.scrollTop += d; else window.scrollBy(0, d); sc.scrollLeft = 120; }); await page.waitForTimeout(300);
+    await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/det_sticky${dv.tag}.png` }).catch(() => {});
   }
   await ctx.close();
-}
+  for (const k of Object.keys(r)) rr[k + dv.tag] = r[k]; } }
 r.no_page_error = errs.length === 0; if (errs.length) console.log('ERR', errs.slice(0, 5));
 await b.close();
 const ks = Object.keys(r); const ng = ks.filter(k => r[k] !== true);
