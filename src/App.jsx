@@ -25783,7 +25783,7 @@ export default function App() {
     const h = (e) => { const d = e.detail || {}; const cur = meetingFloatRef.current;
       if (cur && cur.patientId === d.patientId && cur.meetingId === d.meetingId) { setMeetingFloat({ ...cur, full: d.full != null ? !!d.full : cur.full, reveal: Date.now() }); return; }
       if (cur) { try { window.dispatchEvent(new CustomEvent('tsumugi-meeting-form-open')); } catch {} }
-      setMeetingFloat({ patientId: d.patientId, meetingId: d.meetingId, isNew: !!d.isNew, init: d.init || null, dirty: !!d.dirty, full: !!d.full, nonce: Date.now() }); };
+      setMeetingFloat({ patientId: d.patientId, meetingId: d.meetingId, isNew: !!d.isNew, init: d.init || null, dirty: !!d.dirty, full: !!d.full, fromEv: !!d.fromEv, nonce: Date.now() }); };
     window.addEventListener('tsumugi-meeting-float', h);
     return () => window.removeEventListener('tsumugi-meeting-float', h);
   }, []);
@@ -28215,7 +28215,7 @@ export default function App() {
         );
       })()}
       {/* グローバルプリントプレビュー */}
-      {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} />}
+      {meetingFloat && <MeetingFloatWidget key={`${meetingFloat.meetingId}_${meetingFloat.nonce || 0}`} appData={appData} onSave={_meetSave} float={meetingFloat} onClose={()=>setMeetingFloat(null)} onToDash={(pid) => { /* ★ trial866: 予定から開いた記録を 小窓にしたら、後ろは その方の 分析(個人)に(個人ファイルのままのときだけ) */ if (currentView === 'master' && pid != null) navigateTo('dash_personal', pid); }} />}
       {photoPin && staffSession && <TsuPhotoPinPrompt info={photoPin} storeId={staffSession.storeId} onSend={async (pn) => { const f = _photoRunRef.current; return f ? f(pn) : null; }} onLater={() => { _photoLaterRef.current = true; setPhotoPin(null); }} />}
       {meetPrep && <TsuMeetPrepModal appData={appData} storeId={(staffSession && staffSession.storeId) || appData._sbStoreId || 'demo'} pid={meetPrep.pid} day0={meetPrep.day} recorderName={(activeRecorder && activeRecorder.name) || ''} onClose={() => setMeetPrep(null)} />}
       {!personLocked && <TsuPkStaleNote/>}{/* ★ trial798: 古いパスキーで 顔・指紋が 2 回になったときの知らせ(1 回だけ) */}
@@ -31881,7 +31881,7 @@ function RecordView({ appData, activeRecorder, onSave, navigateTo, selectedDate,
              style={{position:'absolute',top:2,bottom:2,left:`${Math.min(hbar.pos*100, 100 - Math.max(6, hbar.ratio*100))}%`,width:`${Math.max(6, hbar.ratio*100)}%`,background:'#64748b',borderRadius:6,cursor:'grab',touchAction:'none'}}/>
       </div>
       <div ref={el=>{ tableScrollRef.current=el; tableContainerRef.current=el; }} onScroll={_syncFromTable}
-           draggable={false} onDragStart={e=>e.preventDefault()}
+           draggable={false} onDragStart={e=>e.preventDefault()} data-tsu-edgehold="1"
            className={`bg-white rounded-b-xl rounded-tr-xl shadow-md border border-slate-300 flex-1 min-h-0 relative ${isFullscreen ? 'pb-0' : 'pb-16'} record-view-scroll`} style={{WebkitOverflowScrolling:'auto',touchAction:'pan-x pan-y pinch-zoom',overscrollBehavior:'none',overscrollBehaviorX:'none',overscrollBehaviorY:'none',WebkitUserDrag:'none',userSelect:'none',WebkitUserSelect:'none',WebkitTouchCallout:'none',msUserSelect:'none',MozUserSelect:'none',overflowY:'scroll',overflowX:'scroll'}}>
         <style>{`
           /* iPad等: 長押しドラッグで表(セル/画像)が持ち上がって移動するのを防ぐ。スクロール(横/縦)のみ許可 */
@@ -36517,7 +36517,7 @@ function PersonalDashboardView({ appData, targetPatientId, navigateTo, onPatient
               </thead>
             </table>
           </div>}
-          <div data-testid="det-scroll" style={{overflowX:'auto', ...(anaNarrow ? null : { overflowY:'hidden', overscrollBehaviorX:'none' /* 横の端で 表ごと ゴムのように動かさない */ })}}>
+          <div data-testid="det-scroll" data-tsu-edgehold="1" style={{overflowX:'auto', ...(anaNarrow ? null : { overflowY:'hidden', overscrollBehaviorX:'none' /* 横の端で 表ごと ゴムのように動かさない */ })}}>
             <table data-testid="det-table" style={{minWidth:900,borderCollapse:'collapse',fontSize:13}}>
               {anaNarrow ? <thead>
                 <tr style={{backgroundColor:'#f8fafc',borderBottom:'1px solid #94a3b8'}}>
@@ -42176,14 +42176,24 @@ const tsuInstallModalScrollGuard = () => {
     if (Math.abs(dy) >= Math.abs(dx)) { if (!/(auto|scroll)/.test(cs.overflowY) || el.scrollHeight <= el.clientHeight + 1) return false; return dy < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1; }
     if (!/(auto|scroll)/.test(cs.overflowX) || el.scrollWidth <= el.clientWidth + 1) return false; return dx < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
   };
-  const shouldBlock = (target, dx, dy) => {
-    let n = target && target.nodeType === 1 ? target : (target && target.parentElement);
+  // ★ 2027-01-01 trial866(本部「日々の詳細記録の動きのバグが 10 インチ iPad の提供記録入力でも起きている」= 指を置いたまま動かすと 表ごと(左の名前の列・上の見出しごと)動く):
+  //   表を送る箱(data-tsu-edgehold="1")の上で、指の向きに もう送れない(箱も 外の枠も ページも 端)ときは、その動きを止める。
+  //   overscroll-behavior は iPadOS の版によって 効かない / 縦と横を別々に止められない ことがあるので、CSS に頼らず ここでも止める(指 1 本のときだけ・iPad より広い画面だけ)
+  const docCanScroll = (dx, dy) => { try { const se = document.scrollingElement || document.documentElement; if (!se) return false;
+    if (Math.abs(dy) >= Math.abs(dx)) { if (se.scrollHeight <= se.clientHeight + 1) return false; return dy < 0 ? se.scrollTop > 0 : se.scrollTop + se.clientHeight < se.scrollHeight - 1; }
+    if (se.scrollWidth <= se.clientWidth + 1) return false; return dx < 0 ? se.scrollLeft > 0 : se.scrollLeft + se.clientWidth < se.scrollWidth - 1; } catch { return true; } };
+  const shouldBlock = (target, dx, dy, touch) => {
+    let n = target && target.nodeType === 1 ? target : (target && target.parentElement); let hold = false;
+    const t0 = n;
     for (; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
       if (canScroll(n, dx, dy)) return false;
       if (isOverlay(n)) return true;
+      if (!hold && n.getAttribute('data-tsu-edgehold') === '1') hold = true;
     }
     // ★ 2026-10-28: 背面を止めている間(小窓が出ている間)は、小窓の外(見えている背面の上の方など)を指で動かしても後ろへ伝えない
-    return document.documentElement.classList.contains('tsu-back-lock');
+    if (document.documentElement.classList.contains('tsu-back-lock')) return true;
+    if (touch && hold && window.innerWidth >= 768 && !(t0 && t0.tagName === 'INPUT' && t0.type === 'range')) return !docCanScroll(dx, dy);
+    return false;
   };
   window.addEventListener('wheel', (e) => { if (e.ctrlKey || e.defaultPrevented) return; if (shouldBlock(e.target, e.deltaX, e.deltaY)) e.preventDefault(); }, { passive: false });
   let _tx = 0, _ty = 0;
@@ -42194,7 +42204,7 @@ const tsuInstallModalScrollGuard = () => {
     const t = e.touches && e.touches[0]; if (!t) return;
     const dx = _tx - t.clientX, dy = _ty - t.clientY; _tx = t.clientX; _ty = t.clientY;
     if (!dx && !dy) return;
-    if (shouldBlock(e.target, dx, dy)) e.preventDefault();
+    if (shouldBlock(e.target, dx, dy, true)) e.preventDefault();
   }, { passive: false });
 };
 if (typeof window !== 'undefined') tsuInstallModalScrollGuard();
@@ -42257,9 +42267,11 @@ let _tsuNoYPassOn = false;
 const tsuInstallNoYScrollPass = () => {
   if (_tsuNoYPassOn || typeof window === 'undefined' || typeof document === 'undefined') return; _tsuNoYPassOn = true;
   const SEL = '.overflow-auto, .overflow-x-auto, .overflow-y-auto, .overflow-scroll, [style*="overflow"]';
+  const ancY = (el) => { try { for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) { const c = getComputedStyle(p); if (/(auto|scroll)/.test(c.overflowY) && p.scrollHeight > p.clientHeight + 1) return true; } const se = document.scrollingElement; return !!(se && se.scrollHeight > se.clientHeight + 1); } catch { return true; } };
   const one = (el) => { try {
     const cs = getComputedStyle(el); if (!/(auto|scroll)/.test(cs.overflowY) && !/(auto|scroll)/.test(cs.overflowX)) return;
-    const noY = el.scrollHeight <= el.clientHeight + 1; const has = el.getAttribute('data-tsu-noy') === '1';
+    /* ★ trial866: 表を送る箱(data-tsu-edgehold)で、外に 縦に送れる枠が無いとき(提供記録入力)は 伝える先が無いので そのまま(縦を auto にすると、版によっては 横の端でも ゴムのように動く) */
+    const noY = el.scrollHeight <= el.clientHeight + 1 && !(el.getAttribute('data-tsu-edgehold') === '1' && window.innerWidth >= 768 && !ancY(el)); const has = el.getAttribute('data-tsu-noy') === '1';
     if (noY && !has) { el.setAttribute('data-tsu-noy', '1'); el.style.setProperty('overscroll-behavior-y', 'auto', 'important'); }
     else if (!noY && has) { el.removeAttribute('data-tsu-noy'); el.style.removeProperty('overscroll-behavior-y'); }
   } catch {} };
@@ -70449,8 +70461,8 @@ function PersonalFileModal({ patient: patientProp, appData, onSave, onClose, nav
   React.useEffect(() => { if (focusSection === 'meeting') { setActiveCat('cat_3');
     // ★ trial702: カレンダー・ホームの予定から来たときは、その予定の記録(あれば)を開く・無ければ予定の開催日・時間・場所・開催理由を入れて新しく
     let fe = null; try { fe = JSON.parse(sessionStorage.getItem('tsumugiMeetFromEv') || 'null'); sessionStorage.removeItem('tsumugiMeetFromEv'); } catch {}
-    if (fe && String(fe.pid) === String(patient.id) && Date.now() - (fe.t || 0) < 10 * 60000 && fe.init) { const ex = tsuMeetFindForInit(patient, fe.init); if (ex) tsuOpenMeeting(patient.id, ex, { full: true }); else tsuOpenMeeting(patient.id, null, { full: true, init: fe.init }); return; }
-    tsuOpenMeeting(patient.id, null, { full: true }); } }, [focusSection]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (fe && String(fe.pid) === String(patient.id) && Date.now() - (fe.t || 0) < 10 * 60000 && fe.init) { const ex = tsuMeetFindForInit(patient, fe.init); if (ex) tsuOpenMeeting(patient.id, ex, { full: true, fromEv: true }); else tsuOpenMeeting(patient.id, null, { full: true, init: fe.init, fromEv: true }); return; }
+    tsuOpenMeeting(patient.id, null, { full: true, fromEv: true }); } }, [focusSection]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ 2026-10-16: 入力画面を開いたら小窓に知らせる(片方だけ表示)
   // ★ 任意の月を指定して提供記録を作成/ダウンロードするための選択月 (既定: 先月)
   const [snapMonth, setSnapMonth] = useState(() => {
@@ -71928,7 +71940,7 @@ function TsuMeetFields({ form, onChange, patient, fs = 14, fill = false }) {
 //   m=既存の記録(無ければ新規)。full=false で小窓。新規は保存を押すまで記録に入らない
 const tsuOpenMeeting = (patientId, m, opts = {}) => { try {
   const id = m ? m.id : `meet_${Date.now()}`;
-  window.dispatchEvent(new CustomEvent('tsumugi-meeting-float', { detail: { patientId, meetingId: id, isNew: !m, init: m ? null : { date: opts.date || '', locationType: TSU_MEET_LOC_DEFAULT, timeStart: '', timeEnd: '', attendees: TSU_MEET_ATT_DEFAULT, reason: '', content: '', ...(opts.init || {}) }, dirty: false, full: opts.full !== false } })); // ★ trial702: opts.init = 予定から入れる内容
+  window.dispatchEvent(new CustomEvent('tsumugi-meeting-float', { detail: { patientId, meetingId: id, isNew: !m, init: m ? null : { date: opts.date || '', locationType: TSU_MEET_LOC_DEFAULT, timeStart: '', timeEnd: '', attendees: TSU_MEET_ATT_DEFAULT, reason: '', content: '', ...(opts.init || {}) }, dirty: false, full: opts.full !== false, fromEv: !!opts.fromEv /* ★ trial866: 予定(カレンダー・ホーム)から開いた */ } })); // ★ trial702: opts.init = 予定から入れる内容
 } catch {} };
 // 1枚に入りきらないとき: 続きを次のページ(2枚目〜)にするか
 function TsuMeetPageAsk({ n, onYes, onNo }) {
@@ -72316,7 +72328,7 @@ const tsuMeetStageRect = () => {
     return { left: Math.max(0, Math.min(Math.round(Number(vv.offsetLeft) || 0), lw - w)), top: Math.max(0, Math.min(Math.round(Number(vv.offsetTop) || 0), lh - h)), w, h };
   } catch { return { left: 0, top: 0, w: (typeof window !== 'undefined' && window.innerWidth) || 1024, h: (typeof window !== 'undefined' && window.innerHeight) || 768 }; }
 };
-function MeetingFloatWidget({ appData, onSave, float, onClose }) {
+function MeetingFloatWidget({ appData, onSave, float, onClose, onToDash }) {
   const patient = (appData.patients||[]).find(p => p.id === float.patientId);
   const meeting = (patient?.personalFile?.meetings||[]).find(m => m.id === float.meetingId);
   const [min, setMin] = React.useState(false);
@@ -72325,6 +72337,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
   const [savedAt, setSavedAt] = React.useState(null);
   const [dirty, setDirty] = React.useState(false);
   const [full, setFull] = React.useState(!!float.full); // ★ 2026-10-16: 全画面表示。★ 2026-11-05: 新規作成・編集は全画面で開く
+  const toDashRef = React.useRef(false); // ★ trial866: 分析(個人)へ移すのは 1 回だけ
   // ★ 2026-11-05: 開いている記録をもう一度開いたとき(編集・小窓のボタン)は、たたんでいれば広げて、全画面/小窓を合わせる
   React.useEffect(() => { if (float.reveal) { setMin(false); if (float.full != null) setFull(!!float.full); } }, [float.reveal]); // eslint-disable-line react-hooks/exhaustive-deps
   const dataRef = React.useRef(null);
@@ -72521,7 +72534,7 @@ function MeetingFloatWidget({ appData, onSave, float, onClose }) {
           </button>
         ))}
         <span style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.35)', margin: '0 2px' }} aria-hidden="true" />
-        {[[Minus, '折りたたむ', () => setMin(true), '折りたたむ（たたむだけで消えません）', 'meeting-float-min'], ...((!full && _dockOk) ? [[PanelRight, dock ? '重ねる' : '分割', () => setDock(d => !d), dock ? '画面の上に重ねる小窓に戻す' : '画面を分けて右に置く（データと重なりません）', 'meeting-float-dock']] : []), [full ? Minimize2 : Maximize2, full ? '小窓' : '全画面', () => setFull(f => !f), full ? (dock ? '分けた画面に戻す' : '小窓にする') : '全画面にする', 'meeting-float-size']].map(([Ic, lbl, fn, tt, tid]) => (
+        {[[Minus, '折りたたむ', () => setMin(true), '折りたたむ（たたむだけで消えません）', 'meeting-float-min'], ...((!full && _dockOk) ? [[PanelRight, dock ? '重ねる' : '分割', () => setDock(d => !d), dock ? '画面の上に重ねる小窓に戻す' : '画面を分けて右に置く（データと重なりません）', 'meeting-float-dock']] : []), [full ? Minimize2 : Maximize2, full ? '小窓' : '全画面', () => { /* ★ 2027-01-01 trial866(本部「カレンダーから担当者会議記録を開いて小窓にすると個人ファイルの画面になる。分析(個人)をよく見るので、小窓にしたらまずそこが出るように」): 予定から開いた記録を はじめて小窓にしたときだけ */ if (full && float.fromEv && !toDashRef.current) { toDashRef.current = true; try { onToDash && onToDash(float.patientId); } catch {} } setFull(f => !f); }, full ? (dock ? '分けた画面に戻す' : '小窓にする') : '全画面にする', 'meeting-float-size']].map(([Ic, lbl, fn, tt, tid]) => (
           <button key={tid} type="button" onClick={fn} title={tt} aria-label={tt} data-testid={tid} aria-pressed={tid === 'meeting-float-dock' ? !!dock : undefined} style={{ background: (tid === 'meeting-float-dock' && dock) ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.2)', border:'none', color:'white', borderRadius:8, width:38, height:34, display:'inline-flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}>
             <Ic size={18} strokeWidth={2.5} aria-hidden="true" /><span className="sr-only">{lbl}</span>
           </button>
