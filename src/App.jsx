@@ -60457,7 +60457,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
   const upd = (patch) => { setEditing(e => ({ ...e, ...patch })); markDirty(); };
   const updProg = (i, patch) => { setEditing(e => ({ ...e, programs: (e.programs||[]).map((p,idx)=> idx===i ? {...p,...patch} : p) })); markDirty(); };
   const addProg = () => { setEditing(e => ({ ...e, programs: [...(e.programs||[]), blankProgram()] })); markDirty(); };
-  const delProg = (i) => { setEditing(e => ({ ...e, programs: (e.programs||[]).filter((_,idx)=>idx!==i) })); markDirty(); };
+  const delProg = (i) => { setEditing(e => { const L = e.life; const cut = (a) => Array.isArray(a) ? a.filter((_, idx) => idx !== i) : a; /* ★ 2027-01-01: 行を消したら LIFE 用のコード(行の順に持っている)も同じ行を消す(消さないと 下の行に 別の行のコードが付いた) */ return { ...e, programs: (e.programs||[]).filter((_,idx)=>idx!==i), ...(L && (Array.isArray(L.programCodes) || Array.isArray(L.personCodes)) ? { life: { ...L, programCodes: cut(L.programCodes), personCodes: cut(L.personCodes) } } : {}) }; }); markDirty(); };
 
   // ★ close=true: 保存して一覧へ戻る / close=false: 一時保存(編集画面は開いたまま。 画面を戻る前に消えないよう取っておく)
   // ★ 2026-12-27 trial835(本部「計画書の訓練内容を 日々の提供記録へ」): 訓練項目の行ごとに お店の個別運動メニューから運動を選ぶ(_exIds・紙には出さない・署名の照合にも入らない)。
@@ -60518,7 +60518,7 @@ function KinouKeikakuView({ appData, onSave, dirtyRef, saveFnRef, onShowPrintPre
     onSave({ ...appData, kinouKeikakuRecords: (appData.kinouKeikakuRecords||[]).filter(r=>r.id!==id), deletedIds: addTombstone(appData,'kinouKeikakuRecords',id) }, { manual:true, message:'削除しました' });
     if (editing?.id === id) setEditing(null);
   };
-  const dupRecord = (r) => { const _lv = _kkFsAuto(patient); const _kkSrc = dateIsoAny(r.setsumeiDate) || dateIsoAny(r.createdDate) || ''; const _kkAu = tsuDupPerson(appData, r.author, _kkSrc, ''); /* ★ trial697 */ setEditing({ ...r, ...(tsuPersonKey(_kkAu) !== tsuPersonKey(r.author) ? { author: _kkAu } : {}), id:`kk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate: r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762 */, createdDate: toReiwa(tsuTodayIso()), shortAchieve:'', longAchieve:'', henka:'', kadai:'', setsumeiDate:'', setsumeisha:'', aiDraft: undefined /* ★ trial760 */, imported: undefined /* ★ trial824: 取り込みの印も写さない */, jiritsuBody: _lv.jiritsuBody || r.jiritsuBody || '', jiritsuDementia: _lv.jiritsuDementia || r.jiritsuDementia || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */ }); };
+  const dupRecord = (r) => { const _lv = _kkFsAuto(patient); const _kkSrc = dateIsoAny(r.setsumeiDate) || dateIsoAny(r.createdDate) || ''; const _kkAu = tsuDupPerson(appData, r.author, _kkSrc, ''); /* ★ trial697 */ setEditing({ ...r, ...(tsuPersonKey(_kkAu) !== tsuPersonKey(r.author) ? { author: _kkAu } : {}), id:`kk_${pid}_${Date.now()}`, createdAt:Date.now(), prevDate: r.createdDate||'', firstDate: r.firstDate || (records[records.length-1]?.createdDate) || r.createdDate || '' /* ★ trial762 */, createdDate: toReiwa(tsuTodayIso()), shortAchieve:'', longAchieve:'', ...(r.life ? { life: { ...r.life, shortAchieve: '', longAchieve: '' } } : {}) /* ★ 2027-01-01: LIFE 用の達成度のコードも写さない(前の計画の達成度が 新しい計画で出ていた) */, henka:'', kadai:'', setsumeiDate:'', setsumeisha:'', aiDraft: undefined /* ★ trial760 */, imported: undefined /* ★ trial824: 取り込みの印も写さない */, jiritsuBody: _lv.jiritsuBody || r.jiritsuBody || '', jiritsuDementia: _lv.jiritsuDementia || r.jiritsuDementia || '' /* ★ 2026-11-01: 複製でも自立度はフェイスシートの今の値(空なら前回の計画書) */ }); };
   // ★ 作成予定からの遷移(navFocus='start_edit'): 最新が一時保存(draft)ならそれを再開、
   //   完成版があれば「複製して更新」、無ければ新規(2026-09-08 店舗要望: 一時保存の続きから作成)
   React.useEffect(() => {
@@ -63370,11 +63370,12 @@ const lifeZero10 = (v) => { const s=String(v||'').normalize('NFKC').replace(/[^0
 const lifeMgmtNo = (insuredNo, ym, formId) => { const n=lifeZero10(insuredNo); const m=String(ym||'').replace(/\D/g,'').slice(0,6); return (n && m) ? `${n}${m}${formId}` : ''; };
 // 和暦「令和R年M月D日」→ YYYYMMDD。 ISO(YYYY-MM-DD)ならそのまま整形(生活機能チェックの作成日は和暦文字列で保持されるため)。
 const reiwaToYmd = (s) => {
-  const t = String(s||'').trim(); if (!t) return '';
+  const t = String(s == null ? '' : s).normalize('NFKC').trim(); if (!t) return '';
   const iso = t.match(/(\d{4})-(\d{2})-(\d{2})/); if (iso) return iso[1]+iso[2]+iso[3];
   const m = t.match(/令和\s*(\d+)\s*年\s*(\d+)\s*月\s*(\d+)\s*日/);
   if (m) { const y=2018+Number(m[1]); return `${y}${String(m[2]).padStart(2,'0')}${String(m[3]).padStart(2,'0')}`; }
-  return lifeYmd(t);
+  /* ★ 2027-01-01(LIFE の通し点検): 平成・昭和・全角・2026/1/1 などは 読めずに 打った文字のまま(または空)で CSV に出ていた → 読める書き方は 8 桁に・読めなければ 空(打った文字をそのまま出さない) */
+  const any = dateIsoAny(t); return any ? any.replace(/-/g, '') : '';
 };
 
 // 科学的介護推進(TIFI2024) 全114列の物理名(§6.2 の列順どおり)
@@ -63540,6 +63541,7 @@ const validateFunc2024 = (patient, rec, sci, row, today) => {
   if (!row.impaired_elderly_independence_degree) errors.push('障害高齢者の日常生活自立度(フェイスシート)が未設定');
   if (!row.dementia_elderly_independence_degree) errors.push('認知症高齢者の日常生活自立度(フェイスシート)が未設定');
   if (!rec) errors.push('生活機能チェック(様式3-2)が未作成');
+  if (rec && rec.draft) warns.push('この生活機能チェックは 一時保存（作成中）のままです。内容を確かめて 保存してから提出してください'); /* ★ 2027-01-01 */
   if (!row.evaluate_date) errors.push('評価日(作成日)が未設定・和暦を認識できません');
   if (row.evaluate_date && today && row.evaluate_date > lifeYmd(today)) errors.push('評価日が未来日付です');
   if (patient?.birthDate && row.evaluate_date && lifeYmd(patient.birthDate) >= row.evaluate_date) errors.push('生年月日が評価日以降になっています');
@@ -63620,7 +63622,7 @@ const lifeYmPart = (v, kind) => {
   if (kind === 'm') return (n >= 1 && n <= 12) ? String(n).padStart(2, '0') : '';
   return (n >= 1 && n <= 31) ? String(n).padStart(2, '0') : '';
 };
-const lifeIntStr = (v) => { const m=String(v||'').match(/\d+(\.\d+)?/); return m?m[0]:''; };
+const lifeIntStr = (v) => { const m=String(v == null ? '' : v).normalize('NFKC').match(/\d+(\.\d+)?/); return m?m[0]:''; }; /* ★ 2027-01-01: 全角の数字(週１回・１５分)も読む */
 
 // 個別機能訓練 IDUA2024 全103列(§6.2)
 const LIFE_IDUA2024_COLUMNS = (() => {
@@ -63701,6 +63703,16 @@ const validateIdua2024 = (patient, rec, sci, row, today) => {
   if (!row.impaired_elderly_independence_degree) errors.push('障害高齢者の日常生活自立度(フェイスシート)が未設定');
   if (!row.dementia_elderly_independence_degree) errors.push('認知症高齢者の日常生活自立度(フェイスシート)が未設定');
   if (!rec) errors.push('個別機能訓練計画書(様式3-3)が未作成');
+  /* ★ 2027-01-01(LIFE の通し点検): 入れたのに CSV では空になるところを 知らせる */
+  if (rec) {
+    if (rec.draft) warns.push('この計画書は 一時保存（作成中）のままです。内容を確かめて 保存してから提出してください');
+    [['prevDate','last_date','前回作成日'],['firstDate','first_date','初回作成日']].forEach(([k,c,lb]) => { const t = String(rec[k] == null ? '' : rec[k]).trim(); if (t && !/^\d{8}$/.test(row[c] || '')) warns.push(`${lb}（${t}）が年月日として読めないため 空で出します。計画書で 年月日を入れ直してください`); });
+    [['hasshoDate','onset','発症日'],['nyuinDate','latest_admission','直近の入院日'],['taiinDate','latest_discharge','直近の退院日']].forEach(([k,c,lb]) => { const t = String(rec[k] == null ? '' : rec[k]).trim(); if (t && !row[`${c}_date_year`]) warns.push(`${lb}（${t}）が年月日として読めないため 出しません。出すなら 年月日をそろえて入れてください`); });
+    const _pg = Array.isArray(rec.programs) ? rec.programs : [];
+    _pg.slice(0, 4).forEach((pp, i) => { const pf = String(i + 1).padStart(2, '0'); [['freqWeek','function_training_frequency_times_','頻度'],['time','function_training_date_','時間']].forEach(([k,c,lb]) => { const t = String((pp && pp[k]) == null ? '' : pp[k]).trim(); if (t && !row[c + pf]) warns.push(`訓練プログラム${i + 1} の${lb}（${t}）に数字が無いため 空で出します`); }); });
+    _pg.slice(0, 4).forEach((pp, i) => { const pf = String(i + 1).padStart(2, '0'); const t = String((pp && pp.person) == null ? '' : pp.person).trim(); if (t && !row['function_training_personnel_' + pf]) warns.push(`訓練プログラム${i + 1} の実施者（${t}）は LIFE の職種の名前ではないため 職種が空で出ます。下の「LIFE提出用コード」で職種を選んでください`); });
+    if (_pg.filter(pp => String((pp && pp.content) || '').trim()).length > 4) warns.push('訓練プログラムが 5 つ以上あります。LIFE に出るのは 上から 4 つまでです');
+  }
   if (!row.evaluate_date) errors.push('作成日(評価日)が未設定・和暦を認識できません');
   if (row.evaluate_date && today && row.evaluate_date > lifeYmd(today)) errors.push('作成日が未来日付です');
   if (patient?.birthDate && row.evaluate_date && lifeYmd(patient.birthDate) >= row.evaluate_date) errors.push('生年月日が作成日以降になっています');
@@ -64331,13 +64343,14 @@ function LifeHubView({ appData, onSave, navigateTo, targetPatientId, navFocus, o
         longSanka: P.longOn ? P.longSanka : (base?.longSanka ?? P.longSanka),
         ryuiPoint: P.ryuiPoint, henka: P.henka, kadai: P.kadai,
         shortAchieve: P.sameDayId ? (base?.shortAchieve||'') : '', longAchieve: P.sameDayId ? (base?.longAchieve||'') : '',
+        ...((!P.sameDayId && base && base.life) ? { life: { ...base.life, shortAchieve: '', longAchieve: '' } } : {}), /* ★ 2027-01-01: 新しく作るときは LIFE 用の達成度のコードも空から */
         _savedAt: now };
       const ni = _kkList.findIndex(r=>r.id===nkId);
       if (ni>=0) _kkList[ni]=nk; else _kkList.push(nk);
       _planMsg = '・計画書(3-3)';
     }
     onSave({ ...appData,
-      adlRecords: up('adlRecords', aId, { evalDate:batch.evalDate, evaluator:batch.evaluator||'', items:batch.items, science:batch.science }),
+      adlRecords: up('adlRecords', aId, { evalDate:batch.evalDate, evaluator:batch.evaluator||'', items:batch.items, total: barthelTotal(batch.items) /* ★ 2027-01-01: 一覧の合計が空だった */, science:batch.science }),
       seikatsuKinouRecords: up('seikatsuKinouRecords', skId, { recordDate:wk, adl:batch.sk.adl, kikyo:batch.sk.kikyo, iadl:batch.sk.iadl, shinshin:batch.sk.shinshin }),
       kyomiKanshinRecords: up('kyomiKanshinRecords', kyId, { recordDate:wk, items:batch.ky.items, custom:batch.ky.custom||[], bikou:batch.ky.bikou }),
       ...(_kkList ? { kinouKeikakuRecords: _kkList } : {}),
@@ -71842,7 +71855,7 @@ function TsuMeetFields({ form, onChange, patient, fs = 14, fill = false }) {
         フェイスシートの今の既往歴・留意点を出し、ここで直して保存するとフェイスシート(利用者マスタ)にも反映。変更履歴と支援経過表にも「既往歴変更」として残る */}
     <div style={card} data-testid="meet-medical">
       <span style={lb}>既往歴・留意点（フェイスシートと同じ内容。ここで直して保存すると、フェイスシートにも反映されます）</span>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: 8 }}>{/* ★ trial863: 小窓が 240px より狭いとき(分割・縦向き)に 欄が枠からはみ出した */}
         {[['kiou', '既往歴', '例: 高血圧、〇年〇月 右大腿骨骨折（手術）'], ['ryui', '留意点（スタッフへの申し送り）', '例: 歩行時は見守り。血圧が高い日は運動を控える']].map(([k, label, ph]) => {
           const cur = patient ? String(patient[k] || '') : ''; const v = form[k] != null ? String(form[k]) : cur; const changed = v !== cur;
           return (

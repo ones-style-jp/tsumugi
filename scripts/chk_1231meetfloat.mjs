@@ -64,6 +64,9 @@ const near = (a, b2, t = 2) => Math.abs(a - b2) <= t;
     r.S6_dock_mode = d.mode === 'dock' && d.dockCls && near(d.r, d.iw) && near(d.t, 0) && near(d.h, d.ih);
     r.S7_dock_third = near(d.w, Math.round(d.iw / 3), 3);
     r.S8_dock_no_overlap = d.appR <= d.l + 1 && near(d.appW, d.iw - d.w, 2);
+    // ★ 2027-01-01 trial863: 画面いっぱいに固定して出す窓(個人ファイルなど)も 左に収まる(本体の中の窓 / body に直接出す窓)
+    const fixedR = () => page.evaluate(() => { const ar = document.querySelector('.tsu-app-root'); const a = document.createElement('div'); a.className = 'fixed inset-0'; a.style.pointerEvents = 'none'; ar.appendChild(a); const b = document.createElement('div'); b.className = 'fixed inset-0'; b.style.pointerEvents = 'none'; document.body.appendChild(b); const o = { a: a.getBoundingClientRect().right, aw: a.getBoundingClientRect().width, b: b.getBoundingClientRect().right, iw: window.innerWidth }; a.remove(); b.remove(); return o; });
+    { const x = await fixedR(); r.S8b_dock_fixed_inside = x.a <= d.l + 1 && x.b <= d.l + 1 && x.aw > 300; if (!r.S8b_dock_fixed_inside) console.log('S8b', JSON.stringify(x), d.l); }
     r.S9_dock_head = !!d.head && d.head.t >= 0;
     await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/meet_dock_pc.png` }).catch(() => {});
     // 境目をつかんで 幅を変える
@@ -72,6 +75,7 @@ const near = (a, b2, t = 2) => Math.abs(a - b2) <= t;
     // たたむ → 本体が戻る → 開く → また分割
     await page.getByTestId('meeting-float-min').click(); await page.waitForTimeout(400);
     r.S11_fold_restores = await page.evaluate(() => { const ap = document.querySelector('.tsu-app-root').getBoundingClientRect(); return Math.abs(ap.width - window.innerWidth) <= 1 && !document.documentElement.classList.contains('tsu-meet-dock') && !!document.querySelector('[data-testid="meeting-float-pill"]'); });
+    { const x = await fixedR(); r.S11b_fold_fixed_full = Math.abs(x.a - x.iw) <= 1 && Math.abs(x.b - x.iw) <= 1; }
     await page.locator('button', { hasText: /（タップで開く）/ }).click(); await page.waitForTimeout(400); d = await geo(page);
     r.S12_unfold_dock = d.mode === 'dock' && d.dockCls && near(d.w, d2.w, 2);
     // 全画面 → 戻すと分割
@@ -97,6 +101,17 @@ if (!STABLE) {
   r.S18_pref_used = !!d && (d.mode === 'dock' ? near(d.w, Math.round(1366 * 0.4), 3) : false);
   await page.getByTestId('meeting-float-dock').click(); await page.waitForTimeout(400); d = await geo(page);
   r.S19_undock = d.mode === 'float' && !d.dockCls && near(d.appW, d.iw, 1) && d.w < 400;
+  await ctx.close();
+}
+// ── S: iPad 縦向きで分割(記録の幅が狭い) → 入力欄が 記録の枠からはみ出さない(2027-01-01 trial863) ──
+if (!STABLE) {
+  const { ctx, page } = await open('ipad-v', { viewport: { width: 820, height: 1180 }, userAgent: IPAD_UA, hasTouch: true, isMobile: false });
+  await page.getByTestId('meeting-float-dock').click(); await page.waitForTimeout(500);
+  const x = await page.evaluate(() => { const f = document.querySelector('[data-testid="meeting-float"]'); if (!f) return null; const fr = f.getBoundingClientRect(); const ap = document.querySelector('.tsu-app-root').getBoundingClientRect(); let worst = 0, n = 0; f.querySelectorAll('input, textarea, select, button').forEach(el => { const q = el.getBoundingClientRect(); if (!q.width || !q.height) return; n++; worst = Math.max(worst, q.right - fr.right, fr.left - q.left); }); return { worst, n, fl: fr.left, fw: fr.width, appR: ap.right, dock: document.documentElement.classList.contains('tsu-meet-dock') }; });
+  r.S20_portrait_dock = !!x && x.dock && x.appR <= x.fl + 1;
+  r.S21_portrait_inputs_inside = !!x && x.n > 5 && x.worst <= 1;
+  if (!r.S21_portrait_inputs_inside) console.log('S21', JSON.stringify(x));
+  await page.screenshot({ path: `${process.env.SHOT_DIR || '.'}/meet_dock_ipad_v.png` }).catch(() => {});
   await ctx.close();
 }
 // ── F: iPad(横・ページの中の位置) ──

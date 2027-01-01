@@ -988,5 +988,13 @@ body:has([data-testid="sign-full"]) [data-testid="save-toast"] { display: none !
 /* ★ trial860(2026-12-31 本部「担当者会議記録を 画面を分けて置きたい。3 分の 2 はデータ・3 分の 1 は書くところ」):
    記録を右に置いているあいだ、本体(.tsu-app-root・画面に固定)は その左に収める。幅は 小窓の側が --tsu-meet-dock-w に入れる。iPad・PC の幅だけ */
 @media (min-width: 768px) {
-  html.tsu-meet-dock .tsu-app-root { width: calc(100vw - var(--tsu-meet-dock-w, 33vw)) !important; }
+  /* ★ 2027-01-01 trial863(本部「分割したとき 分析なども分割されるように。今は 上に重なるだけ」):
+     本体の幅を縮めるだけだと、画面いっぱいに固定して出す窓(個人ファイル・全画面の入力など position: fixed)は 画面の幅のままで、記録の下にもぐっていた。
+     contain: layout で 本体を「固定の子の基準」にする = 本体の中の窓も 左の幅に収まる。body に直接出す窓(portal)は 右の端を 記録の幅だけ内側に */
+  html.tsu-meet-dock .tsu-app-root { width: calc(100vw - var(--tsu-meet-dock-w, 33vw)) !important; contain: layout; }
+  @supports not (contain: layout) { html.tsu-meet-dock .tsu-app-root { transform: translateZ(0); } }
+  html.tsu-meet-dock body > .fixed.inset-0:not([data-testid="meeting-float-stage"]),
+  html.tsu-meet-dock body > [style*="position: fixed"][style*="inset: 0"]:not([data-testid="meeting-float-stage"]),
+  html.tsu-meet-dock #root > .fixed.inset-0 { right: var(--tsu-meet-dock-w, 33vw) !important; }
+  html.tsu-meet-dock body > [data-testid="bg-dock"] { right: calc(var(--tsu-meet-dock-w, 33vw) + 16px) !important; }
 }
